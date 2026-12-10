@@ -115,6 +115,7 @@ provider-model-id = 遠端模型ID
 provider-protocol = 介面協定
 provider-protocol-chat = OpenAI Chat Completions
 provider-protocol-responses = OpenAI Responses
+provider-protocol-anthropic = Anthropic Messages
 provider-context = 上下文長度
 provider-output = 最大輸出長度
 provider-default-context = 預設256k
@@ -198,3 +199,5 @@ provider-vertex-key-local-save = 使用 Console 中綁定服務帳戶的 Key；�
 
 provider-additional-tools = 增量工具宣告（Responses）
 provider-additional-tools-hint = 僅在確認端點支援 Responses 增量工具宣告時開啟。
+provider-tool-images = 工具回圖
+provider-tool-images-hint = 僅當此端點和模型支援工具結果中的圖片時開啟。

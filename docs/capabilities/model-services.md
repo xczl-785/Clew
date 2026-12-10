@@ -14,6 +14,13 @@
 
 ## Current Rules
 
+### Anthropic API SDK 与 Custom Anthropic Messages
+
+桌面「设置 → 模型与接入 → 服务」创建 **Anthropic API SDK**，填写官方 Anthropic API Key；连接固定官方 API，刷新目录后到模型选择器挑模型。已有兼容中转站则创建 **Custom**，填写该接入的 API 根地址和本身的凭据／显式无认证，协议选 **Anthropic Messages**，可以直接填发布者模型 ID。TUI 用 /configure 接入、/models 选择。保存不隐式选择模型或发送生成请求；失败可在原服务修复凭据并重读目录。
+
+思考档按当前接入目录真实提供的模式与档位，缺少证据时保留服务默认。官方工具回图要求目标模型的目录明示支持读图；Custom 有默认关闭的独立“允许工具回图”，不由用户传图开关自动授权。两个入口与其凭据／模型选择独立，支持同一会话切换和子 Agent 选模型；不兼容的旧协议私有状态不会被重放。功能用合成凭据和回环环境验证，真实 Anthropic 账号与 Windows 终端/GUI 尚未验证。详见[原生 Messages 契约](../contracts/MODEL_PROTOCOL_CONTRACT.md#anthropic-原生-messages)。
+
+
 ### MS-001: 启动配置决定服务和模型
 
 DeepSeek固定接入已支持精确Flash/Pro的Responses：新建官方目录profile自动采用Responses，旧Chat不迁移；支持关闭/服务默认/low/high/max及明文思考、工具状态保存回放。技术验证使用本地HTTP/SSE与状态夹具，真实服务体验仍待验证。MiMo API与Token Plan的三款已核实v2.6文本模型也支持Responses及关闭/默认/开启，产品回放身份隔离；旧Chat保持可用。

@@ -1319,7 +1319,7 @@ fn settings_with_credentials(
                 let actual = memory.as_ref().and_then(|memory| {
                     let service = &doc.models.services[&settings.service];
                     let catalog =
-                        scoped_desktop_catalog(&store, memory, &settings.service, service, vault)?;
+                        scoped_desktop_catalog(&store, memory, &doc, &settings.service, service, vault)?;
                     catalog_model(catalog, &settings.model)
                 });
                 let choice = reasoning(&doc, &profile, actual, reference.as_ref())
@@ -1390,10 +1390,10 @@ fn desktop_model_memory(doc: &ConfigFile, store: &ConfigStore) -> Option<ModelMe
         .profiles
         .keys()
         .any(|id| {
+            let profile = &doc.models.profiles[id];
             available(doc, id)
-                && !doc.models.services[&doc.models.profiles[id].service]
-                    .backend
-                    .is_custom()
+                && (!doc.models.services[&profile.service].backend.is_custom()
+                    || doc.models.native_catalog_protocol(&profile.service).is_some())
         })
         .then(|| store.desktop_model_memory())
         .flatten()
@@ -1402,12 +1402,14 @@ fn desktop_model_memory(doc: &ConfigFile, store: &ConfigStore) -> Option<ModelMe
 fn scoped_desktop_catalog<'a>(
     store: &ConfigStore,
     memory: &'a ModelMemory,
+    doc: &ConfigFile,
     id: &str,
     service: &ServiceSettings,
     vault: &impl CredentialStore,
 ) -> Option<&'a Catalog> {
+    let protocol = doc.models.native_catalog_protocol(id);
     if !service.visible
-        || service.backend.is_custom()
+        || (service.backend.is_custom() && protocol.is_none())
         || (service.backend == ServiceBackend::ChatgptSiwc
             && !matches!(service.auth, Authentication::SiwcAccount { .. }))
     {
@@ -1416,7 +1418,8 @@ fn scoped_desktop_catalog<'a>(
     let catalog = memory.catalogs.get(id)?;
     // The native scope uses the registration for SIWC and the resolved
     // credential for SDKs. A configured reference alone cannot validate it.
-    let scope = CatalogScope::of(service, vault).ok()?;
+    let mut scope = CatalogScope::of(service, vault).ok()?;
+    scope.protocol = protocol;
     (catalog.scope == memory.catalog_scope(store.path(), id, &scope)).then_some(catalog)
 }
 
@@ -1490,6 +1493,17 @@ fn reasoning(
     let profile = &doc.models.profiles[id];
     let service = &doc.models.services[&profile.service];
     let configured_protocol = profile.effective_protocol_label(service);
+    if configured_protocol == "anthropic_messages" {
+        let capability =
+            ModelManagement::capability_for_with_reference(service, profile, actual, reference);
+        let source = if capability.anthropic_thinking.is_some() {
+            ReasoningSource::CachedCatalog
+        } else {
+            ReasoningSource::Unknown
+        };
+        return (source, capability.native_anthropic_policies(profile.max_output_tokens)
+            .into_iter().map(DesktopReasoningChoice::new).collect());
+    }
     let default_only = || {
         let choices = if (service.backend.is_google() || profile.reasoning != ServiceDefault)
             && compatible_reasoning(service, profile, &ServiceDefault)
@@ -1723,7 +1737,7 @@ fn view_profiles(
             let service = &doc.models.services[&p.service];
             let actual = memory.and_then(|memory| {
                 let catalog = catalogs.entry(p.service.as_str()).or_insert_with(|| {
-                    scoped_desktop_catalog(store, memory, &p.service, service, vault)
+                    scoped_desktop_catalog(store, memory, doc, &p.service, service, vault)
                 });
                 catalog.and_then(|catalog| catalog_model(catalog, &p.model))
             });
@@ -2065,6 +2079,7 @@ mod reasoning_tests {
         let service = &doc.models.services["acct"];
         let mut memory = ModelMemory::empty().unwrap();
         let scope = CatalogScope {
+            protocol: None,
             backend: service.backend,
             endpoint: service.effective_url().to_owned(),
             auth_source: service.auth.clone(),

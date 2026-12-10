@@ -63,6 +63,12 @@ impl Evidence {
     }
 }
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct AnthropicThinkingModes {
+    pub adaptive: Option<bool>,
+    pub enabled: Option<bool>,
+    pub disabled: Option<bool>,
+}
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(crate) struct ModelMetadata {
     pub text_input: Evidence,
@@ -75,6 +81,9 @@ pub(crate) struct ModelMetadata {
     pub chat: Evidence,
     pub responses: Evidence,
     pub gemini: Evidence,
+    pub anthropic: Evidence,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anthropic_thinking_modes: Option<AnthropicThinkingModes>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -566,6 +566,46 @@ impl Selector {
                         new_thread: false,
                     };
                     let capability = self.view.capabilities.get(&row.id);
+                    if row.protocol == "anthropic_messages" {
+                        // The native adapter and both settings surfaces share
+                        // the same reasoning policies for the exact model.
+                        let options = capability
+                            .zip(
+                                self.view
+                                    .document
+                                    .as_ref()
+                                    .and_then(|d| d.models.profiles.get(&row.id)),
+                            )
+                            .map_or_else(
+                                || vec![ReasoningPolicy::ServiceDefault],
+                                |(cap, profile)| {
+                                    cap.native_anthropic_policies(profile.max_output_tokens)
+                                },
+                            );
+                        if options.as_slice() == [ReasoningPolicy::ServiceDefault]
+                            && choice.reasoning == ReasoningPolicy::ServiceDefault
+                        {
+                            return Action::Use(choice);
+                        }
+                        let selected = options
+                            .iter()
+                            .position(|policy| *policy == choice.reasoning)
+                            .or_else(|| {
+                                options
+                                    .iter()
+                                    .position(|policy| *policy == ReasoningPolicy::ServiceDefault)
+                            })
+                            .unwrap_or(0);
+                        self.list = ListState::default();
+                        self.page = Page::Thinking {
+                            choice,
+                            options,
+                            selected,
+                            label: format!("{} · {}", row.service_label, row.label),
+                            capability: capability.cloned(),
+                        };
+                        return Action::Continue;
+                    }
                     if row.reasoning_available {
                         let sdk_model = self.view.document.as_ref().and_then(|document| {
                             let profile = document.models.profiles.get(&row.id)?;
@@ -1764,6 +1804,93 @@ mod tests {
     }
 
     #[test]
+    fn native_anthropic_selector_uses_shared_effort_evidence_and_preserves_model_id() {
+        use crate::app_config::ServiceBackend;
+        use crate::model_facts::AnthropicThinkingModes;
+
+        for backend in [ServiceBackend::AnthropicSdk, ServiceBackend::Custom] {
+            let mut state = view();
+            let row = state
+                .rows
+                .iter_mut()
+                .find(|row| row.id == "deepseek")
+                .unwrap();
+            row.protocol = "anthropic_messages".into();
+            row.reasoning_available = true;
+            row.working_reasoning = ReasoningPolicy::ServiceDefault;
+            let profile_id = row.id.clone();
+            let doc = state.document.as_mut().unwrap();
+            doc.models
+                .services
+                .get_mut(&row.service_id)
+                .unwrap()
+                .backend = backend;
+            doc.models.profiles.get_mut(&profile_id).unwrap().protocol =
+                "anthropic_messages".into();
+            let cap = state.capabilities.get_mut(&profile_id).unwrap();
+            cap.available = true;
+            cap.levels = vec!["high".into()];
+            cap.anthropic_thinking = Some(AnthropicThinkingModes {
+                adaptive: Some(true),
+                enabled: None,
+                disabled: Some(false),
+            });
+            cap.catalog_denies_thinking = false;
+            let chosen = ReasoningPolicy::Enabled {
+                effort: Some("high".into()),
+            };
+            let mut selector = Selector::new(state);
+            selector.selected_id = Some(profile_id.clone());
+            assert!(matches!(
+                selector.key(key(KeyCode::Enter)),
+                Action::Continue
+            ));
+            let Page::Thinking {
+                options, selected, ..
+            } = &selector.page
+            else {
+                panic!("choose the verified native thinking setting");
+            };
+            assert_eq!(options[*selected], ReasoningPolicy::ServiceDefault);
+            assert_eq!(
+                options.as_slice(),
+                [
+                    ReasoningPolicy::ServiceDefault,
+                    ReasoningPolicy::Enabled { effort: None },
+                    chosen.clone(),
+                ]
+            );
+            selector.key(key(KeyCode::Down));
+            selector.key(key(KeyCode::Down));
+            let Action::Use(choice) = selector.key(key(KeyCode::Enter)) else {
+                panic!("selection must dispatch the shared model choice");
+            };
+            assert_eq!(choice.profile, profile_id);
+            assert_eq!(choice.reasoning, chosen);
+        }
+    }
+
+    #[test]
+    fn unknown_native_anthropic_thinking_uses_service_default_without_inventing_options() {
+        let mut state = view();
+        let row = &mut state.rows[0];
+        row.protocol = "anthropic_messages".into();
+        row.reasoning_available = true;
+        row.working_reasoning = ReasoningPolicy::ServiceDefault;
+        let profile_id = row.id.clone();
+        let cap = state.capabilities.get_mut(&profile_id).unwrap();
+        cap.anthropic_thinking = None;
+        cap.levels = vec!["high".into()]; // Generic hints do not establish a mode.
+        let mut selector = Selector::new(state);
+        selector.selected_id = Some(profile_id.clone());
+        let Action::Use(choice) = selector.key(key(KeyCode::Enter)) else {
+            panic!("unknown Anthropic modes permit service-default selection only");
+        };
+        assert_eq!(choice.profile, profile_id);
+        assert_eq!(choice.reasoning, ReasoningPolicy::ServiceDefault);
+    }
+
+    #[test]
     fn custom_responses_selector_offers_unverified_standard_choices_only_when_levels_unknown() {
         for levels in [Vec::<String>::new(), vec!["medium".into(), "high".into()]] {
             let mut view = view();
@@ -1791,6 +1918,7 @@ mod tests {
                     source: "test".into(),
                     note: None,
                     google_thinking: None,
+                    anthropic_thinking: None,
                     catalog_denies_thinking: false,
                 },
             );
@@ -1833,6 +1961,7 @@ mod tests {
                     source: "当前账号目录".into(),
                     note: None,
                     google_thinking: None,
+                    anthropic_thinking: None,
                     catalog_denies_thinking: false,
                 },
             );

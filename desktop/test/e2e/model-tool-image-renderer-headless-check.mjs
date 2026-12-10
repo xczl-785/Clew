@@ -31,10 +31,21 @@ const service = {
   probeAvailable: false,
   additionalTools: true,
 };
+const official = {
+  backend: "anthropic_sdk",
+  label: "Anthropic SDK",
+  baseUrl: "https://api.anthropic.com/v1/",
+  protocols: ["anthropic_messages"],
+  protocolAutomatic: false,
+  authKind: "key",
+  catalogAvailable: true,
+};
+const catalogs = [];
+const keyMounts = [];
 let state = {
-  status: "ready",
+  status: "configured",
   version: "v1",
-  providers: [],
+  providers: [official],
   services: [service],
   profiles: [],
 };
@@ -64,6 +75,56 @@ try {
   await page.exposeFunction("testSave", (kind, version, draft) => {
     if (version !== state.version) return { error: "version_conflict" };
     saves.push({ kind, version, draft });
+    if (kind === "service" && draft.backend === official.backend) {
+      assert.deepEqual(draft, {
+        backend: official.backend,
+        serviceName: "Official fixture",
+        auth: { kind: "protected" },
+      });
+      state = {
+        ...state,
+        version: "v2",
+        services: [
+          ...state.services,
+          {
+            ...service,
+            backend: official.backend,
+            id: "official-fixture",
+            label: draft.serviceName,
+            displayName: draft.serviceName,
+            baseUrl: official.baseUrl,
+            authKind: "protected",
+            credentialStatus: "available",
+            catalogAvailable: true,
+          },
+        ],
+      };
+      return { state: { ...state, savedServiceId: "official-fixture" } };
+    }
+    if (
+      kind === "profile" &&
+      draft.protocol === "anthropic_messages" &&
+      (draft.backend === "custom" || draft.serviceId === service.id)
+    ) {
+      const profile = {
+        id: "custom-anthropic-fixture",
+        service: service.id,
+        model: draft.model,
+        protocol: draft.protocol,
+        imageInput: draft.imageInput,
+        toolImageInput: draft.toolImageInput ?? false,
+        credentialStatus: "not_required",
+        visible: true,
+      };
+      state = {
+        ...state,
+        profiles: [
+          ...state.profiles.filter((item) => item.id !== profile.id),
+          profile,
+        ],
+      };
+      return { state: { ...state, savedProfileId: profile.id } };
+    }
     if (draft.serviceId) {
       const current = state.services.find(
         (service) => service.id === draft.serviceId,
@@ -73,6 +134,42 @@ try {
     }
     return { state };
   });
+  await page.exposeFunction("testMount", (draft) => {
+    keyMounts.push(draft);
+    return { ready: true, hasValue: draft.backend === official.backend };
+  });
+  await page.exposeFunction("testCatalog", (version, command) => {
+    assert.equal(version, state.version);
+    assert.deepEqual(command, {
+      serviceId: "official-fixture",
+      action: "refresh",
+    });
+    catalogs.push(command);
+    const catalogErrorCode =
+      catalogs.length === 1 ? "model_access_http_401" : null;
+    state = {
+      ...state,
+      services: state.services.map((entry) =>
+        entry.id === command.serviceId ? { ...entry, catalogErrorCode } : entry,
+      ),
+    };
+    if (catalogErrorCode) return state;
+    state = {
+      ...state,
+      profiles: [
+        ...state.profiles,
+        {
+          id: "official-anthropic-fixture",
+          service: command.serviceId,
+          model: "claude-catalog-fixture",
+          protocol: "anthropic_messages",
+          credentialStatus: "available",
+          visible: true,
+        },
+      ],
+    };
+    return state;
+  });
   await page.goto(origin);
   await page.evaluate(() => {
     const save = async (...args) => {
@@ -80,13 +177,20 @@ try {
       if (result.error) throw Error(result.error);
       return result.state;
     };
+    let lastKeyStatus = { ready: true, hasValue: false };
     window.clew = {
       desktopSources: async () => [],
-      protectedKeyMount: async () => ({ ready: true, hasValue: false }),
-      protectedKeyStatus: async () => ({ ready: true, hasValue: false }),
+      protectedKeyMount: async (_project, _version, draft) => {
+        const status = await window.testMount(draft);
+        lastKeyStatus = status;
+        return status;
+      },
+      protectedKeyStatus: async () => lastKeyStatus,
       protectedKeyPosition: async () => {},
       protectedKeyUnmount: async () => {},
       modelSettings: () => window.testSettings(),
+      modelServiceAction: (_project, version, action) =>
+        window.testCatalog(version, action),
       saveModelSetup: (_project, version, draft) =>
         save("profile", version, draft),
       saveModelService: (_project, version, draft) =>
@@ -151,9 +255,83 @@ try {
   const chat = await submit();
   assert.equal(chat.protocol, "chat_completions");
   assert.equal(chat.toolImageInput, undefined);
+  await open();
+  const protocol = dialog.getByTestId("model-setup-protocol");
+  await protocol.selectOption("anthropic_messages", { timeout: 1000 });
+  await checkbox.waitFor({ state: "visible" });
+  assert.equal(await checkbox.isChecked(), false);
+  assert.equal(
+    await dialog.getByRole("checkbox", { name: "启用增量工具声明" }).count(),
+    0,
+  );
+  await checkbox.check();
+  const anthropic = await submit();
+  assert.equal(anthropic.protocol, "anthropic_messages");
+  assert.equal(anthropic.toolImageInput, true);
+  assert.equal(anthropic.imageInput, "auto");
+  assert.equal(Object.hasOwn(anthropic, "additionalTools"), false);
+
+  await page.getByRole("button", { name: "模型", exact: true }).click();
+  await page
+    .getByRole("button", { name: /编辑模型：local-responses-model/ })
+    .click();
+  const customProfile = page.getByTestId("model-profile-form");
+  assert.equal(
+    await customProfile.getByLabel("协议", { exact: true }).inputValue(),
+    "anthropic_messages",
+  );
+  const reopenedImages = customProfile.getByRole("checkbox", {
+    name: "允许工具回图",
+  });
+  assert.equal(await reopenedImages.isChecked(), true);
+  await reopenedImages.uncheck();
+  await customProfile.locator("button[type=submit]").click();
+  await customProfile.waitFor({ state: "hidden" });
+  assert.equal(saves.at(-1).draft.toolImageInput, false);
+
+  await page.getByRole("button", { name: "服务", exact: true }).click();
+  const officialRow = page.locator(
+    '[data-testid="model-provider-row"][data-backend="anthropic_sdk"]',
+  );
+  await officialRow.getByRole("button", { name: "连接", exact: true }).click();
+  const connect = page.getByRole("dialog", { name: "连接 Anthropic" });
+  await connect
+    .getByRole("textbox", { name: "接入名称" })
+    .fill("Official fixture");
+  assert.equal(await connect.getByTestId("model-setup-endpoint").count(), 0);
+  await connect.getByTestId("model-service-save").click();
+  await connect.waitFor({ state: "hidden" });
+  assert.deepEqual(keyMounts.at(-1), { backend: "anthropic_sdk" });
+  const savedService = page.locator(
+    '[data-testid="model-service-row"][data-service="official-fixture"]',
+  );
+  await savedService.getByText(/上次模型列表读取失败/).waitFor();
+  await savedService.getByRole("button", { name: "重试", exact: true }).click();
+  await savedService
+    .getByText(/上次模型列表读取失败/)
+    .waitFor({ state: "hidden" });
+
+  await page.getByRole("button", { name: "模型", exact: true }).click();
+  await page
+    .getByRole("button", { name: /编辑模型：claude-catalog-fixture/ })
+    .click();
+  const fixed = page.getByTestId("model-profile-form");
+  const fixedProtocol = fixed.getByLabel("协议", { exact: true });
+  assert.equal(await fixedProtocol.inputValue(), "anthropic_messages");
+  assert.deepEqual(await fixedProtocol.locator("option").allTextContents(), [
+    "Anthropic Messages",
+  ]);
+  assert.equal(
+    await fixed.getByRole("checkbox", { name: "允许工具回图" }).count(),
+    0,
+  );
+  assert.deepEqual(catalogs, [
+    { serviceId: "official-fixture", action: "refresh" },
+    { serviceId: "official-fixture", action: "refresh" },
+  ]);
   assert.deepEqual(errors, []);
   console.log(
-    "Responses tool images default off, save only explicit opt-in, reset on target change; Chat omits it; user images and incremental tools unchanged",
+    "Custom Responses, Chat, and Anthropic retain independent image roles; Anthropic Custom edits round-trip and official Anthropic attaches its protected key to a fixed backend, refreshes catalog separately, and reads back its only protocol",
   );
 } finally {
   await browser.close();

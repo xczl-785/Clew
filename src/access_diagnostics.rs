@@ -106,6 +106,7 @@ impl AccessContext {
             ServiceBackend::GlmSdk => Self::Glm,
             ServiceBackend::MinimaxSdk => Self::MiniMax,
             ServiceBackend::Custom
+            | ServiceBackend::AnthropicSdk
             | ServiceBackend::GeminiDeveloper
             | ServiceBackend::GoogleVertex => Self::Generic,
             ServiceBackend::ChatgptSiwc => Self::Siwc,

@@ -7,13 +7,18 @@ pub(crate) use crate::model_facts::{
 };
 use clew::VertexAdcCredentials;
 use clew::i18n::{Text, messages};
-use clew::{ModelAuth, ModelErrorKind, ModelFailureFacts, ModelTransportKind, TurnCancellation};
+use clew::{
+    ModelAuth, ModelErrorKind, ModelFailureFacts, ModelProtocol, ModelTransportKind,
+    TurnCancellation,
+};
 use serde_json::Value;
 use std::time::Duration;
 #[derive(Clone, PartialEq)]
 pub(crate) struct CatalogScope {
     pub backend: ServiceBackend,
     pub endpoint: String,
+    /// Explicit catalog protocol for Custom; fixed SDKs are scoped by backend.
+    pub protocol: Option<ModelProtocol>,
     pub auth_source: Authentication,
     pub auth: ModelAuth,
     pub accounts_root: Option<std::path::PathBuf>,
@@ -43,6 +48,7 @@ impl CatalogScope {
         Ok(Self {
             backend: service.backend,
             endpoint: service.effective_url().to_owned(),
+            protocol: None,
             auth_source: service.auth.clone(),
             // Vertex Key's bundled directory is public, independent of the
             // key value. Do not resolve the secret (or touch Keychain) for it.
@@ -72,6 +78,7 @@ impl CatalogScope {
         Ok(scope)
     }
 }
+mod anthropic;
 pub(crate) mod vertex_catalog;
 
 #[derive(Clone)]
@@ -82,6 +89,12 @@ pub(crate) struct CatalogView {
     pub updated_at_unix_seconds: Option<u64>,
     pub insufficient_models: usize,
 }
+fn catalog_id(value: &Value) -> Option<&str> {
+    value
+        .as_str()
+        .filter(|id| !id.trim().is_empty() && id.len() <= 512 && !id.chars().any(char::is_control))
+}
+
 pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, Text> {
     let data = body
         .get("data")
@@ -94,12 +107,7 @@ pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, Text> {
     let mut seen = std::collections::HashSet::new();
     let mut models = Vec::new();
     for item in data {
-        let id = item["id"]
-            .as_str()
-            .filter(|id| {
-                !id.trim().is_empty() && id.len() <= 512 && !id.chars().any(char::is_control)
-            })
-            .ok_or_else(messages::catalog_invalid_id)?;
+        let id = catalog_id(&item["id"]).ok_or_else(messages::catalog_invalid_id)?;
         if !seen.insert(id) {
             return Err(messages::catalog_duplicate_id().into());
         }
@@ -559,6 +567,17 @@ async fn fetch_inner(
     store: Option<&crate::config_store::ConfigStore>,
 ) -> Result<Vec<CatalogModel>, RequestFailure> {
     let context = AccessContext::new(scope.backend, &scope.endpoint);
+    if scope.backend == ServiceBackend::AnthropicSdk
+        || (scope.backend == ServiceBackend::Custom
+            && scope.protocol == Some(ModelProtocol::AnthropicMessages))
+    {
+        return tokio::select! { biased;
+            () = cancellation.cancelled() => Err(messages::catalog_cancelled().into()),
+            result = tokio::time::timeout(Duration::from_secs(20), anthropic::fetch(&scope)) => {
+                result.map_err(|_| anthropic::timeout())?
+            }
+        };
+    }
     if scope.backend.is_google() {
         return tokio::select! { biased;
             () = cancellation.cancelled() => Err(messages::catalog_cancelled().into()),
@@ -955,6 +974,7 @@ mod tests {
         let scope = CatalogScope {
             backend: ServiceBackend::GeminiDeveloper,
             endpoint: "http://127.0.0.1:9/v1beta/".into(),
+            protocol: None,
             auth_source: Authentication::None,
             auth: ModelAuth::Bearer("fixture-only".into()),
             accounts_root: None,
@@ -970,6 +990,7 @@ mod tests {
         let scope = CatalogScope {
             backend: ServiceBackend::GlmSdk,
             endpoint: format!("http://{}/custom/", listener.local_addr().unwrap()),
+            protocol: None,
             auth_source: Authentication::None,
             auth: ModelAuth::None,
             accounts_root: None,
@@ -1003,6 +1024,7 @@ mod tests {
         let scope = CatalogScope {
             backend: ServiceBackend::GlmSdk,
             endpoint: "https://open.bigmodel.cn/api/paas/v4/".to_owned(),
+            protocol: None,
             auth_source: Authentication::None,
             auth: ModelAuth::None,
             accounts_root: None,
@@ -1092,6 +1114,7 @@ mod tests {
             CatalogScope {
                 backend: ServiceBackend::OpencodeGo,
                 endpoint,
+                protocol: None,
                 auth_source: Authentication::BearerEnv {
                     variable: "fixture".to_owned(),
                 },
@@ -1359,6 +1382,7 @@ mod tests {
                 CatalogScope {
                     backend: ServiceBackend::MimoTokenPlanSdk,
                     endpoint,
+                    protocol: None,
                     auth_source: Authentication::None,
                     auth: ModelAuth::None,
                     accounts_root: None,
@@ -1429,6 +1453,7 @@ mod tests {
         let scope = CatalogScope {
             backend: ServiceBackend::Custom,
             endpoint,
+            protocol: None,
             auth_source: Authentication::BearerEnv {
                 variable: "fake".to_owned(),
             },

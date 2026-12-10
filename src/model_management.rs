@@ -288,7 +288,7 @@ pub(crate) fn desktop_working_model(model: &ResolvedModel) -> serde_json::Value 
         "name": model.display_name,
         "reasoning": model.reasoning,
     });
-    if model.image_capabilities().user() {
+    if model.allows_user_images() {
         let field = if model.image_capability_prepared() {
             "userImages"
         } else {
@@ -1405,7 +1405,7 @@ impl ModelManagement {
                 if service.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
                     self.store.ensure_writable()?;
                 }
-                let scope = crate::model_catalog::CatalogScope::of_at(
+                let mut scope = crate::model_catalog::CatalogScope::of_at(
                     service,
                     credentials,
                     crate::siwc_management::accounts_root(self.store.path()),
@@ -1416,6 +1416,7 @@ impl ModelManagement {
                         messages::management_catalog_prepare(),
                     )
                 })?;
+                scope.protocol = document.models.native_catalog_protocol(&id);
                 let cancellation = TurnCancellation::new();
                 let token = cancellation.clone();
                 let captured = scope.clone();
@@ -1703,6 +1704,7 @@ impl ModelManagement {
                 });
             }
         }
+        document.models.reset_anthropic_tool_images_for_new_endpoint(&id, &edit.service);
         document
             .models
             .services
@@ -1806,6 +1808,7 @@ impl ModelManagement {
         }
         let mut profile = edit.profile.clone();
         profile.service = service_id.clone();
+        document.models.reset_anthropic_tool_images_for_new_endpoint(&service_id, &edit.service);
         document
             .models
             .services
@@ -1903,14 +1906,15 @@ impl ModelManagement {
         let current = self
             .accepted
             .as_ref()
-            .and_then(|document| document.models.services.get(&job.service))
-            .and_then(|service| {
-                crate::model_catalog::CatalogScope::of_at(
+            .and_then(|document| {
+                let service = document.models.services.get(&job.service)?;
+                let mut scope = crate::model_catalog::CatalogScope::of_at(
                     service,
                     credentials,
                     crate::siwc_management::accounts_root(self.store.path()),
-                )
-                .ok()
+                ).ok()?;
+                scope.protocol = document.models.native_catalog_protocol(&job.service);
+                Some(scope)
             });
         if job.cancellation.is_cancelled() {
             tracing::info!(event = "catalog_result_discarded", reason = "cancelled");
@@ -2009,13 +2013,15 @@ impl ModelManagement {
         id: &str,
         credentials: &impl CredentialStore,
     ) -> Option<&crate::model_memory::Catalog> {
-        let service = self.accepted.as_ref()?.models.services.get(id)?;
-        let scope = crate::model_catalog::CatalogScope::of_at(
+        let document = self.accepted.as_ref()?;
+        let service = document.models.services.get(id)?;
+        let mut scope = crate::model_catalog::CatalogScope::of_at(
             service,
             credentials,
             crate::siwc_management::accounts_root(self.store.path()),
         )
         .ok()?;
+        scope.protocol = document.models.native_catalog_protocol(id);
         self.memory.catalogs.get(id).filter(|record| {
             record.scope == self.memory.catalog_scope(self.store.path(), id, &scope)
         })
@@ -2652,9 +2658,6 @@ impl ModelManagement {
             {
                 continue;
             }
-            if protocol == clew::ModelProtocol::AnthropicMessages {
-                continue; // No provider registration/import entry point yet.
-            }
             let protocol = protocol.as_str();
             if crate::model_metadata::project(
                 &document.models.services[service],
@@ -2713,6 +2716,7 @@ impl ModelManagement {
                         | crate::app_config::ServiceBackend::KimiSdk
                         | crate::app_config::ServiceBackend::GlmSdk
                         | crate::app_config::ServiceBackend::MinimaxSdk
+                        | crate::app_config::ServiceBackend::AnthropicSdk
                         | crate::app_config::ServiceBackend::GeminiDeveloper
                         | crate::app_config::ServiceBackend::GoogleVertex
                 ) {

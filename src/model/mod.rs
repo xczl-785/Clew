@@ -9,6 +9,7 @@ use crate::mcp::image::VerifiedMcpImage;
 use crate::tools::ToolSpec;
 
 mod anthropic;
+pub use anthropic::API_VERSION as ANTHROPIC_API_VERSION;
 pub use anthropic::{AnthropicEffort, AnthropicModel, AnthropicModelConfig, AnthropicThinking};
 mod capabilities;
 pub use capabilities::{ModelCapabilities, ReasoningEncoding};

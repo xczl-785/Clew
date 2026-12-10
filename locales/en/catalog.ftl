@@ -84,3 +84,5 @@ catalog-feature-chat = Chat protocol
 catalog-refusal = Model is unsuitable for this text agent: { $feature } is unsupported ({ $source }).
 
 catalog-feature-gemini = Gemini GenerateContent
+
+catalog-feature-anthropic = Anthropic Messages

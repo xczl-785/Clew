@@ -84,3 +84,5 @@ catalog-feature-chat = Chat 協定
 catalog-refusal = 模型不適用於目前文字 Agent：不支援{ $feature }（{ $source }）
 
 catalog-feature-gemini = Gemini GenerateContent
+
+catalog-feature-anthropic = Anthropic Messages 協定

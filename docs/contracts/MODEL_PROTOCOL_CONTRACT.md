@@ -22,6 +22,12 @@
 - 仅接受已闭合的成功样本。截断、拦截、未知终态或未知原生内容不返回成功或部分 Call；本地取消不重试本采样。用量按一次 HTTP 采样的最后累积快照计入，已缓存输入不另加到普通输入。
 - `thoughtSignature` 留在原有序模型 Part；原生状态同已接受批次或最终正文一并持久化。工具结果按来源 Part／CBA Call 身份匹配，以原调用顺序发回，只在供应商确实给出 ID 时回传该 ID。签名不会写入展示或日志。模型、接入、路由和凭据来源等价时才复用；否则由可移植可见正文和真实工具事实继续，不补造签名、参数或历史调用。
 
+## Anthropic 原生 Messages
+
+官方 Anthropic 和显式 Custom Messages 使用同一个原生适配器。请求目标为该接入的 Messages API（已选基址追加 messages），发送 anthropic-version 和该接入的 x-api-key；Custom 无认证则省略后者。不重定向或降级协议。使用当前完整顶层 tools，不支持 Responses 增量声明、Chat MCP 派发总机或 Anthropic 服务端工具。
+
+只有收到合法终态 message_stop 后才交付本次完整、按 ID 配对的工具调用。思考、签名和私有状态不作为正文；仅同路由且历史前缀未变时原样回放，压缩、编辑或跨路由时退到有标记的公开历史。合法回执图片在原 tool_result 内，不伪装为用户附件；来源、模型能力、大小及格式受既有边界。用量按累计更新，已报输入含缓存读和写；显式缓存断点不代表服务端一定命中。
+
 ## DeepSeek Responses接入
 
 - 固定DeepSeek接入的已核实`deepseek-flash`、`deepseek-v4-pro`支持Responses；旧显式Chat继续运行，不在加载或目录刷新时迁移。新建官方端点的已知模型优先Responses，未知模型和覆盖端点不套用官方默认保证。

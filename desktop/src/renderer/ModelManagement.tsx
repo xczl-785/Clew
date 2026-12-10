@@ -8,7 +8,12 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { ModelSetup, ModelSetupDraft, ModelServiceDraft } from "../shared";
+import type {
+  ModelProtocolId,
+  ModelSetup,
+  ModelSetupDraft,
+  ModelServiceDraft,
+} from "../shared";
 import {
   accountCredentialProblem,
   launchableCredential,
@@ -36,6 +41,19 @@ type Run = (
   message?: string,
   onError?: (error: unknown) => boolean,
 ) => Promise<Result>;
+const protocolNames: Record<ModelProtocolId, string> = {
+  chat_completions: "Chat Completions",
+  responses: "Responses",
+  gemini_generate_content: "Google GenerateContent",
+  anthropic_messages: "Anthropic Messages",
+};
+const customProtocols = [
+  "responses",
+  "chat_completions",
+  "anthropic_messages",
+] as const;
+const allowsToolImages = (protocol: ModelSetupDraft["protocol"]) =>
+  protocol === "responses" || protocol === "anthropic_messages";
 const responsesLevels = ["minimal", "low", "medium", "high", "xhigh", "max"];
 const chatReasoning: Record<string, string[]> = {
   deepseek: ["low", "high", "max"],
@@ -166,9 +184,11 @@ function AdditionalToolsControl({
 }
 
 function ToolImageInputControl({
+  protocol,
   enabled,
   onChange,
 }: {
+  protocol: ModelSetupDraft["protocol"];
   enabled: boolean;
   onChange: (enabled: boolean) => void;
 }) {
@@ -186,7 +206,9 @@ function ToolImageInputControl({
       </label>
       <p id={help} className="model-help">
         {st(
-          "仅在确认此 Responses 模型支持工具返回图片时启用。与用户图片输入分开。",
+          protocol === "anthropic_messages"
+            ? "仅在确认此 Anthropic Messages 模型支持工具返回图片时启用。与用户图片输入分开。"
+            : "仅在确认此 Responses 模型支持工具返回图片时启用。与用户图片输入分开。",
         )}
       </p>
     </>
@@ -231,6 +253,18 @@ function ServiceDialog({
     service?.baseUrl ?? provider?.baseUrl ?? "",
   );
   const isCustom = service?.backend === "custom";
+  const serviceProfiles = snapshot.profiles.filter(
+    (profile) => profile.service === service?.id,
+  );
+  // This setting belongs to the service rather than the model. Keep it
+  // available for Responses siblings, but do not offer it for Anthropic-only
+  // services. An empty service can still receive its first Responses model.
+  const showAdditionalTools =
+    isCustom &&
+    !(
+      serviceProfiles.length &&
+      serviceProfiles.every((profile) => profile.protocol === "anthropic_messages")
+    );
   const [additionalTools, setAdditionalTools] = useState(
     service?.additionalTools ?? false,
   );
@@ -306,7 +340,7 @@ function ServiceDialog({
     const draft: ModelServiceDraft = {
       ...(service ? { serviceId: service.id } : { backend: provider!.backend }),
       ...(!simple ? { baseUrl } : {}),
-      ...(isCustom && additionalToolsEdited ? { additionalTools } : {}),
+      ...(showAdditionalTools && additionalToolsEdited ? { additionalTools } : {}),
       ...(simple && name.trim() ? { serviceName: name.trim() } : {}),
       ...(isVertexAdc
         ? {
@@ -473,7 +507,7 @@ function ServiceDialog({
                     }}
                   />
                 </label>
-                {isCustom ? (
+                {showAdditionalTools ? (
                   <AdditionalToolsControl
                     enabled={additionalTools}
                     onChange={(enabled) => {
@@ -701,9 +735,9 @@ function CustomServiceDialog({
       ? { reasoningDialect: dialect }
       : {}),
     reasoningLevels: levels,
-    additionalTools,
+    ...(protocol !== "anthropic_messages" ? { additionalTools } : {}),
     imageInput,
-    ...(protocol === "responses" && toolImageInput
+    ...(allowsToolImages(protocol) && toolImageInput
       ? { toolImageInput: true }
       : {}),
     ...(context ? { contextWindowTokens: Number(context) } : {}),
@@ -789,10 +823,12 @@ function CustomServiceDialog({
                 }}
               />
             </label>
-            <AdditionalToolsControl
-              enabled={additionalTools}
-              onChange={setAdditionalTools}
-            />
+            {!model.trim() || protocol !== "anthropic_messages" ? (
+              <AdditionalToolsControl
+                enabled={additionalTools}
+                onChange={setAdditionalTools}
+              />
+            ) : null}
             {model.trim() && (
               <div className="model-form-grid">
                 <label className="model-field">
@@ -806,8 +842,11 @@ function CustomServiceDialog({
                       setLevels([]);
                     }}
                   >
-                    <option value="responses">Responses</option>
-                    <option value="chat_completions">Chat Completions</option>
+                    {customProtocols.map((value) => (
+                      <option value={value} key={value}>
+                        {protocolNames[value]}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 {protocol === "chat_completions" ? (
@@ -841,8 +880,9 @@ function CustomServiceDialog({
                 }}
               />
             </label>
-            {model.trim() && protocol === "responses" ? (
+            {model.trim() && allowsToolImages(protocol) ? (
               <ToolImageInputControl
+                protocol={protocol}
                 enabled={toolImageInput}
                 onChange={setToolImageInput}
               />
@@ -1123,10 +1163,15 @@ function ModelProfileDialog({
   const provider = snapshot.providers.find(
     (p) => p.backend === service.backend,
   );
+  const protocols: readonly ModelProtocolId[] =
+    service.backend === "custom"
+      ? customProtocols
+      : (provider?.protocols ?? ["responses", "chat_completions"]);
   const [protocol, setProtocol] = useState<ModelSetupDraft["protocol"]>(
     (provider?.protocolAutomatic ? profile?.protocolChoice : undefined) ??
       (profile?.protocol === "chat_completions" ||
       profile?.protocol === "gemini_generate_content" ||
+      profile?.protocol === "anthropic_messages" ||
       profile?.protocol === "responses"
         ? profile.protocol
         : provider?.protocolAutomatic
@@ -1147,7 +1192,7 @@ function ModelProfileDialog({
   );
   const [toolImageInputEdited, setToolImageInputEdited] = useState(false);
   const toolImageProfile =
-    service.backend === "custom" && protocol === "responses";
+    service.backend === "custom" && allowsToolImages(protocol);
   const [makeDefault, setMakeDefault] = useState(
     !!profile && profile.id === snapshot.defaultProfile,
   );
@@ -1261,17 +1306,11 @@ function ModelProfileDialog({
                 {provider?.protocolAutomatic ? (
                   <option value="auto">{st("自动（优先 Responses）")}</option>
                 ) : null}
-                {(provider?.protocols ?? ["responses", "chat_completions"]).map(
-                  (value) => (
-                    <option value={value} key={value}>
-                      {value === "gemini_generate_content"
-                        ? "Google GenerateContent"
-                        : value === "responses"
-                          ? "Responses"
-                          : "Chat Completions"}
-                    </option>
-                  ),
-                )}
+                {protocols.map((value) => (
+                  <option value={value} key={value}>
+                    {protocolNames[value]}
+                  </option>
+                ))}
               </select>
             </label>
             {protocol === "auto" && profile?.protocolChoice === "auto" ? (
@@ -1338,6 +1377,7 @@ function ModelProfileDialog({
             </div>
             {toolImageProfile ? (
               <ToolImageInputControl
+                protocol={protocol}
                 enabled={toolImageInput}
                 onChange={(enabled) => {
                   setToolImageInput(enabled);

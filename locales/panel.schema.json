@@ -579,6 +579,11 @@
     "context": "Provider configuration draft and feedback",
     "max_columns": null
   },
+  "provider-protocol-anthropic": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
   "provider-context": {
     "args": {},
     "context": "Provider configuration draft and feedback",
@@ -875,6 +880,16 @@
   "provider-additional-tools-hint": {
     "args": {},
     "context": "Custom Responses service capability opt-in",
+    "max_columns": null
+  },
+  "provider-tool-images": {
+    "args": {},
+    "context": "Custom model capability opt-in for images in tool results",
+    "max_columns": null
+  },
+  "provider-tool-images-hint": {
+    "args": {},
+    "context": "Custom model capability opt-in for images in tool results",
     "max_columns": null
   },
   "provider-vertex-required": {

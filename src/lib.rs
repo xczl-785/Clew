@@ -68,6 +68,7 @@ pub use history::{
     ProviderCallId, ReasoningDialect, ReasoningState, ResponsesReplayScope, ResponsesReplyState,
 };
 pub use model::{
+    ANTHROPIC_API_VERSION,
     AnthropicEffort, AnthropicModel, AnthropicModelConfig, AnthropicThinking, ConfiguredModel,
     ConfiguredModelConfig, ConfiguredModelConfigError, GeminiFailureReason, GeminiHeaders,
     GeminiProviderConfig, GeminiThinkingConfig, ImageCapabilities, ImageInputFormats, Model,

@@ -9,6 +9,10 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "Enable only for Responses models that support images from tools. This is separate from user image input.",
     "僅在確認此 Responses 模型支援工具回傳圖片時啟用。與使用者圖片輸入分開。",
   ],
+  "仅在确认此 Anthropic Messages 模型支持工具返回图片时启用。与用户图片输入分开。": [
+    "Enable only for Anthropic Messages models that support images from tools. This is separate from user image input.",
+    "僅在確認此 Anthropic Messages 模型支援工具回傳圖片時啟用。與使用者圖片輸入分開。",
+  ],
   启用增量工具声明: [
     "Enable incremental tool declarations",
     "啟用增量工具宣告",

@@ -74,6 +74,8 @@ pub(crate) fn provider_key(backend: ServiceBackend) -> Option<&'static str> {
         ServiceBackend::KimiSdk => Some("moonshotai"),
         ServiceBackend::GlmSdk => Some("zhipuai"),
         ServiceBackend::MinimaxSdk => Some("minimax-cn"),
+        // Native capabilities come from this service's authenticated Models API.
+        ServiceBackend::AnthropicSdk => None,
         ServiceBackend::MimoApiSdk => Some("xiaomi"),
         ServiceBackend::MimoTokenPlanSdk => Some("xiaomi-token-plan-cn"),
         ServiceBackend::OpencodeGo | ServiceBackend::ChatgptSiwc | ServiceBackend::Custom => None,

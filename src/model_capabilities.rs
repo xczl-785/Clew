@@ -208,6 +208,7 @@ pub(crate) struct CapabilityView {
     pub note: Option<clew::i18n::Text>,
     pub google_thinking: Option<crate::models_dev::ReasoningCapability>,
     pub catalog_denies_thinking: bool,
+    pub anthropic_thinking: Option<crate::model_facts::AnthropicThinkingModes>,
 }
 impl CapabilityView {
     pub fn message(&self) -> clew::i18n::Message {
@@ -276,7 +277,31 @@ pub(crate) fn effective_reasoning(
             None
         },
         catalog_denies_thinking: explicit_denial,
+        anthropic_thinking: None,
     };
+    if encoding == ReasoningEncoding::AnthropicThinking {
+        view.available = false;
+        if let Some(record) = actual {
+            view.anthropic_thinking = record.metadata.anthropic_thinking_modes.clone();
+            if let Some(modes) = &mut view.anthropic_thinking {
+                if explicit_denial {
+                    modes.adaptive = Some(false);
+                    modes.enabled = Some(false);
+                }
+                view.available = modes.adaptive == Some(true)
+                    || modes.enabled == Some(true)
+                    || modes.disabled == Some(true);
+                if modes.adaptive == Some(true) {
+                    view.levels = record.effort.as_ref()
+                        .map(|effort| effort.levels.clone()).unwrap_or_default();
+                }
+                if modes.disabled == Some(true) && !view.levels.is_empty() {
+                    view.levels.insert(0, "none".to_owned());
+                }
+            }
+        }
+        return view;
+    }
     if encoding == ReasoningEncoding::Unspecified {
         view.available = false;
         view.source = messages::management_thinking_unknown().into();
@@ -381,6 +406,51 @@ pub(crate) fn effective_reasoning(
 }
 
 impl CapabilityView {
+    pub(crate) fn native_anthropic_policies(&self, max_output: u64) -> Vec<clew::ReasoningPolicy> {
+        use clew::ReasoningPolicy::*;
+        let mut choices = vec![ServiceDefault, Off, Enabled { effort: None }];
+        choices.extend(self.levels.iter().filter(|value| value.as_str() != "none")
+            .map(|value| Enabled { effort: Some(value.clone()) }));
+        choices.retain(|policy| self.native_anthropic_thinking(policy, max_output).is_some());
+        choices
+    }
+
+    pub(crate) fn native_anthropic_thinking(
+        &self,
+        policy: &clew::ReasoningPolicy,
+        max_output: u64
+    ) -> Option<clew::AnthropicThinking> {
+        use clew::{AnthropicEffort as Effort, AnthropicThinking as Thinking, ReasoningPolicy};
+        if matches!(policy, ReasoningPolicy::ServiceDefault) {
+            return Some(Thinking::ServiceDefault);
+        }
+        let modes = self.anthropic_thinking.as_ref()?;
+        match policy {
+            ReasoningPolicy::Off if modes.disabled == Some(true) => Some(Thinking::Disabled),
+            ReasoningPolicy::Enabled { effort } if modes.adaptive == Some(true) => {
+                let effort = match effort.as_deref() {
+                    None => None,
+                    Some(value) if self.levels.iter().any(|level| level == value) => Some(match value {
+                        "low" => Effort::Low,
+                        "medium" => Effort::Medium,
+                        "high" => Effort::High,
+                        "xhigh" => Effort::XHigh,
+                        "max" => Effort::Max,
+                        _ => return None,
+                    }),
+                    _ => return None,
+                };
+                Some(Thinking::Adaptive { effort })
+            }
+            ReasoningPolicy::Enabled { effort: None } if modes.enabled == Some(true)
+                && max_output > 1024 =>
+            {
+                Some(Thinking::Enabled { budget_tokens: 1024 })
+            }
+            _ => None,
+        }
+    }
+
     /// Google Levels and budget controls are different wire contracts.
     /// Pick and lower once; the adapter just serializes this value.
     pub(crate) fn native_google_thinking(

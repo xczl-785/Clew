@@ -14,8 +14,8 @@ use std::time::Duration;
 mod projection;
 mod stream;
 
-const API_VERSION: &str = "2026-10-21";
-const BASE: &str = "https://api.anthropic.com/v1/";
+pub const API_VERSION: &str = "2026-10-21";
+pub(super) const BASE: &str = "https://api.anthropic.com/v1/";
 const IMAGE_WIRE_LIMIT: usize = 16 * 1024 * 1024;
 const IMAGE_BLOCK_LIMIT: usize = 20;
 
@@ -43,6 +43,7 @@ impl AnthropicEffort {
 pub enum AnthropicThinking {
     #[default]
     ServiceDefault,
+    Disabled,
     Enabled {
         budget_tokens: u32,
     },
@@ -94,10 +95,70 @@ impl AnthropicModelConfig {
         read_timeout: Duration,
         base: Url,
     ) -> Result<Self, &'static str> {
+        Self::from_route(
+            "anthropic",
+            model,
+            super::ModelAuth::Bearer(key),
+            max_output,
+            connect_timeout,
+            read_timeout,
+            base,
+        )
+    }
+
+    /// Explicit Custom Messages route. This never guesses native support
+    /// from a URL/model name or reuses official credentials at another host.
+    pub fn custom(
+        model: String,
+        auth: super::ModelAuth,
+        max_output: u32,
+        connect_timeout: Duration,
+        read_timeout: Duration,
+        endpoint: &str,
+    ) -> Result<Self, &'static str> {
+        let mut base = Url::parse(endpoint).map_err(|_| "invalid Messages base URL")?;
+        if !matches!(base.scheme(), "http" | "https")
+            || base.host_str().is_none()
+            || !base.username().is_empty()
+            || base.password().is_some()
+            || base.query().is_some()
+            || base.fragment().is_some()
+        {
+            return Err("invalid Messages base URL");
+        }
+        if !base.path().ends_with('/') {
+            base.path_segments_mut()
+                .map_err(|_| "invalid Messages base path")?
+                .push("");
+        }
+        Self::from_route(
+            "anthropic-custom",
+            model,
+            auth,
+            max_output,
+            connect_timeout,
+            read_timeout,
+            base,
+        )
+    }
+
+    fn from_route(
+        route: &str,
+        model: String,
+        auth: super::ModelAuth,
+        max_output: u32,
+        connect_timeout: Duration,
+        read_timeout: Duration,
+        base: Url,
+    ) -> Result<Self, &'static str> {
+        let key = match &auth {
+            super::ModelAuth::Bearer(key)
+                if !key.trim().is_empty() && HeaderValue::from_str(key).is_ok() => key,
+            super::ModelAuth::None if route == "anthropic-custom" => "",
+            _ => return Err("invalid Anthropic credentials"),
+        };
         if model.trim().is_empty()
             || model.chars().any(char::is_control)
-            || key.trim().is_empty()
-            || HeaderValue::from_str(&key).is_err()
             || max_output == 0
             || connect_timeout.is_zero()
             || read_timeout.is_zero()
@@ -105,15 +166,15 @@ impl AnthropicModelConfig {
             return Err("invalid Anthropic model configuration");
         }
         let scope = super::hash_project_rule_route(
-            "anthropic",
+            route,
             ModelProtocol::AnthropicMessages,
             base.as_str(),
             &model,
-            &key,
+            key,
         );
         Ok(Self {
             model,
-            auth: super::ModelAuth::Bearer(key),
+            auth,
             base,
             scope,
             max_output,
@@ -172,6 +233,9 @@ impl AnthropicModelConfig {
     pub fn base_url(&self) -> &str {
         self.base.as_str()
     }
+    pub(super) fn auth(&self) -> &super::ModelAuth {
+        &self.auth
+    }
     pub(super) fn image_input(&self) -> Option<super::ImageInputFormats> {
         self.user_image_formats
     }
@@ -207,6 +271,9 @@ impl AnthropicModelConfig {
         }
         match self.thinking {
             AnthropicThinking::ServiceDefault => {}
+            AnthropicThinking::Disabled => {
+                body["thinking"] = json!({"type":"disabled"});
+            }
             AnthropicThinking::Enabled { budget_tokens } => {
                 body["thinking"] = json!({"type":"enabled","budget_tokens":budget_tokens});
             }
@@ -302,20 +369,22 @@ impl Model for AnthropicModel {
         observer: &mut dyn ModelContentObserver,
     ) -> Result<ModelSample, ModelError> {
         let (body, prefix_hash) = self.config.project(&request, true)?;
-        let super::ModelAuth::Bearer(key) = &self.config.auth else {
-            return Err(rejected("missing Anthropic credentials"));
-        };
-        let mut key =
-            HeaderValue::from_str(key).map_err(|_| rejected("invalid Anthropic credentials"))?;
-        key.set_sensitive(true);
-        let response = self
+        let request = self
             .client
             .post(self.endpoint.clone())
             .header("anthropic-version", API_VERSION)
-            .header("x-api-key", key)
             .header(reqwest::header::ACCEPT, "text/event-stream")
-            .json(&body)
-            .send()
+            .json(&body);
+        let request = match &self.config.auth {
+            super::ModelAuth::None => request,
+            super::ModelAuth::Bearer(key) => {
+                let mut key = HeaderValue::from_str(key)
+                    .map_err(|_| rejected("invalid Anthropic credentials"))?;
+                key.set_sensitive(true);
+                request.header("x-api-key", key)
+            }
+        };
+        let response = request.send()
             .await
             .map_err(super::chat_wire::transport_error)?;
         let (blocks, usage) = stream::read_stream(response, observer).await?;

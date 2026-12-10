@@ -68,7 +68,24 @@ pub(super) struct Configuration {
     feedback_max_scroll: u16,
 }
 const CUSTOM_ADDITIONAL_TOOLS: usize = 10;
-const CUSTOM_FIELDS: [usize; 10] = [0, 1, 2, 3, 4, 5, 6, CUSTOM_ADDITIONAL_TOOLS, 7, 8];
+const CUSTOM_TOOL_IMAGES: usize = 11;
+const CUSTOM_FIELDS: [usize; 11] = [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    CUSTOM_ADDITIONAL_TOOLS,
+    CUSTOM_TOOL_IMAGES,
+    7,
+    8,
+];
+const CUSTOM_PROTOCOLS: [&str; 3] = ["chat_completions", "responses", "anthropic_messages"];
+const CHAT_PROTOCOL: usize = 0;
+const RESPONSES_PROTOCOL: usize = 1;
+const ANTHROPIC_PROTOCOL: usize = 2;
 
 struct Form {
     service_id: Option<String>,
@@ -79,6 +96,7 @@ struct Form {
     fields: Vec<InputEditor>,
     protocol: usize,
     additional_tools: bool,
+    tool_images: bool,
     vertex_api_key: bool,
     focus: usize,
     original: Vec<String>,
@@ -210,6 +228,7 @@ impl Configuration {
             ServiceBackend::GeminiDeveloper,
             ServiceBackend::GoogleVertex,
             ServiceBackend::OpenaiSdk,
+            ServiceBackend::AnthropicSdk,
             ServiceBackend::DeepseekSdk,
             ServiceBackend::MimoApiSdk,
             ServiceBackend::MimoTokenPlanSdk,
@@ -638,7 +657,8 @@ impl Configuration {
                 {
                     if form.custom()
                         && key.code == KeyCode::Enter
-                        && (form.focus < 7 || form.focus == CUSTOM_ADDITIONAL_TOOLS)
+                        && (form.focus < 7
+                            || matches!(form.focus, CUSTOM_ADDITIONAL_TOOLS | CUSTOM_TOOL_IMAGES))
                     {
                         form.change_focus(false);
                         return Action::Continue;
@@ -719,7 +739,7 @@ impl Configuration {
             {
                 let index = *index;
                 form.focus = index;
-                if index == 9 || index == CUSTOM_ADDITIONAL_TOOLS {
+                if matches!(index, 9 | CUSTOM_ADDITIONAL_TOOLS | CUSTOM_TOOL_IMAGES) {
                     form.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
                 }
                 if matches!(index, 7 | 8) && form.custom() {
@@ -1180,11 +1200,12 @@ impl Form {
             .map(|v| v.location.clone())
             .unwrap_or_else(|| "global".into())
             .into();
-        let protocol = if profile.as_ref().is_some_and(|p| p.protocol == "responses") {
-            1
-        } else {
-            0
-        };
+        let protocol = profile
+            .as_ref()
+            .and_then(|p| CUSTOM_PROTOCOLS.iter().position(|&kind| p.protocol == kind))
+            .unwrap_or(CHAT_PROTOCOL);
+        let tool_images =
+            protocol != CHAT_PROTOCOL && profile.as_ref().is_some_and(|p| p.tool_image_input);
         if let Some(p) = &profile {
             fields[3] = p.model.clone().into();
             fields[5] = p.context_window_tokens.to_string().into();
@@ -1201,6 +1222,7 @@ impl Form {
             profile_id,
             version: view.version.clone(),
             additional_tools: backend == ServiceBackend::Custom && service.additional_tools,
+            tool_images,
             service,
             profile,
             fields,
@@ -1245,6 +1267,23 @@ impl Form {
     fn custom(&self) -> bool {
         self.service.backend == ServiceBackend::Custom
     }
+    fn shows_additional_tools(&self) -> bool {
+        self.custom() && self.protocol != ANTHROPIC_PROTOCOL
+    }
+
+    fn shows_tool_images(&self) -> bool {
+        self.custom() && self.protocol != CHAT_PROTOCOL && !self.fields[3].text.trim().is_empty()
+    }
+
+    fn custom_focusable(&self, index: usize) -> bool {
+        match index {
+            0 => !self.name_read_only(),
+            CUSTOM_ADDITIONAL_TOOLS => self.shows_additional_tools(),
+            CUSTOM_TOOL_IMAGES => self.shows_tool_images(),
+            _ => true,
+        }
+    }
+
     fn values(&self) -> Vec<String> {
         let mut values = self
             .fields
@@ -1254,6 +1293,7 @@ impl Form {
         values.push(self.clear_key.to_string());
         values.push(self.vertex_api_key.to_string());
         values.push(self.additional_tools.to_string());
+        values.push(self.tool_images.to_string());
         values.push(self.protocol.to_string());
         values
     }
@@ -1294,27 +1334,48 @@ impl Form {
             next_revision(),
         );
         let draft_endpoint = self.fields[1].text.clone();
+        let draft_model = self.fields[3].text.clone();
+        let old_len = self.original.len();
         let edited_endpoint = draft_endpoint != self.original[1];
+        let edited_model = draft_model != self.original[3];
+        let edited_protocol = self.protocol.to_string() != self.original[old_len - 1];
+        let edited_target = edited_endpoint || edited_model || edited_protocol;
+        let edited_tool_images = self.tool_images.to_string() != self.original[old_len - 2]
+            || (edited_target && self.tool_images);
+        if edited_target && self.custom() {
+            latest.tool_images = false;
+        }
         for index in 0..self.fields.len() {
             if self.fields[index].text != self.original[index] {
                 latest.fields[index] = std::mem::take(&mut self.fields[index]);
             }
         }
-        let old_additional = &self.original[self.original.len() - 2];
+        let old_additional = &self.original[old_len - 3];
         if self.custom()
             && latest.fields[1].text == draft_endpoint
             && (self.additional_tools.to_string() != *old_additional || edited_endpoint)
         {
             latest.additional_tools = self.additional_tools;
         }
-        if self.protocol.to_string() != *self.original.last().unwrap() {
+        if edited_protocol {
             latest.protocol = self.protocol;
+        }
+        if edited_tool_images
+            && latest.shows_tool_images()
+            && latest.fields[1].text == draft_endpoint
+            && latest.fields[3].text == draft_model
+            && latest.protocol == self.protocol
+        {
+            latest.tool_images = self.tool_images;
         }
         if self.service_id.is_none() {
             latest.vertex_api_key = self.vertex_api_key;
         }
         latest.clear_key = self.clear_key;
         latest.focus = self.focus;
+        if latest.custom() && !latest.custom_focusable(latest.focus) {
+            latest.focus = 4;
+        }
         *self = latest;
         Ok(())
     }
@@ -1339,16 +1400,18 @@ impl Form {
         } else if !self.custom() {
             self.focus = if self.focus == 2 { 0 } else { 2 };
         } else {
-            let fields = if self.name_read_only() {
-                &CUSTOM_FIELDS[1..]
-            } else {
-                &CUSTOM_FIELDS[..]
-            };
-            let at = fields
+            let len = CUSTOM_FIELDS.len();
+            let mut at = CUSTOM_FIELDS
                 .iter()
                 .position(|index| *index == self.focus)
                 .unwrap_or(0);
-            self.focus = fields[(at + if back { fields.len() - 1 } else { 1 }) % fields.len()];
+            loop {
+                at = (at + if back { len - 1 } else { 1 }) % len;
+                if self.custom_focusable(CUSTOM_FIELDS[at]) {
+                    self.focus = CUSTOM_FIELDS[at];
+                    break;
+                }
+            }
         }
     }
     fn paste(&mut self, text: &str) {
@@ -1375,6 +1438,9 @@ impl Form {
             if self.custom() && self.focus == 1 {
                 self.additional_tools = false;
             }
+            if self.custom() && matches!(self.focus, 1 | 3) {
+                self.tool_images = false;
+            }
             self.changed();
         }
     }
@@ -1391,11 +1457,26 @@ impl Form {
                 self.fields[2].clear();
             }
             KeyCode::Left | KeyCode::Right | KeyCode::Char(' ')
-                if self.custom() && self.focus == CUSTOM_ADDITIONAL_TOOLS =>
+                if self.shows_additional_tools() && self.focus == CUSTOM_ADDITIONAL_TOOLS =>
             {
                 self.additional_tools = !self.additional_tools;
             }
-            KeyCode::Left | KeyCode::Right if self.focus == 4 => self.protocol = 1 - self.protocol,
+            KeyCode::Left | KeyCode::Right | KeyCode::Char(' ')
+                if self.shows_tool_images() && self.focus == CUSTOM_TOOL_IMAGES =>
+            {
+                self.tool_images = !self.tool_images;
+            }
+            KeyCode::Left | KeyCode::Right if self.custom() && self.focus == 4 => {
+                let count = CUSTOM_PROTOCOLS.len();
+                self.protocol = (self.protocol
+                    + if key.code == KeyCode::Left {
+                        count - 1
+                    } else {
+                        1
+                    })
+                    % count;
+                self.tool_images = false;
+            }
             KeyCode::Char(ch)
                 if self.editable_field() && !key.modifiers.contains(KeyModifiers::CONTROL) =>
             {
@@ -1407,8 +1488,14 @@ impl Form {
             _ => {}
         }
         if before != self.values() {
-            if self.custom() && before[1] != self.fields[1].text {
-                self.additional_tools = false;
+            if self.custom() {
+                if before[1] != self.fields[1].text {
+                    self.additional_tools = false;
+                    self.tool_images = false;
+                }
+                if before[3] != self.fields[3].text {
+                    self.tool_images = false;
+                }
             }
             self.changed();
         }
@@ -1496,10 +1583,10 @@ impl Form {
                 service: String::new(),
                 model: String::new(),
                 protocol: "chat_completions".to_owned(),
-                reasoning: if self.protocol == 1 {
-                    clew::ReasoningPolicy::ServiceDefault
-                } else {
+                reasoning: if self.protocol == CHAT_PROTOCOL {
                     clew::ReasoningPolicy::Off
+                } else {
+                    clew::ReasoningPolicy::ServiceDefault
                 },
                 responses_reasoning_levels: Vec::new(),
                 context_mode: crate::app_config::BudgetMode::Manual,
@@ -1515,25 +1602,33 @@ impl Form {
                 wait_notice_seconds: 30,
                 request_deadline_seconds: 300,
             });
-            let next_model = text(3);
-            if profile.model != next_model || self.protocol == 0 {
-                profile.tool_image_input = false;
-            }
-            profile.model = next_model;
-            profile.protocol = if self.protocol == 0 {
-                "chat_completions"
-            } else {
-                "responses"
-            }
-            .to_owned();
-            if self
+            let protocol = CUSTOM_PROTOCOLS[self.protocol];
+            let protocol_changed = self
                 .profile
                 .as_ref()
-                .is_some_and(|old| old.protocol == "responses")
-                && self.protocol == 0
+                .is_some_and(|old| old.protocol != protocol);
+            profile.model = text(3);
+            profile.protocol = protocol.to_owned();
+            profile.tool_image_input = self.shows_tool_images() && self.tool_images;
+            if self.protocol == ANTHROPIC_PROTOCOL
+                || (protocol_changed && self.protocol != RESPONSES_PROTOCOL)
             {
                 profile.responses_reasoning_levels.clear();
-                profile.reasoning = clew::ReasoningPolicy::Off;
+            }
+            if protocol_changed {
+                profile.reasoning = if self.protocol == CHAT_PROTOCOL {
+                    clew::ReasoningPolicy::Off
+                } else if self.protocol == ANTHROPIC_PROTOCOL
+                    || self
+                        .profile
+                        .as_ref()
+                        .is_some_and(|old| old.protocol == "anthropic_messages")
+                {
+                    // Previous provider-specific effort is not evidence for this codec.
+                    clew::ReasoningPolicy::ServiceDefault
+                } else {
+                    profile.reasoning
+                };
             }
             if profile.context_window_tokens != context || profile.max_output_tokens != output {
                 // Preserve explicit advanced values while they remain valid. Only
@@ -1688,12 +1783,17 @@ impl Form {
         // Each field has one label row and one input row. Scrolling follows focus
         // in small terminals so the active field and cursor remain visible.
         let field_row = |index: usize| index * 3 - usize::from(index == 6);
-        let logical_focus = if self.focus < 7 {
-            field_row(self.focus) + 1
-        } else if self.focus == CUSTOM_ADDITIONAL_TOOLS {
-            20
-        } else {
-            21
+        let additional_row = self.shows_additional_tools().then_some(19);
+        let tool_images_row = self
+            .shows_tool_images()
+            .then_some(19 + usize::from(additional_row.is_some()) * 2);
+        let button_row = 19
+            + 2 * (usize::from(additional_row.is_some()) + usize::from(tool_images_row.is_some()));
+        let logical_focus = match self.focus {
+            0..=6 => field_row(self.focus) + 1,
+            CUSTOM_ADDITIONAL_TOOLS => additional_row.unwrap_or(button_row) + 1,
+            CUSTOM_TOOL_IMAGES => tool_images_row.unwrap_or(button_row) + 1,
+            _ => button_row,
         };
         let offset = logical_focus.saturating_sub(usize::from(area.height).saturating_sub(1));
         for (index, label) in labels.iter().enumerate() {
@@ -1714,11 +1814,12 @@ impl Form {
             }
             if index == 4 {
                 frame.render_widget(
-                    Paragraph::new(if self.protocol == 0 {
-                        locale.format(&messages::provider_protocol_chat())
-                    } else {
-                        locale.format(&messages::provider_protocol_responses())
-                    })
+                    Paragraph::new(locale.format(&match self.protocol {
+                        CHAT_PROTOCOL => messages::provider_protocol_chat(),
+                        RESPONSES_PROTOCOL => messages::provider_protocol_responses(),
+                        ANTHROPIC_PROTOCOL => messages::provider_protocol_anthropic(),
+                        _ => unreachable!("Custom protocol index"),
+                    }))
                     .style(if self.focus == 4 {
                         Style::default().bg(theme::SELECTED)
                     } else {
@@ -1736,32 +1837,50 @@ impl Form {
                 self.draw_input(frame, input, index, &placeholder, index == 2);
             }
         }
-        for (line, hint) in [(19usize, false), (20usize, true)] {
-            if line < offset || line - offset >= area.height as usize {
-                continue;
+        for (start, focus, enabled, label, hint) in [
+            (
+                additional_row,
+                CUSTOM_ADDITIONAL_TOOLS,
+                self.additional_tools,
+                messages::provider_additional_tools(),
+                messages::provider_additional_tools_hint(),
+            ),
+            (
+                tool_images_row,
+                CUSTOM_TOOL_IMAGES,
+                self.tool_images,
+                messages::provider_tool_images(),
+                messages::provider_tool_images_hint(),
+            ),
+        ] {
+            let Some(start) = start else { continue };
+            for line in [start, start + 1] {
+                if line < offset || line - offset >= area.height as usize {
+                    continue;
+                }
+                let row = Rect::new(area.x, area.y + (line - offset) as u16, area.width, 1);
+                let (label, style) = if line == start {
+                    self.regions.push((focus, row));
+                    (
+                        format!(
+                            "{} {}",
+                            if enabled { "[x]" } else { "[ ]" },
+                            locale.format(&label)
+                        ),
+                        if self.focus == focus || self.hover == Some(focus) {
+                            Style::default().bg(theme::SELECTED)
+                        } else {
+                            Style::default()
+                        },
+                    )
+                } else {
+                    (locale.format(&hint), Style::default().fg(theme::TEXT))
+                };
+                frame.render_widget(Paragraph::new(label).style(style), row);
             }
-            let row = Rect::new(area.x, area.y + (line - offset) as u16, area.width, 1);
-            let style = if hint {
-                Style::default().fg(theme::TEXT)
-            } else if self.focus == CUSTOM_ADDITIONAL_TOOLS {
-                Style::default().bg(theme::SELECTED)
-            } else {
-                Style::default()
-            };
-            let label = if hint {
-                locale.format(&messages::provider_additional_tools_hint())
-            } else {
-                self.regions.push((CUSTOM_ADDITIONAL_TOOLS, row));
-                format!(
-                    "{} {}",
-                    if self.additional_tools { "[x]" } else { "[ ]" },
-                    locale.format(&messages::provider_additional_tools()),
-                )
-            };
-            frame.render_widget(Paragraph::new(label).style(style), row);
         }
-        if 21 >= offset && 21 - offset < area.height as usize {
-            let y = area.y + (21 - offset) as u16;
+        if button_row >= offset && button_row - offset < area.height as usize {
+            let y = area.y + (button_row - offset) as u16;
             let width = area.width.min(16);
             let test = Rect::new(area.x, y, width, 1);
             let save = Rect::new(area.x + width, y, area.width.saturating_sub(width), 1);
@@ -2221,6 +2340,150 @@ mod tests {
         assert!(form.dirty());
     }
     #[test]
+    fn custom_messages_is_a_keyboard_protocol_and_has_distinct_image_opt_in() {
+        let mut config = Configuration::new(view());
+        config.page = Page::Form(Box::new(custom()));
+        let Page::Form(form) = &mut config.page else {
+            unreachable!();
+        };
+        form.focus = 4;
+        form.key(key(KeyCode::Right));
+        assert_eq!(form.edit().unwrap().model.unwrap().1.protocol, "responses");
+        form.key(key(KeyCode::Right));
+        let actual = form.edit().unwrap().model.unwrap().1;
+        assert_eq!(actual.protocol, "anthropic_messages");
+        assert_eq!(actual.reasoning, clew::ReasoningPolicy::ServiceDefault);
+        assert!(!actual.tool_image_input);
+        assert!(!form.shows_additional_tools());
+        form.focus = 6;
+        form.key(key(KeyCode::Tab));
+        assert_eq!(form.focus, CUSTOM_TOOL_IMAGES);
+        let compact = text(&draw(&mut config, 52, 13));
+        assert!(compact.contains("[ ] 工具回图"));
+        assert!(!compact.contains("增量工具声明"));
+        let Page::Form(form) = &mut config.page else {
+            unreachable!();
+        };
+        let field = form
+            .regions
+            .iter()
+            .find(|(index, _)| *index == CUSTOM_TOOL_IMAGES)
+            .unwrap()
+            .1;
+        assert!(matches!(
+            config.mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: field.x,
+                row: field.y,
+                modifiers: KeyModifiers::NONE,
+            }),
+            Action::Continue
+        ));
+        assert!(text(&draw(&mut config, 52, 13)).contains("[x] 工具回图"));
+        let Action::Command(Command::SaveProvider(edit)) =
+            config.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL))
+        else {
+            panic!("save Anthropic Custom");
+        };
+        let profile = edit.model.unwrap().1;
+        assert_eq!(profile.protocol, "anthropic_messages");
+        assert!(profile.tool_image_input);
+        assert_eq!(profile.image_input, Default::default());
+
+        let Page::Form(form) = &mut config.page else {
+            unreachable!();
+        };
+        form.focus = 3;
+        form.paste("-different-model");
+        assert!(!form.edit().unwrap().model.unwrap().1.tool_image_input);
+        form.focus = 4;
+        form.key(key(KeyCode::Left));
+        assert_eq!(form.protocol, RESPONSES_PROTOCOL);
+        assert!(form.shows_additional_tools() && form.shows_tool_images());
+        form.key(key(KeyCode::Left));
+        assert_eq!(form.protocol, CHAT_PROTOCOL);
+        assert!(!form.shows_tool_images());
+    }
+
+    #[test]
+    fn anthropic_sdk_is_reachable_and_dispatches_only_the_shared_fixed_service_form() {
+        let mut config = Configuration::new(view());
+        config.paste("Anthropic");
+        let providers = config.providers();
+        assert_eq!(providers.len(), 1);
+        assert!(providers[0].backend == ServiceBackend::AnthropicSdk);
+        assert!(matches!(config.key(key(KeyCode::Enter)), Action::Continue));
+        assert!(matches!(config.key(key(KeyCode::Enter)), Action::Continue));
+        assert!(config.feedback().contains("API"));
+        config.paste("fixture-key-not-for-network");
+        let screen = text(&draw(&mut config, 100, 24));
+        assert!(screen.contains("API key"));
+        assert!(!screen.contains("fixture-key-not-for-network"));
+        assert!(!screen.contains("模型 ID"));
+        let Action::Command(Command::SaveProvider(edit)) = config.key(key(KeyCode::Enter)) else {
+            panic!("official service save must use the ordinary manager command");
+        };
+        assert!(edit.service.service.backend == ServiceBackend::AnthropicSdk);
+        assert!(edit.service.service.base_url.is_empty());
+        assert_eq!(
+            edit.service.service.effective_url(),
+            "https://api.anthropic.com/v1/"
+        );
+        assert_eq!(
+            edit.service.secret.as_deref(),
+            Some("fixture-key-not-for-network")
+        );
+        assert!(
+            edit.model.is_none(),
+            "service form must not invent a selection"
+        );
+    }
+
+    #[test]
+    fn custom_tool_images_cannot_follow_a_reloaded_endpoint_model_or_protocol() {
+        for changed in ["endpoint", "model", "protocol"] {
+            let mut initial = view();
+            let doc = initial.document.as_mut().unwrap();
+            let id = "strata";
+            let profile = doc.models.profiles.get_mut(id).unwrap();
+            profile.protocol = "anthropic_messages".into();
+            profile.tool_image_input = false;
+            let service_id = profile.service.clone();
+            let mut form = Form::new(
+                &initial,
+                Some(service_id.clone()),
+                ServiceBackend::Custom,
+                Some(id.into()),
+                next_revision(),
+            );
+            form.focus = CUSTOM_TOOL_IMAGES;
+            form.key(key(KeyCode::Char(' ')));
+            assert!(form.tool_images);
+
+            let mut latest = initial.clone();
+            let doc = latest.document.as_mut().unwrap();
+            match changed {
+                "endpoint" => {
+                    doc.models.services.get_mut(&service_id).unwrap().base_url =
+                        "https://different.example.test/v1/".into()
+                }
+                "model" => {
+                    doc.models.profiles.get_mut(id).unwrap().model = "different-model".into()
+                }
+                "protocol" => {
+                    doc.models.profiles.get_mut(id).unwrap().protocol = "responses".into()
+                }
+                _ => unreachable!(),
+            };
+            form.rebase(&latest).unwrap();
+            assert!(
+                !form.edit().unwrap().model.unwrap().1.tool_image_input,
+                "{changed}"
+            );
+        }
+    }
+
+    #[test]
     fn custom_additional_tools_keyboard_roundtrip_and_hint() {
         let mut config = Configuration::new(view());
         let mut form = custom();
@@ -2314,12 +2577,16 @@ mod tests {
     }
 
     #[test]
-    fn protocol_labels_use_openai_names_in_every_locale() {
+    fn protocol_labels_use_official_names_in_every_locale() {
         let mut config = Configuration::new(view());
         config.page = Page::Form(Box::new(custom()));
         for id in ["en", "zh-Hans", "zh-Hant"] {
             let locale = LocaleSnapshot::new(id).unwrap();
-            for (protocol, expected) in [(0, "OpenAI Chat Completions"), (1, "OpenAI Responses")] {
+            for (protocol, expected) in [
+                (CHAT_PROTOCOL, "OpenAI Chat Completions"),
+                (RESPONSES_PROTOCOL, "OpenAI Responses"),
+                (ANTHROPIC_PROTOCOL, "Anthropic Messages"),
+            ] {
                 let Page::Form(form) = &mut config.page else {
                     unreachable!()
                 };

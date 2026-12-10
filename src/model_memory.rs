@@ -140,7 +140,8 @@ impl ModelMemory {
         credentials: &impl crate::credentials::CredentialStore,
     ) -> Option<clew::ImageInputFormats> {
         let (service, _) = model.access_settings();
-        let scope = CatalogScope::of(service, credentials).ok()?;
+        let mut scope = CatalogScope::of(service, credentials).ok()?;
+        scope.protocol = model.catalog_protocol();
         self.image_input_for_scope(source, model, &scope)
     }
     pub(crate) fn image_input_for_scope(
@@ -185,6 +186,11 @@ impl ModelMemory {
             context.update(&(bytes.len() as u64).to_le_bytes());
             context.update(bytes);
         }
+        if let Some(protocol) = scope.protocol {
+            let value = protocol.as_str();
+            context.update(&(value.len() as u64).to_le_bytes());
+            context.update(value.as_bytes());
+        }
         if let Some((route, source)) = &scope.vertex {
             for value in [&route.project, &route.location, source] {
                 context.update(&(value.len() as u64).to_le_bytes());
@@ -220,6 +226,7 @@ impl ModelMemory {
             auth: auth.clone(),
             accounts_root: None,
             vertex: None,
+            protocol: model.catalog_protocol(),
         };
         let scope = self.catalog_scope(source, &model.service_id, &catalog);
         let mut identity = serde_json::json!([

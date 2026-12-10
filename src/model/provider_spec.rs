@@ -1,8 +1,8 @@
-//! Connection facts for the eight fixed SDK routes. An endpoint and its
+//! Connection facts for the fixed SDK routes. Native Anthropic does not use the compatibility codec. An endpoint and its
 //! adapter policy are distinct from per-model discovery and user preferences.
 use super::{ConfiguredModelConfig, ModelProtocol, ReasoningPolicy};
 use crate::ReasoningDialect;
-use ModelProtocol::{ChatCompletions, Responses};
+use ModelProtocol::{AnthropicMessages, ChatCompletions, Responses};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
@@ -15,6 +15,7 @@ pub enum SdkProvider {
     Kimi,
     Glm,
     MiniMax,
+    Anthropic,
 }
 
 #[derive(Clone, Copy)]
@@ -110,7 +111,7 @@ const MIMO: ProviderSpec = ProviderSpec {
     legacy_thinking_option: true,
     ..STANDARD_CHAT
 };
-static SPECS: [ProviderSpec; 8] = [
+static SPECS: [ProviderSpec; 9] = [
     ProviderSpec {
         endpoint: "https://api.openai.com/v1/",
         canonical_backend: "openai",
@@ -172,6 +173,13 @@ static SPECS: [ProviderSpec; 8] = [
             ModelSet::Exact(&["MiniMax-M3"]),
         ),
         thinking_required: ModelSet::Exact(&["MiniMax-M3.1-Flash"]),
+        ..STANDARD_CHAT
+    },
+    ProviderSpec {
+        endpoint: super::anthropic::BASE,
+        compatibility_default: AnthropicMessages,
+        priority: &[AnthropicMessages],
+        canonical_backend: "anthropic",
         ..STANDARD_CHAT
     },
 ];

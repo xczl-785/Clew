@@ -1021,7 +1021,12 @@ fn standalone_model_setup_bootstraps_without_project_preserves_scope_and_restore
     );
     let providers = first["providers"].as_array().unwrap();
     for (backend, protocols, automatic) in [
-        ("custom", json!(["chat_completions", "responses"]), false),
+        (
+            "custom",
+            json!(["chat_completions", "responses", "anthropic_messages"]),
+            false,
+        ),
+        ("anthropic_sdk", json!(["anthropic_messages"]), false),
         (
             "gemini_developer",
             json!(["gemini_generate_content"]),

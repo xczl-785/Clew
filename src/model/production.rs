@@ -1258,6 +1258,9 @@ impl SdkModelConfig {
         if !matches!(transport.auth, ModelAuth::Bearer(_)) {
             return Err("SDK requires a Bearer key");
         }
+        if provider == SdkProvider::Anthropic {
+            return Err("Anthropic uses the native Messages adapter");
+        }
         if !provider.allows_legacy_thinking_option() && transport.extra_body != json!({}) {
             return Err("this SDK does not accept custom service options");
         }
@@ -1371,7 +1374,7 @@ impl ProductionModelConfig {
             Self::Sdk(config) => &config.transport,
             Self::Siwc(_) => unreachable!(),
             Self::Gemini(config) => return config.catalog_target(),
-            Self::Anthropic(config) => return (config.base_url(), &ModelAuth::None),
+            Self::Anthropic(config) => return (config.base_url(), config.auth()),
         };
         (&transport.base_url, &transport.auth)
     }

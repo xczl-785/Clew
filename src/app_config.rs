@@ -72,8 +72,40 @@ pub(crate) struct ModelSettings {
 }
 
 impl ModelSettings {
+    /// Existing service-wide discovery cannot claim one Custom protocol when
+    /// profiles disagree. Prefer the safe legacy path for mixed services.
+    pub(crate) fn native_catalog_protocol(&self, service: &str) -> Option<clew::ModelProtocol> {
+        let target = self.services.get(service)?;
+        if !target.backend.is_custom() {
+            return None;
+        }
+        let mut profiles = self.profiles.values().filter(|profile| profile.service == service);
+        (profiles.next()?.effective_protocol(target) == Some(clew::ModelProtocol::AnthropicMessages)
+            && profiles.all(|profile| profile.effective_protocol(target)
+                == Some(clew::ModelProtocol::AnthropicMessages)))
+            .then_some(clew::ModelProtocol::AnthropicMessages)
+    }
+
     /// Presentation only: an endpoint hint is not access permission, and
     /// neither a name nor its disambiguator is accepted as a service ID.
+    /// A Custom Messages opt-in belongs to its endpoint, not the service name.
+    /// Replacing a shared URL must not silently carry the old decision to a new relay.
+    pub(crate) fn reset_anthropic_tool_images_for_new_endpoint(
+        &mut self,
+        id: &str,
+        proposed: &ServiceSettings,
+    ) {
+        let Some(previous) = self.services.get(id) else { return };
+        if !previous.backend.is_custom() || previous.effective_url() == proposed.effective_url() {
+            return;
+        }
+        for profile in self.profiles.values_mut().filter(|profile| profile.service == id) {
+            if profile.effective_protocol(previous) == Some(clew::ModelProtocol::AnthropicMessages) {
+                profile.tool_image_input = false;
+            }
+        }
+    }
+
     pub(crate) fn service_labels(&self) -> BTreeMap<&str, String> {
         let mut groups: BTreeMap<String, Vec<(&str, Option<String>)>> = BTreeMap::new();
         for (id, service) in &self.services {
@@ -144,6 +176,7 @@ impl ProfileSettings {
             "chat_completions" => ChatCompletions,
             "responses" => Responses,
             "gemini_generate_content" => GeminiGenerateContent,
+            "anthropic_messages" => AnthropicMessages,
             "auto" => match service.backend.provider() {
                 Some(provider) => provider.automatic_protocol(&self.model, service.effective_url()),
                 None if service.backend.is_google() => GeminiGenerateContent,
@@ -233,6 +266,7 @@ pub(crate) enum ServiceBackend {
     MinimaxSdk,
     GeminiDeveloper,
     GoogleVertex,
+    AnthropicSdk,
 }
 impl ServiceBackend {
     pub fn is_google(self) -> bool {
@@ -255,6 +289,7 @@ impl ServiceBackend {
             Self::MinimaxSdk => "MiniMax SDK",
             Self::GeminiDeveloper => "Gemini Developer API",
             Self::GoogleVertex => "Google Vertex AI",
+            Self::AnthropicSdk => "Anthropic API SDK",
         }
     }
     pub fn provider(self) -> Option<clew::SdkProvider> {
@@ -268,6 +303,7 @@ impl ServiceBackend {
             Self::KimiSdk => Some(clew::SdkProvider::Kimi),
             Self::GlmSdk => Some(clew::SdkProvider::Glm),
             Self::MinimaxSdk => Some(clew::SdkProvider::MiniMax),
+            Self::AnthropicSdk => Some(clew::SdkProvider::Anthropic),
         }
     }
 }
@@ -313,6 +349,9 @@ impl ServiceSettings {
         }
     }
     pub fn effective_url(&self) -> &str {
+        if self.backend == ServiceBackend::AnthropicSdk {
+            return clew::SdkProvider::Anthropic.endpoint();
+        }
         if self.backend == ServiceBackend::GeminiDeveloper {
             return "https://generativelanguage.googleapis.com/v1beta/";
         }
@@ -461,6 +500,7 @@ pub(crate) struct ResolvedModel {
     pub service_id: String,
     pub model: String,
     protocol: clew::ModelProtocol,
+    catalog_protocol: Option<clew::ModelProtocol>,
     pub reasoning: clew::ReasoningPolicy,
     pub(crate) configured_reasoning: clew::ReasoningPolicy,
     responses_reasoning_levels: Vec<String>,
@@ -475,7 +515,7 @@ pub(crate) struct ResolvedModel {
     request_deadline_seconds: u64,
     accounts_root: Option<std::path::PathBuf>,
     config_source: Option<std::path::PathBuf>,
-    image_prepared: bool,
+    image_prepared: Option<bool>,
     image_policy: ImageInputPolicy,
     tool_image_input: bool,
     image_input: Option<clew::ImageInputFormats>,
@@ -486,6 +526,9 @@ impl ResolvedModel {
         self.accounts_root = Some(crate::siwc_management::accounts_root(source));
         self.config_source = Some(source.to_owned());
         self
+    }
+    pub(crate) fn catalog_protocol(&self) -> Option<clew::ModelProtocol> {
+        self.catalog_protocol.filter(|protocol| *protocol == self.protocol)
     }
     fn image_input_with_auth(&self, auth: &clew::ModelAuth) -> Option<clew::ImageInputFormats> {
         let source = self.config_source.as_ref()?;
@@ -499,6 +542,7 @@ impl ResolvedModel {
             auth: auth.clone(),
             accounts_root: None,
             vertex: None,
+            protocol: self.catalog_protocol(),
         };
         memory.image_input_for_scope(source, self, &scope)
     }
@@ -510,18 +554,26 @@ impl ResolvedModel {
         // Native Google endpoints do not report adjustable reasoning shape in
         // their authenticated model lists; their only source is the scoped
         // reference, not another credential preparation or a public row.
-        if self.backend().is_google() {
+        if self.backend().is_google()
+            || self.backend().is_custom()
+                && self.protocol == clew::ModelProtocol::AnthropicMessages
+                && self.catalog_protocol().is_none()
+        {
             return None;
         }
         let store =
             crate::config_store::ConfigStore::new(self.config_source.as_ref()?, None).ok()?;
         let memory = store.desktop_model_memory()?;
-        let scope = crate::model_catalog::CatalogScope::of_with_resolved_auth(
+        if !memory.catalogs.contains_key(&self.service_id) {
+            return None;
+        }
+        let mut scope = crate::model_catalog::CatalogScope::of_with_resolved_auth(
             &self.service,
             credentials,
             resolved_auth,
         )
         .ok()?;
+        scope.protocol = self.catalog_protocol();
         memory
             .catalog_model_for_scope(store.path(), self, &scope)
             .cloned()
@@ -529,30 +581,39 @@ impl ResolvedModel {
     pub(crate) fn with_prepared_image_input(
         mut self,
         input: Option<clew::ImageInputFormats>,
+        user_images: bool,
     ) -> Self {
         self.image_input = input;
-        self.image_prepared = true;
+        self.image_prepared = Some(user_images);
         self
     }
     pub(crate) fn image_capability_prepared(&self) -> bool {
-        self.image_prepared
+        self.image_prepared.is_some()
     }
-    pub(crate) fn image_capabilities(&self) -> clew::ImageCapabilities {
+    pub(crate) fn allows_user_images(&self) -> bool {
         if self.backend() == ServiceBackend::ChatgptSiwc {
-            return clew::ImageCapabilities::default();
+            return false;
         }
-        let input = if self.image_prepared {
-            self.image_input
-        } else {
-            self.resolved_image_input(None)
-        };
+        if let Some(allowed) = self.image_prepared {
+            return allowed;
+        }
+        if self.protocol == clew::ModelProtocol::AnthropicMessages {
+            // Open the cold composer only for a declared override or a
+            // same-service accepted catalog; the send still prepares the adapter.
+            let actual = (self.image_policy == ImageInputPolicy::Auto)
+                .then(|| self.scoped_catalog_model(&crate::credentials::SystemCredentials, None))
+                .flatten().and_then(|model| model.metadata.image_input);
+            return self.resolved_image_input(actual)
+                .is_some_and(|formats| formats.png && formats.jpeg);
+        }
+        let input = self.resolved_image_input(None);
         clew::ImageCapabilities::resolve(
             self.backend().provider(),
             self.protocol,
             self.endpoint(),
             &self.model,
             input,
-        )
+        ).user()
     }
     fn resolved_image_input(
         &self,
@@ -617,6 +678,7 @@ impl ResolvedModel {
             && self.service_id == other.service_id
             && self.model == other.model
             && self.protocol == other.protocol
+            && self.catalog_protocol == other.catalog_protocol
             && self.reasoning == other.reasoning
             && self.service.reasoning == other.service.reasoning
             && self.service.vertex == other.service.vertex
@@ -712,8 +774,12 @@ impl ResolvedModel {
         };
         let unavailable = || Text::from(messages::config_reasoning_reselect(&self.profile_name));
         let mut google_thinking = None;
+        let mut anthropic_thinking = clew::AnthropicThinking::ServiceDefault;
+        let anthropic = self.protocol == clew::ModelProtocol::AnthropicMessages;
+        let actual = (anthropic || self.reasoning != clew::ReasoningPolicy::ServiceDefault)
+            .then(|| self.scoped_catalog_model(credentials, resolved_auth.as_ref()))
+            .flatten();
         if self.reasoning != clew::ReasoningPolicy::ServiceDefault {
-            let actual = self.scoped_catalog_model(credentials, resolved_auth.as_ref());
             let snapshot = self
                 .config_source
                 .as_deref()
@@ -729,7 +795,11 @@ impl ResolvedModel {
             if !crate::model_capabilities::admits_reasoning(&capability, &self.reasoning) {
                 return Err(unavailable());
             }
-            if self.backend().is_google() {
+            if anthropic {
+                anthropic_thinking = capability
+                    .native_anthropic_thinking(&self.reasoning, self.max_output_tokens)
+                    .ok_or_else(unavailable)?;
+            } else if self.backend().is_google() {
                 google_thinking = capability
                     .native_google_thinking(&self.reasoning, self.max_output_tokens)
                     .map_err(|_| unavailable())?;
@@ -762,11 +832,41 @@ impl ResolvedModel {
             .map(clew::ProductionModelConfig::Siwc)
             .map_err(|error| Text::from(messages::config_model_invalid(error)));
         }
-        let image_input = self.resolved_image_input(
-            resolved_auth
-                .as_ref()
-                .and_then(|auth| self.image_input_with_auth(auth)),
-        );
+        let catalog_images = if anthropic {
+            actual.as_ref().and_then(|entry| entry.metadata.image_input)
+        } else {
+            resolved_auth.as_ref().and_then(|auth| self.image_input_with_auth(auth))
+        };
+        let image_input = self.resolved_image_input(catalog_images);
+        if anthropic {
+            let auth = resolved_auth.ok_or_else(messages::config_dynamic_auth)?;
+            let max_output = self.max_output_tokens as u32;
+            let connect = Duration::from_secs(self.connect_timeout_seconds);
+            let read = Duration::from_secs(self.read_timeout_seconds);
+            let configured = if self.backend() == ServiceBackend::AnthropicSdk {
+                let clew::ModelAuth::Bearer(key) = auth else {
+                    return Err(messages::config_sdk_key(&self.service_id).into());
+                };
+                clew::AnthropicModelConfig::new(&self.model, key, max_output, connect, read)
+            } else {
+                clew::AnthropicModelConfig::custom(
+                    self.model.clone(), auth, max_output, connect, read, self.endpoint(),
+                )
+            };
+            // User attachment overrides never authorize the output role.
+            // An explicit denial also wins over a Custom tool-image opt-in.
+            let catalog_images = catalog_images.map(|formats| formats.png);
+            let tool_png = if self.backend().is_custom() {
+                self.tool_image_input && catalog_images != Some(false)
+            } else {
+                catalog_images == Some(true)
+            };
+            return configured
+                .and_then(|cfg| cfg.with_image_capabilities(image_input, tool_png)
+                    .with_prefix_cache(true).with_thinking(anthropic_thinking))
+                .map(clew::ProductionModelConfig::Anthropic)
+                .map_err(|error| Text::from(messages::config_model_invalid(error)));
+        }
         if self.backend() == ServiceBackend::GeminiDeveloper {
             let Some(clew::ModelAuth::Bearer(key)) = resolved_auth else {
                 return Err(messages::config_sdk_key(&self.service_id).into());
@@ -1085,6 +1185,14 @@ impl AppConfig {
             {
                 return Err(Text::from(messages::config_service_env(name)));
             }
+            if service.backend == ServiceBackend::AnthropicSdk
+                && (!service.base_url.is_empty()
+                    && !clew::SdkProvider::Anthropic.matches_official_endpoint(&service.base_url)
+                    || service.extra_body != json!({})
+                    || service.additional_tools)
+            {
+                return Err(Text::from(messages::config_sdk_options(name)));
+            }
             if service.backend.provider().is_some() {
                 if service.extra_body != json!({})
                     && service.extra_body != json!({"thinking":{"type":"disabled"}})
@@ -1149,6 +1257,14 @@ impl AppConfig {
                 ))
             })?;
             let protocol_label = protocol.as_str();
+            if protocol == clew::ModelProtocol::AnthropicMessages
+                && (!matches!(backend, ServiceBackend::AnthropicSdk | ServiceBackend::Custom)
+                    || profile.model.chars().any(char::is_control)
+                    || profile.reasoning.effort().is_some_and(|effort|
+                        !matches!(effort, "low" | "medium" | "high" | "xhigh" | "max")))
+            {
+                return Err(Text::from(messages::config_protocol_mismatch(name)));
+            }
             if backend.is_google() != (protocol == clew::ModelProtocol::GeminiGenerateContent)
                 || backend.is_google()
                     && (!valid_google_resource(&profile.model)
@@ -1207,8 +1323,8 @@ impl AppConfig {
                 {
                     return Err(Text::from(messages::config_profile_siwc(name)));
                 }
-            } else if protocol_label == "gemini_generate_content" {
-                // Native defaults were validated above; there is no Chat dialect.
+            } else if matches!(protocol, clew::ModelProtocol::GeminiGenerateContent | clew::ModelProtocol::AnthropicMessages) {
+                // Native routes validate their own reasoning wire contract.
             } else if protocol_label == "responses" {
                 options
                     .validate_responses()
@@ -1350,6 +1466,7 @@ impl AppConfig {
                 protocol: profile
                     .effective_protocol(&self.models.services[&profile.service])
                     .expect("profile protocol validated while loading"),
+                catalog_protocol: self.models.native_catalog_protocol(&profile.service),
                 service: self.models.services[&profile.service].clone(),
                 reasoning: profile.reasoning.clone(),
                 configured_reasoning: profile.reasoning.clone(),
@@ -1367,7 +1484,7 @@ impl AppConfig {
                 image_input: None,
                 image_policy: profile.image_input,
                 tool_image_input: profile.tool_image_input,
-                image_prepared: false,
+                image_prepared: None,
             });
         }
         Err(messages::config_no_default().into())

@@ -122,6 +122,7 @@ provider-model-id = Remote model ID
 provider-protocol = Protocol
 provider-protocol-chat = OpenAI Chat Completions
 provider-protocol-responses = OpenAI Responses
+provider-protocol-anthropic = Anthropic Messages
 provider-context = Context length
 provider-output = Maximum output length
 provider-default-context = Default 256k
@@ -205,3 +206,5 @@ provider-vertex-key-local-save = Use a Console key bound to a service account. S
 
 provider-additional-tools = Incremental tools (Responses)
 provider-additional-tools-hint = Enable only for endpoints known to support Responses incremental tool declarations.
+provider-tool-images = Tool result images
+provider-tool-images-hint = Enable only if this endpoint and model accept images in tool results.

@@ -120,6 +120,7 @@ enum Protocol {
     ChatCompletions,
     Responses,
     GeminiGenerateContent,
+    AnthropicMessages,
 }
 
 impl Protocol {
@@ -129,6 +130,7 @@ impl Protocol {
             Self::ChatCompletions => "chat_completions",
             Self::Responses => "responses",
             Self::GeminiGenerateContent => "gemini_generate_content",
+            Self::AnthropicMessages => "anthropic_messages",
         }
     }
 }
@@ -200,6 +202,7 @@ fn providers() -> Vec<Value> {
         MinimaxSdk,
         GeminiDeveloper,
         GoogleVertex,
+        AnthropicSdk,
     ]
     .into_iter()
     .map(|backend| {
@@ -213,7 +216,7 @@ fn providers() -> Vec<Value> {
                 .map(|protocol| protocol.as_str())
                 .collect()
         } else if backend == Custom {
-            vec!["chat_completions", "responses"]
+            vec!["chat_completions", "responses", "anthropic_messages"]
         } else {
             vec!["gemini_generate_content"]
         };
@@ -227,7 +230,7 @@ fn providers() -> Vec<Value> {
             "authKind":if backend == GoogleVertex { "google_adc" } else { "key" },
             "catalogAvailable":true,
             "protocols":protocols,
-            "protocolAutomatic":spec.is_some(),
+            "protocolAutomatic":spec.is_some() && backend != AnthropicSdk,
         })
     })
     .collect()
@@ -285,7 +288,7 @@ fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
                 "catalogAt":catalog_time(metadata.as_ref().and_then(|memory| {
                     // Only scope SDK cache entries when a cached record exists.
                     // Key-reference and ADC replay never exchange a token here.
-                    super::scoped_desktop_catalog(store, memory, id, service, &SystemCredentials)?
+                    super::scoped_desktop_catalog(store, memory, configured?, id, service, &SystemCredentials)?
                         .updated_at_unix_seconds
                 })),
                 "reasoningDialect":service.reasoning.as_ref().map(|d|d.dialect),
@@ -563,6 +566,7 @@ fn configure_profile(
     service: &ServiceSettings,
     service_id: &str,
     old: Option<&ProfileSettings>,
+    old_service: Option<&ServiceSettings>,
 ) -> Result<ProfileSettings, &'static str> {
     let model = checked_text(&draft.model, 512)?;
     if model.is_empty() {
@@ -600,10 +604,10 @@ fn configure_profile(
     });
     profile.image_input = draft.image_input;
     profile.tool_image_input = service.backend.is_custom()
-        && matches!(draft.protocol, Protocol::Responses)
-        && draft
-            .tool_image_input
-            .unwrap_or(!changed && profile.tool_image_input);
+        && matches!(draft.protocol, Protocol::Responses | Protocol::AnthropicMessages)
+        && draft.tool_image_input.unwrap_or(!changed
+            && old_service.is_some_and(|old| old.effective_url() == service.effective_url())
+            && profile.tool_image_input);
     if service.backend.is_custom() && matches!(draft.protocol, Protocol::Responses) {
         if let Some(levels) = &draft.reasoning_levels {
             profile.responses_reasoning_levels = levels.clone();
@@ -716,7 +720,8 @@ pub(super) fn save(
     {
         return Err("shared_service_confirmation");
     }
-    let profile = configure_profile(&draft, &service, &service_id, old_profile)?;
+    let profile = configure_profile(&draft, &service, &service_id, old_profile, old_service)?;
+    document.models.reset_anthropic_tool_images_for_new_endpoint(&service_id, &service);
     document.models.services.insert(service_id.clone(), service);
     document.models.profiles.insert(profile_id.clone(), profile);
     if draft.make_default {
@@ -776,6 +781,7 @@ pub(super) fn save_service(
     {
         return Err("shared_service_confirmation");
     }
+    document.models.reset_anthropic_tool_images_for_new_endpoint(&service_id, &service);
     document.models.services.insert(service_id.clone(), service);
     AppConfig::from_document_text(&document).map_err(|_| "invalid_model_setup")?;
     // SaveProvider initiates background discovery; Desktop saving intentionally
@@ -1068,7 +1074,7 @@ pub(super) async fn probe_setup(
     if service.backend != ServiceBackend::Custom || !eligible_destination(service.effective_url()) {
         return Err("probe_destination");
     }
-    let profile = configure_profile(&draft, &service, &service_id, old_profile)?;
+    let profile = configure_profile(&draft, &service, &service_id, old_profile, old_service)?;
     // Only this in-memory projection is altered. No default or live selection is changed.
     let auth_service = service.clone();
     document.models.services.insert(service_id, service);
@@ -1577,3 +1583,6 @@ mod intake_tests {
         assert_eq!(std::fs::read(root.config_path()).unwrap(), config_before);
     }
 }
+
+#[cfg(test)]
+mod anthropic_tests;

@@ -196,7 +196,7 @@ export type Settings = {
   permission: string;
 };
 export type ModelProtocolId =
-  "chat_completions" | "responses" | "gemini_generate_content";
+  "chat_completions" | "responses" | "gemini_generate_content" | "anthropic_messages";
 export type ModelServiceAuth =
   "none" | "environment" | "protected" | "account" | "google_adc";
 export type ModelSetup = Omit<Settings, "profiles"> & {

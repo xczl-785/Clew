@@ -74,7 +74,8 @@ export function validateModelSetupDraft(raw: unknown): ModelSetupDraft {
           value !== "auto" &&
           value !== "chat_completions" &&
           value !== "responses" &&
-          value !== "gemini_generate_content"
+          value !== "gemini_generate_content" &&
+          value !== "anthropic_messages"
         )
           throw Error("invalid_model_setup");
         result.protocol = value;
@@ -252,6 +253,16 @@ function serviceScope(
     if (
       (previous && backend !== previous.backend) ||
       endpoint.href !== checkedModelEndpoint(provider.baseUrl).href
+    )
+      throw Error("credential_scope_changed");
+  }
+  if (backend === "anthropic_sdk" || previous?.backend === "anthropic_sdk") {
+    // Official SDK keys belong only to the fixed provider. A relay must be
+    // explicitly configured as Custom, never inherit an official SDK key.
+    if (
+      (previous && backend !== previous.backend) ||
+      endpoint.href.replace(/\/+$/, "") !==
+        checkedModelEndpoint(provider.baseUrl).href.replace(/\/+$/, "")
     )
       throw Error("credential_scope_changed");
   }
@@ -559,7 +570,9 @@ export function createModelSetupHandlers(input: {
             : provider?.baseUrl);
         if (
           backend === "google_vertex" ||
-          previous?.backend === "google_vertex"
+          previous?.backend === "google_vertex" ||
+          backend === "anthropic_sdk" ||
+          previous?.backend === "anthropic_sdk"
         )
           serviceScope(repo, setup, keyTarget(draft));
         const effectiveAuth =

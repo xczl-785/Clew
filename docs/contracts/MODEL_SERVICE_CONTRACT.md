@@ -13,16 +13,18 @@
 - MiMo API与Token Plan分别保存服务认证，默认端点分别为`https://api.xiaomimimo.com/v1/`与`https://token-plan-cn.xiaomimimo.com/v1/`；二者可复用SDK的MiMo适配实现，但类型、身份、冻结配置及测试结果必须区分。不将Token Plan凭据自动尝试API，也不根据认证失败自动切换。
 - 界面编辑现有MiMo服务从API改为Token Plan或反向时，必须明确更换认证来源/引用或录入新密钥；不能以“空输入保留旧密钥”静默沿用另一类凭据。失败保留表单草稿。
 - SDK配置名称保持兼容，固定厂商接入的推理HTTP由工程承接，提供官方默认端点与显式认证快照，Chat思考按模型级策略控制；`base_url`可空使用默认，也可明确指定厂商端点或代理。地址覆盖仍经所选固定接入，不改变接入类型。未连接SDK允许保存为none认证，运行与目录准备明确拒绝；任意服务参数及不匹配协议仍拒绝。Custom允许空密钥/none认证，按显式协议请求，服务是否接受由实际调用决定；失败不自动切换类型。
-- 固定SDK的新建推荐协议与合法协议分开判断；已核实官方DeepSeek Flash/Pro新profile使用Responses/Off，旧显式Chat保持原值。未知模型或覆盖端点继续旧Chat默认，不推定厂商全部模型支持Responses；Custom继续显式选择两种协议。MiMo两产品精确v2.6文本模型的新建官方profile同样采用Responses/Off，既有Chat不自动改写；思考选项只表达开关，不提供effort强度。
+- 固定SDK的新建推荐协议与合法协议分开判断；已核实官方DeepSeek Flash/Pro新profile使用Responses/Off，旧显式Chat保持原值。未知模型或覆盖端点继续旧Chat默认，不推定厂商全部模型支持Responses；Custom 显式选择 Chat Completions、Responses 或 Anthropic Messages。MiMo两产品精确v2.6文本模型的新建官方profile同样采用Responses/Off，既有Chat不自动改写；思考选项只表达开关，不提供effort强度。
 - 默认profile与`--profile`参与启动选择，受管入口的完整优先级见下文“空闲模型选择”。无有效选择时托管TUI进入选择/修复；文件恢复入口`tui --resume`要求有效默认或显式profile。所有厂商都通过具名服务/profile接入。
 - 无效profile、地址、容量和协议明确失败，不自动换服务或协议。认证在创建新Thread前检查；托管空白页可在尚未提供云端key时打开。
 - Desktop 模型表单提供图片输入覆写：`imageInput` 的 `auto` / `enabled` / `disabled` 对应 profile 的 `image_input` 三态策略；旧配置和未传字段的保存草稿默认 `auto`。设置读取返回已保存策略，不以模型名称推测覆写值。
 - Custom 接入可以选择增量工具声明（服务级 `additional_tools`，默认关闭），保存不发探测。仅启用的 Responses 模型使用增量；同一服务上的 Chat 模型仍用固定 MCP 派发入口。替换自定义端点时不默认继承旧端点的选择。官方 OpenAI SDK 只在官方路由按精确模型 ID 读取已核对能力；ChatGPT 登录使用独立条目，不复用 SDK 假设。参考数据见 `assets/official-responses-capabilities.json`；官方模型列表未公开此字段，不猜未知模型或代理端点，普通 Responses 退回完整工具表。
 - 主模型和自动压缩默认使用同一已解析profile与接入类型，但分别持有请求实例。模型容量以客户端配置和服务实际窗口一致为条件，估算不冒充精确tokenizer。
 
-自定义 **Responses** 单个模型可在模型设置显式启用「允许工具回图」，缺省关闭。这个选项与用户图片输入、服务级增量工具声明独立。更换模型或协议不会沿用旧确认；保存本地配置不探测端点、没有自动试发。Chat 不出现此开关也不接受开启值。
+自定义 **Responses** 或 **Anthropic Messages** 单个模型可在模型设置显式启用「允许工具回图」，缺省关闭。这个选项与用户图片输入、服务级增量工具声明独立。更换模型或协议不会沿用旧确认；保存本地配置不探测端点、没有自动试发。Chat 不出现此开关也不接受开启值。
 
 内置 SDK 的模型配置可保存固定协议或「自动」。找不到旧记录的显式选择来源时，不把已有 `chat_completions`／`responses` 改成自动；缺少协议值及明确 `auto` 才走自动。新目录生成的 SDK Profile 默认自动。官方接入优先选择已核实该模型可用的 Responses，否则沿接入有据可用的 Chat；自定义／旧代理地址不借官方能力推断新协议。现有模型编辑可以切换策略，生效协议由同一 Rust 规则确定并在回合准备时冻结。不会因为一次请求失败就改用另一协议，也不向新协议重放不兼容的原生状态。
+
+Anthropic API SDK 是上述兼容 SDK 规则的明确例外：固定官方 API，只接受 Anthropic Messages，不允许覆盖地址；中转用独立 Custom 接入。官方目录来自该服务认证的 Models API；Custom 接入只有所有已存模型均为 Messages 时才用该原生目录请求，否则沿原通用目录并支持手填，不为发现模型尝试切换协议。能力依据绑定本机配置位置、接入、端点、认证与协议，省略能力和明确不支持区分。目录刷新不代表真实生成请求已成功。
 
 ## 配置提交与恢复
 
@@ -127,9 +129,9 @@ Kimi/MiniMax使用已文档化的动态目录；GLM官方标准地址采用三�
 - 本机loopback服务请求不被系统云代理转发；云服务保留正常代理环境行为。
 - 连接与读取空闲超时由适配层执行，请求总期限、重试和取消仍由Agent执行。终止等待不等于服务或底层工具立即停止。
 
-## Anthropic Messages 协议（Rust 运行时）
+## Anthropic Messages 协议
 
-- 原生 `anthropic_messages` 与 Responses、Chat、Gemini 并列，默认只在 Rust 库中可实例化。此阶段没有新增可保存的 Provider/Profile、Custom 下拉选项、Desktop/TUI 或子 Agent 选择入口。沿原工具授权与撤回拦截，只发送当前顶层完整声明；不使用 `additional_tools`、`call_mcp_tool`、服务端工具或第三方中转。
+- 原生 `anthropic_messages` 与 Responses、Chat、Gemini 并列，由官方 Anthropic API SDK 或明确选择 Messages 的 Custom 接入使用。Desktop、TUI 和子 Agent 复用同一配置与适配器。沿原工具授权与撤回拦截，只发送当前顶层完整声明；不使用 `additional_tools`、`call_mcp_tool`、服务端工具或 Vertex/Bedrock 托管版 Claude。
 - [原生 Messages](https://platform.claude.com/docs/en/api/messages/create) 固定 API 版本 `2026-10-21`，由专用适配器发送单个鉴权头。正常/失败/截断/Stop 都不提前接纳流内工具；读取结构化限流与硬用量上限，不透传上游正文。缓存断点是可选、显式系统前缀标记，实际用量计入缓存读写，不以发出标记证明命中。
 - 用户图与成功工具回图各自需要该模型/路线的确切能力。工具图进入已有 ToolResult 的内容，不变成用户附件；使用 Clew 较小的图像与请求预算，不扩大图片持久化。未知禁止，没有替用户推断模型能力。
 - 同路线且重建出的系统、工具和历史前缀一致时，原样保序回放已采信的签名及封存思考；否则保公开内容和合法调用/结果，不重放失效签名。压缩使用现有本地摘要与恢复，不改旧日志或将摘要作为授权。同一已结束 Turn 可按该协议冷开；旧版二进制不能读取含新增原生字段的日志。

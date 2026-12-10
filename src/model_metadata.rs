@@ -11,6 +11,7 @@ impl ModelMetadata {
         match protocol {
             "responses" => &self.responses,
             "gemini_generate_content" => &self.gemini,
+            "anthropic_messages" => &self.anthropic,
             _ => &self.chat,
         }
     }
@@ -54,6 +55,7 @@ impl ModelMetadata {
                 match protocol {
                     "responses" => messages::catalog_feature_responses(),
                     "gemini_generate_content" => messages::catalog_feature_gemini(),
+                    "anthropic_messages" => messages::catalog_feature_anthropic(),
                     _ => messages::catalog_feature_chat(),
                 },
             ),
