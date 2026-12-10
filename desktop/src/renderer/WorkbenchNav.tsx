@@ -12,7 +12,7 @@ import { Dialog, Icon } from "./parts";
 import "./nav-polish.css";
 
 export type ThreadAction =
-  "rename" | "favorite" | "archive" | "restore" | "fork";
+  "rename" | "favorite" | "archive" | "restore" | "fork" | "copy-id";
 type ProjectAction = "open" | "refresh" | "remove";
 export type NavThread = {
   key: string;
@@ -268,6 +268,7 @@ function ThreadMenu({
           label: "分叉会话",
           mark: <Icon n="branch" size={15} />,
         },
+        { action: "copy-id", label: "复制会话 ID", mark: "⧉" },
         {
           action: "favorite",
           label: favorite ? tr("取消收藏") : tr("收藏会话"),

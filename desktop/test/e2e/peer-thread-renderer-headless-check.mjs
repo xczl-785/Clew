@@ -135,10 +135,23 @@ try {
         : route.abort(),
     );
     await page.goto("http://peer.fixture.localhost/");
-    await page.evaluate(() => {
+    const coldThreadId = "thread-peer-0f66a19f7d0930b880497eac728dc6194ceb1857";
+    await page.evaluate((coldThreadId) => {
       const calls = [],
         listeners = [];
       let notificationOpen;
+      window.qaClipboard = { blocked: false, writes: [], historyReads: 0 };
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (text) => {
+            if (window.qaClipboard.blocked) throw Error("fixture denied");
+            window.qaClipboard.writes.push(text);
+          },
+        },
+      });
+      // Never write to the real system clipboard, including when copy is denied.
+      document.execCommand = () => false;
       window.qaNotification = (target) => notificationOpen?.(target);
       window.qaCalls = calls;
       window.qaEmit = (n) => listeners.forEach((f) => f(n));
@@ -177,6 +190,7 @@ try {
           threads: [
             { id: "target", title: "Target" },
             { id: "source", title: "Source" },
+            { id: coldThreadId, title: "Cold peer target" },
           ],
           nextOffset: null,
         }),
@@ -192,11 +206,10 @@ try {
         childAgents: async () => ({ items: [] }),
         projectFileCandidates: async () => ({ status: "ready", items: [] }),
         threadPermission: async () => ({ mode: "ask" }),
-        history: async (p, t) => ({
-          entries: [],
-          before: null,
-          archiveState: "active",
-        }),
+        history: async () => {
+          window.qaClipboard.historyReads++;
+          return { entries: [], before: null, archiveState: "active" };
+        },
         archiveState: async () => "active",
         catalogRevision: async () => ({ catalog: "1", project: "1" }),
         desktopSources: async () => [],
@@ -256,7 +269,7 @@ try {
                 return {};
               }),
       });
-    });
+    }, coldThreadId);
     for (const file of bundled.outputFiles)
       if (file.path.endsWith(".css"))
         await page.addStyleTag({ content: file.text });
@@ -275,6 +288,57 @@ try {
       ),
       false,
     );
+    if (entry === "sidebar") {
+      const editor = page.getByTestId("composer-input");
+      await editor.fill("unchanged draft");
+      const row = page.getByTestId("thread-" + coldThreadId);
+      const trigger = row.locator("..").getByRole("button", {
+        name: "整理会话 Cold peer target",
+      });
+      const before = await page.evaluate(() => [
+        window.qaClipboard.historyReads,
+        window.qaCalls.length,
+      ]);
+      const copyAction = page.getByRole("menuitem", {
+        name: "复制会话 ID",
+        exact: true,
+      });
+      await trigger.click();
+      await copyAction.click();
+      await page.getByText("已复制会话 ID", { exact: true }).waitFor();
+      assert.deepEqual(await page.evaluate(() => window.qaClipboard.writes), [
+        coldThreadId,
+      ]);
+      assert.ok(await trigger.evaluate((el) => el === document.activeElement));
+
+      await page.evaluate(() => {
+        window.qaClipboard.blocked = true;
+      });
+      await row.press("Shift+F10");
+      await copyAction.press("Enter");
+      await page.getByText("未能复制会话 ID", { exact: true }).waitFor();
+      assert.ok(await row.evaluate((el) => el === document.activeElement));
+      assert.deepEqual(
+        await page.evaluate(() => [
+          window.qaClipboard.historyReads,
+          window.qaCalls.length,
+        ]),
+        before,
+      );
+      assert.equal(
+        await page.getByTestId("thread-target").getAttribute("aria-current"),
+        "page",
+      );
+      assert.equal(await editor.inputValue(), "unchanged draft");
+      await editor.fill("");
+      await page
+        .getByTestId("catalog-notice")
+        .getByRole("button", { name: "关闭操作提示" })
+        .click();
+      console.log(
+        "PASS actual renderer: full cold-thread ID copied, no navigation/open, focus and draft preserved, clipboard denial visible",
+      );
+    }
     await page
       .getByRole("button", { name: "打开来源会话", exact: true })
       .click();

@@ -176,6 +176,9 @@ export const catalog: Record<string, [string, string]> = {
   ],
   清除: ["Clear ", "清除"],
 
+  "复制会话 ID": ["Copy conversation ID", "複製對話 ID"],
+  "已复制会话 ID": ["Conversation ID copied", "已複製對話 ID"],
+  "未能复制会话 ID": ["Could not copy conversation ID", "未能複製對話 ID"],
   恢复会话: ["Restore conversation", "還原對話"],
   收藏会话: ["Favorite conversation", "收藏對話"],
   归档会话: ["Archive conversation", "封存對話"],

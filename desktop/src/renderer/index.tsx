@@ -54,6 +54,7 @@ import type {
   DesktopDisplayNotice,
 } from "../shared";
 import { Ask, Dialog, IB, Icon, Mark, Message, Rich } from "./parts";
+import { copyFromGesture } from "./rich";
 import { Divider } from "./resize";
 import { useDrawerFocus } from "./drawer-focus";
 import {
@@ -5129,6 +5130,13 @@ function App() {
     action: ThreadAction,
   ) => {
     if (!id) return;
+    if (action === "copy-id") {
+      void copyFromGesture(id).then(
+        () => setCatalogNotice("已复制会话 ID"),
+        () => setCatalogNotice("未能复制会话 ID"),
+      );
+      return;
+    }
     if (action === "archive" || action === "restore") {
       void archiveAction(pid, id, action === "archive");
       return;
