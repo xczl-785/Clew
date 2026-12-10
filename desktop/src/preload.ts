@@ -33,6 +33,8 @@ const api: DesktopAPI = {
     return () => ipcRenderer.removeListener("cba:local-page", listener);
   },
   browserControlStop: (token) => call("browserControlStop", token),
+  browserControlPause: (token, paused) =>
+    call("browserControlPause", token, paused),
   onBrowserControl: (fn) => {
     const listener = (
       _: Electron.IpcRendererEvent,

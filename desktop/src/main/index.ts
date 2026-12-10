@@ -290,7 +290,8 @@ const projectSessions = new ProjectSessionGate();
 const localTerminals = new LocalTerminals();
 const userImageDrafts = new UserImageDrafts();
 const historyThumbnails = new HistoryThumbnails();
-const browserPreviews = new BrowserPreviews();
+let browserControlLocale = "zh-CN";
+const browserPreviews = new BrowserPreviews(() => browserControlLocale);
 registerLocalPageScheme();
 const localPages = new LocalPagePreviews((ref, state) => {
   if (ref.document === workbenchDocument && readyWorkbenchWindow(ref.owner))
@@ -1095,6 +1096,7 @@ function routes() {
         : { preference: text(preference, 32), version: text(version, 128) }),
     })) as LanguageState;
     activeLanguage = state;
+    browserControlLocale = state.locale;
     return state;
   };
   const confirmAction = async (
@@ -2410,6 +2412,11 @@ function routes() {
         registered.id,
         browserOwnerScope(registered, scope),
       );
+    },
+    browserControlPause: async (token, paused) => {
+      if (typeof paused !== "boolean")
+        throw Error("invalid_browser_control_state");
+      browserPreviews.control.setPaused(token, paused);
     },
     browserControlStop: async (token) => {
       browserPreviews.control.stop(token);

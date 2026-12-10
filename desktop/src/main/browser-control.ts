@@ -46,6 +46,12 @@ type Lease = {
   binding: Binding;
   changed: number;
   busy: boolean;
+  paused?: boolean;
+  navigating?: boolean;
+  needsObservation?: boolean;
+  point?: { x: number; y: number };
+  cancelPending?: () => void;
+  cancelVisualDelay?: () => void;
 };
 export type TaskOpen = {
   task: DesktopTaskSource;
@@ -216,6 +222,12 @@ export class BrowserControl {
   private refreshing: Lease | undefined;
   private notify?: (state: BrowserControlStatus | null) => void;
 
+  private readonly locale: () => string;
+
+  constructor(locale = () => "zh-CN") {
+    this.locale = locale;
+  }
+
   setStatusListener(listener: (state: BrowserControlStatus | null) => void) {
     this.notify = listener;
   }
@@ -228,7 +240,7 @@ export class BrowserControl {
       tab: lease.target.tab,
       stopToken: lease.binding.stopToken,
       origin: lease.target.origin,
-      phase,
+      phase: lease.paused ? "paused" : phase,
     });
   }
 
@@ -273,13 +285,23 @@ export class BrowserControl {
     return (
       !!binding &&
       !binding.stopped &&
+      this.lease?.paused !== true &&
       binding.targets.some((t) => t.tab === tab && this.current(t))
     );
   }
-  documentChanged(tab: string) {
+  documentChanged(tab: string, continueLease = false) {
     const lease = this.lease;
     if (lease?.target.tab === tab) {
+      if (continueLease) {
+        lease.navigating = true;
+        lease.needsObservation = true;
+        lease.changed++;
+        lease.cancelVisualDelay?.();
+        this.clear(lease, "clear");
+        return;
+      }
       this.lease = undefined;
+      lease.cancelVisualDelay?.();
       this.clear(lease, "invalidate");
       if (!this.opening && !this.refreshing) this.notify?.(null);
     }
@@ -296,6 +318,19 @@ export class BrowserControl {
       );
       if (at >= 0) binding.targets[at] = target;
     }
+    const lease = this.lease;
+    if (
+      lease?.navigating &&
+      lease.target.tab === target.tab &&
+      lease.target.contents === target.contents &&
+      lease.target.origin === target.origin &&
+      lease.target.project === target.project &&
+      lease.target.scope === target.scope
+    ) {
+      lease.target = target;
+      lease.navigating = false;
+      this.show(lease, "running");
+    }
   }
 
   reserveOpen(
@@ -311,6 +346,7 @@ export class BrowserControl {
     );
     if (!binding) return { problem: "browser_route_unmatched" };
     if (binding.stopped) return { problem: "browser_stopped" };
+    if (this.lease?.paused) return { problem: "client_unavailable" };
     const opening = this.opening;
     const url = address.href;
     if (
@@ -424,6 +460,26 @@ export class BrowserControl {
     );
   }
 
+  setPaused(token: unknown, paused: boolean) {
+    const lease = this.lease;
+    if (
+      !lease ||
+      lease.binding.stopToken !== token ||
+      !lease.binding.task.active ||
+      lease.binding.stopped ||
+      !lease.target.visible() ||
+      !!lease.paused === paused
+    )
+      return;
+    lease.changed++;
+    lease.paused = paused;
+    lease.needsObservation = true;
+    this.clear(lease, paused ? "pause" : "invalidate");
+    if (paused) lease.cancelPending?.();
+    else this.show(lease, "observing");
+    this.publish(lease, "running");
+  }
+
   stop(token: unknown) {
     const binding = Array.from(this.bindings.values()).find(
       (candidate) => candidate.stopToken === token,
@@ -474,6 +530,7 @@ export class BrowserControl {
     const lease = this.lease;
     if (lease?.binding === binding) {
       this.lease = undefined;
+      lease.cancelVisualDelay?.();
       this.clear(lease, "clear");
       changed = true;
     }
@@ -498,6 +555,7 @@ export class BrowserControl {
     }
     if (lease?.target.tab === tab) {
       this.lease = undefined;
+      lease.cancelVisualDelay?.();
       this.clear(lease, "clear");
       changed = true;
     }
@@ -519,15 +577,46 @@ export class BrowserControl {
     const lease = this.lease;
     if (lease?.target.tab !== tab) return;
     lease.changed++;
+    lease.cancelVisualDelay?.();
     this.clear(lease, "invalidate");
+    this.show(lease, "running");
   }
 
   hidden(tab: string) {
     const lease = this.lease;
-    if (lease?.target.tab === tab) this.clear(lease, "marker");
+    if (lease?.target.tab === tab) {
+      lease.cancelVisualDelay?.();
+      this.clear(lease, "marker");
+    }
   }
 
-  private clear(lease: Lease, kind: "clear" | "marker" | "invalidate") {
+  shown(tab: string) {
+    const lease = this.lease;
+    if (lease?.target.tab === tab && !lease.busy) this.show(lease, "running");
+  }
+
+  private show(lease: Lease, phase: "observing" | "acting" | "running") {
+    if (
+      lease.paused ||
+      lease.navigating ||
+      !this.valid(lease) ||
+      !lease.target.visible()
+    )
+      return;
+    void runBrowserProgram(lease.target.contents, {
+      kind: "overlay",
+      token: lease.token,
+      origin: lease.target.origin,
+      locale: this.locale(),
+      point: lease.point,
+      phase,
+    }).catch(() => {});
+  }
+
+  private clear(
+    lease: Lease,
+    kind: "clear" | "marker" | "invalidate" | "pause",
+  ) {
     if (!lease.target.contents.isDestroyed())
       void runBrowserProgram(lease.target.contents, {
         kind,
@@ -611,6 +700,12 @@ export class BrowserControl {
       return respond("listed", tabPage(action.offset));
 
     let lease = this.lease;
+    if (lease?.binding === binding && lease.paused)
+      return respond("browser_paused", {
+        next: "wait_for_user_to_return_control_then_observe",
+      });
+    if (lease?.binding === binding && lease.navigating)
+      return respond("page_loading");
     if (
       this.opening ||
       this.refreshing ||
@@ -644,18 +739,58 @@ export class BrowserControl {
       };
     }
     if (!this.valid(lease)) return respond("page_changed");
+    if (lease.needsObservation && action.action !== "observe")
+      return respond("observe_first");
 
     const referenceStart = binding.nextReference;
     if (action.action === "observe") binding.nextReference += 24;
     lease.busy = true;
     const revision = lease.changed;
-    this.publish(lease, action.action === "observe" ? "observing" : "acting");
+    const phase = action.action === "observe" ? "observing" : "acting";
+    this.publish(lease, phase);
+    if (action.action !== "screenshot") this.show(lease, phase);
     // Reserve one command at a time. The independent validation turn yields
     // before input: Stop/navigation/teardown can cancel any not-yet-dispatched
     // action. An action already dispatched to the page is not rolled back.
     let issued = false;
+    let finishPresentation: (() => void) | undefined;
+    const pauseResult = () =>
+      issued
+        ? { status: "action_outcome_unknown", started: true }
+        : {
+            status: "browser_paused",
+            next: "wait_for_user_to_return_control_then_observe",
+          };
+    const interrupted = new Promise<ReplyValue>((resolve) => {
+      lease.cancelPending = () => {
+        finishPresentation?.();
+        resolve(pauseResult());
+      };
+    });
+    const beat = (ms: number) =>
+      new Promise<void>((resolve) => {
+        const timeout = setTimeout(() => finishPresentation?.(), ms);
+        finishPresentation = () => {
+          clearTimeout(timeout);
+          finishPresentation = undefined;
+          resolve();
+        };
+      });
+    lease.cancelVisualDelay = () => finishPresentation?.();
     const live = () =>
-      this.valid(lease) && lease.changed === revision && expires > Date.now();
+      this.valid(lease) &&
+      !lease.paused &&
+      !lease.navigating &&
+      lease.changed === revision &&
+      expires > Date.now();
+    const revoked = () =>
+      lease.paused
+        ? pauseResult()
+        : {
+            status: binding.stopped
+              ? "browser_stopped"
+              : "revoked_before_dispatch",
+          };
     const request = async (): Promise<ReplyValue> => {
       // Broaden only ordinary DOM access to the actual permitted document.
       // The guest rechecks the exact URL; a later SPA route cannot inherit it.
@@ -669,6 +804,7 @@ export class BrowserControl {
         origin: lease.target.origin,
         zone: lease.target.zone,
         referenceStart,
+        locale: this.locale(),
         action,
       };
       if (!live())
@@ -727,11 +863,13 @@ export class BrowserControl {
             if (!safe()) return { status: "capture_ineligible" };
             captured = await lease.target.captureViewport(safe);
           } finally {
-            const same = await runBrowserProgram(lease.target.contents, {
-              ...args,
-              kind: "perform",
-              visible: false,
-            }).catch(() => ({ status: "capture_unavailable" }));
+            const same = safe()
+              ? await runBrowserProgram(lease.target.contents, {
+                  ...args,
+                  kind: "perform",
+                  visible: false,
+                }).catch(() => ({ status: "capture_unavailable" }))
+              : { status: "capture_unavailable" };
             if (!safe() || same.status !== "ready")
               captured = {
                 status: binding.stopped
@@ -747,6 +885,7 @@ export class BrowserControl {
             this.refreshing === lease &&
             this.bindings.get(binding.task.connection) === binding &&
             !binding.stopped &&
+            !lease.paused &&
             expires > Date.now();
           const outcome = await lease.target.refreshDocument(current, () => {
             issued = true;
@@ -764,34 +903,60 @@ export class BrowserControl {
             ...(issued ? { observation_required: true } : {}),
           };
         }
-        issued = lease.target.zone === "local" || action.action !== "click";
+        if (lease.target.visible()) {
+          const presented = await runBrowserProgram(lease.target.contents, {
+            ...args,
+            kind: "present",
+            visible: true,
+          });
+          if (!live()) return revoked();
+          if (presented.status !== "ready")
+            return boundedResult(action, presented);
+          const point = presented.point;
+          if (
+            point &&
+            typeof point === "object" &&
+            "x" in point &&
+            "y" in point &&
+            typeof point.x === "number" &&
+            typeof point.y === "number" &&
+            Number.isFinite(point.x) &&
+            Number.isFinite(point.y)
+          ) {
+            lease.point = { x: point.x, y: point.y };
+            await beat(220);
+            if (!live()) return revoked();
+            if (lease.target.visible()) {
+              const pressed = await runBrowserProgram(lease.target.contents, {
+                ...args,
+                kind: "press",
+                visible: true,
+              });
+              if (!live()) return revoked();
+              if (pressed.status !== "ready")
+                return boundedResult(action, pressed);
+              await beat(120);
+            }
+          }
+        }
+        if (!live()) return revoked();
+        // A public fragment click can scroll in the guest before its reply.
+        // Once submitted, a takeover cannot prove no action was issued.
+        issued = true;
       }
-      const outcome = await runBrowserProgram(lease.target.contents, {
-        ...args,
-        kind: "perform",
-        visible: lease.target.visible(),
-      });
+      const dispatchAction = () =>
+        runBrowserProgram(lease.target.contents, {
+          ...args,
+          kind: "perform",
+          visible: false,
+        });
+      const outcome = await dispatchAction();
       if (
         lease.target.zone === "public" &&
         action.action === "click" &&
         outcome.status === "navigate_link"
       ) {
-        if (!live())
-          return {
-            status: binding.stopped
-              ? "browser_stopped"
-              : "revoked_before_dispatch",
-          };
-        // Let the visible native marker register before changing documents.
-        // A Stop during this yield still prevents the external navigation.
-        if (lease.target.visible())
-          await new Promise((resolve) => setTimeout(resolve, 160));
-        if (!live())
-          return {
-            status: binding.stopped
-              ? "browser_stopped"
-              : "revoked_before_dispatch",
-          };
+        if (!live()) return revoked();
         issued = true;
         const arrived = await lease.target.navigatePublic(outcome.url);
         return this.bindings.get(binding.task.connection) === binding &&
@@ -807,7 +972,9 @@ export class BrowserControl {
       if (
         issued &&
         outcome.status === "action_issued" &&
-        this.valid(lease) &&
+        this.lease === lease &&
+        !lease.paused &&
+        (this.valid(lease) || lease.navigating) &&
         expires > Date.now()
       )
         return { status: "action_issued", observation_required: true };
@@ -823,7 +990,9 @@ export class BrowserControl {
     const deadline = new Promise<ReplyValue>((resolve) => {
       timeout = setTimeout(
         () => {
-          if (this.lease === lease) this.documentChanged(lease.target.tab);
+          if (this.lease === lease && !lease.paused)
+            this.documentChanged(lease.target.tab);
+          finishPresentation?.();
           resolve({
             status: issued ? "action_outcome_unknown" : "expired",
             ...(issued && action.action === "refresh"
@@ -838,18 +1007,26 @@ export class BrowserControl {
         Math.max(1, Math.min(2600, expires - Date.now())),
       );
     });
-    void Promise.race([request(), deadline])
+    void Promise.race([request(), deadline, interrupted])
       .catch((): ReplyValue => ({
         status: issued ? "action_outcome_unknown" : "unavailable",
       }))
       .then((outcome) => {
         clearTimeout(timeout);
+        finishPresentation?.();
+        if (outcome.status === "observed" && live())
+          lease.needsObservation = false;
+        lease.cancelPending = undefined;
+        lease.cancelVisualDelay = undefined;
         lease.busy = false;
         if (this.refreshing === lease) {
           this.refreshing = undefined;
           if (this.lease !== lease && !this.opening) this.notify?.(null);
         }
-        if (this.lease === lease) this.publish(lease, "running");
+        if (this.lease === lease) {
+          this.publish(lease, "running");
+          this.show(lease, "running");
+        }
         const { capturePng, ...receipt } = outcome;
         return reply(
           id,
