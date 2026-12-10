@@ -9,7 +9,7 @@ import {
 } from "../src/main/browser-preview-url.ts";
 
 const tick = () => new Promise(setImmediate);
-function scenario(run) {
+function scenario(run, visual) {
   const control = new BrowserControl();
   const origin = "http://127.0.0.1:3901";
   const commands = [],
@@ -35,6 +35,9 @@ function scenario(run) {
         assert.equal(gesture, false);
         const args = JSON.parse(code.slice(code.lastIndexOf("})(") + 3, -1));
         commands.push(args);
+        if (args.kind === "overlay") return { status: "ready" };
+        if (args.kind === "present" || args.kind === "press")
+          return visual?.(args) ?? { status: "ready" };
         return run?.(args) ?? { status: "observed", controls: [], visible: [] };
       },
     },
@@ -749,4 +752,117 @@ test("candidate 13 is reachable and truncation offers another bounded list page"
   await tick();
   assert.equal(f.replies.at(-1).outcome.status, "observed");
   assert.equal(f.status.at(-1).tab, "tab-13");
+});
+
+test("takeover cancels a not-yet-dispatched action, replies promptly, and requires observation after return", async () => {
+  const f = scenario(
+    (args) =>
+      args.kind === "check"
+        ? { status: "ready" }
+        : args.kind === "perform" && args.action.action === "click"
+          ? { status: "action_issued" }
+          : undefined,
+    () => ({ status: "ready", point: { x: 20, y: 40 } }),
+  );
+  f.start();
+  f.request(1, { action: "observe" });
+  await tick();
+  const token = f.status.at(-1).stopToken;
+  f.request(2, { action: "click", reference: 1 });
+  await tick();
+  assert(f.commands.some((c) => c.kind === "present"));
+  f.control.setPaused("wrong-token", true);
+  assert.equal(f.status.at(-1).phase, "acting");
+  f.control.setPaused(token, true);
+  await tick();
+  assert.equal(f.status.at(-1).phase, "paused");
+  assert.equal(f.replies.at(-1).outcome.status, "browser_paused");
+  f.request(3, { action: "observe" });
+  assert.equal(f.replies.at(-1).outcome.status, "browser_paused");
+  f.control.setPaused(token, false);
+  f.request(4, { action: "scroll", direction: "down" });
+  assert.equal(f.replies.at(-1).outcome.status, "observe_first");
+  f.request(5, { action: "observe" });
+  await tick();
+  assert.equal(f.replies.at(-1).outcome.status, "observed");
+  assert.equal(
+    f.commands.filter(
+      (c) => c.kind === "perform" && c.action.action === "click",
+    ).length,
+    0,
+  );
+  assert.equal(f.replies.filter((r) => r.id === 2).length, 1);
+  f.control.stop(token);
+  f.request(6, { action: "observe" });
+  assert.equal(f.replies.at(-1).outcome.status, "browser_stopped");
+});
+
+test("same-origin replacement remounts a lease without accepting stale refs", async () => {
+  const f = scenario();
+  f.start();
+  f.request(1, { action: "observe" });
+  await tick();
+  f.control.documentChanged("tab-a", true);
+  f.request(2, { action: "observe" });
+  assert.equal(f.replies.at(-1).outcome.status, "page_loading");
+  f.control.replaceDocument({ ...f.target });
+  assert.equal(f.commands.at(-1).kind, "overlay");
+  f.request(3, { action: "click", reference: 1 });
+  assert.equal(f.replies.at(-1).outcome.status, "observe_first");
+  f.request(4, { action: "observe" });
+  await tick();
+  assert.equal(f.replies.at(-1).outcome.status, "observed");
+  f.control.hidden("tab-a");
+  assert.equal(f.commands.at(-1).kind, "marker");
+  f.control.reset();
+  assert.equal(f.commands.at(-1).kind, "clear");
+});
+
+test("expiry during the visual beat does not dispatch any page input", async () => {
+  const f = scenario(
+    (c) => (c.kind === "check" ? { status: "ready" } : undefined),
+    () => ({ status: "ready", point: { x: 10, y: 10 } }),
+  );
+  f.start();
+  f.request(1, { action: "observe" });
+  await tick();
+  f.request(
+    2,
+    { action: "click", reference: 1 },
+    { expires_at_ms: Date.now() + 35 },
+  );
+  await new Promise((resolve) => setTimeout(resolve, 75));
+  assert.equal(f.replies.at(-1).outcome.status, "expired");
+  assert(f.commands.some((c) => c.kind === "present"));
+  assert(
+    !f.commands.some(
+      (c) => c.kind === "perform" && c.action.action === "click",
+    ),
+  );
+});
+
+test("takeover after dispatch reports uncertain outcome once even if the guest later replies", async () => {
+  let finish;
+  const f = scenario((c) => {
+    if (c.kind === "check") return { status: "ready" };
+    if (c.kind === "perform" && c.action.action === "click")
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+  });
+  f.start();
+  f.request(1, { action: "observe" });
+  await tick();
+  f.request(2, { action: "click", reference: 1 });
+  await tick();
+  assert(finish);
+  f.control.setPaused(f.status.at(-1).stopToken, true);
+  await tick();
+  assert.deepEqual(f.replies.at(-1).outcome, {
+    status: "action_outcome_unknown",
+    started: true,
+  });
+  finish({ status: "action_issued" });
+  await tick();
+  assert.equal(f.replies.filter((r) => r.id === 2).length, 1);
 });

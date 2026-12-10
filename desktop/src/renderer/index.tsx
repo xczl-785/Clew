@@ -5325,6 +5325,11 @@ function App() {
       }
       background={controlSurface !== "preview"}
       stop={() => stopBrowserControl(control.stopToken)}
+      handoff={(paused) => {
+        void api.browserControlPause(control.stopToken, paused).catch(() =>
+          fail(translate("无法切换网页控制权。", "Could not transfer browser control.", "無法切換網頁控制權。")),
+        );
+      }}
     />
   );
   const workbench = (

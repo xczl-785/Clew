@@ -116,7 +116,11 @@ type TaskOpenResult =
 export class BrowserPreviews {
   private tabs = new Map<string, Preview>();
   private active?: Preview;
-  readonly control = new BrowserControl();
+  readonly control: BrowserControl;
+
+  constructor(locale?: () => string) {
+    this.control = new BrowserControl(locale);
+  }
 
   open(owner: BrowserWindow, document: number, project: string, scope: string) {
     const id = randomUUID();
@@ -421,7 +425,8 @@ export class BrowserPreviews {
         else retireCaptureOutside(event.url);
         tab.documentRevision++;
         if (blocked) this.control.closeTab(tab.id);
-        else if (!guest.initialAgentOpen) this.control.documentChanged(tab.id);
+        else if (!guest.initialAgentOpen)
+          this.control.documentChanged(tab.id, true);
         if (blocked) return;
       }
       if (
@@ -476,6 +481,7 @@ export class BrowserPreviews {
         this.patch(tab, { loading: false });
         const target = this.agentTarget(tab);
         if (target && !tab.state.problem) this.control.replaceDocument(target);
+        else this.control.documentChanged(tab.id);
       }
     });
     wc.on("render-process-gone", () => {
@@ -893,7 +899,7 @@ export class BrowserPreviews {
       action === "forward"
     ) {
       tab.documentRevision++;
-      if (action === "reload") this.control.documentChanged(tab.id);
+      if (action === "reload") this.control.documentChanged(tab.id, true);
       else this.control.closeTab(tab.id);
       if (tab.guest) {
         tab.guest.navigationOrigin = undefined;
@@ -1029,7 +1035,9 @@ export class BrowserPreviews {
       return;
     }
     view.setBounds({ x, y, width: w, height: h });
+    const wasVisible = view.getVisible();
     view.setVisible(true);
+    if (!wasVisible) this.control.shown(tab.id);
   }
 
   hideActiveMarker() {

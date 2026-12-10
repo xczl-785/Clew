@@ -89,15 +89,22 @@ export function BrowserControlBar({
   target,
   background,
   stop,
+  handoff,
 }: {
   status: BrowserControlStatus;
   target?: string;
   background: boolean;
   stop: () => void;
+  handoff: (paused: boolean) => void;
 }) {
   const t = useI18n();
-  const label =
-    status.phase === "opening"
+  const paused = status.phase === "paused";
+  const handoffLabel = paused
+    ? t("交还 Agent", "Return control", "交還 Agent")
+    : t("我来操作", "Take over", "我來操作");
+  const label = paused
+    ? t("你正在操作", "You’re in control", "你正在操作")
+    : status.phase === "opening"
       ? t("Agent 打开中", "Agent opening", "Agent 開啟中")
       : status.phase === "observing"
         ? t("Agent 查看中", "Agent viewing", "Agent 查看中")
@@ -128,7 +135,7 @@ export function BrowserControlBar({
           "Agent 查看網頁時，有限的可見內容會進入目前模型和會話。",
         )}
       >
-        {background ? backgroundLabel : label}
+        {background && !paused ? backgroundLabel : label}
       </span>
       <bdi title={identity}>
         {target && <span>{target}</span>}
@@ -137,6 +144,16 @@ export function BrowserControlBar({
           {status.origin}
         </span>
       </bdi>
+      {!background && status.phase !== "opening" && (
+        <button
+          type="button"
+          data-testid="browser-control-handoff"
+          aria-pressed={paused}
+          onClick={() => handoff(!paused)}
+        >
+          {handoffLabel}
+        </button>
+      )}
       <button
         type="button"
         data-testid="browser-control-stop"
@@ -145,7 +162,7 @@ export function BrowserControlBar({
         onClick={stop}
       >
         <Icon n="stop" size={13} />
-        {background ? t("停止", "Stop", "停止") : stopLabel}
+        {t("停止", "Stop", "停止")}
       </button>
     </section>
   );

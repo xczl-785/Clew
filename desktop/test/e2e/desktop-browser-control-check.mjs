@@ -544,7 +544,7 @@ const samplePointer = async (guest) => {
   const actual = await app.evaluate(async ({ webContents }, id) => {
     const wc = webContents.fromId(id);
     const hit = await wc.executeJavaScript(
-      "(()=>{const e=document.querySelector('[data-cba-agent-pointer]');const r=e?.getBoundingClientRect();const c=document.querySelector('#apply').getBoundingClientRect();return r&&{x:r.x,y:r.y,expected:[c.x+c.width/2,c.y+c.height/2],inner:[innerWidth,innerHeight],pointer:getComputedStyle(e).pointerEvents}})()",
+      "(()=>{const e=document.querySelector('[data-cba-agent-pointer]');const r=e?.getBoundingClientRect();const c=document.querySelector('#apply').getBoundingClientRect();return r&&{x:c.x+c.width/2,y:c.y+c.height/2,viewport:[r.x,r.y,r.width,r.height],inner:[innerWidth,innerHeight],pointer:getComputedStyle(e).pointerEvents,closed:e.shadowRoot===null}})()",
     );
     if (!hit) return null;
     const image = await wc.capturePage();
@@ -562,7 +562,7 @@ const samplePointer = async (guest) => {
         if (
           data[i] > 214 &&
           data[i + 1] > 77 &&
-          data[i + 1] < 128 &&
+          data[i + 1] < 140 &&
           data[i + 2] > 77 &&
           data[i + 2] < 128
         )
@@ -580,8 +580,8 @@ const samplePointer = async (guest) => {
       }),
   );
   assert.equal(actual.hit.pointer, "none");
-  assert(Math.abs(actual.hit.x - actual.hit.expected[0]) < 1);
-  assert(Math.abs(actual.hit.y - actual.hit.expected[1]) < 1);
+  assert.deepEqual(actual.hit.viewport, [0, 0, ...actual.hit.inner]);
+  assert.equal(actual.hit.closed, true);
   if (process.env.CLEW_RENDERER_OUTPUT) {
     await mkdir(process.env.CLEW_RENDERER_OUTPUT, { recursive: true });
     await writeFile(

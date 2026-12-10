@@ -21,9 +21,18 @@ export type BrowserControlAction =
   | { action: "scroll"; direction: "up" | "down" };
 type ProgramCall =
   | { kind: "clear" | "invalidate"; token: string }
-  | { kind: "marker"; token: string }
+  | { kind: "marker" | "pause"; token: string }
   | {
-      kind: "check" | "perform";
+      kind: "overlay";
+      token: string;
+      origin: string;
+      locale: string;
+      point?: Position;
+      phase: "observing" | "acting" | "running";
+    }
+  | {
+      kind: "check" | "present" | "press" | "perform";
+      locale?: string;
       token: string;
       origin: string;
       zone: "local" | "public";
@@ -58,7 +67,15 @@ type GuestState = {
   owner: string;
   page: string;
   refs: Map<number, Ref>;
-  marker?: AbortController;
+  overlay?: {
+    host: HTMLElement;
+    edge: HTMLElement;
+    cursor: HTMLElement;
+    label: HTMLElement;
+    outline: HTMLElement;
+    ripple: HTMLElement;
+    point: Position;
+  };
   capture?: {
     observer: MutationObserver;
     changed: () => boolean;
@@ -72,22 +89,45 @@ function browserProgram(input: ProgramCall) {
     __cba_browser_actions_v1?: GuestState;
   };
   let state = realm.__cba_browser_actions_v1;
-  if (!("action" in input)) {
+  if (!("action" in input) && input.kind !== "overlay") {
     if (state?.owner === input.token) {
-      state.marker?.abort();
+      const view = state.overlay;
+      if (input.kind === "pause" && view) {
+        // The short fade is decorative; authority and references are already
+        // gone. A later resume, hide or Stop can remove this exact instance.
+        view.cursor.hidden = true;
+        view.outline.hidden = true;
+        const owner = state;
+        const fade = view.host.animate([{ opacity: 1 }, { opacity: 0 }], {
+          duration: 140,
+          fill: "forwards",
+        });
+        void fade.finished
+          .then(() => {
+            if (owner.overlay === view) {
+              view.host.remove();
+              owner.overlay = undefined;
+            }
+          })
+          .catch(() => {});
+      } else {
+        view?.host.remove();
+        state.overlay = undefined;
+      }
       if (input.kind === "clear") delete realm.__cba_browser_actions_v1;
       if (input.kind !== "marker") {
         state.capture?.observer.disconnect();
         state.capture = undefined;
       }
-      if (input.kind === "invalidate") state.refs.clear();
+      if (input.kind === "invalidate" || input.kind === "pause")
+        state.refs.clear();
     }
     return { status: "cleared" };
   }
   if (window.top !== window || location.origin !== input.origin)
     return { status: "page_changed" };
   if (state?.owner !== input.token) {
-    state?.marker?.abort();
+    state?.overlay?.host.remove();
     state?.capture?.observer.disconnect();
     state = realm.__cba_browser_actions_v1 = {
       owner: input.token,
@@ -101,7 +141,18 @@ function browserProgram(input: ProgramCall) {
   if (current.page !== location.href) {
     current.page = location.href;
     current.refs.clear();
-    current.marker?.abort();
+    hideTarget();
+  }
+  if (input.kind === "overlay") {
+    const view = overlay(input.point);
+    view.edge.dataset.phase = input.phase;
+    if (!view.label.textContent)
+      view.label.textContent = actionLabel("observe", input.locale);
+    if (input.phase === "observing") {
+      hideTarget();
+      view.label.textContent = actionLabel("observe", input.locale);
+    }
+    return { status: "ready" };
   }
   const action = input.action;
   const origin = input.origin;
@@ -234,6 +285,8 @@ function browserProgram(input: ProgramCall) {
       (previous.changed() || previous.observer.takeRecords().length > 0);
     previous?.observer.disconnect();
     current.capture = undefined;
+    if (input.kind === "perform")
+      current.overlay?.host.style.setProperty("display", "block", "important");
     const viewport = [
       location.href,
       innerWidth,
@@ -260,13 +313,22 @@ function browserProgram(input: ProgramCall) {
         status: "restricted_page",
         reason: "editable_or_sensitive_surface",
       };
-    if (input.kind === "perform")
+    if (input.kind === "perform") {
       return {
         status:
           previous && !changed && previous.viewport === viewport
             ? "ready"
             : "page_changed",
       };
+    }
+    async function settled() {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      return { status: "ready" };
+    }
+    const hadOverlay = !!current.overlay?.host.isConnected;
+    current.overlay?.host.style.setProperty("display", "none", "important");
     let mutated = false;
     const observer = new MutationObserver(() => {
       mutated = true;
@@ -278,7 +340,7 @@ function browserProgram(input: ProgramCall) {
       characterData: true,
     });
     current.capture = { observer, changed: () => mutated, viewport };
-    return { status: "ready" };
+    return hadOverlay ? settled() : { status: "ready" };
   }
   if (action.action === "refresh") {
     if (document.readyState === "loading") return { status: "page_loading" };
@@ -425,59 +487,151 @@ function browserProgram(input: ProgramCall) {
     };
   }
 
-  function paintPointer(point: Position) {
-    current.marker?.abort();
-    const life = (current.marker = new AbortController());
-    const pin = document.createElement("span");
-    pin.setAttribute("aria-hidden", "true");
-    pin.setAttribute("data-cba-agent-pointer", "");
-    // Decorative only: guest CSS should not make it capture input. No path,
-    // content, reference, secret, or grant identifier is written to the DOM.
-    const fixed = {
+  function overlay(point?: Position) {
+    if (current.overlay?.host.isConnected) return current.overlay;
+    const host = document.createElement("div");
+    host.setAttribute("aria-hidden", "true");
+    host.setAttribute("data-cba-agent-pointer", "");
+    for (const [key, value] of Object.entries({
       all: "initial",
       position: "fixed",
-      left: point.x + "px",
-      top: point.y + "px",
-      width: "26px",
-      height: "28px",
+      inset: "0",
       display: "block",
-      "z-index": "2147483647",
       "pointer-events": "none",
+      "z-index": "2147483647",
       contain: "strict",
+      overflow: "hidden",
+    }))
+      host.style.setProperty(key, value, "important");
+    const root = host.attachShadow({ mode: "closed" });
+    const style = new CSSStyleSheet();
+    style.replaceSync(`
+      *, *::before, *::after { pointer-events:none!important; box-sizing:border-box; }
+      .edge,.cursor,.outline,.ripple { position:absolute; }
+      .edge { inset:0; box-shadow:inset 0 0 18px #7564e889,inset 0 0 0 2px #a99eff9c; opacity:.65; }
+      .edge[data-phase=observing] { animation:breathe 1.8s ease-in-out infinite alternate; }
+      .edge[data-phase=acting] { opacity:1; }
+      .cursor { top:0; left:0; transition:transform 220ms cubic-bezier(.2,.72,.24,1); }
+      svg { display:block; filter:drop-shadow(0 2px 3px #19132c8c); transform-origin:3px 3px; }
+      .label { position:absolute; left:16px; top:19px; padding:3px 7px; white-space:nowrap; border-radius:10px; font:600 11px/1.35 system-ui,sans-serif; color:white; background:#38306c; box-shadow:0 1px 5px #19132c80; }
+      .outline { border:2px solid #a89bfc; border-radius:5px; box-shadow:0 0 9px #7564e8aa; background:#7564e818; }
+      .ripple { top:-8px; left:-8px; width:20px; height:20px; border:2px solid #a89bfc; border-radius:50%; opacity:0; }
+      @keyframes breathe { from { opacity:.45 } to {opacity:.8} }
+    `);
+    root.adoptedStyleSheets = [style];
+    const make = (name: string) => {
+      const el = document.createElement("div");
+      el.className = name;
+      return el;
     };
-    for (const [k, v] of Object.entries(fixed))
-      pin.style.setProperty(k, v, "important");
-    const root = pin.attachShadow({ mode: "closed" });
+    const edge = make("edge"),
+      cursor = make("cursor"),
+      label = make("label"),
+      outline = make("outline"),
+      ripple = make("ripple");
+    outline.hidden = true;
     const ns = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(ns, "svg");
-    svg.setAttribute("width", "26");
-    svg.setAttribute("height", "28");
+    svg.setAttribute("width", "23");
+    svg.setAttribute("height", "24");
     svg.setAttribute("viewBox", "0 0 26 28");
-    svg.style.pointerEvents = "none";
     const arrow = document.createElementNS(ns, "path");
     arrow.setAttribute("d", "M2 2v20l5-5 4 8 4-2-4-8h8Z");
-    arrow.setAttribute("fill", "#6366f1");
+    arrow.setAttribute("fill", "#7361e4");
     arrow.setAttribute("stroke", "#fff");
     arrow.setAttribute("stroke-width", "1.6");
     arrow.setAttribute("stroke-linejoin", "round");
     svg.append(arrow);
-    root.append(svg);
-    document.documentElement.append(pin);
-    const dismiss = () => life.abort();
-    const timeout = setTimeout(dismiss, 900);
-    life.signal.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timeout);
-        pin.remove();
-      },
-      { once: true },
-    );
-    window.addEventListener("scroll", dismiss, {
-      capture: true,
-      signal: life.signal,
+    cursor.append(ripple, svg, label);
+    root.append(edge, outline, cursor);
+    document.documentElement.append(host);
+    const initial = point ?? { x: innerWidth * 0.5, y: innerHeight * 0.47 };
+    const viewportPoint = {
+      x: Math.min(Math.max(0, innerWidth - 30), Math.max(0, initial.x)),
+      y: Math.min(Math.max(0, innerHeight - 30), Math.max(0, initial.y)),
+    };
+    cursor.style.transform = `translate(${viewportPoint.x}px,${viewportPoint.y}px)`;
+    return (current.overlay = {
+      host,
+      edge,
+      cursor,
+      label,
+      outline,
+      ripple,
+      point: viewportPoint,
     });
-    window.addEventListener("resize", dismiss, { signal: life.signal });
+  }
+  function hideTarget() {
+    if (current.overlay) current.overlay.outline.hidden = true;
+  }
+  function actionLabel(name: BrowserControlAction["action"], locale?: string) {
+    const labels: Record<string, [string, string, string]> = {
+      observe: ["查看中", "Viewing", "查看中"],
+      click: ["点击", "Click", "點擊"],
+      type: ["输入", "Typing", "輸入"],
+      set_range: ["调节", "Adjusting", "調整"],
+      select_option: ["选择", "Selecting", "選擇"],
+      scroll: ["滚动", "Scrolling", "捲動"],
+      canvas_wheel: ["滚动", "Scrolling", "捲動"],
+    };
+    return (labels[name] ?? labels.observe!)[
+      locale === "en" ? 1 : locale === "zh-Hant" ? 2 : 0
+    ];
+  }
+  function presentActionVisual(point?: Position, element?: Element) {
+    if (!("action" in input) || !input.visible) return { status: "ready" };
+    const view = overlay();
+    view.edge.dataset.phase = "acting";
+    view.label.textContent = actionLabel(action.action, input.locale);
+    if (input.kind === "press") {
+      const svg = view.cursor.querySelector("svg");
+      if (action.action === "scroll" || action.action === "canvas_wheel") {
+        view.label.animate(
+          [
+            { transform: "translateY(0)" },
+            { transform: "translateY(-3px)" },
+            { transform: "translateY(0)" },
+          ],
+          180,
+        );
+      } else {
+        svg?.animate(
+          [
+            { transform: "scale(1)" },
+            { transform: "scale(.78)" },
+            { transform: "scale(1)" },
+          ],
+          160,
+        );
+        view.ripple.animate(
+          [
+            { transform: "scale(.45)", opacity: 0.8 },
+            { transform: "scale(2.5)", opacity: 0 },
+          ],
+          340,
+        );
+      }
+      return { status: "ready" };
+    }
+    if (point) {
+      // Commit the initial pose so a newly mounted cursor also slides into place.
+      view.cursor.getBoundingClientRect();
+      view.cursor.style.transform = `translate(${point.x}px,${point.y}px)`;
+      view.point = point;
+      view.label.style.left = point.x > innerWidth - 106 ? "auto" : "16px";
+      view.label.style.right = point.x > innerWidth - 106 ? "2px" : "auto";
+      view.label.style.top = point.y > innerHeight - 35 ? "-17px" : "19px";
+    }
+    const rect = element?.getBoundingClientRect();
+    view.outline.hidden = !rect;
+    if (rect)
+      Object.assign(view.outline.style, {
+        left: rect.left + "px",
+        top: rect.top + "px",
+        width: rect.width + "px",
+        height: rect.height + "px",
+      });
+    return { status: "ready", point: view.point };
   }
 
   if (action.action === "observe") {
@@ -562,7 +716,9 @@ function browserProgram(input: ProgramCall) {
   }
   if (action.action === "scroll") {
     if (input.kind === "check") return { status: "ready" };
-    current.marker?.abort();
+    if (input.kind === "present" || input.kind === "press")
+      return presentActionVisual();
+    hideTarget();
     current.refs.clear();
     const amount = Math.max(80, Math.floor(innerHeight * 0.65));
     window.scrollBy(0, action.direction === "down" ? amount : -amount);
@@ -591,8 +747,10 @@ function browserProgram(input: ProgramCall) {
     if (document.elementFromPoint(point.x, point.y) !== element)
       return { status: "target_obscured" };
     if (input.kind === "check") return { status: "ready" };
+    if (input.kind === "present" || input.kind === "press")
+      return presentActionVisual(point, element);
     current.refs.clear();
-    if (input.visible) paintPointer(point);
+
     // One wheel event scoped to the observed element. No trusted user gesture,
     // focus, pointer press or default workbench/document scroll.
     element.dispatchEvent(
@@ -682,6 +840,8 @@ function browserProgram(input: ProgramCall) {
   )
     return { status: "unsupported_target" };
   if (input.kind === "check") return { status: "ready" };
+  if (input.kind === "present" || input.kind === "press")
+    return presentActionVisual(point, element);
   current.refs.clear();
 
   if (publicPage) {
@@ -691,7 +851,7 @@ function browserProgram(input: ProgramCall) {
     // Don't fire a site's click/input handler. In-document fragments are a
     // read/navigation aid only. Other destinations go back to the trusted
     // host for URL policy and native navigation, never through page scripts.
-    if (input.visible) paintPointer(point);
+
     if (
       destination.pathname === location.pathname &&
       !location.search &&
@@ -702,20 +862,20 @@ function browserProgram(input: ProgramCall) {
           decodeURIComponent(destination.hash.slice(1)),
         );
         if (!section) return { status: "unsupported_target" };
-        if (input.visible) paintPointer(point);
+
         section.scrollIntoView();
         return { status: "action_issued", observation_required: true };
       } catch {
         return { status: "unsupported_target" };
       }
     }
-    if (input.visible) paintPointer(point);
+
     return { status: "navigate_link", url: destination.href };
   }
 
   // Use the exact element and present its hit only at dispatch. No mouse
   // injection, native focus changes, synthetic drag trajectory or key hooks.
-  if (input.visible) paintPointer(point);
+
   if (action.action === "click") (element as HTMLElement).click();
   else if (valueControl) {
     valueControl();

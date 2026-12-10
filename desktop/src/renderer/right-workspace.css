@@ -567,6 +567,7 @@
   white-space: nowrap;
   app-region: no-drag;
 }
-.browser-control-bar > button:hover {
+.browser-control-bar > button:hover,
+.browser-control-bar > button[aria-pressed="true"] {
   background: var(--workbench-hover);
 }

@@ -24,7 +24,13 @@ try {
   let body;
   // Pure synthetic document: every request is satisfied locally by the harness.
   await page.route("**/*", (route) =>
-    route.fulfill({ contentType: "text/html", body: "<!doctype html>" + body }),
+    route.fulfill({
+      contentType: "text/html",
+      body: "<!doctype html>" + body,
+      ...(route.request().url().endsWith("/overlay")
+        ? { headers: { "Content-Security-Policy": "style-src 'none'" } }
+        : {}),
+    }),
   );
   const contents = {
     executeJavaScriptInIsolatedWorld: (_world, [{ code }]) =>
@@ -44,6 +50,108 @@ try {
     body = markup;
     await page.goto(origin + pathname);
   };
+  await open("<button>Try action</button><p>Visible fixture</p>", "/overlay");
+  const baselinePixels = await page.screenshot();
+  const overlayArgs = {
+    kind: "overlay",
+    token: args.token,
+    origin,
+    locale: "en",
+    phase: "observing",
+  };
+  const mount = () => runBrowserProgram(contents, overlayArgs);
+  const overlay = page.locator("[data-cba-agent-pointer]");
+  await mount();
+  const id = (
+    await runBrowserProgram(contents, {
+      ...args,
+      kind: "perform",
+      action: { action: "observe" },
+      visible: true,
+    })
+  ).controls[0].reference;
+  assert.equal(await overlay.count(), 1);
+  assert.equal(await overlay.evaluate((el) => el.shadowRoot), null);
+  assert.equal(
+    await overlay.evaluate((el) => getComputedStyle(el).pointerEvents),
+    "none",
+  );
+  const clickArgs = {
+    ...args,
+    action: { action: "click", reference: id },
+    visible: true,
+  };
+  const visual = await runBrowserProgram(contents, {
+    ...clickArgs,
+    kind: "present",
+  });
+  assert.equal(visual.status, "ready");
+  assert(visual.point.x > 0);
+  await page.waitForTimeout(230);
+  const coated = await page.screenshot();
+  assert.equal(coated.equals(baselinePixels), false);
+  const hasCursorInk = await page.evaluate(
+    async ({ png, point }) => {
+      const bytes = Uint8Array.from(atob(png), (ch) => ch.charCodeAt(0));
+      const bitmap = await createImageBitmap(
+        new Blob([bytes], { type: "image/png" }),
+      );
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const context = canvas.getContext("2d");
+      context.drawImage(bitmap, 0, 0);
+      const data = context.getImageData(
+        Math.round(point.x),
+        Math.round(point.y),
+        20,
+        23,
+      ).data;
+      for (let i = 0; i < data.length; i += 4)
+        if (
+          data[i] >= 108 &&
+          data[i] <= 125 &&
+          data[i + 1] >= 90 &&
+          data[i + 1] <= 108 &&
+          data[i + 2] >= 218 &&
+          data[i + 2] <= 235
+        )
+          return true;
+      return false;
+    },
+    { png: coated.toString("base64"), point: visual.point },
+  );
+  assert(hasCursorInk, "the virtual pointer visibly reached the actual target");
+
+  await runBrowserProgram(contents, { ...clickArgs, kind: "press" });
+  await page.waitForTimeout(950);
+  assert.equal(await overlay.count(), 1, "the 900ms teardown is gone");
+  assert.equal((await program("check", "local")).status, "ready");
+  assert.equal(
+    await overlay.evaluate((el) => getComputedStyle(el).display),
+    "none",
+  );
+  assert(
+    (await page.screenshot()).equals(baselinePixels),
+    "model pixels contain no overlay",
+  );
+  assert.equal((await program("perform", "local")).status, "ready");
+  assert.equal(
+    await overlay.evaluate((el) => getComputedStyle(el).display),
+    "block",
+  );
+  await runBrowserProgram(contents, { kind: "marker", token: args.token });
+  assert.equal(
+    await overlay.count(),
+    0,
+    "hidden tabs clean up the lease visuals",
+  );
+  await open("<button>New document</button>");
+  await runBrowserProgram(contents, { ...overlayArgs, point: visual.point });
+  assert.equal(await overlay.count(), 1);
+  await runBrowserProgram(contents, { kind: "clear", token: args.token });
+  assert.equal(await overlay.count(), 0);
+  console.log(
+    "PASS lease overlay survives actions, remains pointer-inert and closed under CSP, is absent from captured pixels, and cleans up",
+  );
   for (const zone of ["local", "public"]) {
     await open(`<main><button>Change frame</button><canvas width="48" height="48"></canvas>
       <input type=range aria-label="Animation frame" value=11 min=0 max=120>

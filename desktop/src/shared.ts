@@ -549,7 +549,7 @@ export type BrowserControlStatus = {
   tab: string;
   stopToken: string;
   origin: string;
-  phase: "running" | "observing" | "acting" | "opening";
+  phase: "running" | "observing" | "acting" | "opening" | "paused";
 };
 
 export type WorkspaceAction =
@@ -704,6 +704,7 @@ export interface DesktopAPI {
     fn: (event: { id: string; state: LocalPagePreviewState }) => void,
   ): () => void;
   browserControlStop(token: string): Promise<void>;
+  browserControlPause(token: string, paused: boolean): Promise<void>;
   onBrowserControl(
     fn: (status: BrowserControlStatus | null) => void,
   ): () => void;
