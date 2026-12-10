@@ -572,6 +572,12 @@ async function openBoundSession(
     const id = randomUUID(),
       args = sessionArgs(p.path, tid, profile, mode);
     let bindDisplayWhenIdle: (() => void) | undefined;
+    let displayTerminalRevision = 0;
+    const flushDeferredDisplay = () => {
+      const bind = bindDisplayWhenIdle;
+      bindDisplayWhenIdle = undefined;
+      bind?.();
+    };
     const child = new Peer(bin, args, p.path, (f) => {
       if (f.kind === "event" && f.event.thread) {
         unstartedSessions.delete(child);
@@ -616,6 +622,7 @@ async function openBoundSession(
       }
       if (f.kind === "event" && f.event.type === "turn_result") {
         peerThreadStates.set(id, "idle");
+        displayTerminalRevision = f.seq;
         const bytes = f.event.committed_bytes;
         if (
           typeof bytes === "number" &&
@@ -623,9 +630,7 @@ async function openBoundSession(
           bytes > 0
         )
           peerThreadCommittedBytes.set(id, bytes);
-        const bind = bindDisplayWhenIdle;
-        bindDisplayWhenIdle = undefined;
-        bind?.();
+        flushDeferredDisplay();
       }
       if (f.kind === "event" && f.event.type === "peer_thread_status_query") {
         const target = f.event.target_thread_id;
@@ -957,6 +962,7 @@ async function openBoundSession(
             });
             // Order the eventual channel install ahead of any explicit user
             // send, but allow owned history/status to appear during the turn.
+            const installRevision = displayTerminalRevision;
             const install = (async () => {
               try {
                 await child.ask({
@@ -980,6 +986,14 @@ async function openBoundSession(
               await install;
             } finally {
               desktopDisplayBinds.delete(child);
+              // Rust's rejection and terminal may be in one stdout chunk,
+              // so its terminal notice can precede the rejection microtask.
+              // Retry only on a new idle boundary, never in a polling loop.
+              if (
+                installRevision !== displayTerminalRevision &&
+                peerThreadStates.get(id) === "idle"
+              )
+                flushDeferredDisplay();
             }
           }
         }
@@ -2081,7 +2095,14 @@ function routes() {
         inputId === undefined ? randomUUID() : text(inputId, 160);
       // An explicit send from the trusted workbench is independent of
       // whether this writer also has a usable browser-control binding.
-      if (browserScope !== undefined) await desktopDisplayBinds.get(p);
+      if (browserScope !== undefined) {
+        for (
+          let installing = desktopDisplayBinds.get(p);
+          installing;
+          installing = desktopDisplayBinds.get(p)
+        )
+          await installing;
+      }
       const display = desktopDisplays.get(id);
       const fromWorkbench = browserScope !== undefined && display !== undefined;
       const skills = skillReferences(selectedSkills);
