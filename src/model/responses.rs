@@ -64,13 +64,14 @@ pub(super) fn configured_request_body(
     config: &super::ConfiguredModelConfig,
     model: &str,
 ) -> Result<Value, ModelError> {
+    let capabilities = config.custom_capabilities();
     configured_request_body_for_service(
         request,
         config,
         model,
         None,
-        config.allows_tool_images(),
-        config.image_capabilities.user(),
+        capabilities.tool_images,
+        capabilities.user_images,
     )
 }
 

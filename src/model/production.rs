@@ -30,6 +30,119 @@ mod tests {
     };
     use std::time::Duration;
 
+    #[test]
+    fn prepared_and_running_capabilities_agree_across_protocols_and_connections() {
+        use super::super::{ImageInputFormats, ReasoningEncoding};
+        use ModelProtocol::*;
+        let transport = |id: &str, base: &str, protocol, formats| {
+            ConfiguredModelConfig::new(
+                id,
+                base,
+                ModelAuth::Bearer("not-a-real-secret".into()),
+                Duration::from_secs(1),
+                Duration::from_secs(2),
+                512,
+                json!({}),
+            )
+            .unwrap()
+            .with_protocol(protocol)
+            .with_image_input(formats)
+        };
+        let sdk = |provider: SdkProvider, model, base, protocol, formats| {
+            ProductionModelConfig::Sdk(
+                SdkModelConfig::new(provider, transport(model, base, protocol, formats)).unwrap(),
+            )
+        };
+        let vision = Some(ImageInputFormats {
+            png: true,
+            jpeg: true,
+        });
+        let denied = Some(ImageInputFormats::default());
+        let openai = SdkProvider::OpenAI;
+        let custom = |protocol| {
+            ProductionModelConfig::Custom(
+                transport("fixture-custom", "http://127.0.0.1:1/v1", protocol, denied)
+                    .with_tool_image_input(true)
+                    .with_additional_tools(true),
+            )
+        };
+        let gemini = ProductionModelConfig::Gemini(
+            super::super::GeminiProviderConfig::developer(
+                "fixture-google",
+                "gemini-3.8-flash",
+                "no-real-key".to_owned(),
+                Duration::from_secs(1),
+                Duration::from_secs(2),
+                512,
+            )
+            .unwrap()
+            .with_image_input(denied),
+        );
+        for (config, roles, encoding) in [
+            (
+                sdk(openai, "gpt-6.2-sol", openai.endpoint(), Responses, None),
+                (true, true, true, false),
+                ReasoningEncoding::ResponsesEffort,
+            ),
+            (
+                sdk(
+                    openai,
+                    "gpt-6.2-sol",
+                    "https://proxy.example/v1",
+                    Responses,
+                    denied,
+                ),
+                (false, false, false, false),
+                ReasoningEncoding::ResponsesEffort,
+            ),
+            (
+                sdk(openai, "unknown-id", openai.endpoint(), Responses, None),
+                (false, false, false, false),
+                ReasoningEncoding::ResponsesEffort,
+            ),
+            (
+                sdk(
+                    SdkProvider::DeepSeek,
+                    "deepseek-v4-pro",
+                    SdkProvider::DeepSeek.endpoint(),
+                    ChatCompletions,
+                    vision,
+                ),
+                (true, false, false, false),
+                ReasoningEncoding::ChatDialect,
+            ),
+            (
+                custom(Responses),
+                (false, true, true, false),
+                ReasoningEncoding::ResponsesEffort,
+            ),
+            (
+                custom(ChatCompletions),
+                (false, false, false, true),
+                ReasoningEncoding::ChatDialect,
+            ),
+            (
+                gemini,
+                (false, true, false, false),
+                ReasoningEncoding::GeminiThinking,
+            ),
+        ] {
+            let prepared = config.capabilities();
+            let running = ProductionModel::new(config).capabilities();
+            assert_eq!(prepared, running);
+            assert_eq!(
+                (
+                    running.user_images,
+                    running.tool_images,
+                    running.incremental_tool_declarations,
+                    running.mcp_tool_dispatch
+                ),
+                roles
+            );
+            assert_eq!(running.reasoning_encoding, encoding);
+        }
+    }
+
     #[tokio::test]
     async fn openai_responses_failures_log_stage_terminal_reason_and_safe_debug_details() {
         use std::sync::{Arc, Mutex};
@@ -1221,24 +1334,19 @@ impl ProductionModelConfig {
             _ => None,
         }
     }
-    pub fn supports_tool_images(&self) -> bool {
+    pub fn capabilities(&self) -> super::ModelCapabilities {
         match self {
-            Self::Sdk(config) => config.transport.image_capabilities.tool(),
-            Self::Siwc(config) => config.supports_tool_images(),
-            Self::Custom(config) => config.allows_tool_images(),
-            Self::Gemini(config) => config.wire.supports_tool_images(),
+            Self::Sdk(config) => config.transport.sdk_capabilities(),
+            Self::Siwc(config) => config.capabilities(),
+            Self::Custom(config) => config.custom_capabilities(),
+            Self::Gemini(config) => config.wire.capabilities(),
         }
     }
+    pub fn supports_tool_images(&self) -> bool {
+        self.capabilities().tool_images
+    }
     pub fn supports_user_images(&self) -> bool {
-        match self {
-            Self::Sdk(config) => config.transport.image_capabilities.user(),
-            Self::Custom(config) => {
-                config.image_capabilities.user()
-                    && config.protocol != ModelProtocol::GeminiGenerateContent
-            }
-            Self::Gemini(config) => config.wire.supports_user_images(),
-            Self::Siwc(_) => false,
-        }
+        self.capabilities().user_images
     }
 
     pub fn preference_auth(&self) -> &ModelAuth {
@@ -1370,40 +1478,27 @@ impl Model for ProductionModel {
         }
     }
 
+    fn capabilities(&self) -> super::ModelCapabilities {
+        match self {
+            Self::Sdk(model) => model.config.sdk_capabilities(),
+            Self::Custom(model) => model.capabilities(),
+            Self::Siwc(model) => model.capabilities(),
+            Self::Gemini(Ok(model)) => model.capabilities(),
+            Self::Gemini(Err(_)) => super::ModelCapabilities::default(),
+        }
+    }
+
     fn supports_user_images(&self) -> bool {
-        match self {
-            Self::Sdk(model) => {
-                super::sdk_stream::supports_user_images(&model.config, model.provider)
-            }
-            Self::Custom(model) => model.supports_user_images(),
-            Self::Gemini(Ok(model)) => model.supports_user_images(),
-            _ => false,
-        }
+        self.capabilities().user_images
     }
-
     fn supports_tool_images(&self) -> bool {
-        match self {
-            Self::Sdk(model) => {
-                super::sdk_stream::supports_mcp_images(&model.config, model.provider)
-            }
-            Self::Siwc(model) => model.supports_tool_images(),
-            Self::Custom(model) => model.supports_tool_images(),
-            Self::Gemini(Ok(model)) => model.supports_tool_images(),
-            Self::Gemini(Err(_)) => false,
-        }
+        self.capabilities().tool_images
     }
-
     fn supports_incremental_tool_declarations(&self) -> bool {
-        match self {
-            Self::Siwc(model) => model.supports_incremental_tool_declarations(),
-            Self::Sdk(model) => model.config.allows_additional_tools(),
-            Self::Custom(model) => model.supports_incremental_tool_declarations(),
-            Self::Gemini(_) => false,
-        }
+        self.capabilities().incremental_tool_declarations
     }
-
     fn supports_mcp_tool_dispatch(&self) -> bool {
-        matches!(self, Self::Custom(model) if model.supports_mcp_tool_dispatch())
+        self.capabilities().mcp_tool_dispatch
     }
 
     async fn sample_observed(

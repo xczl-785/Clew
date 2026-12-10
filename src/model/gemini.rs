@@ -116,12 +116,26 @@ impl GeminiModelConfig {
             .map(|(body, _)| body)
     }
 
-    pub fn supports_user_images(&self) -> bool {
+    pub fn capabilities(&self) -> super::ModelCapabilities {
         let formats = self.image_input.unwrap_or_default();
-        formats.png && formats.jpeg
+        super::ModelCapabilities::resolve(
+            super::ModelProtocol::GeminiGenerateContent,
+            super::capabilities::CapabilityEvidence {
+                user_images: formats.png && formats.jpeg,
+                tool_images: self.tool_image_evidence(),
+                ..Default::default()
+            },
+        )
     }
 
+    pub fn supports_user_images(&self) -> bool {
+        self.capabilities().user_images
+    }
     pub fn supports_tool_images(&self) -> bool {
+        self.capabilities().tool_images
+    }
+
+    fn tool_image_evidence(&self) -> bool {
         // The bundled catalog confirms the exact model on this native route.
         // PNG and tools alone do not prove multimodal function responses:
         // Google's GenerateContent contract extends that role to Gemini 3+.
@@ -387,11 +401,14 @@ impl GeminiModel {
 }
 
 impl Model for GeminiModel {
+    fn capabilities(&self) -> super::ModelCapabilities {
+        self.config.capabilities()
+    }
     fn supports_user_images(&self) -> bool {
-        self.config.supports_user_images()
+        self.capabilities().user_images
     }
     fn supports_tool_images(&self) -> bool {
-        self.config.supports_tool_images()
+        self.capabilities().tool_images
     }
     fn sampling_scope(&self) -> Option<Box<dyn Send>> {
         self.headers.sampling_scope()

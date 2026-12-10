@@ -164,12 +164,32 @@ impl ConfiguredModelConfig {
         self
     }
 
-    pub(super) fn allows_tool_images(&self) -> bool {
-        self.protocol == ModelProtocol::Responses && self.tool_image_input
+    pub(super) fn custom_capabilities(&self) -> super::ModelCapabilities {
+        // A ConfiguredModel is not the native Gemini implementation.
+        if self.protocol == ModelProtocol::GeminiGenerateContent {
+            return super::ModelCapabilities::default();
+        }
+        super::ModelCapabilities::resolve(
+            self.protocol,
+            super::capabilities::CapabilityEvidence {
+                user_images: self.image_capabilities.user(),
+                tool_images: self.tool_image_input,
+                incremental_tool_declarations: self.additional_tools,
+                mcp_tool_dispatch: true,
+            },
+        )
     }
 
-    pub(super) fn allows_additional_tools(&self) -> bool {
-        self.protocol == ModelProtocol::Responses && self.additional_tools
+    pub(super) fn sdk_capabilities(&self) -> super::ModelCapabilities {
+        super::ModelCapabilities::resolve(
+            self.protocol,
+            super::capabilities::CapabilityEvidence {
+                user_images: self.image_capabilities.user(),
+                tool_images: self.image_capabilities.tool(),
+                incremental_tool_declarations: self.additional_tools,
+                mcp_tool_dispatch: false,
+            },
+        )
     }
 
     pub fn with_image_input(mut self, actual: Option<super::ImageInputFormats>) -> Self {
@@ -284,21 +304,21 @@ impl ConfiguredModel {
             })
             .expect("validated hierarchical URL")
             .into();
-        let image_client =
-            (config.image_capabilities.user() || config.allows_tool_images()).then(|| {
-                let mut builder = crate::http_client_builder()
-                    .connect_timeout(config.connect_timeout)
-                    .read_timeout(config.read_timeout)
-                    .redirect(reqwest::redirect::Policy::none())
-                    .retry(reqwest::retry::never());
-                if matches!(
-                    url.host_str(),
-                    Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
-                ) {
-                    builder = builder.no_proxy();
-                }
-                builder.build().expect("image model HTTP client")
-            });
+        let capabilities = config.custom_capabilities();
+        let image_client = (capabilities.user_images || capabilities.tool_images).then(|| {
+            let mut builder = crate::http_client_builder()
+                .connect_timeout(config.connect_timeout)
+                .read_timeout(config.read_timeout)
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never());
+            if matches!(
+                url.host_str(),
+                Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
+            ) {
+                builder = builder.no_proxy();
+            }
+            builder.build().expect("image model HTTP client")
+        });
         Self {
             client: transport
                 .build()
@@ -311,9 +331,11 @@ impl ConfiguredModel {
 }
 
 impl Model for ConfiguredModel {
+    fn capabilities(&self) -> super::ModelCapabilities {
+        self.config.custom_capabilities()
+    }
     fn supports_user_images(&self) -> bool {
-        self.config.image_capabilities.user()
-            && self.config.protocol != ModelProtocol::GeminiGenerateContent
+        self.capabilities().user_images
     }
     fn project_rule_projection_scope(&self) -> Option<String> {
         Some(super::hash_project_rule_route(
@@ -326,15 +348,15 @@ impl Model for ConfiguredModel {
     }
 
     fn supports_tool_images(&self) -> bool {
-        self.config.allows_tool_images()
+        self.capabilities().tool_images
     }
 
     fn supports_incremental_tool_declarations(&self) -> bool {
-        self.config.allows_additional_tools()
+        self.capabilities().incremental_tool_declarations
     }
 
     fn supports_mcp_tool_dispatch(&self) -> bool {
-        self.config.protocol == ModelProtocol::ChatCompletions
+        self.capabilities().mcp_tool_dispatch
     }
 
     async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {

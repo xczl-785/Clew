@@ -88,12 +88,23 @@ impl SiwcModelConfig {
         )
     }
 
-    pub(super) fn supports_tool_images(&self) -> bool {
-        // This adapter is bound to official account-authenticated Responses.
-        // Use reviewed exact PNG input evidence, not a user-attachment override
-        // or a borrowed identity on a Custom endpoint.
-        super::ImageCapabilities::reference_input(Some(super::SdkProvider::OpenAI), &self.model)
-            .is_some_and(|formats| formats.png)
+    pub(super) fn capabilities(&self) -> super::ModelCapabilities {
+        // This restricted Responses adapter carries tool PNGs, not user attachments.
+        // PNG evidence is exact; neither user attachment overrides nor Custom
+        // identities are routed here.
+        let tool_images = super::ImageCapabilities::reference_input(
+            Some(super::SdkProvider::OpenAI),
+            &self.model,
+        )
+        .is_some_and(|formats| formats.png);
+        super::ModelCapabilities::resolve(
+            super::ModelProtocol::Responses,
+            super::capabilities::CapabilityEvidence {
+                tool_images,
+                incremental_tool_declarations: self.additional_tools,
+                ..Default::default()
+            },
+        )
     }
 
     fn with_source(
@@ -187,12 +198,15 @@ impl Model for SiwcModel {
         ))
     }
 
+    fn capabilities(&self) -> super::ModelCapabilities {
+        self.config.capabilities()
+    }
     fn supports_tool_images(&self) -> bool {
-        self.config.supports_tool_images()
+        self.capabilities().tool_images
     }
 
     fn supports_incremental_tool_declarations(&self) -> bool {
-        self.config.additional_tools
+        self.capabilities().incremental_tool_declarations
     }
     async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
         self.sample_with_usage(request)
@@ -295,7 +309,7 @@ fn request_body(config: &SiwcModelConfig, request: &ModelRequest) -> Result<Valu
     let input = super::history_projection::responses_request_input_with_tools(
         request,
         Some(&config.scope()),
-        config.supports_tool_images(),
+        config.capabilities().tool_images,
         Some("functions"),
     )?;
     let mut body = json!({"model":config.model,"instructions":request.instructions(),"input":input,"stream":true,"store":false,"include":["reasoning.encrypted_content"]});

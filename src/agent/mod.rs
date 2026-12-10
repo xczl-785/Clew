@@ -1575,7 +1575,8 @@ where
             discovery.await;
         }
         if capture_tool_prefix && !existing_tool_window && !cancellation.is_cancelled() {
-            pending_tool_prefix = Some(self.tool_prefix(self.model.supports_mcp_tool_dispatch()));
+            pending_tool_prefix =
+                Some(self.tool_prefix(self.model.capabilities().mcp_tool_dispatch));
         }
         let mut use_compacted_request_once = false;
 
@@ -1932,7 +1933,7 @@ where
         history: &[HistoryEntry],
         has_pending_tool_prefix: bool,
     ) -> bool {
-        if !self.model.supports_incremental_tool_declarations() {
+        if !self.model.capabilities().incremental_tool_declarations {
             return false;
         }
         if let Some(snapshot) = latest_world_state(history) {
@@ -2002,8 +2003,8 @@ where
             if let Some(previous) = previous {
                 // Keep an accepted native catalog available when switching back.
                 current.tool_catalog.clone_from(&previous.tool_catalog);
-                if !self.model.supports_incremental_tool_declarations()
-                    && !self.model.supports_mcp_tool_dispatch()
+                if !self.model.capabilities().incremental_tool_declarations
+                    && !self.model.capabilities().mcp_tool_dispatch
                 {
                     // This route cannot express replacement declarations in
                     // its input. Refresh the actual top-level MCP specs, not

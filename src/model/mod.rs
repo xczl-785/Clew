@@ -8,6 +8,8 @@ use crate::history::{CallId, HistoryEntry, ProviderCallId};
 use crate::mcp::image::VerifiedMcpImage;
 use crate::tools::ToolSpec;
 
+mod capabilities;
+pub use capabilities::{ModelCapabilities, ReasoningEncoding};
 mod chat;
 mod chat_wire;
 mod configured;
@@ -910,6 +912,18 @@ pub trait Model {
     /// that a rule projection from a previous session is reusable.
     fn project_rule_projection_scope(&self) -> Option<String> {
         None
+    }
+
+    /// A complete prepared capability view. Existing standalone Model
+    /// implementations can still opt in by the individual legacy methods.
+    fn capabilities(&self) -> ModelCapabilities {
+        ModelCapabilities {
+            user_images: self.supports_user_images(),
+            tool_images: self.supports_tool_images(),
+            incremental_tool_declarations: self.supports_incremental_tool_declarations(),
+            mcp_tool_dispatch: self.supports_mcp_tool_dispatch(),
+            ..ModelCapabilities::default()
+        }
     }
 
     /// Explicit user image input is independent of optional MCP image outputs.

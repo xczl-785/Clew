@@ -2070,7 +2070,7 @@ impl ModelManagement {
         crate::model_capabilities::effective_reasoning(
             service,
             &profile.model,
-            profile.effective_protocol_label(service),
+            profile.effective_protocol(service),
             &profile.responses_reasoning_levels,
             actual,
             reference,

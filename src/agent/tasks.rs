@@ -336,8 +336,9 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
         let mut step_sequence = 0u64;
         // This task owns the entire live Turn, including late steering
         // re-entry. No companion survives task return, failure or drop.
-        let mut mcp_images =
-            McpTurnImages::new(agent.thread_store.is_some() && agent.model.supports_tool_images());
+        let mut mcp_images = McpTurnImages::new(
+            agent.thread_store.is_some() && agent.model.capabilities().tool_images,
+        );
         loop {
             let answer = agent
                 .run_turn_steps(

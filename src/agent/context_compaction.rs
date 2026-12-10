@@ -738,7 +738,7 @@ where
         let mut current = self.current_world_state().map_err(TurnError::from)?;
         current.project_rules =
             latest_world_state(request.history()).and_then(|state| state.project_rules.clone());
-        if self.model.supports_mcp_tool_dispatch()
+        if self.model.capabilities().mcp_tool_dispatch
             && self.tool_executor.mcp_runtime_view().is_some()
         {
             current.tool_prefix = Some(self.tool_prefix(true));
@@ -749,7 +749,7 @@ where
                 .filter(|tool| crate::tools::is_mcp_operation(tool.name()))
                 .collect();
             current.set_tool_catalog(&mcp_tools);
-        } else if self.model.supports_incremental_tool_declarations() {
+        } else if self.model.capabilities().incremental_tool_declarations {
             current.set_tool_catalog(&self.tool_executor.specifications());
         } else if latest_world_state(request.history())
             .is_some_and(|state| state.tool_prefix.is_some())

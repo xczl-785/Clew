@@ -734,7 +734,7 @@ mod tests {
             let capabilities = crate::model_capabilities::effective_reasoning(
                 &service,
                 "gemini-4-neon",
-                "gemini_generate_content",
+                Some(clew::ModelProtocol::GeminiGenerateContent),
                 &[],
                 (path == &config).then_some(&legacy[0]),
                 reference.as_ref(),

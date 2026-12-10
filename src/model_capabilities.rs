@@ -241,13 +241,16 @@ impl CapabilityView {
 pub(crate) fn effective_reasoning(
     service: &crate::app_config::ServiceSettings,
     model: &str,
-    protocol: &str,
+    protocol: Option<clew::ModelProtocol>,
     responses_reasoning_levels: &[String],
     actual: Option<&crate::model_catalog::CatalogModel>,
     snapshot: Option<&crate::models_dev::ModelsDevSnapshot>,
 ) -> CapabilityView {
     use crate::model_metadata::Support;
-    use clew::i18n::messages;
+    use clew::{ModelProtocol, ReasoningEncoding, i18n::messages};
+    let encoding = protocol
+        .map(ModelProtocol::reasoning_encoding)
+        .unwrap_or_default();
     let reference = crate::models_dev::lookup_from(snapshot, service.backend, model);
     let actual =
         actual.filter(|_| !crate::model_catalog::vertex_catalog::is_public_key_catalog(service));
@@ -265,13 +268,20 @@ pub(crate) fn effective_reasoning(
             metadata.thinking.source_message()
         },
         note: None,
-        google_thinking: service
-            .backend
-            .is_google()
-            .then(|| reference.as_ref().map(|(entry, _)| entry.reasoning.clone()))
-            .flatten(),
+        google_thinking: if encoding == ReasoningEncoding::GeminiThinking
+            && service.backend.is_google()
+        {
+            reference.as_ref().map(|(entry, _)| entry.reasoning.clone())
+        } else {
+            None
+        },
         catalog_denies_thinking: explicit_denial,
     };
+    if encoding == ReasoningEncoding::Unspecified {
+        view.available = false;
+        view.source = messages::management_thinking_unknown().into();
+        return view;
+    }
     if view.available
         && let Some(projected) = crate::model_metadata::reference_effort_from(
             service,
@@ -303,7 +313,7 @@ pub(crate) fn effective_reasoning(
         return view;
     }
     if service.backend == crate::app_config::ServiceBackend::DeepseekSdk
-        && protocol == "responses"
+        && encoding == ReasoningEncoding::ResponsesEffort
         && view.available
     {
         view.levels
@@ -322,7 +332,7 @@ pub(crate) fn effective_reasoning(
             view.default_level = None;
         }
     }
-    if protocol == "responses"
+    if encoding == ReasoningEncoding::ResponsesEffort
         && matches!(
             service.backend,
             crate::app_config::ServiceBackend::MimoApiSdk
@@ -333,7 +343,9 @@ pub(crate) fn effective_reasoning(
         view.levels.clear();
         view.default_level = None;
     }
-    if service.backend == crate::app_config::ServiceBackend::Custom && protocol == "responses" {
+    if service.backend == crate::app_config::ServiceBackend::Custom
+        && encoding == ReasoningEncoding::ResponsesEffort
+    {
         // The Responses wire contract is explicit; a Chat dialect is irrelevant.
         view.available = metadata.thinking.state != Support::Unsupported;
         if actual
@@ -349,7 +361,9 @@ pub(crate) fn effective_reasoning(
         if view.levels.is_empty() && view.available {
             view.note = Some(messages::management_thinking_responses_unverified().into());
         }
-    } else if service.backend == crate::app_config::ServiceBackend::Custom {
+    } else if service.backend == crate::app_config::ServiceBackend::Custom
+        && encoding == ReasoningEncoding::ChatDialect
+    {
         let declaration = service.reasoning.as_ref();
         if let Some(declaration) = declaration {
             view.available = true;

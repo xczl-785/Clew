@@ -36,10 +36,10 @@ pub(super) fn request_body(
 }
 
 pub(super) fn supports_user_images(config: &ConfiguredModelConfig, _provider: SdkProvider) -> bool {
-    config.image_capabilities.user()
+    config.sdk_capabilities().user_images
 }
 pub(super) fn supports_mcp_images(config: &ConfiguredModelConfig, _provider: SdkProvider) -> bool {
-    config.image_capabilities.tool()
+    config.sdk_capabilities().tool_images
 }
 
 pub(super) fn estimate_request_tokens(

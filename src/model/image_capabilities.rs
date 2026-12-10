@@ -91,9 +91,21 @@ impl ImageCapabilities {
         formats: ImageInputFormats,
         tool_transport: bool,
     ) -> Self {
+        let roles = super::ModelCapabilities::resolve(
+            protocol,
+            super::capabilities::CapabilityEvidence {
+                user_images: formats.png && formats.jpeg,
+                // This standalone helper is for the OpenAI-compatible codecs.
+                // Native Gemini has its own evidence for function-response images.
+                tool_images: tool_transport
+                    && protocol != ModelProtocol::GeminiGenerateContent
+                    && formats.png,
+                ..Default::default()
+            },
+        );
         Self {
-            user: formats.png && formats.jpeg,
-            tool: tool_transport && protocol == ModelProtocol::Responses && formats.png,
+            user: roles.user_images,
+            tool: roles.tool_images,
         }
     }
 }

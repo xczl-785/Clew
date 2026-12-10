@@ -303,9 +303,13 @@ pub(crate) fn project_with_reference(
             }
         }
     }
-    if context == AccessContext::Kimi
-        && matches!(id, "kimi-k3.1-pro" | "kimi-k3.1-pro-highspeed" | "kimi-k3")
-        && result.responses.state == Unknown
+    // ProviderSpec owns these exact model/schema facts. AccessContext still
+    // enforces the original issuer boundary and this projection only fills gaps.
+    let sdk_accepts_responses = service
+        .backend
+        .provider()
+        .is_some_and(|provider| provider.supports_protocol(id, clew::ModelProtocol::Responses));
+    if context == AccessContext::Kimi && sdk_accepts_responses && result.responses.state == Unknown
     {
         let url = "https://platform.kimi.ai/docs/api/responses";
         result.responses = Evidence::new(
@@ -319,7 +323,7 @@ pub(crate) fn project_with_reference(
     }
     // Responses is separately documented; Chat support does not imply it.
     if context == AccessContext::Deepseek
-        && matches!(id, "deepseek-flash" | "deepseek-v4-pro")
+        && sdk_accepts_responses
         && result.responses.state == Support::Unknown
     {
         let url = "https://api-docs.deepseek.com/guides/responses_api/";
@@ -335,10 +339,8 @@ pub(crate) fn project_with_reference(
     if matches!(
         context,
         AccessContext::MimoApi | AccessContext::MimoTokenPlan
-    ) && matches!(
-        id,
-        "mimo-v2.6-flash" | "mimo-v2.6-pro" | "mimo-v2.6-pro-ultraspeed"
-    ) && result.responses.state == Support::Unknown
+    ) && sdk_accepts_responses
+        && result.responses.state == Support::Unknown
     {
         let schema = "https://mimo.mi.com/docs/en-US/api/chat/responses";
         // The shared wire schema does not establish Token Plan identity by itself.

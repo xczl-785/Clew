@@ -52,7 +52,7 @@ impl McpTurnImages {
 
 impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
     pub fn supports_tool_images(&self) -> bool {
-        self.model.supports_tool_images()
+        self.model.capabilities().tool_images
     }
 
     /// Optional media cannot make an otherwise usable text request hit a hard
@@ -65,7 +65,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         just_compacted: bool,
         images: &McpTurnImages,
     ) -> Option<PreparedModelRequest> {
-        if images.images.is_empty() || !self.model.supports_tool_images() {
+        if images.images.is_empty() || !self.model.capabilities().tool_images {
             return None;
         }
         let request = plain.request.clone().with_mcp_images(images.images.clone());

@@ -91,7 +91,7 @@ impl UserTurnImages {
 
 impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
     pub fn supports_user_images(&self) -> bool {
-        self.model.supports_user_images()
+        self.model.capabilities().user_images
     }
 
     pub(super) fn user_image_request(

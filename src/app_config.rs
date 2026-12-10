@@ -718,15 +718,10 @@ impl ResolvedModel {
                 .config_source
                 .as_deref()
                 .and_then(crate::models_dev::read_reference);
-            let protocol = match self.protocol {
-                clew::ModelProtocol::ChatCompletions => "chat_completions",
-                clew::ModelProtocol::Responses => "responses",
-                clew::ModelProtocol::GeminiGenerateContent => "gemini_generate_content",
-            };
             let capability = crate::model_capabilities::effective_reasoning(
                 &self.service,
                 &self.model,
-                protocol,
+                Some(self.protocol),
                 &self.responses_reasoning_levels,
                 actual.as_ref(),
                 snapshot.as_ref(),

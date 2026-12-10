@@ -796,12 +796,20 @@ async fn verified_tool_image_uses_the_account_responses_call_not_a_user_message(
     use std::collections::HashMap;
     let case = Case::new();
     let mut config = case.config();
-    assert!(!config.supports_tool_images());
+    assert!(!config.capabilities().tool_images);
     config.model = "gpt-6.2-sol".to_owned();
-    assert!(config.supports_tool_images());
+    // Reconstruct the same reviewed fact the account binder freezes on opening.
+    config.additional_tools = super::super::tool_capabilities::supports_additional_tools(
+        super::super::tool_capabilities::Connection::ChatGptSiwc,
+        &config.model,
+    );
+    let prepared = super::super::ProductionModelConfig::Siwc(config.clone()).capabilities();
+    assert!(prepared.tool_images && prepared.incremental_tool_declarations);
+    assert!(!prepared.user_images && !prepared.mcp_tool_dispatch);
     let terminal = json!({"type":"response.completed","response":{"status":"completed","id":"fixture","output":[{"type":"message","id":"reply","role":"assistant","status":"completed","content":[{"type":"output_text","text":"handled","annotations":[]}]}]}});
     let (base, peer) = mock(sse(terminal), 200);
-    let mut model = model(config, format!("{base}/responses"));
+    let mut model = super::super::ProductionModel::Siwc(model(config, format!("{base}/responses")));
+    assert_eq!(model.capabilities(), prepared);
     assert!(model.supports_tool_images());
     assert!(!model.supports_user_images());
     let image = crate::mcp::image::VerifiedMcpImage::from_mcp(
