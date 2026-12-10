@@ -728,7 +728,13 @@ async fn rate_limit_exhaustion_reports_real_child_watermark_and_safe_category_to
     assert_eq!(notices[0].source.turn_id, Some(1));
     assert_eq!(
         serde_json::from_str::<Value>(&notices[0].content).unwrap(),
-        json!({"status":"failed","error_code":"model_rate_limited","last_persisted_tool_step":1})
+        json!({
+            "status": "failed",
+            "error_code": "model_rate_limited",
+            "last_persisted_tool_step": 1,
+            "recorded_trigger_ids": ["initial"],
+            "sampled_trigger_ids": ["initial"]
+        })
     );
     let (url, parent_request) = mock(
         completed(
