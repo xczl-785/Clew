@@ -1165,11 +1165,17 @@ function boundedResult(
       }
       return [base];
     });
-  const visible = raw.visible
-    .slice(0, 8)
-    .flatMap((item: unknown) =>
-      typeof item === "string" ? [item.slice(0, 150)] : [],
-    );
+  const visible: string[] = [];
+  const truncatedTextIndices: number[] = [];
+  const marked = Array.isArray(raw.truncated_text_indices)
+    ? raw.truncated_text_indices.slice(0, 8)
+    : [];
+  raw.visible.slice(0, 8).forEach((item: unknown, index: number) => {
+    if (typeof item !== "string") return;
+    if (item.length > 150 || marked.includes(index))
+      truncatedTextIndices.push(visible.length);
+    visible.push(item.slice(0, 150));
+  });
   const source = raw.viewport;
   const quantized = (value: unknown): value is number =>
     typeof value === "number" &&
@@ -1209,6 +1215,9 @@ function boundedResult(
     status: "observed",
     controls,
     visible,
+    ...(truncatedTextIndices.length
+      ? { truncated_text_indices: truncatedTextIndices }
+      : {}),
     limited: raw.limited === true,
     ...(viewport ? { viewport } : {}),
     ...(!controls.length && !visible.length

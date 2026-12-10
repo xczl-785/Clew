@@ -905,6 +905,30 @@ test("observe forwards bounded viewport and an explicit reason for an empty resu
   });
 });
 
+test("observe remaps truncation markers to retained text without changing limited", async () => {
+  const f = scenario((c) =>
+    c.kind === "perform"
+      ? {
+          status: "observed",
+          controls: [],
+          visible: [null, "normal", "cut", "A".repeat(200)],
+          truncated_text_indices: [0, 2, 2, -1, "1", 90],
+          limited: false,
+        }
+      : undefined,
+  );
+  f.start();
+  f.request(1, { action: "observe" });
+  await tick();
+  assert.deepEqual(f.replies.at(-1).outcome, {
+    status: "observed",
+    controls: [],
+    visible: ["normal", "cut", "A".repeat(150)],
+    truncated_text_indices: [1, 2],
+    limited: false,
+  });
+});
+
 test("screenshot preserves fixed refusal reasons and never asks the guest after preflight fails", async () => {
   const f = scenario();
   f.target.zone = "public";

@@ -25,7 +25,7 @@ try {
   // Pure synthetic document: every request is satisfied locally by the harness.
   await page.route("**/*", (route) =>
     route.fulfill({
-      contentType: "text/html",
+      contentType: "text/html; charset=utf-8",
       body: "<!doctype html>" + body,
       ...(route.request().url().endsWith("/overlay")
         ? { headers: { "Content-Security-Policy": "style-src 'none'" } }
@@ -50,6 +50,33 @@ try {
     body = markup;
     await page.goto(origin + pathname);
   };
+  const longText = "A".repeat(254);
+  const whitespaceTail = "Short paragraph" + " ".repeat(160);
+  await open(`<p>Normal snippet</p><p>${longText}</p><p>${whitespaceTail}</p>`);
+  const textResult = await runBrowserProgram(contents, {
+    ...args, kind: "perform", action: { action: "observe" },
+  });
+  assert.deepEqual(textResult.visible, ["Normal snippet", "A".repeat(150), "Short paragraph"]);
+  assert.deepEqual(textResult.truncated_text_indices, [1]);
+  assert.equal(textResult.limited, false);
+
+  await open(Array.from({ length: 9 }, (_, i) => `<p>Short row ${i}</p>`).join(""));
+  const crowded = await runBrowserProgram(contents, {
+    ...args, kind: "perform", action: { action: "observe" },
+  });
+  assert.equal(crowded.visible.length, 8);
+  assert.equal(crowded.truncated_text_indices, undefined);
+
+  await open(
+    Array.from({ length: 8 }, (_, i) => `<p>${String.fromCharCode(0x4e00 + i).repeat(149)}</p>`).join(""),
+  );
+  const capped = await runBrowserProgram(contents, {
+    ...args, kind: "perform", action: { action: "observe" },
+  });
+  assert(capped.visible.length < 8, JSON.stringify(capped));
+  assert.equal(capped.limited, true);
+  assert.equal(capped.truncated_text_indices, undefined);
+
   await open("<button>Try action</button><p>Visible fixture</p>", "/overlay");
   const baselinePixels = await page.screenshot();
   const overlayArgs = {

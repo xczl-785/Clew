@@ -206,9 +206,10 @@ function browserProgram(input: ProgramCall) {
     }
     return null;
   }
-  function visibleText(root: Element, max: number) {
+  function visibleText(root: Element, max: number, trackTruncation = false) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     let out = "";
+    let truncated = false;
     for (let count = 0; count < 30 && out.length < max * 2; count++) {
       const node = walker.nextNode();
       if (!node) break;
@@ -219,10 +220,16 @@ function browserProgram(input: ProgramCall) {
           "script,style,textarea,select,option,[contenteditable]",
         ) &&
         inView(parent, false)
-      )
-        out += " " + (node.nodeValue ?? "").slice(0, max);
+      ) {
+        const value = node.nodeValue ?? "";
+        if (trackTruncation && value.length > max && value.trimEnd().length > max)
+          truncated = true;
+        out += " " + value.slice(0, max);
+      }
     }
-    return compact(out, max);
+    if (trackTruncation && compact(out, max + 1).length > max)
+      truncated = true;
+    return { text: compact(out, max), truncated };
   }
   function secretField(el: Element) {
     // Never read field values. Reject writing to explicit credential-like
@@ -469,12 +476,12 @@ function browserProgram(input: ProgramCall) {
         (el instanceof HTMLInputElement || el instanceof HTMLSelectElement
           ? Array.from(el.labels ?? [])
               .slice(0, 2)
-              .map((label) => visibleText(label, 80))
+              .map((label) => visibleText(label, 80).text)
               .join(" ") ||
             (el.getAttribute("placeholder") ?? "")
           : el instanceof HTMLCanvasElement
             ? el.getAttribute("title") || "Canvas"
-            : visibleText(el, 100)),
+            : visibleText(el, 100).text),
       100,
     );
     if (!label || disallowedLabel(label)) return null;
@@ -648,6 +655,7 @@ function browserProgram(input: ProgramCall) {
       options_limited?: boolean;
     }[] = [];
     const visible: string[] = [];
+    const truncatedTextIndices: number[] = [];
     let probes = 0;
     let extracted = 0;
     let controlsBytes = 0;
@@ -720,12 +728,13 @@ function browserProgram(input: ProgramCall) {
         )
           filtered = true;
       } else if (visible.length < 8 && next.matches(textSelector)) {
-        const content = visibleText(next, 150);
+        const { text: content, truncated } = visibleText(next, 150, true);
         if (empty.test(content)) filtered = true;
         else if (content && !visible.includes(content)) {
           const bytes = encoder.encode(JSON.stringify(content)).byteLength + 1;
           if (visibleBytes + bytes <= 2800) {
             visibleBytes += bytes;
+            if (truncated) truncatedTextIndices.push(visible.length);
             visible.push(content);
           } else limited = true;
         }
@@ -813,6 +822,9 @@ function browserProgram(input: ProgramCall) {
       status: "observed",
       controls,
       visible,
+      ...(truncatedTextIndices.length
+        ? { truncated_text_indices: truncatedTextIndices }
+        : {}),
       limited: limited || extracted > 1200 || controls.length === 24,
       viewport: {
         scroll_y: Math.max(0, Math.round(scrollY)),
