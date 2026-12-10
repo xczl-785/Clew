@@ -167,8 +167,12 @@ pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, Text> {
             output_source,
             metadata: crate::model_facts::ModelMetadata {
                 text_input,
+                // Routers such as OpenRouter report this under architecture.
+                // A present top-level declaration (including null or invalid)
+                // keeps its existing precedence over any nested declaration.
                 image_input: item
                     .get("input_modalities")
+                    .or_else(|| item.pointer("/architecture/input_modalities"))
                     .map(clew::ImageInputFormats::from_modalities),
                 text_output,
                 ..Default::default()
@@ -1333,6 +1337,49 @@ mod tests {
         }
     }
     #[test]
+    fn image_modalities_preserve_top_level_precedence_and_unknowns() {
+        use clew::ImageInputFormats;
+        use serde_json::json;
+        let yes = ImageInputFormats {
+            png: true,
+            jpeg: true,
+        };
+        let no = ImageInputFormats::default();
+        let (cases, expected) = (
+            json!({"data":[
+                {"id":"nested", "architecture":{"input_modalities":["text","image"]}},
+                {"id":"partial", "architecture":{"input_modalities":["image/png"]}},
+                {"id":"explicit-top-no", "input_modalities":["text"], "architecture":{"input_modalities":["image"]}},
+                {"id":"explicit-top-yes", "input_modalities":["text","image"], "architecture":{"input_modalities":["text"]}},
+                {"id":"invalid-top", "input_modalities":["image",null], "architecture":{"input_modalities":["image"]}},
+                {"id":"null-top", "input_modalities":null, "architecture":{"input_modalities":["image"]}},
+                {"id":"empty-top", "input_modalities":[], "architecture":{"input_modalities":["image"]}},
+                {"id":"invalid-nested", "architecture":{"input_modalities":"image"}},
+                {"id":"unknown", "architecture":{"modality":"text+image->text","output_modalities":["image"]}},
+            ]}),
+            [
+                Some(yes),
+                Some(ImageInputFormats {
+                    png: true,
+                    jpeg: false,
+                }),
+                Some(no),
+                Some(yes),
+                Some(no),
+                Some(no),
+                Some(no),
+                Some(no),
+                None,
+            ],
+        );
+        let rows = parse(&cases).unwrap();
+        assert_eq!(rows.len(), expected.len());
+        for (row, expected) in rows.into_iter().zip(expected) {
+            assert_eq!(row.metadata.image_input, expected, "{}", row.id);
+        }
+    }
+
+    #[test]
     fn identity_and_array_failures_still_reject_whole_directory() {
         for body in [
             serde_json::json!({}),
@@ -1441,7 +1488,7 @@ mod tests {
                     .to_ascii_lowercase()
                     .contains("authorization: bearer fake-catalog-key")
             );
-            let body = r#"{"data":[{"id":"only-id"}]}"#;
+            let body = r#"{"data":[{"id":"only-id"},{"id":"vision-fixture","architecture":{"input_modalities":["text","image"]}}]}"#;
             write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -1464,6 +1511,15 @@ mod tests {
         let models = fetch(scope, TurnCancellation::new()).await.unwrap();
         assert_eq!(models[0].id, "only-id");
         assert!(models[0].context.is_none());
+        assert!(models[0].metadata.image_input.is_none());
+        assert_eq!(models[1].id, "vision-fixture");
+        assert_eq!(
+            models[1].metadata.image_input,
+            Some(clew::ImageInputFormats {
+                png: true,
+                jpeg: true,
+            }),
+        );
         worker.join().unwrap();
     }
     #[test]

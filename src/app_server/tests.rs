@@ -805,7 +805,7 @@ async fn saturated_close_delivers_preexisting_facts_before_success() {
 mod activity_tests;
 
 #[tokio::test]
-async fn image_pending_is_local_admission_not_send_permission_and_turn_rechecks() {
+async fn start_images_checks_fresh_turn_capability_not_connection_snapshot() {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use clew::{JsonlThreadStore, NoCompactor, PreparedTurn, RepositoryBinding};
     struct ImagesModel {
@@ -907,33 +907,26 @@ async fn image_pending_is_local_admission_not_send_permission_and_turn_rechecks(
         assert_eq!(
             prepared.load(Ordering::SeqCst),
             1,
-            "Pending uses only the normal preparation"
+            "Start uses the normal lazy connection preparation"
         );
-        if !ready {
-            assert_eq!(reply.unwrap_err(), "model_images_unsupported");
-        } else {
-            assert_eq!(reply.unwrap()["accepted"], true);
-            loop {
-                if let Frame::Event { event, .. } = client.next().await {
-                    if event["type"] == "turn_result" {
-                        if !turn_ready {
-                            assert_eq!(event["failure_kind"], "model_images_unsupported");
-                        } else {
-                            assert_eq!(event["outcome"], "completed");
-                        }
-                        break;
+        assert_eq!(reply.unwrap()["accepted"], true);
+        loop {
+            if let Frame::Event { event, .. } = client.next().await {
+                if event["type"] == "turn_result" {
+                    if !turn_ready {
+                        assert_eq!(event["failure_kind"], "model_images_unsupported");
+                    } else {
+                        assert_eq!(event["outcome"], "completed");
                     }
+                    break;
                 }
             }
         }
-        assert_eq!(
-            samples.load(Ordering::SeqCst),
-            usize::from(ready && turn_ready)
-        );
+        assert_eq!(samples.load(Ordering::SeqCst), usize::from(turn_ready));
         let history = std::fs::read_to_string(root.path().join("thread.jsonl")).unwrap();
         assert_eq!(
             history.contains("image_user_message_submitted"),
-            ready && turn_ready
+            turn_ready
         );
         client.ask(Command::Close).await.unwrap();
         time(host).await.unwrap().unwrap();

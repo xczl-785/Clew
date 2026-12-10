@@ -530,30 +530,13 @@ impl ResolvedModel {
     pub(crate) fn catalog_protocol(&self) -> Option<clew::ModelProtocol> {
         self.catalog_protocol.filter(|protocol| *protocol == self.protocol)
     }
-    fn image_input_with_auth(&self, auth: &clew::ModelAuth) -> Option<clew::ImageInputFormats> {
-        let source = self.config_source.as_ref()?;
-        let memory = crate::config_store::ConfigStore::new(source, None)
-            .ok()?
-            .desktop_model_memory()?;
-        let scope = crate::model_catalog::CatalogScope {
-            backend: self.backend(),
-            endpoint: self.endpoint().into(),
-            auth_source: self.service.auth.clone(),
-            auth: auth.clone(),
-            accounts_root: None,
-            vertex: None,
-            protocol: self.catalog_protocol(),
-        };
-        memory.image_input_for_scope(source, self, &scope)
-    }
     fn scoped_catalog_model(
         &self,
         credentials: &impl crate::credentials::CredentialStore,
         resolved_auth: Option<&clew::ModelAuth>,
     ) -> Option<crate::model_catalog::CatalogModel> {
-        // Native Google endpoints do not report adjustable reasoning shape in
-        // their authenticated model lists; their only source is the scoped
-        // reference, not another credential preparation or a public row.
+        // Native Google catalogs do not declare image or thinking capability.
+        // Never use a legacy Custom catalog as Anthropic Messages evidence.
         if self.backend().is_google()
             || self.backend().is_custom()
                 && self.protocol == clew::ModelProtocol::AnthropicMessages
@@ -561,8 +544,8 @@ impl ResolvedModel {
         {
             return None;
         }
-        let store =
-            crate::config_store::ConfigStore::new(self.config_source.as_ref()?, None).ok()?;
+        let source = self.config_source.as_deref()?;
+        let store = crate::config_store::ConfigStore::new(source, None).ok()?;
         let memory = store.desktop_model_memory()?;
         if !memory.catalogs.contains_key(&self.service_id) {
             return None;
@@ -575,9 +558,10 @@ impl ResolvedModel {
         .ok()?;
         scope.protocol = self.catalog_protocol();
         memory
-            .catalog_model_for_scope(store.path(), self, &scope)
+            .catalog_model_for_scope(source, self, &scope)
             .cloned()
     }
+
     pub(crate) fn with_prepared_image_input(
         mut self,
         input: Option<clew::ImageInputFormats>,
@@ -591,6 +575,13 @@ impl ResolvedModel {
         self.image_prepared.is_some()
     }
     pub(crate) fn allows_user_images(&self) -> bool {
+        self.allows_user_images_with_credentials(&crate::credentials::SystemCredentials)
+    }
+
+    pub(crate) fn allows_user_images_with_credentials(
+        &self,
+        credentials: &impl crate::credentials::CredentialStore,
+    ) -> bool {
         if let Some(allowed) = self.image_prepared {
             return allowed;
         }
@@ -598,16 +589,14 @@ impl ResolvedModel {
             return self.image_policy != ImageInputPolicy::Disabled
                 && clew::SiwcModelConfig::allows_user_images(&self.model);
         }
+        let actual = (self.image_policy == ImageInputPolicy::Auto)
+            .then(|| self.scoped_catalog_model(credentials, None))
+            .flatten()
+            .and_then(|model| model.metadata.image_input);
+        let input = self.resolved_image_input(actual);
         if self.protocol == clew::ModelProtocol::AnthropicMessages {
-            // Open the cold composer only for a declared override or a
-            // same-service accepted catalog; the send still prepares the adapter.
-            let actual = (self.image_policy == ImageInputPolicy::Auto)
-                .then(|| self.scoped_catalog_model(&crate::credentials::SystemCredentials, None))
-                .flatten().and_then(|model| model.metadata.image_input);
-            return self.resolved_image_input(actual)
-                .is_some_and(|formats| formats.png && formats.jpeg);
+            return input.is_some_and(|formats| formats.png && formats.jpeg);
         }
-        let input = self.resolved_image_input(None);
         clew::ImageCapabilities::resolve(
             self.backend().provider(),
             self.protocol,
@@ -777,7 +766,9 @@ impl ResolvedModel {
         let mut google_thinking = None;
         let mut anthropic_thinking = clew::AnthropicThinking::ServiceDefault;
         let anthropic = self.protocol == clew::ModelProtocol::AnthropicMessages;
-        let actual = (anthropic || self.reasoning != clew::ReasoningPolicy::ServiceDefault)
+        let actual = (anthropic
+            || self.image_policy == ImageInputPolicy::Auto
+            || self.reasoning != clew::ReasoningPolicy::ServiceDefault)
             .then(|| self.scoped_catalog_model(credentials, resolved_auth.as_ref()))
             .flatten();
         if self.reasoning != clew::ReasoningPolicy::ServiceDefault {
@@ -836,11 +827,7 @@ impl ResolvedModel {
             .map(clew::ProductionModelConfig::Siwc)
             .map_err(|error| Text::from(messages::config_model_invalid(error)));
         }
-        let catalog_images = if anthropic {
-            actual.as_ref().and_then(|entry| entry.metadata.image_input)
-        } else {
-            resolved_auth.as_ref().and_then(|auth| self.image_input_with_auth(auth))
-        };
+        let catalog_images = actual.as_ref().and_then(|entry| entry.metadata.image_input);
         let image_input = self.resolved_image_input(catalog_images);
         if anthropic {
             let auth = resolved_auth.ok_or_else(messages::config_dynamic_auth)?;

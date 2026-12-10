@@ -1284,19 +1284,8 @@ where
                     _ => unreachable!(),
                 };
                 let manual_input = desktop_user.then(|| input_id.clone());
-                if images.is_some()
-                    && !port.as_ref().map_or_else(
-                        || {
-                            lifecycle.working_model().is_some_and(|model| {
-                                model["userImages"] == true || model["userImagesPending"] == true
-                            })
-                        },
-                        SessionPort::supports_user_images,
-                    )
-                {
-                    transport.response(request.id, Err("model_images_unsupported"))?;
-                    continue;
-                }
+                // Read/validate the attachment before accepting it, but leave
+                // model eligibility to the current turn's prepared adapter.
                 let parsed = match images {
                     Some(images) => {
                         tokio::task::spawn_blocking(move || image_input(input_id, text, images))
@@ -1341,12 +1330,6 @@ where
                             continue;
                         }
                     }
-                }
-                if !input.images().is_empty()
-                    && !port.as_ref().is_some_and(SessionPort::supports_user_images)
-                {
-                    transport.response(request.id, Err("model_images_unsupported"))?;
-                    continue;
                 }
                 // Replace preview permissions with this attached session's immutable
                 // snapshot. A prior scan cannot outlive Start or carry candidates across policies.

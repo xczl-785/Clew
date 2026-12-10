@@ -142,15 +142,7 @@ impl ModelMemory {
         let (service, _) = model.access_settings();
         let mut scope = CatalogScope::of(service, credentials).ok()?;
         scope.protocol = model.catalog_protocol();
-        self.image_input_for_scope(source, model, &scope)
-    }
-    pub(crate) fn image_input_for_scope(
-        &self,
-        source: &Path,
-        model: &ResolvedModel,
-        scope: &CatalogScope,
-    ) -> Option<clew::ImageInputFormats> {
-        self.catalog_model_for_scope(source, model, scope)?
+        self.catalog_model_for_scope(source, model, &scope)?
             .metadata
             .image_input
     }
@@ -332,6 +324,76 @@ mod image_capability_tests {
         }
     }
     #[test]
+    fn custom_catalog_only_vision_alias_opens_cold_composer_and_prepared_adapter() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let document = json!({"models":{"default_profile":"p","services":{"s":{
+            "backend":"custom","base_url":"http://127.0.0.1:8123/v1/","auth":{"type":"none"}}},
+            "profiles":{"p":{"service":"s","model":"vision-alias","protocol":"responses",
+              "context_window_tokens":65536,"max_output_tokens":1024,
+              "output_reserve_tokens":1024,"compact_threshold_tokens":49152}}}});
+        std::fs::write(&path, document.to_string()).unwrap();
+        let model = AppConfig::parse_text(&document.to_string())
+            .unwrap()
+            .resolve_model(Some("p"))
+            .unwrap()
+            .with_config_source(&path);
+        let cold = || crate::model_management::desktop_working_model(&model);
+        assert!(cold().get("userImagesPending").is_none());
+        let scope = CatalogScope::of(model.access_settings().0, &Key("unused")).unwrap();
+        let mut memory = ModelMemory::empty().unwrap();
+        memory.catalogs.insert("s".into(), Catalog {
+            scope: memory.catalog_scope(&path, "s", &scope),
+            updated_at_unix_seconds: Some(123),
+            models: crate::model_catalog::parse(
+                &json!({"data":[{"id":"vision-alias","architecture":{"input_modalities":["text","image"]}}]})
+            ).unwrap(),
+        });
+        let store = ConfigStore::new(&path, None).unwrap();
+        let base = store.load().unwrap();
+        store
+            .save_model_state(&base, None, &memory.encode().unwrap())
+            .unwrap();
+        store
+            .save_model_cache(&base, None, &memory.encode_cache().unwrap())
+            .unwrap();
+        assert_eq!(cold()["userImagesPending"], true);
+        let prepared = ModelSnapshot::prepare_with_credentials(model, &Key("unused")).unwrap();
+        assert_eq!(
+            crate::model_management::desktop_working_model(&prepared.model)["userImages"],
+            true,
+        );
+        assert!(prepared.config.supports_user_images());
+
+        for (field, replacement) in [
+            (
+                "/models/services/s/base_url",
+                json!("http://127.0.0.1:8124/v1/"),
+            ),
+            ("/models/profiles/p/image_input", json!("disabled")),
+        ] {
+            let mut changed = document.clone();
+            if let Some(value) = changed.pointer_mut(field) {
+                *value = replacement;
+            } else {
+                changed["models"]["profiles"]["p"]["image_input"] = replacement;
+            }
+            let changed = AppConfig::parse_text(&changed.to_string())
+                .unwrap()
+                .resolve_model(Some("p"))
+                .unwrap()
+                .with_config_source(&path);
+            assert!(!changed.allows_user_images());
+            assert!(
+                !ModelSnapshot::prepare_with_credentials(changed, &Key("unused"))
+                    .unwrap()
+                    .config
+                    .supports_user_images()
+            );
+        }
+    }
+
+    #[test]
     fn image_facts_share_exact_scope_and_one_frozen_runtime_projection() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.json");
@@ -344,7 +406,7 @@ mod image_capability_tests {
             .resolve_model(Some("p"))
             .unwrap()
             .with_config_source(&path);
-        // Metadata projection has no vault argument and does not prepare credentials.
+        // A cold projection without an accepted catalog uses bundled facts.
         let pending = crate::model_management::desktop_working_model(&model);
         assert_eq!(pending["userImagesPending"], true);
         assert_ne!(pending["userImages"], true);
@@ -388,6 +450,8 @@ mod image_capability_tests {
         store
             .save_model_cache(&base, None, &original_cache)
             .unwrap();
+        assert!(!model.allows_user_images_with_credentials(&keys));
+        assert!(model.allows_user_images_with_credentials(&Key("rotated")));
         struct CountKey(std::cell::Cell<usize>);
         impl crate::credentials::CredentialStore for CountKey {
             fn read(&self, _: &str) -> Result<Option<String>, String> {
@@ -428,6 +492,7 @@ mod image_capability_tests {
                 &memory.encode_cache().unwrap(),
             )
             .unwrap();
+        assert!(model.allows_user_images_with_credentials(&keys));
         let next = ModelSnapshot::prepare_with_credentials(model, &keys).unwrap();
         assert!(next.config.supports_user_images() && next.config.supports_tool_images());
         assert_eq!(
