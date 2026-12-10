@@ -478,15 +478,33 @@ async fn fixture(
             .await
             .unwrap();
         drop(recovery);
-        let mut small = Agent::new(
+        // Manual compaction uses the selected wider context. A valid checkpoint
+        // doesn't promise its retained history will fit an arbitrary future model.
+        let requests_after_manual_compact = calls.lock().unwrap().len();
+        let mut too_small = Agent::new(
             model(Role::Target),
             limits(2_048),
+            SessionIdentity::new("downshift", "user-chose-too-small").unwrap(),
+        )
+        .with_thread_store(JsonlThreadStore::open(&path).unwrap())
+        .unwrap();
+        assert!(matches!(
+            too_small.run_turn("continue after my manual compact").await,
+            Err(TurnError::ContextTokenLimitExceeded { limit_tokens: 2_048, actual_tokens })
+                if actual_tokens > 2_048
+        ));
+        assert_eq!(calls.lock().unwrap().len(), requests_after_manual_compact);
+        drop(too_small);
+
+        let mut small = Agent::new(
+            model(Role::Target),
+            limits(16_384),
             SessionIdentity::new("downshift", "user-resumed-smaller").unwrap(),
         )
         .with_thread_store(JsonlThreadStore::open(&path).unwrap())
         .unwrap();
         small
-            .run_turn("continue after my manual compact")
+            .run_turn("continue with a model that fits")
             .await
             .unwrap();
         let observed = calls.lock().unwrap();
@@ -504,7 +522,26 @@ async fn fixture(
                 .count(),
             1
         );
-        assert!(observed.last().unwrap().1.history().iter().any(|entry| matches!(entry, HistoryEntry::CompactionSummary(summary) if summary=="explicit compact summary")));
+        assert_eq!(observed.len(), requests_after_manual_compact + 1);
+        let (role, request) = observed.last().unwrap();
+        assert_eq!(*role, Role::Target);
+        assert!(request.history().iter().any(|entry| matches!(entry, HistoryEntry::CompactionSummary(summary) if summary=="explicit compact summary")));
+        assert_eq!(
+            request
+                .history()
+                .iter()
+                .filter(|entry| matches!(entry, HistoryEntry::UserMessage(text) if text == NEXT))
+                .count(),
+            1
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .matches(RECEIPT)
+                .count(),
+            2,
+            "the two original tool receipts remain once each in the durable facts"
+        );
     }
 }
 

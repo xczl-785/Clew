@@ -39,7 +39,17 @@ impl Model for UsageModel {
     }
 
     fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {
-        Some(80 + request.history().len() as u64 * 20)
+        // For this scripted transport, the summary costs its actual short
+        // payload, not another full-size exchange like the replaced tool pair.
+        let history_tokens: u64 = request
+            .history()
+            .iter()
+            .map(|entry| match entry {
+                HistoryEntry::CompactionSummary(text) => text.len().div_ceil(4) as u64,
+                _ => 20,
+            })
+            .sum();
+        Some(80 + history_tokens)
     }
 }
 
@@ -87,20 +97,20 @@ async fn hybrid_token_threshold_triggers_compaction_and_resets_the_anchor() {
 
     agent.run_turn("question").await.unwrap();
 
-    let sources = agent
+    let measurements = agent
         .trace_records()
         .iter()
         .filter_map(|record| match record.event() {
-            TraceEvent::ContextTokensMeasured { source, .. } => Some(*source),
+            TraceEvent::ContextTokensMeasured { tokens, source, .. } => Some((*tokens, *source)),
             _ => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(
-        sources,
+        measurements,
         vec![
-            ContextTokenSource::Estimated,
-            ContextTokenSource::Hybrid,
-            ContextTokenSource::Estimated,
+            (100, ContextTokenSource::Estimated),
+            (110, ContextTokenSource::Hybrid),
+            (103, ContextTokenSource::Estimated),
         ]
     );
     let (_, _, history, _) = agent.into_components();
@@ -108,6 +118,22 @@ async fn hybrid_token_threshold_triggers_compaction_and_resets_the_anchor() {
         history.entries().first(),
         Some(HistoryEntry::CompactionSummary(summary)) if summary == "replacement"
     ));
+    assert_eq!(
+        history
+            .entries()
+            .iter()
+            .filter(|entry| matches!(entry, HistoryEntry::UserMessage(text) if text == "question"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("thread.jsonl"))
+            .unwrap()
+            .matches(r#""event":"function_call_output""#)
+            .count(),
+        1,
+        "the completed tool is recorded once, not replayed after compaction"
+    );
     let _ = fs::remove_dir_all(root);
 }
 

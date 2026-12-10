@@ -210,7 +210,12 @@ async fn core_events_preserve_scope_across_retry_compaction_and_late_workers() {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
-    let diagnostic_only = ["call_allocated", "tool_queued", "context_tokens_measured"];
+    let diagnostic_only = [
+        "call_allocated",
+        "tool_queued",
+        "context_tokens_measured",
+        "request_baseline_rebuilt",
+    ];
     for record in &records {
         if diagnostic_only.contains(&record["fields"]["event"].as_str().unwrap_or("")) {
             assert_eq!(record["level"], "DEBUG");
@@ -263,12 +268,13 @@ async fn core_events_preserve_scope_across_retry_compaction_and_late_workers() {
     }
     assert_ne!(late[0]["call_id"], late[1]["call_id"]);
     assert!(!event("history_committed").is_empty());
-    assert_eq!(event("compaction_succeeded").len(), 1);
-    assert!(
-        event("compaction_succeeded")[0]["checkpoint_sequence"]
-            .as_u64()
-            .is_some()
-    );
+    let completed = event("compaction_succeeded");
+    assert_eq!(completed.len(), 1);
+    let rebuilt = event("request_baseline_rebuilt");
+    assert_eq!(rebuilt.len(), 1);
+    let checkpoint = completed[0]["checkpoint_sequence"].as_u64().unwrap();
+    assert_eq!(rebuilt[0]["checkpoint_sequence"].as_u64(), Some(checkpoint));
+    assert_eq!(rebuilt[0]["session_id"], completed[0]["session_id"]);
     assert_eq!(event("turn_cancelled").len(), 2);
     assert_eq!(event("turn_failed").len(), 1);
     assert!(

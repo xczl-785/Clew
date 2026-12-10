@@ -3113,7 +3113,9 @@ fn google_vertex_setup_rejects_incompatible_auth_protocol_and_unsafe_route_witho
 }
 
 #[test]
-fn vertex_api_key_saves_and_reopens_without_project_location_probe_or_network() {
+fn vertex_api_key_is_local_except_for_an_explicit_public_catalog_refresh() {
+    use std::io::{BufRead, BufReader};
+    use std::time::{Duration, Instant};
     let c = Case::new();
     let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let proxy = format!("http://{}", trap.local_addr().unwrap());
@@ -3165,18 +3167,70 @@ fn vertex_api_key_saves_and_reopens_without_project_location_probe_or_network() 
     );
     assert_eq!(rejected["error"]["code"], "invalid_model_setup");
     assert_eq!(fs::read(c.root.config_path()).unwrap(), serialized);
+    let probed = call(
+        json!({"op":"probeModel","version":reopened["version"],"profileId":model["savedProfileId"]}),
+        false,
+    );
+    assert_eq!(probed["error"]["code"], "probe_destination");
+    trap.set_nonblocking(true).unwrap();
+    assert_eq!(
+        trap.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock,
+        "saving, reopening and rejecting an unsupported probe must not dial"
+    );
+
+    // Unlike the passive operations, explicit Refresh attempts a public
+    // models.dev download. Refuse the tunnel at our local proxy without
+    // reaching the public service, then check the desktop failure contract.
+    // The successful anonymous gzip response is exercised by vertex_catalog.
+    let listener = trap.try_clone().unwrap();
+    let peer = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        && Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("no explicit catalog request at fixture proxy: {error}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut reader = BufReader::new(&mut stream);
+        let mut request = String::new();
+        while !request.ends_with("\r\n\r\n") {
+            assert!(reader.read_line(&mut request).unwrap() > 0);
+            assert!(request.len() <= 4096);
+        }
+        assert_eq!(
+            request.split_whitespace().take(2).collect::<Vec<_>>(),
+            ["CONNECT", "models.dev:443"]
+        );
+        assert!(!request.contains("fixture-vertex-not-a-real-key"));
+        write!(
+            stream,
+            "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+    });
     let refreshed = call(
         json!({"op":"modelServiceAction","version":reopened["version"],"serviceId":id,
         "action":"refresh"}),
         true,
     );
-    assert!(refreshed["services"][0]["catalogError"].is_null());
-    assert!(refreshed["profiles"].as_array().unwrap().len() > 4);
-    let probed = call(
-        json!({"op":"probeModel","version":refreshed["version"],"profileId":model["savedProfileId"]}),
-        false,
+    peer.join().unwrap();
+    assert_eq!(
+        refreshed["services"][0]["catalogErrorCode"],
+        "model_access_network"
     );
-    assert_eq!(probed["error"]["code"], "probe_destination");
+    assert_eq!(refreshed["profiles"], reopened["profiles"]);
+    assert_eq!(fs::read(c.root.config_path()).unwrap(), serialized);
     let detached = call(
         json!({"op":"modelServiceAction","version":refreshed["version"],"serviceId":id,
         "action":"disconnect"}),
