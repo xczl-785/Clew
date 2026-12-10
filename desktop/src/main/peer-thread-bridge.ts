@@ -1,5 +1,5 @@
 import path from "node:path";
-import { sameProject } from "./identity.ts";
+import { sameProject, withinProject } from "./identity.ts";
 import { realpath, stat } from "node:fs/promises";
 
 export type PeerRoot = { project_id: string; repo: string };
@@ -22,12 +22,6 @@ type RouteStatus =
   | "capacity"
   | "target_unavailable"
   | "authority_revoked";
-export function peerThreadStageAEnabled(
-  packaged: boolean,
-  env: NodeJS.ProcessEnv,
-) {
-  return !packaged && env.CLEW_PEER_THREAD_STAGE_A === "1";
-}
 export async function registeredPeerTarget(
   roots: PeerRoot[],
   requested: string,
@@ -46,13 +40,7 @@ export async function registeredPeerTarget(
       continue;
     }
     if (!sameProject(canonical, root.repo)) continue;
-    const relative = path.relative(canonical, repo);
-    if (
-      !relative ||
-      (!relative.startsWith(".." + path.sep) &&
-        relative !== ".." &&
-        !path.isAbsolute(relative))
-    )
+    if (withinProject(canonical, repo))
       matches.push({ project_id: root.project_id, repo: canonical });
   }
   matches.sort(

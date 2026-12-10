@@ -95,6 +95,18 @@ async fn bundled_skill_is_read_by_real_tool_call_not_eagerly_injected_and_reopen
     assert!(!format!("{:?}", requests[0].history()).contains(RESOURCE_BODY));
     assert!(!format!("{:?}", requests[1].history()).contains(RESOURCE_BODY));
     assert!(format!("{:?}", requests[2].history()).contains(RESOURCE_BODY));
+    let served_resource = format!("{:?}", requests[2].history());
+    for item in [
+        "Desktop cross-thread collaboration",
+        "list_threads",
+        "create_thread",
+        "message_thread",
+        "read_thread",
+        "Copy conversation ID",
+        "Open project",
+    ] {
+        assert!(served_resource.contains(item), "missing {item}");
+    }
     assert_eq!(
         history
             .entries()

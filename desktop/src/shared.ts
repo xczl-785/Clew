@@ -384,7 +384,6 @@ export type ShellUI = {
   codeFontSize?: number;
   showContext?: boolean;
   backgroundNotifications?: boolean;
-  peerThreads?: boolean;
 };
 export type Body = {
   type: string;
@@ -1039,7 +1038,6 @@ export interface DesktopAPI {
     requestId: string,
     approve: boolean,
   ): Promise<void>;
-  setPeerThreads(enabled: boolean): Promise<void>;
   peerInbox(
     projectId: string,
     threadId: string,

@@ -156,7 +156,6 @@ const api: DesktopAPI = {
   peerInbox: (...a) => call("peerInbox", ...a),
   peerThreadTarget: (...a) => call("peerThreadTarget", ...a),
   approvePeerWorkspace: (...a) => call("approvePeerWorkspace", ...a),
-  setPeerThreads: (...a) => call("setPeerThreads", ...a),
   claimPeerThread: (...a) => call("claimPeerThread", ...a),
   compact: (...a) => call("compact", ...a),
   interrupt: (...a) => call("interrupt", ...a),

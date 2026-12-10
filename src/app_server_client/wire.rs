@@ -39,8 +39,8 @@ pub enum Command {
         session: String,
         result_id: String,
     },
-    /// Local Desktop Stage A bridge. A typed message is not a capability:
-    /// the host must be enabled before accepting any of these commands.
+    /// Publish registered roots for a bound Desktop launch. A typed message
+    /// is not a capability; an ordinary CLI cannot publish these grants.
     EnablePeerThreads {
         revision: u64,
         roots: Vec<PeerWorkspaceRoot>,

@@ -99,3 +99,38 @@ to survive. A child's model configuration must still resolve successfully.
 Parent completion or Turn cancellation does not itself stop children. Closing the
 owning application collaboration session shuts them down. The TUI `/agents` or
 Ctrl+G view is for inspecting direct children, not taking over their execution.
+
+
+## Desktop cross-thread collaboration
+
+Use an independent Thread for a separate, persistent Desktop conversation,
+including work in another project. Use a subagent for parent–child delegation
+instead. A Thread is not a child agent, doesn't automatically share the
+origin's history or permissions, and does not create an isolated worktree.
+
+This is available by default in Clew Desktop for conversations in projects
+explicitly opened in Desktop. It has no settings switch and is not available
+in TUI or plain CLI. "Registered workspace" means a folder added through
+Desktop's **Open project** action (or deliberately registered through the
+directory approval below); a folder that only appears in old history is not
+an authorization. Check the tools actually declared in the current request.
+This guide describes the feature; reading it does not enable missing tools.
+
+| Tool | When to use it |
+| --- | --- |
+| `list_threads` | Find accessible saved top-level Threads and registered project directories. Follow the returned cursors if needed. |
+| `create_thread` | Start a new independent Thread with the task in an existing absolute directory. If the directory isn't under a registered root, Desktop asks the user to register that exact directory and create the Thread. A denial or cancellation does not create it. |
+| `message_thread` | Send to an existing Thread by full ID. Use `wake:false` for a note; `wake:true` asks the target to run a separate Turn when available, without interrupting an active Turn. Optional completion notification is a single receipt and is off unless requested. |
+| `read_thread` | Check state, results of your own dispatches, and bounded excerpts of up to three recent completed final replies, without waking the other Thread. With a dispatch ID, read only the matching result of your own dispatch. This does not read the full transcript. |
+
+To target an existing conversation, use the full Thread ID from `list_threads`
+or Desktop sidebar → that conversation's **…** menu → **Copy conversation ID**
+(`复制会话 ID`). Do not substitute a child/session ID, a shortened ID or a
+title. A dispatch ID tracks a task rather than identifying its conversation.
+Use returned state to tell apart queued work, an actual run, and completion.
+
+The target follows its own normal workspace rules, permissions, and approvals;
+the origin's permissions or one-off approvals do not transfer. One writer
+per Thread is still enforced. An ordinary refusal, stopping the originating
+Turn, or losing the approval connection cannot be treated as consent. For
+parallel changes in a shared checkout, coordinate write scope as usual.

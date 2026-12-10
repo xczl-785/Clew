@@ -53,7 +53,6 @@ import { Peer, query, startMcpLogin, startMcpProbe } from "./transport.ts";
 import { DesktopStore } from "./store.ts";
 import {
   PeerThreadBridge,
-  peerThreadStageAEnabled,
   registeredPeerTarget,
   type PeerBinding,
 } from "./peer-thread-bridge.ts";
@@ -177,17 +176,10 @@ function cancelPeerWorkspaceApproval(
 }
 const peerThreadLaunchId = randomUUID();
 let peerThreadRevision = 1;
-let peerThreadPreferenceWriting = false;
-let peerThreadRevoking = false;
-const peerThreadsEnabled = () =>
-  !closing &&
-  !peerThreadRevoking &&
-  (store.ui().peerThreads === true ||
-    peerThreadStageAEnabled(app.isPackaged, process.env));
 const peerThreadRoots = () =>
   store.registeredProjects().map((p) => ({ project_id: p.id, repo: p.path }));
 const peerThreadBridge = new PeerThreadBridge({
-  enabled: peerThreadsEnabled,
+  enabled: () => !closing,
   target: (repo) => registeredPeerTarget(peerThreadRoots(), repo),
   find: (thread) =>
     [...peerThreadBindings.values()].find((b) => b.threadId === thread),
@@ -214,48 +206,38 @@ const peerThreadBridge = new PeerThreadBridge({
   valid: (binding) =>
     peerThreadBindings.get(binding.id) === binding && sessions.has(binding.id),
 });
-const peerAuthorityOwners = new WeakSet<Peer>();
+// Only handshaken Desktop writers take part in root publication. Serialize
+// initial binds and updates so an older root snapshot cannot overtake a newer
+// one or reach a connection before its metadata-only handshake.
+const peerRootWriters = new Set<Peer>();
 let peerRootPublication: Promise<void> = Promise.resolve();
-function syncPeerThreadRoots() {
-  // Serialize updates and each connection: revocation must not contend across
-  // every sidecar's shared journal or cancel unrelated human writers.
+function syncPeerThreadRoots(only?: Peer) {
   const update = peerRootPublication
     .catch(() => {})
     .then(async () => {
-      const revision = ++peerThreadRevision,
-        roots = peerThreadRoots(),
-        enabled = peerThreadsEnabled();
+      if (closing) throw Error("authority_revoked");
+      const revision = ++peerThreadRevision, roots = peerThreadRoots();
       let failed = false;
-      for (const p of [...sessions.values()]) {
-        if (!enabled && !peerAuthorityOwners.has(p)) continue;
-        let mayOwn = peerAuthorityOwners.has(p);
+      for (const p of only ? [only] : [...peerRootWriters]) {
+        if (!peerRootWriters.has(p)) continue;
         try {
-          if (!enabled) {
-            await p.ask({ method: "disable_peer_threads", revision });
-            peerAuthorityOwners.delete(p);
-            mayOwn = false;
-          } else {
-            mayOwn = true; // lost acknowledgement can mean enabled, so revoke on failure.
-            await p.ask({
-              method: "enable_peer_threads",
-              revision,
-              roots,
-              launch_id: peerThreadLaunchId,
-            });
-            peerAuthorityOwners.add(p);
-          }
+          await p.ask({
+            method: "enable_peer_threads",
+            revision,
+            roots,
+            launch_id: peerThreadLaunchId,
+          });
         } catch {
           failed = true;
-          if (mayOwn) {
-            try {
-              await p.ask({
-                method: "disable_peer_threads",
-                revision: ++peerThreadRevision,
-              });
-              peerAuthorityOwners.delete(p);
-            } catch {
-              await p.dispose();
-            } // only this unrevoked writer, never the other sessions.
+          // A lost acknowledgement could leave an old grant active. Revoke
+          // it on this writer only, or dispose that writer if not confirmed.
+          try {
+            await p.ask({
+              method: "disable_peer_threads",
+              revision: ++peerThreadRevision,
+            });
+          } catch {
+            await p.dispose();
           }
         }
       }
@@ -520,7 +502,7 @@ async function openBoundSession(
   background = false,
   registeredProjectId = p.id,
 ): Promise<Session> {
-  if(background && !peerThreadsEnabled()) throw Error("authority_revoked");
+  if (background && closing) throw Error("authority_revoked");
   const owner = background ? undefined : win;
   const document = workbenchDocument;
   const tid = thread === undefined ? undefined : threadId(thread);
@@ -631,7 +613,7 @@ async function openBoundSession(
       }
       if (f.kind === "event" && f.event.type === "peer_thread_status_query") {
         const target = f.event.target_thread_id;
-        if (peerThreadsEnabled())
+        if (!closing)
           void child
             .ask({
               method: "peer_thread_status_reply",
@@ -653,7 +635,7 @@ async function openBoundSession(
       }
       if (f.kind === "event" && f.event.type === "peer_workspace_approval") {
         if (
-          !peerThreadsEnabled() ||
+          closing ||
           f.event.source_thread_id !== sessionThreads.get(child)
         )
           return;
@@ -679,7 +661,7 @@ async function openBoundSession(
         peerWorkspaceApprovals.delete(id + ":" + f.event.request_id);
       if (f.kind === "event" && f.event.type === "peer_thread_wake") {
         // Only a validated Rust event on this existing connection may request routing.
-        if (peerThreadsEnabled())
+        if (!closing)
           void peerThreadBridge
             .wake(child, {
               dispatch_id: String(f.event.dispatch_id),
@@ -696,7 +678,7 @@ async function openBoundSession(
       }
       if (f.kind === "event" && f.event.type === "peer_thread_offer") {
         const binding = peerThreadBindings.get(id);
-        if (!binding || !peerThreadsEnabled()) return;
+        if (!binding || closing) return;
         const dispatch =
           typeof f.event.dispatch_id === "string" ? f.event.dispatch_id : null;
         peerThreadBridge.offer(binding, dispatch);
@@ -746,6 +728,7 @@ async function openBoundSession(
       desktopDisplays.get(id)?.stop();
       desktopDisplays.delete(id);
       if (sessions.get(id) === child) sessions.delete(id);
+      peerRootWriters.delete(child);
       peerThreadBridge.release(id);
       peerThreadBindings.delete(id);
       peerThreadStates.delete(id);
@@ -759,7 +742,7 @@ async function openBoundSession(
     childOwnsReservation = true;
     try {
       const h = await child.hello();
-      if(background && !peerThreadsEnabled()) throw Error("authority_revoked");
+      if (background && closing) throw Error("authority_revoked");
       if (h.conversationFork) conversationForkPeers.add(child);
       if (h.editSentInput) editSentInputPeers.add(child);
       if (
@@ -767,13 +750,11 @@ async function openBoundSession(
         (tid ?? null) !== h.thread
       )
         throw Error("session_binding_mismatch");
-      if (peerThreadsEnabled()) {
-        try {
-          registeredProjectId = (
-            await registeredPeerTarget(peerThreadRoots(), h.repo)
-          ).project_id;
-        } catch {}
-      }
+      try {
+        registeredProjectId = (
+          await registeredPeerTarget(peerThreadRoots(), h.repo)
+        ).project_id;
+      } catch {}
       if (h.thread)
         peerThreadBindings.set(id, {
           id,
@@ -787,27 +768,13 @@ async function openBoundSession(
       if (h.committedBytes !== undefined)
         peerThreadCommittedBytes.set(id, h.committedBytes);
       if (background) coldPeerSessions.add(id);
-      if (peerThreadsEnabled()) {
-        try {
-          await child.ask({
-            method: "enable_peer_threads",
-            revision: peerThreadRevision,
-            roots: peerThreadRoots(),
-            launch_id: peerThreadLaunchId,
-          });
-          peerAuthorityOwners.add(child);
-        } catch {
-          // Opening a human thread is independent of optional peer publication.
-          try {
-            await child.ask({
-              method: "disable_peer_threads",
-              revision: ++peerThreadRevision,
-            });
-          } catch {
-            throw Error("peer_authority_update_failed");
-          }
-          if (background) throw Error("peer_authority_update_failed");
-        }
+      peerRootWriters.add(child);
+      try {
+        await syncPeerThreadRoots(child);
+      } catch (error) {
+        // A confirmed peer revocation does not stop ordinary human work.
+        // A background writer cannot run without the trusted peer binding.
+        if (background || closing || sessions.get(id) !== child) throw error;
       }
       // Notifications can route to an existing writer without giving it
       // workbench display control or changing the selected conversation.
@@ -2185,14 +2152,14 @@ function routes() {
       const id = text(connection, 128),
         requestId = text(rawRequest, 256),
         p = peer(id);
-      if (typeof approve !== "boolean" || !peerThreadsEnabled())
+      if (typeof approve !== "boolean" || closing)
         throw Error("authority_revoked");
       const key = id + ":" + requestId,
         pending = peerWorkspaceApprovals.get(key);
       if (!pending) throw Error("approval_expired");
       const assertCurrent = () => {
         if (
-          !peerThreadsEnabled() ||
+          closing ||
           peerWorkspaceApprovals.get(key) !== pending ||
           pending.peer !== p ||
           sessions.get(id) !== p ||
@@ -2263,7 +2230,7 @@ function routes() {
       }
     },
     peerInbox: async (rawProject, rawThread) => {
-      if (!peerThreadsEnabled()) throw Error("peer_threads_disabled");
+      if (closing) throw Error("peer_threads_disabled");
       const p = project(rawProject),
         tid = threadId(rawThread),
         document = workbenchDocument;
@@ -2274,7 +2241,7 @@ function routes() {
         thread: tid,
       });
       if (
-        !peerThreadsEnabled() ||
+        closing ||
         document !== workbenchDocument ||
         !sameProject(project(rawProject).path, target.repo)
       )
@@ -2301,25 +2268,6 @@ function routes() {
       const adopt = binding && adoptPeerSession.get(binding.id);
       const session = adopt ? await adopt(shown.id + ":" + tid) : undefined;
       return { project: shown, threadId: tid, ...(session ? { session } : {}) };
-    },
-    setPeerThreads: async (enabled, ...extra) => {
-      if (typeof enabled !== "boolean" || extra.length)
-        throw Error("invalid_peer_thread_preference");
-      if (peerThreadPreferenceWriting)
-        throw Error("preference_write_in_progress");
-      peerThreadPreferenceWriting = true;
-      if (!enabled) {
-        peerThreadRevoking = true;
-        peerWorkspaceApprovals.clear();
-      }
-      try {
-        if (!enabled) await syncPeerThreadRoots();
-        await store.setPeerThreads(enabled);
-        peerThreadRevoking = false;
-        await syncPeerThreadRoots();
-      } finally {
-        peerThreadPreferenceWriting = false;
-      }
     },
     claimPeerThread: async (id, dispatchId) => {
       const connection = text(id, 128);

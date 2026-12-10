@@ -107,7 +107,6 @@ import {
   frame,
   runtimeStatusLabel,
   stopAccepted,
-  clearPeerWorkspaceApprovalCards,
   live,
   onBadge,
   put,
@@ -2169,9 +2168,6 @@ function App() {
   const peerOwnerConnections = useRef(
     new Map<string, { projectId: string; threadId: string }>(),
   );
-  const [peerThreadSaving, setPeerThreadSaving] = useState(false);
-  const [peerThreadProblem, setPeerThreadProblem] = useState("");
-  const peerThreadWriting = useRef(false);
   const [ui, setUi] = useState<ShellUI>({ drafts: {}, theme: "system" }),
     uiLoaded = useRef(false),
     uiCurrent = useRef(ui),
@@ -2466,7 +2462,7 @@ function App() {
   useEffect(() => {
     let cancelled = false;
     setPassiveInbox({ key: "", items: [] });
-    if (ui.peerThreads && p && selectedThreadId && api.peerInbox) {
+    if (p && selectedThreadId) {
       const key = byThread(p.id, selectedThreadId);
       void api
         .peerInbox(p.id, selectedThreadId)
@@ -2487,7 +2483,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [p?.id, selectedThreadId, ui.peerThreads, passiveRevision]);
+  }, [p?.id, selectedThreadId, passiveRevision]);
   const pendingSentEdit = (projectId: string, threadId: string) =>
     uiCurrent.current.pendingSentEdits?.find(
       (record) =>
@@ -3452,30 +3448,6 @@ function App() {
     } finally {
       setPermissionSaving(false);
       if (seq === settingReq.current) setSettingsBusy(false);
-    }
-  };
-  const changePeerThreads = async (enabled: boolean) => {
-    if (!uiLoaded.current || peerThreadWriting.current) return;
-    peerThreadWriting.current = true;
-    setPeerThreadSaving(true);
-    setPeerThreadProblem("");
-    try {
-      await api.setPeerThreads(enabled);
-      if (!enabled) clearPeerWorkspaceApprovalCards();
-      const next = { ...uiCurrent.current, peerThreads: enabled };
-      uiCurrent.current = next;
-      setUi(next);
-    } catch {
-      setPeerThreadProblem(
-        translate(
-          "未能保存或同步跨会话设置，请重试。",
-          "Could not save or synchronize cross-thread settings. Retry.",
-          "未能儲存或同步跨對話設定，請重試。",
-        ),
-      );
-    } finally {
-      peerThreadWriting.current = false;
-      setPeerThreadSaving(false);
     }
   };
   const changeBackgroundNotifications = async (enabled: boolean) => {
@@ -6138,14 +6110,6 @@ function App() {
               notificationProblem ||
               (uiLoaded.current ? "" : "无法读取本机通知设置。"),
             change: (enabled) => void changeBackgroundNotifications(enabled),
-          }}
-          peerThreads={{
-            enabled: ui.peerThreads === true,
-            available:
-              uiLoaded.current && typeof api.setPeerThreads === "function",
-            saving: peerThreadSaving,
-            problem: peerThreadProblem,
-            change: (enabled) => void changePeerThreads(enabled),
           }}
           archiveContent={
             <SettingsArchives

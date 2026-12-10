@@ -377,8 +377,6 @@ export function checkedUI(v: unknown, includeNotifications = true): ShellUI {
   }
   if (includeNotifications && typeof o.backgroundNotifications === "boolean")
     out.backgroundNotifications = o.backgroundNotifications;
-  if (includeNotifications && typeof o.peerThreads === "boolean")
-    out.peerThreads = o.peerThreads;
   if (Buffer.byteLength(JSON.stringify(out)) > 2 * 1024 * 1024)
     throw Error("draft_storage_limit");
   return out;
@@ -509,14 +507,13 @@ export class DesktopStore {
   }
   saveUI(value: ShellUI) {
     const ui = checkedUI(value, false);
-    // The opt-in is a separate main-owned transaction, not part of a
+    // Background notifications are a separate main-owned transaction, not part of a
     // potentially stale draft debounce or the renderer's final close flush.
     return this.change((existing) => ({
       ...existing,
       ui: {
         ...ui,
         backgroundNotifications: existing.ui.backgroundNotifications,
-        peerThreads: existing.ui.peerThreads,
       },
     }));
   }
@@ -525,13 +522,6 @@ export class DesktopStore {
     return this.change((existing) => ({
       ...existing,
       ui: { ...existing.ui, backgroundNotifications: enabled },
-    }));
-  }
-  setPeerThreads(enabled: boolean) {
-    if (typeof enabled !== "boolean") throw Error("invalid_boolean");
-    return this.change((existing) => ({
-      ...existing,
-      ui: { ...existing.ui, peerThreads: enabled },
     }));
   }
   private change(fn: (prev: Disk) => Disk, afterCommit?: () => void) {

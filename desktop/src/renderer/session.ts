@@ -1231,13 +1231,6 @@ export function put(id: string, next: Live) {
   pending.add(id);
   if (!raf) raf = requestAnimationFrame(flush);
 }
-/** Project cards are a projection of an active host request, not retained input. */
-export function clearPeerWorkspaceApprovalCards() {
-  for (const [id, state] of lives) {
-    if (state.peerWorkspaceApprovals?.length)
-      put(id, { ...state, peerWorkspaceApprovals: [] });
-  }
-}
 export function forget(id: string) {
   lives.delete(id);
   pending.add(id);

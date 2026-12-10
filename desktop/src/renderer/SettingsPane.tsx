@@ -317,7 +317,6 @@ export function SettingsPane({
   preferences,
   onPreferences,
   backgroundNotifications,
-  peerThreads,
   archiveContent,
 }: {
   browserActivity?: ReactNode;
@@ -344,13 +343,6 @@ export function SettingsPane({
   preferences: Preferences;
   onPreferences: (patch: Preferences) => void;
   backgroundNotifications: {
-    enabled: boolean;
-    available: boolean;
-    saving: boolean;
-    problem: string;
-    change: (enabled: boolean) => void;
-  };
-  peerThreads?: {
     enabled: boolean;
     available: boolean;
     saving: boolean;
@@ -602,41 +594,6 @@ export function SettingsPane({
                   </p>
                 )}
               </section>
-              {peerThreads && (
-                <section
-                  className="cba-settings-area"
-                  aria-labelledby="settings-peer-threads-title"
-                >
-                  <div className="cba-settings-group-head">
-                    <h3 id="settings-peer-threads-title">{tr("会话协作")}</h3>
-                  </div>
-                  <div className="cba-settings-card cba-settings-group">
-                    <SettingRow
-                      title={tr("跨会话编排")}
-                      input="settings-peer-threads"
-                      description={tr(
-                        "允许 Agent 在已登记的工作区创建独立会话、发送协作消息并读取本次委派结果。不会读取旧会话正文或提升权限；关闭后不再唤醒待处理协作。",
-                      )}
-                    >
-                      <input
-                        id="settings-peer-threads"
-                        data-testid="settings-peer-threads"
-                        className="cba-settings-switch"
-                        type="checkbox"
-                        checked={peerThreads.enabled}
-                        disabled={!peerThreads.available || peerThreads.saving}
-                        onChange={(e) => peerThreads.change(e.target.checked)}
-                      />
-                    </SettingRow>
-                  </div>
-                  {peerThreads.saving && <p role="status">{tr("正在保存…")}</p>}
-                  {peerThreads.problem && (
-                    <p className="cba-settings-error" role="alert">
-                      {peerThreads.problem}
-                    </p>
-                  )}
-                </section>
-              )}
               <section
                 className="cba-settings-area"
                 aria-labelledby="settings-shortcuts-title"

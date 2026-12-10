@@ -1,26 +1,23 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { mkdtemp, mkdir, rm, symlink, realpath } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  rm,
+  symlink,
+  realpath,
+  readFile,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   PeerThreadBridge,
   registeredPeerTarget,
-  peerThreadStageAEnabled,
 } from "../src/main/peer-thread-bridge.ts";
+import { withinProject } from "../src/main/identity.ts";
 import { canClaimPeerThread } from "../src/renderer/peer-thread-admission.ts";
 
-test("stage A is unavailable in normal and packaged Desktop", () => {
-  assert.equal(peerThreadStageAEnabled(false, {}), false);
-  assert.equal(
-    peerThreadStageAEnabled(true, { CLEW_PEER_THREAD_STAGE_A: "1" }),
-    false,
-  );
-  assert.equal(
-    peerThreadStageAEnabled(false, { CLEW_PEER_THREAD_STAGE_A: "1" }),
-    true,
-  );
-});
 test("only canonical explicit roots admit nested execution roots", async () => {
   const dir = await realpath(
     await mkdtemp(path.join(tmpdir(), "clew-peer-route-")),
@@ -49,6 +46,26 @@ test("only canonical explicit roots admit nested execution roots", async () => {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+test("bounded registered root matching also recognizes Windows drive and UNC aliases", () => {
+  const p = String.raw;
+  assert(withinProject(p`D:\Fixture\tools`, p`\\?\D:\Fixture\tools`, "win32"));
+  assert(
+    withinProject(p`\\?\D:\Fixture\tools`, p`D:\Fixture\tools\docs`, "win32"),
+  );
+  assert(
+    withinProject(
+      p`\\Server\Share\Root`,
+      p`\\?\UNC\server\share\Root\sub`,
+      "win32",
+    ),
+  );
+  assert(
+    !withinProject(p`D:\Fixture\tools`, p`D:\Fixture\tools-neighbor`, "win32"),
+  );
+  assert(!withinProject(p`D:\Fixture\tools`, p`D:\Fixture\Tools`, "win32"));
+  assert(!withinProject(p`D:\Fixture\tools`, p`\\.\D:\Fixture\tools`, "win32"));
+  assert(withinProject("/", "/foo/bar", "darwin"));
 });
 test("wake is transport only: one cold resume, offers, no claim or view activation", async () => {
   let opens = 0;
@@ -202,30 +219,40 @@ import {
   initial,
   historyItem,
   stopAccepted,
-  clearPeerWorkspaceApprovalCards,
-  put,
-  live,
-  forget,
 } from "../src/renderer/session.ts";
 import { liveNotice } from "../src/main/live-notice.ts";
-test("discovery never grants peer authority and stale renderer saves cannot toggle it", async () => {
+test("legacy false is ignored; discovered projects remain unregistered", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "clew-peer-store-"));
   try {
-    const s = new DesktopStore(dir);
-    await s.load();
-    s.discover("/only-seen-in-history");
-    assert.deepEqual(s.registeredProjects(), []);
-    assert.equal(s.ui().peerThreads, undefined);
-    await s.saveUI({ drafts: {}, peerThreads: true });
-    assert.equal(s.ui().peerThreads, undefined);
-    await s.setPeerThreads(true);
-    await s.saveUI({ drafts: {}, peerThreads: false });
-    assert.equal(s.ui().peerThreads, true);
+    const store = new DesktopStore(dir);
+    await writeFile(
+      store.file,
+      JSON.stringify({
+        projects: [],
+        removedProjects: [],
+        ui: { drafts: {}, peerThreads: false, backgroundNotifications: true },
+      }),
+    );
+    await store.load();
+    assert.equal(Object.hasOwn(store.ui(), "peerThreads"), false);
+    assert.equal(store.ui().backgroundNotifications, true);
+    store.discover(path.join(dir, "only-seen-in-history"));
+    assert.deepEqual(store.registeredProjects(), []);
+
+    const registered = path.join(dir, "registered");
+    await mkdir(registered);
+    await store.register(registered);
     const restored = new DesktopStore(dir);
     await restored.load();
-    assert.equal(restored.ui().peerThreads, true);
-    await restored.setPeerThreads(false);
-    assert.equal(restored.ui().peerThreads, false);
+    assert.equal(restored.registeredProjects().length, 1);
+    assert.equal(restored.ui().backgroundNotifications, true);
+    assert.equal(
+      Object.hasOwn(
+        JSON.parse(await readFile(store.file, "utf8")).ui,
+        "peerThreads",
+      ),
+      false,
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -439,37 +466,4 @@ test("terminal and accepted Stop remove only the live workspace approval", () =>
       .peerWorkspaceApprovals,
     [],
   );
-});
-
-test("confirmed disable clears peer workspace projections, not ordinary approval state", async () => {
-  const saved = globalThis.requestAnimationFrame;
-  globalThis.requestAnimationFrame = (callback) => {
-    queueMicrotask(() => callback(0));
-    return 1;
-  };
-  try {
-    const approval = {
-      request_id: 1,
-      tool: "run_command",
-      reason: "normal Ask",
-    };
-    put("disable-isolated-a", {
-      ...initial(),
-      asks: [approval],
-      peerWorkspaceApprovals: [{ requestId: "d", repo: "/outside" }],
-    });
-    put("disable-isolated-b", {
-      ...initial(),
-      peerWorkspaceApprovals: [{ requestId: "e", repo: "/elsewhere" }],
-    });
-    clearPeerWorkspaceApprovalCards();
-    assert.deepEqual(live("disable-isolated-a").peerWorkspaceApprovals, []);
-    assert.deepEqual(live("disable-isolated-b").peerWorkspaceApprovals, []);
-    assert.deepEqual(live("disable-isolated-a").asks, [approval]);
-  } finally {
-    forget("disable-isolated-a");
-    forget("disable-isolated-b");
-    await Promise.resolve();
-    globalThis.requestAnimationFrame = saved;
-  }
 });

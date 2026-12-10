@@ -947,8 +947,19 @@ where
                     });
                 transport.response(request.id, result)?;
             }
-            Command::EnablePeerThreads { revision, roots, launch_id } => {
-                let result = if workbench && coordinates_user_queue {
+            Command::EnablePeerThreads {
+                revision,
+                roots,
+                launch_id,
+            } => {
+                // Peer collaboration can run in a background writer, before a
+                // manual display is attached (or without one). Trust the
+                // Desktop launch route and metadata handshake, not display.
+                let desktop_host = transport
+                    .peer
+                    .as_ref()
+                    .is_some_and(|peer| peer.control.is_desktop_host());
+                let result = if coordinates_user_queue && (desktop_host || workbench) {
                     transport
                         .peer_control()
                         .and_then(|p| p.enable(revision, roots, launch_id))
@@ -1776,7 +1787,10 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
         && control.enabled()
     {
         running.cancel_on_close();
-        if let Err(code) = control.suspend(source.thread_id(), crate::peer_thread_journal::SuspendReason::TargetUnavailable) {
+        if let Err(code) = control.suspend(
+            source.thread_id(),
+            crate::peer_thread_journal::SuspendReason::TargetUnavailable,
+        ) {
             tracing::warn!(%code, "Peer dispatch suspension could not be confirmed at writer exit");
         }
     }

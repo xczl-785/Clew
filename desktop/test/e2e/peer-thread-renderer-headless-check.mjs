@@ -173,7 +173,7 @@ try {
         },
         readUI: async () => ({
           drafts: {},
-          peerThreads: true,
+          peerThreads: false, // legacy opt-out; no longer read by Desktop
           lastView: {
             projectId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             threadId: "target",
@@ -254,9 +254,6 @@ try {
         },
         approvePeerWorkspace: async (...args) => {
           calls.push(["approval", ...args]);
-        },
-        setPeerThreads: async (value) => {
-          calls.push(["preference", value]);
         },
       };
       window.clew = new Proxy(methods, {
@@ -353,16 +350,30 @@ try {
             type: "peer_workspace_approval",
             request_id: "approval-one",
             source_thread_id: "source",
-            repo: "/synthetic/unregistered",
+            repo: String.raw`\\?\D:\Fixture\plain directory`,
           },
         },
       }),
     );
     await page.waitForTimeout(100);
-    await page
-      .getByRole("region", { name: "跨会话目录审批" })
-      .waitFor({ timeout: 1500 });
-    await page.getByRole("button", { name: "登记并创建", exact: true }).click();
+    const folderCard = page.getByRole("region", { name: "跨会话目录审批" });
+    await folderCard.waitFor({ timeout: 1500 });
+    assert.equal(
+      await folderCard.locator("code").textContent(),
+      String.raw`D:\Fixture\plain directory`,
+    );
+    assert.equal(
+      await folderCard.getByText("待审批", { exact: true }).count(),
+      1,
+    );
+    const dayStyles = await folderCard.evaluate((node) => ({
+      borderWidth: getComputedStyle(node).borderInlineStartWidth,
+      radius: getComputedStyle(node).borderRadius,
+    }));
+    assert.deepEqual(dayStyles, { borderWidth: "3px", radius: "12px" });
+    await folderCard
+      .getByRole("button", { name: "登记并创建", exact: true })
+      .click();
     assert.deepEqual(
       (await page.evaluate(() => window.qaCalls)).filter(
         (c) => c[0] === "approval",
@@ -395,12 +406,17 @@ try {
             type: "peer_workspace_approval",
             request_id: "approval-two",
             source_thread_id: "source",
-            repo: "/synthetic/other",
+            repo: String.raw`\\?\UNC\fixture\share\folder`,
           },
         },
       }),
     );
-    await page.getByRole("button", { name: "拒绝", exact: true }).click();
+    await folderCard.waitFor({ timeout: 1500 });
+    assert.equal(
+      await folderCard.locator("code").textContent(),
+      String.raw`\\fixture\share\folder`,
+    );
+    await folderCard.getByRole("button", { name: "拒绝", exact: true }).click();
     assert.deepEqual(
       (await page.evaluate(() => window.qaCalls))
         .filter((c) => c[0] === "approval")
@@ -513,8 +529,8 @@ try {
     console.log(
       `PASS actual renderer: hidden target Ask badged, ${entry} visits existing writer; only explicit decision applies to exact target request`,
     );
-    // Turn collaboration off while a genuine-shaped card is pending.
-    // The disabled sidecar can no longer publish its close event.
+    // Legacy false does not hide passive messages; settings no longer contains
+    // an opt-out. Navigating settings must not cancel a live approval request.
     await page.evaluate(() =>
       window.qaEmit({
         id: "hidden-target",
@@ -524,7 +540,7 @@ try {
           event: {
             type: "peer_workspace_approval",
             source_thread_id: "target",
-            request_id: "held-while-disabled",
+            request_id: "held-through-settings",
             repo: "/synthetic/unregistered",
           },
         },
@@ -535,34 +551,28 @@ try {
     });
     await pendingWorkspace.waitFor({ timeout: 2500 });
     await page.getByTestId("settings").click();
-    await page.waitForTimeout(100);
-    await page
-      .getByRole("tab", { name: "通用", exact: true })
-      .click({ timeout: 1500 });
-    const toggle = page.getByTestId("settings-peer-threads");
-    await toggle.waitFor();
-    assert.equal(await toggle.isChecked(), true);
-    await toggle.uncheck();
-    assert.deepEqual(
-      (await page.evaluate(() => window.qaCalls)).filter(
-        (c) => c[0] === "preference",
-      ),
-      [["preference", false]],
-    );
+    await page.getByRole("tab", { name: "通用", exact: true }).click();
+    assert.equal(await page.getByTestId("settings-peer-threads").count(), 0);
     await page.getByTestId("settings-back").click();
     await page.getByTestId("settings-page").waitFor({ state: "detached" });
     assert.equal(
       await page.getByTestId("thread-target").getAttribute("aria-current"),
       "page",
     );
-    assert.equal(await pendingWorkspace.count(), 0);
-    console.log(
-      "PASS actual renderer: confirmed opt-out removes pending workspace approval without a Rust close event",
+    await pendingWorkspace.waitFor();
+    await page.evaluate(() =>
+      window.qaEmit({
+        id: "hidden-target",
+        frame: { kind: "disconnected", reason: "fixture closed" },
+      }),
     );
-    assert.deepEqual(errors, []);
+    await pendingWorkspace.waitFor({ state: "detached" });
+    console.log(
+      "PASS actual renderer: legacy false ignored, no opt-out, pending approval survives settings and clears on disconnect",
+    );
     await page.close();
     console.log(
-      "PASS actual renderer: passive inbox without wake, exact source navigation, folder approve+deny/close and persisted opt-out click",
+      "PASS actual renderer: passive inbox without wake, exact source navigation, shared approval card with drive/UNC path display and exact approve/deny",
     );
   }
   console.log(

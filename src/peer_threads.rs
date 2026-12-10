@@ -20,7 +20,7 @@ pub(crate) const NAMES: [&str; 4] = [
 ];
 
 /// This is launch context, not authorization: a bound trusted workbench still
-/// has to publish its explicit opt-in and registered roots before use.
+/// has to publish its launch identity and registered roots before use.
 pub(crate) fn desktop_peer_host() -> bool {
     std::env::var_os("CLEW_DESKTOP_PEER_HOST").as_deref() == Some(std::ffi::OsStr::new("1"))
 }
@@ -313,6 +313,10 @@ pub(crate) struct PeerThreadControl {
 }
 
 impl PeerThreadControl {
+    pub(crate) fn is_desktop_host(&self) -> bool {
+        self.production
+    }
+
     pub(crate) fn new(
         data: LocalDataRoot,
         repository: PathBuf,

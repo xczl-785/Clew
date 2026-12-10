@@ -205,6 +205,22 @@ impl Fixture {
                         assert!(!current.to_string().contains(OLD_HUMAN));
                         text("tracked recent replies without starting target")
                     }
+                    "default-list-fixture" => {
+                        let result = reply_content(current);
+                        assert_eq!(result["registered_workspaces"].as_array().unwrap().len(), 2);
+                        text("directory inspected")
+                    }
+                    "default-create-registered" | "default-create-approved" => {
+                        let result = reply_content(current);
+                        assert_eq!(result["status"], "queued");
+                        assert_eq!(result["wake_signaled"], true);
+                        text("independent task dispatched")
+                    }
+                    id if id.starts_with("default-read-") => {
+                        let result = reply_content(current);
+                        assert_eq!(result["recent_replies"][0]["text"], "verified default peer result");
+                        text("independent result read back")
+                    }
                     "list-fixture" => {
                         let result = reply_content(current);
                         assert!(result["threads"].as_array().unwrap().len() >= 2);
@@ -219,6 +235,9 @@ impl Fixture {
                 let (_, data) = content.split_once('\n').expect("host provenance header");
                 let data: Value = serde_json::from_str(data).expect("host provenance JSON");
                 let dispatch_body = data["body"].as_str().expect("dispatch body");
+                if dispatch_body == "synthetic default peer smoke" {
+                    return text("verified default peer result");
+                }
                 if let Some(route) = dispatch_body.strip_prefix("Ask the origin once: ") {
                     return call("ask-origin-fixture", "message_thread", json!({
                         "thread_id":route.trim(), "message":"One bounded follow-up from B", "wake":true
@@ -295,6 +314,17 @@ impl Fixture {
                 assert!(*released, "fixture deadline before human turn released");
                 return text("original human turn first");
             }
+            if content == "default read registered directories" {
+                return call("default-list-fixture", "list_threads", json!({}));
+            }
+            if content == "default create and run in second project" || content == "default create and run in unregistered folder" {
+                let cwd = if content.ends_with("folder") { &unregistered } else { &target };
+                return call(if content.ends_with("folder") { "default-create-approved" } else { "default-create-registered" }, "create_thread",
+                    json!({"cwd":cwd,"message":"synthetic default peer smoke"}));
+            }
+            if let Some(id) = content.strip_prefix("default read completed target ") {
+                return call(&format!("default-read-{id}"), "read_thread", json!({"thread_id":id}));
+            }
             if content == "fresh read only" {
                 return call("list-fixture", "list_threads", json!({}));
             }
@@ -329,6 +359,16 @@ impl Fixture {
     }
 
     async fn open_route(&self, repo: &Path, resume: Option<&str>, marker: Option<&str>) -> Client {
+        self.open_host(repo, resume, marker, true).await
+    }
+
+    async fn open_host(
+        &self,
+        repo: &Path,
+        resume: Option<&str>,
+        marker: Option<&str>,
+        bind_display: bool,
+    ) -> Client {
         let mut process = Process::new(env!("CARGO_BIN_EXE_clew"));
         process
             .env_clear()
@@ -370,7 +410,9 @@ impl Fixture {
         if let Some(thread) = resume {
             assert_eq!(hello["thread"], thread);
         }
-        request(&client, Command::EnableDesktopDisplay { manual_only: true }).await;
+        if bind_display {
+            request(&client, Command::EnableDesktopDisplay { manual_only: true }).await;
+        }
         client
     }
 
@@ -669,6 +711,210 @@ async fn independent_target_uses_its_ordinary_commands_and_real_human_approval_n
     );
     close(a).await;
     close(b).await;
+    assert!(!model.requests().is_empty());
+}
+
+#[tokio::test]
+async fn desktop_default_publishes_peer_roots_before_display_and_only_exposes_registered_source() {
+    let (fixture, model) = Fixture::new().await;
+    let marker = Some("CLEW_DESKTOP_PEER_HOST");
+    let grant = || fixture.grant_revision(1, Some("default-launch"), false);
+
+    let mut plain = fixture.open_host(&fixture.a, None, None, false).await;
+    assert!(plain.request(grant()).await.is_err());
+    begin(&plain, "plain-fixture", "plain without Desktop").await;
+    range(&mut plain, "turn_result").await;
+    close(plain).await;
+
+    let mut source = fixture.open_host(&fixture.a, None, marker, false).await;
+    // Real Desktop (visible and background) publishes before any optional
+    // display binding; a peer-only writer must not get display/browser tools.
+    assert_eq!(request(&source, grant()).await["enabled"], true);
+    begin(
+        &source,
+        "registered-fixture",
+        "default read registered directories",
+    )
+    .await;
+    let terminal = range(&mut source, "turn_result").await;
+    let thread = terminal
+        .iter()
+        .find(|event| event["type"] == "turn_started")
+        .unwrap()["thread"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    close(source).await;
+
+    let mut reopened = fixture
+        .open_host(&fixture.a, Some(&thread), marker, false)
+        .await;
+    assert_eq!(request(&reopened, grant()).await["enabled"], true);
+    begin(&reopened, "reopened-fixture", "reopened without settings").await;
+    range(&mut reopened, "turn_result").await;
+    close(reopened).await;
+
+    let mut outside = fixture
+        .open_host(&fixture.outside, None, marker, false)
+        .await;
+    assert_eq!(request(&outside, grant()).await["enabled"], true);
+    begin(&outside, "outside-fixture", "outside registered roots").await;
+    range(&mut outside, "turn_result").await;
+    close(outside).await;
+
+    let captured = model.requests();
+    assert!(captured.len() >= 5);
+    for (which, expected) in [
+        ("plain without Desktop", false),
+        ("default read registered directories", true),
+        ("reopened without settings", true),
+        ("outside registered roots", false),
+    ] {
+        let request = captured
+            .iter()
+            .find(|request| {
+                request.body["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .rev()
+                    .find(|event| event["role"] == "user" || event["role"] == "tool")
+                    .and_then(|event| event["content"].as_str())
+                    == Some(which)
+            })
+            .unwrap_or_else(|| panic!("missing sampling request for {which}"));
+        let tools = request.body["tools"].as_array().unwrap();
+        for tool in [
+            "list_threads",
+            "create_thread",
+            "message_thread",
+            "read_thread",
+        ] {
+            assert_eq!(
+                tools.iter().any(|spec| spec["function"]["name"] == tool),
+                expected,
+                "{which}: {tool}"
+            );
+        }
+        for tool in ["open_in_cba", "workspace_control", "browser_control"] {
+            assert!(
+                !tools.iter().any(|spec| spec["function"]["name"] == tool),
+                "{which}: {tool}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn default_desktop_create_dispatch_starts_cold_target_and_yields_visible_history() {
+    let (fixture, model) = Fixture::new().await;
+    let marker = Some("CLEW_DESKTOP_PEER_HOST");
+    let grant =
+        |revision, approved| fixture.grant_revision(revision, Some("running-default"), approved);
+    let mut origin = fixture.open_host(&fixture.a, None, marker, false).await;
+    request(&origin, grant(1, false)).await;
+    let mut ids = std::collections::BTreeSet::new();
+    for (sequence, cwd, prompt, approval) in [
+        (
+            1,
+            &fixture.b,
+            "default create and run in second project",
+            false,
+        ),
+        (
+            2,
+            &fixture.outside,
+            "default create and run in unregistered folder",
+            true,
+        ),
+    ] {
+        begin(&origin, &format!("do-create-{sequence}"), prompt).await;
+        if approval {
+            let card = range(&mut origin, "peer_workspace_approval")
+                .await
+                .pop()
+                .unwrap();
+            assert_eq!(card["repo"], cwd.to_str().unwrap());
+            let exact = card["request_id"].as_str().unwrap();
+            request(
+                &origin,
+                Command::PeerWorkspaceApprovalDecision {
+                    request_id: exact.into(),
+                    approve: true,
+                },
+            )
+            .await;
+            request(&origin, grant(sequence, true)).await;
+            request(
+                &origin,
+                Command::PeerWorkspaceApprovalRegistered {
+                    request_id: exact.into(),
+                    revision: sequence,
+                },
+            )
+            .await;
+        }
+        let first = range(&mut origin, "turn_result").await;
+        let wake = match first.iter().find(|e| e["type"] == "peer_thread_wake") {
+            Some(wake) => wake.clone(),
+            None => range(&mut origin, "peer_thread_wake").await.pop().unwrap(),
+        };
+        let target_id = wake["target_thread_id"].as_str().unwrap();
+        let dispatch = wake["dispatch_id"].as_str().unwrap();
+        assert!(ids.insert(target_id.to_owned()));
+        assert_eq!(wake["target_repo"], cwd.to_str().unwrap());
+        assert_eq!(
+            first.last().unwrap()["content"],
+            "independent task dispatched"
+        );
+
+        // A real background target opens by its saved ID without binding the
+        // manual workspace/browser display, consumes one offer and completes.
+        let mut target = fixture.open_host(cwd, Some(target_id), marker, false).await;
+        request(&target, grant(sequence, approval)).await;
+        accept(&mut target, dispatch).await;
+        let ran = range(&mut target, "turn_result").await;
+        assert_eq!(
+            ran.last().unwrap()["content"],
+            "verified default peer result"
+        );
+        close(target).await;
+
+        let sidebar = fixture
+            .desktop_data(json!({"op":"list","repo":cwd,"offset":0,"limit":20}))
+            .await;
+        assert!(sidebar.to_string().contains(target_id), "{sidebar}");
+        let history = fixture
+            .desktop_data(json!({"op":"read","repo":cwd,"id":target_id,"limit":20}))
+            .await;
+        assert!(
+            history.to_string().contains("verified default peer result"),
+            "{history}"
+        );
+        begin(
+            &origin,
+            &format!("read-created-{sequence}"),
+            &format!("default read completed target {target_id}"),
+        )
+        .await;
+        let status = range(&mut origin, "peer_thread_status_query")
+            .await
+            .pop()
+            .unwrap();
+        request(
+            &origin,
+            Command::PeerThreadStatusReply {
+                request_id: status["request_id"].as_str().unwrap().into(),
+                states: vec![],
+            },
+        )
+        .await;
+        assert_eq!(
+            range(&mut origin, "turn_result").await.last().unwrap()["content"],
+            "independent result read back"
+        );
+    }
+    close(origin).await;
     assert!(!model.requests().is_empty());
 }
 
@@ -1038,6 +1284,67 @@ async fn stopping_the_source_invalidates_the_workspace_approval_without_register
                 && event["type"] != "peer_thread_wake")
     );
     close(source).await;
+    assert!(!model.requests().is_empty());
+}
+
+#[tokio::test]
+async fn disconnected_approval_cannot_be_reused_after_desktop_relaunch() {
+    let (fixture, model) = Fixture::new().await;
+    let marker = Some("CLEW_DESKTOP_PEER_HOST");
+    let mut source = fixture.open_host(&fixture.a, None, marker, false).await;
+    request(
+        &source,
+        fixture.grant_revision(1, Some("first-launch"), false),
+    )
+    .await;
+    begin(
+        &source,
+        "disconnect-fixture",
+        "create in unregistered directory disconnect",
+    )
+    .await;
+    let rows = range(&mut source, "peer_workspace_approval").await;
+    let old = rows.last().unwrap()["request_id"].as_str().unwrap();
+    let thread = rows
+        .iter()
+        .find(|event| event["type"] == "turn_started")
+        .unwrap()["thread"]
+        .as_str()
+        .unwrap();
+    // Close the stdio channel, not the active Turn by delivering an approval.
+    timeout(WAIT, source.close()).await.unwrap().unwrap();
+
+    let mut reopened = fixture
+        .open_host(&fixture.a, Some(thread), marker, false)
+        .await;
+    request(
+        &reopened,
+        fixture.grant_revision(1, Some("second-launch"), false),
+    )
+    .await;
+    assert!(
+        reopened
+            .request(Command::PeerWorkspaceApprovalDecision {
+                request_id: old.into(),
+                approve: true,
+            })
+            .await
+            .is_err()
+    );
+    begin(
+        &reopened,
+        "new-fixture",
+        "default read registered directories",
+    )
+    .await;
+    let rows = range(&mut reopened, "turn_result").await;
+    assert!(
+        rows.iter()
+            .all(|event| event["type"] != "peer_thread_dispatched"
+                && event["type"] != "peer_thread_wake")
+    );
+    assert_eq!(rows.last().unwrap()["content"], "directory inspected");
+    close(reopened).await;
     assert!(!model.requests().is_empty());
 }
 

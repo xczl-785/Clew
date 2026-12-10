@@ -528,6 +528,46 @@ function HostScope({ value }: { value: unknown }) {
     </section>
   );
 }
+export function ApprovalCard({
+  title,
+  label,
+  role = "group",
+  busy,
+  children,
+  actions,
+}: {
+  title: string;
+  label?: string;
+  role?: "group" | "region";
+  busy: boolean;
+  children: React.ReactNode;
+  actions: React.ReactNode;
+}) {
+  const tx = useExecutionText();
+  return (
+    <section
+      className="approval approval-card"
+      role={role}
+      aria-label={label ?? tx("待审批的操作")}
+      aria-busy={busy}
+    >
+      <div className="approval-content">
+        <div className="approval-heading">
+          <h3>
+            <span className="approval-mark">
+              <Icon n="lock" size={16} />
+            </span>
+            <bdi dir="auto">{title}</bdi>
+          </h3>
+          <span className="approval-waiting">{tx("待审批")}</span>
+        </div>
+        {children}
+      </div>
+      <div className="approval-actions">{actions}</div>
+    </section>
+  );
+}
+
 export function Ask({
   a,
   answer,
@@ -541,102 +581,91 @@ export function Ask({
   const t = useI18n();
   const context = approvalContext(a, t);
   return (
-    <section
-      className="approval approval-card"
-      role="group"
-      aria-label={tx("待审批的操作")}
-      aria-busy={disabled}
+    <ApprovalCard
+      title={context.target || tx("允许这次操作？")}
+      busy={disabled}
+      actions={
+        <>
+          <button
+            type="button"
+            disabled={disabled}
+            data-testid="approve-once"
+            onClick={() => answer("once")}
+          >
+            {tx("允许一次")}
+          </button>
+          <button
+            type="button"
+            disabled={disabled}
+            data-testid="approve-deny"
+            onClick={() => answer("deny")}
+          >
+            {tx("拒绝")}
+          </button>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => answer("abort")}
+            className="plain"
+          >
+            {tx("结束本轮")}
+          </button>
+        </>
+      }
     >
-      <div className="approval-content">
-        <div className="approval-heading">
-          <h3>
-            <span className="approval-mark">
-              <Icon n="lock" size={16} />
-            </span>
-            <bdi dir="auto">{context.target || tx("允许这次操作？")}</bdi>
-          </h3>
-          <span className="approval-waiting">{tx("待审批")}</span>
-        </div>
-        <p className="approval-tool">
-          {tx("工具：")}
-          <code dir="ltr">{a.tool}</code>
+      <p className="approval-tool">
+        {tx("工具：")}
+        <code dir="ltr">{a.tool}</code>
+      </p>
+      {context.rights.length > 0 && (
+        <ul className="approval-rights" aria-label={tx("请求的权限")}>
+          {context.rights.map((right) => (
+            <li key={right}>{right}</li>
+          ))}
+        </ul>
+      )}
+      {a.reason && (
+        <p
+          className="approval-reason"
+          tabIndex={a.reason.length > 220 ? 0 : undefined}
+        >
+          <strong>{tx("原因：")}</strong>
+          {a.reason}
         </p>
-        {context.rights.length > 0 && (
-          <ul className="approval-rights" aria-label={tx("请求的权限")}>
-            {context.rights.map((right) => (
-              <li key={right}>{right}</li>
-            ))}
-          </ul>
-        )}
-        {a.reason && (
-          <p
-            className="approval-reason"
-            tabIndex={a.reason.length > 220 ? 0 : undefined}
-          >
-            <strong>{tx("原因：")}</strong>
-            {a.reason}
-          </p>
-        )}
-        <details className="approval-card-details">
-          <summary>
-            <Icon n="right" size={12} />
-            {tx("操作详情")}
-          </summary>
-          <div
-            className="approval-card-detail-body"
-            tabIndex={0}
-            aria-label={tx("操作详情正文")}
-          >
-            <HostScope value={a.scope} />
-            {a.arguments != null && a.arguments !== false && (
-              <section>
-                <h4>{tx("操作参数")}</h4>
-                <pre>{detail(a.arguments)}</pre>
+      )}
+      <details className="approval-card-details">
+        <summary>
+          <Icon n="right" size={12} />
+          {tx("操作详情")}
+        </summary>
+        <div
+          className="approval-card-detail-body"
+          tabIndex={0}
+          aria-label={tx("操作详情正文")}
+        >
+          <HostScope value={a.scope} />
+          {a.arguments != null && a.arguments !== false && (
+            <section>
+              <h4>{tx("操作参数")}</h4>
+              <pre>{detail(a.arguments)}</pre>
+            </section>
+          )}
+          {(
+            [
+              ["额外权限", a.extra],
+              ["命令策略", a.policy],
+            ] as const
+          ).map(([label, value]) =>
+            value != null && value !== false ? (
+              <section key={label}>
+                <h4>{tx(label)}</h4>
+                <pre>{detail(value)}</pre>
               </section>
-            )}
-            {(
-              [
-                ["额外权限", a.extra],
-                ["命令策略", a.policy],
-              ] as const
-            ).map(([label, value]) =>
-              value != null && value !== false ? (
-                <section key={label}>
-                  <h4>{tx(label)}</h4>
-                  <pre>{detail(value)}</pre>
-                </section>
-              ) : null,
-            )}
-          </div>
-        </details>
-      </div>
-      <div className="approval-actions">
-        <button
-          type="button"
-          disabled={disabled}
-          data-testid="approve-once"
-          onClick={() => answer("once")}
-        >
-          {tx("允许一次")}
-        </button>
-        <button
-          type="button"
-          disabled={disabled}
-          data-testid="approve-deny"
-          onClick={() => answer("deny")}
-        >
-          {tx("拒绝")}
-        </button>
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={() => answer("abort")}
-          className="plain"
-        >
-          {tx("结束本轮")}
-        </button>
-      </div>
-    </section>
+            ) : null,
+          )}
+        </div>
+      </details>
+    </ApprovalCard>
   );
 }
 

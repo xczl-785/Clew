@@ -1,6 +1,6 @@
 ---
 name: clew-docs
-description: Explain Clew capabilities, setup, configuration, and troubleshooting. Use before answering questions about this coding agent or its CLI/TUI and desktop app, including conversations, context compaction, models and cache, instructions, Skills, MCP, permissions, and subagents. Skip ordinary coding tasks and action requests already covered by the current tools or supplied information.
+description: Explain Clew capabilities, setup, configuration, and troubleshooting. Use before answering questions about this coding agent or its CLI/TUI and desktop app, including conversations, context compaction, models and cache, instructions, Skills, MCP, permissions, subagents, and Desktop cross-thread collaboration. Skip ordinary coding tasks and action requests already covered by the current tools or supplied information.
 ---
 
 # Clew documentation
@@ -13,7 +13,7 @@ Use the bundled guides to explain Clew as a product. Identify the user's surface
 | Question | Read |
 | --- | --- |
 | What is Clew? What can it do? How do I start? | [Product overview](references/overview.md) |
-| How do history, resume, compaction, running input, or subagents work? | [Conversations and collaboration](references/conversations.md) |
+| How do history, resume, compaction, running input, subagents, or Desktop cross-thread collaboration work? | [Conversations and collaboration](references/conversations.md) |
 | Where should a preference go? How do models, Skills, MCP, and permissions fit together? | [Configuration and customization](references/customization.md) |
 | Why is a model, configuration, conversation, or tool unavailable? Where are diagnostics? | [Troubleshooting](references/troubleshooting.md) |
 
