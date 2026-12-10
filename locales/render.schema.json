@@ -1,4 +1,29 @@
 {
+  "tui-paste-image": {
+    "args": { "width": "number", "height": "number" },
+    "context": "TUI clipboard image draft and bounded feedback",
+    "max_columns": null
+  },
+  "tui-paste-image-model": {
+    "args": {},
+    "context": "TUI clipboard image draft and bounded feedback",
+    "max_columns": null
+  },
+  "tui-paste-image-limit": {
+    "args": {},
+    "context": "TUI clipboard image draft and bounded feedback",
+    "max_columns": null
+  },
+  "tui-paste-image-invalid": {
+    "args": {},
+    "context": "TUI clipboard image draft and bounded feedback",
+    "max_columns": null
+  },
+  "tui-paste-image-edit": {
+    "args": {},
+    "context": "TUI clipboard image draft and bounded feedback",
+    "max_columns": null
+  },
   "tui-paste-summary": {
     "args": { "chars": "number", "lines": "number" },
     "context": "Folded paste label; the full text is retained separately",

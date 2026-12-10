@@ -1,5 +1,6 @@
-//! Bounded, asynchronous native plain-text clipboard reads and writes.
+//! Bounded, asynchronous native clipboard reads and plain-text writes.
 
+use clew::user_image::{ImageError, PreparedUserImage};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -7,6 +8,13 @@ pub(super) enum CopyError {
     Busy,
     Unavailable,
     Unsupported,
+    Image(ImageError),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ClipboardContent {
+    Text(String),
+    Image(PreparedUserImage),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -15,8 +23,8 @@ pub(super) enum Operation {
     Read,
 }
 
-type Backend = Box<dyn FnMut(Operation) -> Result<Option<String>, CopyError> + Send>;
-type Completion = (u64, Result<Option<String>, CopyError>);
+type Backend = Box<dyn FnMut(Operation) -> Result<Option<ClipboardContent>, CopyError> + Send>;
+type Completion = (u64, Result<Option<ClipboardContent>, CopyError>);
 
 struct Connection {
     requests: SyncSender<(u64, Operation)>,
@@ -36,24 +44,28 @@ pub(super) struct ClipboardWorker {
 
 impl Default for ClipboardWorker {
     fn default() -> Self {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         {
             let mut clipboard = None;
-            Self::with_operations_backend(move |operation| {
-                if clipboard.is_none() {
-                    clipboard = Some(arboard::Clipboard::new().map_err(native_error)?);
-                }
-                let clipboard = clipboard.as_mut().unwrap();
-                match operation {
-                    Operation::Write(text) => clipboard
-                        .set_text(text)
-                        .map(|()| None)
-                        .map_err(native_error),
-                    Operation::Read => clipboard.get_text().map(Some).map_err(native_error),
-                }
+            Self::with_content_backend(move |operation| {
+                native_operation(operation, |operation| {
+                    if clipboard.is_none() {
+                        clipboard = Some(arboard::Clipboard::new().map_err(native_error)?);
+                    }
+                    let clipboard = clipboard.as_mut().unwrap();
+                    match operation {
+                        Operation::Write(text) => clipboard
+                            .set_text(text)
+                            .map(|()| None)
+                            .map_err(native_error),
+                        Operation::Read => {
+                            native_read_content(clipboard.get_text(), || clipboard.get_image())
+                        }
+                    }
+                })
             })
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             Self {
                 backend: None,
@@ -66,12 +78,50 @@ impl Default for ClipboardWorker {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
+fn native_operation(
+    operation: Operation,
+    access: impl FnOnce(Operation) -> Result<Option<ClipboardContent>, CopyError>,
+) -> Result<Option<ClipboardContent>, CopyError> {
+    // Paste support does not add a native copy action on macOS. Reject before
+    // constructing a clipboard, even if an input path requests a write.
+    #[cfg(target_os = "macos")]
+    if matches!(&operation, Operation::Write(_)) {
+        return Err(CopyError::Unsupported);
+    }
+    access(operation)
+}
+
+#[cfg(any(windows, target_os = "macos"))]
 fn native_error(error: arboard::Error) -> CopyError {
     match error {
         arboard::Error::ClipboardOccupied => CopyError::Busy,
         arboard::Error::ClipboardNotSupported => CopyError::Unsupported,
         _ => CopyError::Unavailable,
+    }
+}
+
+/// A real text payload always wins, including whitespace. Only an empty or absent
+/// text format allows an image read. Transport/clipboard failures are not empties.
+#[cfg(any(windows, target_os = "macos"))]
+fn native_read_content(
+    text: Result<String, arboard::Error>,
+    read_image: impl FnOnce() -> Result<arboard::ImageData<'static>, arboard::Error>,
+) -> Result<Option<ClipboardContent>, CopyError> {
+    match text {
+        Ok(text) if !text.is_empty() => return Ok(Some(ClipboardContent::Text(text))),
+        Ok(_) | Err(arboard::Error::ContentNotAvailable) => {}
+        Err(error) => return Err(native_error(error)),
+    }
+    match read_image() {
+        Ok(image) => {
+            PreparedUserImage::prepare_rgba(image.width, image.height, image.bytes.into_owned())
+                .map(|prepared| Some(ClipboardContent::Image(prepared)))
+                .map_err(CopyError::Image)
+        }
+        Err(arboard::Error::ContentNotAvailable) => Ok(None),
+        Err(arboard::Error::ConversionFailure) => Err(CopyError::Image(ImageError::InvalidImage)),
+        Err(error) => Err(native_error(error)),
     }
 }
 
@@ -86,8 +136,18 @@ impl ClipboardWorker {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn with_operations_backend(
-        backend: impl FnMut(Operation) -> Result<Option<String>, CopyError> + Send + 'static,
+        mut backend: impl FnMut(Operation) -> Result<Option<String>, CopyError> + Send + 'static,
+    ) -> Self {
+        Self::with_content_backend(move |operation| {
+            backend(operation).map(|text| text.map(ClipboardContent::Text))
+        })
+    }
+
+    #[cfg(any(test, windows, target_os = "macos"))]
+    pub(super) fn with_content_backend(
+        backend: impl FnMut(Operation) -> Result<Option<ClipboardContent>, CopyError> + Send + 'static,
     ) -> Self {
         Self {
             backend: Some(Box::new(backend)),
@@ -250,7 +310,10 @@ mod tests {
         release.send(()).unwrap();
         assert_eq!(
             completion(&mut worker),
-            (read, Ok(Some("??\nplain text".into())))
+            (
+                read,
+                Ok(Some(ClipboardContent::Text("??\nplain text".into())))
+            )
         );
     }
 
@@ -272,7 +335,27 @@ mod tests {
             (first, Err(CopyError::Unavailable))
         );
         let second = worker.request_read().unwrap();
-        assert_eq!(completion(&mut worker), (second, Ok(Some(String::new()))));
+        assert_eq!(
+            completion(&mut worker),
+            (second, Ok(Some(ClipboardContent::Text(String::new()))))
+        );
+    }
+
+    #[test]
+    fn image_backend_completes_through_the_same_pending_slot() {
+        let prepared = PreparedUserImage::prepare_rgba(1, 1, vec![17, 44, 91, 128]).unwrap();
+        let expected = prepared.clone();
+        let mut worker = ClipboardWorker::with_content_backend(move |operation| {
+            assert_eq!(operation, Operation::Read);
+            Ok(Some(ClipboardContent::Image(prepared.clone())))
+        });
+        let id = worker.request_read().unwrap();
+        assert_eq!(worker.request_read(), Err(CopyError::Busy));
+        assert_eq!(
+            completion(&mut worker),
+            (id, Ok(Some(ClipboardContent::Image(expected))))
+        );
+        assert!(!worker.is_pending());
     }
 
     #[test]
@@ -326,7 +409,68 @@ mod tests {
         assert_eq!(worker.request("later".into()), Err(CopyError::Unavailable));
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn native_paste_prefers_nonempty_text_and_classifies_image_results() {
+        use arboard::{Error, ImageData};
+        let make_image = || ImageData {
+            width: 1,
+            height: 1,
+            bytes: vec![17, 44, 91, 128].into(),
+        };
+        assert_eq!(
+            native_read_content(Ok(" \n".into()), || panic!("must not read image")),
+            Ok(Some(ClipboardContent::Text(" \n".into())))
+        );
+        for no_text in [Ok(String::new()), Err(Error::ContentNotAvailable)] {
+            let Ok(Some(ClipboardContent::Image(prepared))) =
+                native_read_content(no_text, || Ok(make_image()))
+            else {
+                panic!("image-only paste must produce a prepared image");
+            };
+            assert_eq!(prepared.reference().mime, "image/png");
+            assert_eq!(prepared.reference().width, 1);
+        }
+        assert_eq!(
+            native_read_content(Err(Error::ContentNotAvailable), || Err(
+                Error::ContentNotAvailable
+            )),
+            Ok(None),
+        );
+        assert_eq!(
+            native_read_content(Err(Error::ContentNotAvailable), || Err(
+                Error::ConversionFailure
+            )),
+            Err(CopyError::Image(ImageError::InvalidImage)),
+        );
+        assert_eq!(
+            native_read_content(Err(Error::ContentNotAvailable), || Ok(ImageData {
+                width: 8193,
+                ..make_image()
+            })),
+            Err(CopyError::Image(ImageError::Dimensions)),
+        );
+        assert_eq!(
+            native_read_content(Err(Error::ClipboardOccupied), || panic!(
+                "busy is not empty text"
+            )),
+            Err(CopyError::Busy),
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn native_mac_worker_remains_read_only() {
+        assert_eq!(
+            native_operation(Operation::Write("untouched clipboard".into()), |_| {
+                panic!("native clipboard must not be opened for a Mac copy")
+            }),
+            Err(CopyError::Unsupported),
+        );
+        assert_eq!(native_operation(Operation::Read, |_| Ok(None)), Ok(None));
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn native_errors_remain_typed_without_exposing_os_messages() {
         assert_eq!(
@@ -377,7 +521,7 @@ mod tests {
             .unwrap();
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
     fn other_platforms_report_unsupported_without_starting_a_worker() {
         let mut worker = ClipboardWorker::default();

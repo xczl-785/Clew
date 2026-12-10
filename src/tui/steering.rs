@@ -74,6 +74,9 @@ impl TuiState {
         self.delivery.drafts.remove(input.id()).unwrap_or_else(|| {
             let mut draft: InputEditor = input.content().to_owned().into();
             draft.restore_skills(input.skills());
+            for image in input.images() {
+                draft.insert_image(image.clone(), self.clipboard_image_label(image));
+            }
             draft
         })
     }
@@ -89,6 +92,23 @@ impl TuiState {
     pub(super) fn capture_submitted_draft(&mut self) {
         self.submitted_skill_choices = self.input.skill_selections();
         self.submitted_draft = Some(std::mem::take(&mut self.input));
+    }
+
+    pub(super) fn new_submitted_input(
+        &mut self,
+        content: String,
+    ) -> Result<TurnInput, clew::TurnInputError> {
+        let images = self
+            .submitted_draft
+            .as_ref()
+            .map_or_else(Vec::new, InputEditor::images);
+        if images.is_empty() {
+            self.delivery.pending_inputs.create(content)
+        } else {
+            self.delivery
+                .pending_inputs
+                .create_attached(content, images)
+        }
     }
 
     pub(super) fn clear_submitted_draft(&mut self) {
@@ -126,7 +146,7 @@ impl TuiState {
         let message = self.conversation.push_message(
             MessagePresentation::User,
             "You",
-            input.content(),
+            &display_user_input(input.content().to_owned(), input.images().len()),
             DeliveryState::Submitting,
         );
         self.delivery
@@ -250,7 +270,11 @@ impl TuiState {
                 return;
             }
         };
-        let Ok(input) = self.delivery.pending_inputs.create(content) else {
+        let Ok(input) = self.new_submitted_input(content.clone()) else {
+            self.restore_submitted_draft(content);
+            self.report_input_feedback(ComposerFeedback::Submission(
+                messages::tui_paste_image_limit().into(),
+            ));
             return;
         };
         let input = input.with_skills(selections);
@@ -369,17 +393,20 @@ impl TuiState {
                 .filter(|item| item.is_steer && item.status == PendingStatus::AwaitingRecord)
                 .map(|item| item.input.clone())
                 .collect::<Vec<_>>();
-            let merged_draft = self.take_combined_drafts(&merged_inputs);
             self.delivery.scheduled_starts = self
                 .delivery
                 .pending_inputs
                 .merge_cancelled_steers()
                 .into_iter()
                 .collect();
-            if let Some(input) = self.delivery.scheduled_starts.front() {
-                self.delivery
-                    .drafts
-                    .insert(input.id().to_owned(), merged_draft);
+            if let Some(id) = self
+                .delivery
+                .scheduled_starts
+                .front()
+                .map(|input| input.id().to_owned())
+            {
+                let merged_draft = self.take_combined_drafts(&merged_inputs);
+                self.delivery.drafts.insert(id, merged_draft);
             }
             if !self.delivery.scheduled_starts.is_empty() {
                 self.delivery.queue_ready = true;
@@ -417,8 +444,8 @@ impl TuiState {
             .map(|item| item.input.clone())
             .collect::<Vec<_>>();
         let draft = self.take_combined_drafts(&inputs);
-        let text = self.delivery.pending_inputs.take_rejected_text();
-        if !text.is_empty() {
+        self.delivery.pending_inputs.take_rejected_text();
+        if !inputs.is_empty() {
             self.input.prepend_editor(draft);
             self.delivery.queue_ready = false;
         }
@@ -437,8 +464,8 @@ impl TuiState {
         for input in &inputs {
             self.delivery.pending_inputs.defer_to_queue(input.id());
         }
-        let queued = self.delivery.pending_inputs.drain_queue_to_draft();
-        if !queued.is_empty() {
+        self.delivery.pending_inputs.drain_queue_to_draft();
+        if !inputs.is_empty() {
             edit_input::Draft::recovered_ordinary(self).prepend_editor(draft);
         }
         self.delivery.queue_ready = false;
@@ -469,7 +496,11 @@ impl TuiState {
                 };
                 truncate_columns(
                     &self.locale.format(&messages::pending_input(
-                        item.input.content().replace('\n', " ↵ "),
+                        display_user_input(
+                            item.input.content().to_owned(),
+                            item.input.images().len(),
+                        )
+                        .replace('\n', " ↵ "),
                         reason,
                         status,
                     )),
@@ -485,7 +516,18 @@ impl TuiState {
                     .map(|(index, input)| {
                         truncate_columns(
                             &self.locale.format(&messages::pending_queued(
-                                input.content().replace('\n', " ↵ "),
+                                match input {
+                                    pending_inputs::QueuedRequest::Input(input) => {
+                                        display_user_input(
+                                            input.content().to_owned(),
+                                            input.images().len(),
+                                        )
+                                    }
+                                    pending_inputs::QueuedRequest::Compact => {
+                                        input.content().to_owned()
+                                    }
+                                }
+                                .replace('\n', " ↵ "),
                                 (index + 1) as u64,
                             )),
                             width,

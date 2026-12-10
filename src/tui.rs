@@ -227,6 +227,7 @@ pub struct TuiMetadata {
     pub repository_root: String,
     pub model_presentation: Option<crate::app_config::ModelPresentation>,
     pub model_profiles: Vec<ModelListItem>,
+    pub user_images_supported: Option<bool>,
     pub restored_session: Option<RestoredSessionView>,
     pub recovery_events: Vec<ThreadRecoveryEvent>,
     pub instruction_notice: Option<Text>,
@@ -584,6 +585,7 @@ where
         managed.and_then(|context| context.collaboration.clone()),
     );
     state.turn_model = titles.turn_model.clone();
+    state.user_images_supported = Some(session.supports_user_images());
     state.bind_permissions(session.approvals());
     state.skills = session.skills_session();
     state.bind_skill_refresh(session.tool_execution_runtime());
@@ -884,15 +886,20 @@ where
                     && !command_followup
                     && state.delivery.steering_enabled
                 {
-                    let input = queued_start
-                        .or_else(|| state.delivery.pending_inputs.starting_input().cloned())
-                        .unwrap_or_else(|| {
-                            state
-                                .delivery
-                                .pending_inputs
-                                .create(question.clone())
-                                .expect("nonempty submission")
-                        });
+                    let saved = queued_start
+                        .or_else(|| state.delivery.pending_inputs.starting_input().cloned());
+                    let input = match saved
+                        .map_or_else(|| state.new_submitted_input(question.clone()), Ok)
+                    {
+                        Ok(input) => input,
+                        Err(_) => {
+                            state.restore_submitted_draft(question);
+                            state.report_input_feedback(ComposerFeedback::Submission(
+                                messages::tui_paste_image_limit().into(),
+                            ));
+                            continue;
+                        }
+                    };
                     Some(input.with_skills(selected))
                 } else {
                     None
@@ -1351,12 +1358,14 @@ async fn run_blank_loop(
                     }
                 }
                 state.delivery.steering_enabled = true;
-                let input = state
-                    .delivery
-                    .pending_inputs
-                    .create(question.clone())
-                    .expect("nonempty submission")
-                    .with_skills(selections);
+                let Ok(input) = state.new_submitted_input(question.clone()) else {
+                    state.restore_submitted_draft(question);
+                    state.report_input_feedback(ComposerFeedback::Submission(
+                        messages::tui_paste_image_limit().into(),
+                    ));
+                    continue;
+                };
+                let input = input.with_skills(selections);
                 state.begin_input_turn(&input);
                 window_title.update(
                     &state.repository_root,
@@ -2038,6 +2047,7 @@ struct TuiState {
     management: Option<model_management::ManagementState>,
     management_available: bool,
     input: InputEditor,
+    user_images_supported: Option<bool>,
     edit_input: Option<edit_input::Draft>,
     edit_query: Option<edit_input::Query>,
     paste_burst: PasteBurst,
@@ -2344,6 +2354,7 @@ impl TuiState {
             state.access_context = fresh.access_context;
             state.model_presentation = fresh.model_presentation;
             state.model_profiles = fresh.model_profiles;
+            state.user_images_supported = fresh.user_images_supported;
             state.context_gauge = fresh.context_gauge;
             state.usage = fresh.usage;
             state.running = false;
@@ -2473,6 +2484,7 @@ impl TuiState {
             management: None,
             management_available: false,
             input: InputEditor::default(),
+            user_images_supported: metadata.user_images_supported,
             edit_input: None,
             edit_query: None,
             paste_burst: PasteBurst::default(),
@@ -2583,7 +2595,8 @@ impl TuiState {
         if exact.is_none() && !self.slash_completion_hidden {
             let suggestions = self.slash_suggestions();
             if let Some(command) = suggestions.get(self.slash_selection) {
-                self.input = command.name.to_owned().into();
+                self.input.clear_for_local_command();
+                self.input.insert(command.name);
                 self.slash_completion_hidden = true;
                 return Some(UiAction::Continue);
             }
@@ -2621,7 +2634,7 @@ impl TuiState {
         }
         if self.running && name == "/compact" && queue {
             self.delivery.pending_inputs.enqueue_compact();
-            self.input.clear();
+            self.input.clear_for_local_command();
             self.clear_submitted_draft();
             self.reset_slash_completion();
             return Some(UiAction::Continue);
@@ -2702,7 +2715,7 @@ impl TuiState {
                 _ => UiAction::Continue,
             }
         };
-        self.input.clear();
+        self.input.clear_for_local_command();
         self.clear_submitted_draft();
         self.reset_slash_completion();
         Some(action)
@@ -3049,7 +3062,10 @@ impl TuiState {
                         && key.modifiers.is_empty() =>
                 {
                     let content = self.input.expanded_text();
-                    if self.activity.cancellation_requested || content.trim().is_empty() {
+                    if self.activity.cancellation_requested
+                        || (content.trim().is_empty() && !self.input.has_images())
+                        || !self.clipboard_images_ready_to_send()
+                    {
                         return UiAction::Continue;
                     }
                     let selections = match self.preflight_skills(&content, &[]) {
@@ -3064,12 +3080,14 @@ impl TuiState {
                         || self.delivery.pending_inputs.starting()
                         || self.delivery.compacting
                     {
-                        let input = self
-                            .delivery
-                            .pending_inputs
-                            .create(content)
-                            .expect("nonempty composer")
-                            .with_skills(selections);
+                        let Ok(input) = self.new_submitted_input(content.clone()) else {
+                            self.restore_submitted_draft(content);
+                            self.report_input_feedback(ComposerFeedback::Submission(
+                                messages::tui_paste_image_limit().into(),
+                            ));
+                            return UiAction::Continue;
+                        };
+                        let input = input.with_skills(selections);
                         self.remember_submitted_input(&input);
                         self.delivery.pending_inputs.enqueue_input(input);
                         UiAction::Continue
@@ -3079,7 +3097,9 @@ impl TuiState {
                 }
                 KeyCode::Enter if self.edit_input.is_none() => {
                     let question = self.input.expanded_text();
-                    if question.trim().is_empty() {
+                    if (question.trim().is_empty() && !self.input.has_images())
+                        || !self.clipboard_images_ready_to_send()
+                    {
                         UiAction::Continue
                     } else {
                         self.capture_submitted_draft();
@@ -6659,6 +6679,7 @@ mod tests {
                 reasoning: clew::ReasoningPolicy::Off,
             }),
             model_profiles: Vec::new(),
+            user_images_supported: None,
             restored_session: None,
             recovery_events: Vec::new(),
             instruction_notice: None,
@@ -7458,6 +7479,7 @@ mod tests {
                 reasoning: clew::ReasoningPolicy::Off,
             }),
             model_profiles: Vec::new(),
+            user_images_supported: None,
             restored_session: None,
             recovery_events: Vec::new(),
             instruction_notice: None,
@@ -9315,6 +9337,7 @@ pub(crate) fn application_port_projection_fixture(
         repository_root: "fixture".into(),
         model_presentation: None,
         model_profiles: Vec::new(),
+        user_images_supported: None,
         restored_session: Some(view),
         recovery_events: Vec::new(),
         instruction_notice: None,

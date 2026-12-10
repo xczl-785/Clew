@@ -1,4 +1,4 @@
-use clew::skills::SkillSelection;
+use clew::{skills::SkillSelection, user_image::PreparedUserImage};
 use crossterm::event::KeyCode;
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -25,7 +25,13 @@ struct SkillMention {
 struct PasteBlock {
     range: Range<usize>,
     label: String,
-    body: String,
+    body: PasteBody,
+}
+
+#[derive(Clone)]
+enum PasteBody {
+    Text(String),
+    Image(PreparedUserImage),
 }
 
 impl From<String> for InputEditor {
@@ -65,9 +71,50 @@ impl InputEditor {
         self.pastes.push(PasteBlock {
             range: start..start + label.len(),
             label,
-            body,
+            body: PasteBody::Text(body),
         });
         self.pastes.sort_by_key(|paste| paste.range.start);
+    }
+
+    pub(super) fn insert_image(&mut self, image: PreparedUserImage, label: String) {
+        // Adding an attachment is not replacement text. Preserve any selected body.
+        self.clear_selection();
+        self.cursor_byte = self.snap_atomic_boundary(self.cursor_byte);
+        let start = self.cursor_byte;
+        self.insert_clean(&label);
+        self.pastes.push(PasteBlock {
+            range: start..start + label.len(),
+            label,
+            body: PasteBody::Image(image),
+        });
+        self.pastes.sort_by_key(|paste| paste.range.start);
+    }
+
+    pub(super) fn has_images(&self) -> bool {
+        self.pastes
+            .iter()
+            .any(|paste| matches!(paste.body, PasteBody::Image(_)) && self.valid_paste(paste))
+    }
+
+    pub(super) fn images(&self) -> Vec<PreparedUserImage> {
+        self.pastes
+            .iter()
+            .filter(|paste| self.valid_paste(paste))
+            .filter_map(|paste| match &paste.body {
+                PasteBody::Text(_) => None,
+                PasteBody::Image(image) => Some(image.clone()),
+            })
+            .collect()
+    }
+
+    pub(super) fn clear_for_local_command(&mut self) {
+        let mut draft = Self::default();
+        for paste in self.pastes.iter().filter(|paste| self.valid_paste(paste)) {
+            if let PasteBody::Image(image) = &paste.body {
+                draft.insert_image(image.clone(), paste.label.clone());
+            }
+        }
+        *self = draft;
     }
 
     pub(super) fn expanded_text(&self) -> String {
@@ -84,7 +131,9 @@ impl InputEditor {
                 && paste.range.end <= range.end
         }) {
             result.push_str(&self.text[offset..paste.range.start]);
-            result.push_str(&paste.body);
+            if let PasteBody::Text(body) = &paste.body {
+                result.push_str(body);
+            }
             offset = paste.range.end;
         }
         result.push_str(&self.text[offset..range.end]);
@@ -100,7 +149,9 @@ impl InputEditor {
     }
 
     pub(super) fn has_pastes(&self) -> bool {
-        self.pastes.iter().any(|paste| self.valid_paste(paste))
+        self.pastes
+            .iter()
+            .any(|paste| matches!(paste.body, PasteBody::Text(_)) && self.valid_paste(paste))
     }
 
     pub(super) fn expand_paste_at(&mut self, byte: usize) -> bool {
@@ -112,8 +163,11 @@ impl InputEditor {
         else {
             return false;
         };
-        self.replace(paste.range.clone(), &paste.body);
-        self.cursor_byte = paste.range.start + paste.body.len();
+        let PasteBody::Text(body) = paste.body else {
+            return false;
+        };
+        self.replace(paste.range.clone(), &body);
+        self.cursor_byte = paste.range.start + body.len();
         self.clear_selection();
         self.preferred_column = None;
         self.normalize_cursor();

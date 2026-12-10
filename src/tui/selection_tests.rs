@@ -761,3 +761,237 @@ fn right_click_paste_respects_running_composer_and_modal_boundaries() {
     right_click(&mut state);
     assert!(state.selection.request.is_none());
 }
+
+#[path = "../../tests/fixtures/mcp/http.rs"]
+#[allow(dead_code)]
+mod image_wire_peer;
+
+fn clipboard_image() -> clew::user_image::PreparedUserImage {
+    clew::user_image::PreparedUserImage::prepare_rgba(3, 2, [0u8, 55, 210, 255].repeat(6)).unwrap()
+}
+
+fn paste_fixture_image(state: &mut TuiState) {
+    render(state, 70);
+    let mut worker = clipboard::ClipboardWorker::with_content_backend(|operation| {
+        assert_eq!(operation, clipboard::Operation::Read);
+        Ok(Some(clipboard::ClipboardContent::Image(clipboard_image())))
+    });
+    key(state, KeyCode::Char('v'), KeyModifiers::CONTROL);
+    drain_copy(state, &mut worker);
+}
+
+#[tokio::test]
+async fn ctrl_v_image_compose_and_send_through_real_responses_wire() {
+    use clew::{
+        Agent, AgentLimits, ConfiguredModel, ConfiguredModelConfig, ImageInputFormats,
+        JsonlThreadStore, ModelAuth, ModelProtocol, RepositoryBinding, SessionIdentity,
+        ToolRegistry, TurnCancellation,
+    };
+    use serde_json::json;
+
+    let mut state = state();
+    state.user_images_supported = Some(true);
+    state.input = "看这个".to_owned().into();
+    paste_fixture_image(&mut state);
+    let visible = render(&mut state, 70)
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(visible.replace(' ', "").contains("图片3×2"), "{visible}");
+    assert_eq!(state.input.expanded_text(), "看这个");
+    // Atomic navigation/backspace removes the attached preview, not text.
+    key(&mut state, KeyCode::Backspace, KeyModifiers::NONE);
+    assert!(!state.input.has_images());
+    assert_eq!(state.input.expanded_text(), "看这个");
+    paste_fixture_image(&mut state);
+
+    let UiAction::Submit(question) = key(&mut state, KeyCode::Enter, KeyModifiers::NONE) else {
+        panic!("valid input not submitted")
+    };
+    let input = state.new_submitted_input(question).unwrap();
+    assert_eq!(input.content(), "看这个");
+    assert_eq!(input.images()[0], clipboard_image());
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let repository = RepositoryBinding::new(repo).unwrap();
+    let peer = image_wire_peer::Server::listen(|_| {
+        image_wire_peer::Reply::sse(format!(
+            "data: {}\n\n",
+            json!({"type":"response.completed","response":{"id":"fixture","status":"completed",
+                "output":[{"type":"message","id":"item","role":"assistant","status":"completed",
+                    "content":[{"type":"output_text","text":"Fixture accepted.","annotations":[]}]}]
+            }})
+        ))
+    })
+    .await;
+    let transport = ConfiguredModelConfig::new(
+        "synthetic-image",
+        peer.url("/v1"),
+        ModelAuth::None,
+        Duration::from_secs(3),
+        Duration::from_secs(3),
+        128,
+        json!({}),
+    )
+    .unwrap()
+    .with_protocol(ModelProtocol::Responses)
+    .with_image_input(Some(ImageInputFormats {
+        png: true,
+        jpeg: true,
+    }));
+    let log = temp.path().join("thread.jsonl");
+    let mut agent = Agent::with_tool_executor(
+        ConfiguredModel::new(transport),
+        ToolRegistry::new(repository.clone()),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        SessionIdentity::new("image-fixture", "writer").unwrap(),
+    )
+    .with_thread_store(JsonlThreadStore::create(&log, "image-fixture", &repository).unwrap())
+    .unwrap();
+    agent
+        .run_turn_with_steering(input, &TurnCancellation::new())
+        .await
+        .unwrap();
+    assert_eq!(peer.requests().len(), 1);
+    let request = peer.requests().remove(0);
+    let user = request.body["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|part| part["role"] == "user")
+        .unwrap();
+    let content = user["content"].as_array().unwrap();
+    assert_eq!(content[0]["text"], "看这个");
+    assert_eq!(content[1]["type"], "input_image");
+    assert!(
+        content[1]["image_url"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,")
+    );
+    drop(agent);
+    let reopened = JsonlThreadStore::open(&log).unwrap();
+    assert_eq!(reopened.thread_id(), "image-fixture");
+    let image = JsonlThreadStore::read_image_attachment(
+        &log,
+        &repository,
+        "image-fixture",
+        &clipboard_image().reference().id,
+    )
+    .unwrap();
+    assert_eq!(image.reference(), clipboard_image().reference());
+}
+
+#[test]
+fn clipboard_image_rechecks_model_and_late_reads_and_accepts_pure_image() {
+    let mut state = state();
+    state.user_images_supported = Some(false);
+    state.input = "keep this text".to_owned().into();
+    paste_fixture_image(&mut state);
+    assert_eq!(state.input.expanded_text(), "keep this text");
+    assert!(!state.input.has_images());
+    let frame = render(&mut state, 70)
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(
+        frame.replace(' ', "").contains("当前模型不接收图片"),
+        "{frame}"
+    );
+    state.input.clear();
+    state.user_images_supported = Some(true);
+    let mut worker = clipboard::ClipboardWorker::with_content_backend(|_| {
+        Ok(Some(clipboard::ClipboardContent::Image(clipboard_image())))
+    });
+    key(&mut state, KeyCode::Char('v'), KeyModifiers::CONTROL);
+    state.service_clipboard(&mut worker);
+    state.handle_event(Event::FocusLost);
+    drain_copy(&mut state, &mut worker);
+    assert!(!state.input.has_images());
+    paste_fixture_image(&mut state);
+    let UiAction::Submit(text) = key(&mut state, KeyCode::Enter, KeyModifiers::NONE) else {
+        panic!("pure image not submitted")
+    };
+    let input = state.new_submitted_input(text).unwrap();
+    assert_eq!(input.content(), "");
+    assert_eq!(input.images().len(), 1);
+    state.restore_submitted_draft(String::new());
+    assert_eq!(state.input.images().len(), 1);
+    state.user_images_supported = Some(false);
+    assert!(matches!(
+        key(&mut state, KeyCode::Enter, KeyModifiers::NONE),
+        UiAction::Continue
+    ));
+    assert_eq!(
+        state.input.images().len(),
+        1,
+        "send cannot silently strip an already-attached image"
+    );
+}
+
+#[test]
+fn pure_image_queue_and_failed_delivery_recover_without_using_text_as_presence() {
+    let mut state = state();
+    state.running = true;
+    state.delivery.steering_enabled = true;
+    paste_fixture_image(&mut state);
+    assert!(matches!(
+        key(&mut state, KeyCode::Tab, KeyModifiers::NONE),
+        UiAction::Continue
+    ));
+    let queued = state
+        .delivery
+        .pending_inputs
+        .queued()
+        .front()
+        .unwrap()
+        .input()
+        .unwrap();
+    assert_eq!(queued.content(), "");
+    assert_eq!(queued.images()[0], clipboard_image());
+    assert!(!state.input.has_images());
+    state.restore_queue_draft();
+    assert_eq!(state.input.images()[0], clipboard_image());
+    assert!(state.delivery.pending_inputs.queued().is_empty());
+}
+
+#[test]
+fn cancelled_image_steers_never_strip_or_overflow_attachments() {
+    for counts in [[1, 2], [4, 1]] {
+        let mut state = state();
+        state.begin_turn("active".into());
+        state.delivery.steering_enabled = true;
+        let image = clipboard_image();
+        for count in counts {
+            let input = state
+                .delivery
+                .pending_inputs
+                .create_attached(String::new(), vec![image.clone(); count])
+                .unwrap();
+            state
+                .delivery
+                .pending_inputs
+                .register_pending(input.clone(), 1);
+            state.delivery.pending_inputs.mark_steer(input.id());
+        }
+        state.finish_input_delivery(&Err(TurnError::Cancelled));
+        if counts == [1, 2] {
+            let merged = state.delivery.scheduled_starts.front().unwrap();
+            assert_eq!(merged.images(), vec![image; 3]);
+            assert_eq!(merged.content().trim(), "");
+        } else {
+            assert!(state.delivery.scheduled_starts.is_empty());
+            state.recover_rejected_draft();
+            assert_eq!(state.input.images(), vec![image; 5]);
+            assert!(matches!(
+                key(&mut state, KeyCode::Enter, KeyModifiers::NONE),
+                UiAction::Continue
+            ));
+            assert_eq!(state.input.images().len(), 5);
+        }
+    }
+}

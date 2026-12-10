@@ -54,6 +54,11 @@ render-help-commands = Arrows Select · Enter Insert · Esc Close
 render-help-input = Enter Send · Ctrl+J Newline
 
 tui-paste-summary = [Pasted { $lines } lines · { $chars } chars]
+tui-paste-image = [Image { $width } × { $height }]
+tui-paste-image-model = This model does not accept images. Change the model or remove the attachment.
+tui-paste-image-limit = An input may contain up to 4 images and 2 MiB. Remove an attachment to continue.
+tui-paste-image-invalid = Could not paste this image. Try a smaller raster image.
+tui-paste-image-edit = Paste new images in the ordinary composer, not while editing a sent message.
 render-help-paste = Alt+Enter Expand paste
 
 render-help-steer-full = Enter Add · Tab Queue · Ctrl+J Newline · Esc Cancel

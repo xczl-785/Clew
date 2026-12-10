@@ -87,6 +87,22 @@ impl PreparedUserImage {
         let (envelope, pixels) = decode(raw, false)?;
         normalize(pixels, envelope.orientation)
     }
+    /// Normalize tightly packed RGBA8 pixels decoded by the native clipboard.
+    /// Check the source dimensions and exact buffer size before resizing or encoding.
+    pub fn prepare_rgba(width: usize, height: usize, rgba: Vec<u8>) -> Result<Self, ImageError> {
+        let width = u32::try_from(width).map_err(|_| ImageError::Dimensions)?;
+        let height = u32::try_from(height).map_err(|_| ImageError::Dimensions)?;
+        check_dimensions(width, height, false)?;
+        if rgba.len() as u64 != u64::from(width) * u64::from(height) * 4 {
+            return Err(ImageError::InvalidImage);
+        }
+        let pixels =
+            image::RgbaImage::from_raw(width, height, rgba).ok_or(ImageError::InvalidImage)?;
+        normalize(
+            image::DynamicImage::ImageRgba8(pixels),
+            image::metadata::Orientation::NoTransforms,
+        )
+    }
     pub fn from_prepared(raw: &[u8]) -> Result<Self, ImageError> {
         if raw.len() > MAX_IMAGE_BYTES {
             return Err(ImageError::OutputTooLarge);
@@ -612,6 +628,30 @@ mod tests {
             .unwrap();
         raw
     }
+    #[test]
+    fn clipboard_rgba_preserves_pixels_and_validates_source_before_encoding() {
+        let rgba = vec![17, 44, 91, 255, 204, 120, 57, 128];
+        let prepared = PreparedUserImage::prepare_rgba(2, 1, rgba.clone()).unwrap();
+        assert_eq!(prepared.reference().mime, "image/png");
+        assert_eq!(decode_prepared(&prepared).into_rgba8().into_raw(), rgba);
+        assert_eq!(
+            PreparedUserImage::from_prepared(prepared.bytes()).unwrap(),
+            prepared
+        );
+        for (width, height) in [(0, 1), (8193, 1), (4096, 4096), (usize::MAX, 1)] {
+            assert_eq!(
+                PreparedUserImage::prepare_rgba(width, height, Vec::new()),
+                Err(ImageError::Dimensions),
+            );
+        }
+        for length in [7, 9] {
+            assert_eq!(
+                PreparedUserImage::prepare_rgba(2, 1, vec![0; length]),
+                Err(ImageError::InvalidImage),
+            );
+        }
+    }
+
     #[test]
     fn history_thumbnail_is_small_oriented_and_does_not_replace_the_blob() {
         let mut pixels = vec![0; 300 * 1200 * 4];

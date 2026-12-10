@@ -6,6 +6,8 @@
 
 终端粘贴支持 Windows VT 整段 Paste、实际 Ctrl+V 快捷键的异步剪贴板读取，以及 Codex PasteBurst 按键流回退；多行内容留在草稿，普通提交仍由后续 Enter 触发。识别边界见[输入契约](../contracts/INTERFACE_CONTRACT.md#queuesteer-client-delivery)，真实 ConPTY 与应用回归证据见交付记录。
 
+Windows/macOS 普通输入框支持 TUI 收到的 Ctrl+V / Ctrl+Shift+V 读取本机剪贴板图片。无文本且有图片时显示可删除的尺寸标签；可发纯图或与文字一起提交，排队与插话沿用同一用户附件。模型不支持或图片超限时提示，未发送草稿不丢图。终端已经提供的文本 Paste 仍走旧路径；不提供图片复制或旧消息编辑附新图。
+
 - **id**: `tui-conversation`
 - **name**: TUI 对话、输入交付与会话管理
 - **summary**: 展示实时及恢复对话、工作过程与工具详情，提供文件／目录路径补全，协调 Queue/Steer 和 workspace 会话切换。

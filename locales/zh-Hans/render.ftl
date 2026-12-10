@@ -54,6 +54,11 @@ render-help-commands = 方向键选择 · Enter 填入 · Esc 关闭
 render-help-input = Enter 提交 · Ctrl+J 换行
 
 tui-paste-summary = [粘贴 { $lines } 行 · { $chars } 字符]
+tui-paste-image = [图片 { $width } × { $height }]
+tui-paste-image-model = 当前模型不接收图片。请切换模型，或移除图片附件。
+tui-paste-image-limit = 一条消息最多 4 张图、合计 2 MiB。请移除一张图片后重试。
+tui-paste-image-invalid = 无法粘贴此图。请换一张更小的位图再试。
+tui-paste-image-edit = 请在普通输入框粘贴新图片，已发送消息的编辑不接收新图片。
 render-help-paste = Alt+Enter 展开粘贴
 
 render-help-steer-full = Enter 补充 · Tab 排队 · Ctrl+J 换行 · Esc 取消

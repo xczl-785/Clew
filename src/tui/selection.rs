@@ -312,6 +312,72 @@ impl TuiState {
             && self.composer_is_editable()
     }
 
+    pub(super) fn clipboard_image_label(
+        &self,
+        image: &clew::user_image::PreparedUserImage,
+    ) -> String {
+        let image = image.reference();
+        self.locale.format(&messages::tui_paste_image(
+            u64::from(image.height),
+            u64::from(image.width),
+        ))
+    }
+
+    fn clipboard_model_supports_images(&self) -> bool {
+        self.turn_model.as_ref().map_or_else(
+            || self.user_images_supported.unwrap_or(true),
+            |model| model.snapshot.lock().unwrap().config.supports_user_images(),
+        )
+    }
+
+    pub(super) fn clipboard_images_ready_to_send(&mut self) -> bool {
+        if !self.input.has_images() {
+            return true;
+        }
+        if !self.clipboard_model_supports_images() {
+            self.report_input_feedback(ComposerFeedback::Submission(
+                messages::tui_paste_image_model().into(),
+            ));
+            return false;
+        }
+        let images = self.input.images();
+        if !Self::clipboard_image_budget(&images) {
+            self.report_input_feedback(ComposerFeedback::Submission(
+                messages::tui_paste_image_limit().into(),
+            ));
+            return false;
+        }
+        true
+    }
+
+    fn clipboard_image_budget(images: &[clew::user_image::PreparedUserImage]) -> bool {
+        images.len() <= clew::user_image::MAX_IMAGES_PER_INPUT
+            && images
+                .iter()
+                .map(|image| image.bytes().len())
+                .sum::<usize>()
+                <= clew::user_image::MAX_INPUT_IMAGE_BYTES
+    }
+
+    fn paste_clipboard_image(&mut self, image: clew::user_image::PreparedUserImage) {
+        let reason = if self.edit_input.is_some() {
+            Some(messages::tui_paste_image_edit().into())
+        } else if !self.clipboard_model_supports_images() {
+            Some(messages::tui_paste_image_model().into())
+        } else {
+            let mut all = self.input.images();
+            all.push(image.clone());
+            (!Self::clipboard_image_budget(&all)).then(|| messages::tui_paste_image_limit().into())
+        };
+        if let Some(reason) = reason {
+            self.report_input_feedback(ComposerFeedback::Submission(reason));
+            return;
+        }
+        let label = self.clipboard_image_label(&image);
+        self.input.insert_image(image, label);
+        self.reset_slash_completion();
+    }
+
     fn queue_paste(&mut self) {
         if !self.composer_accepts_paste()
             || self.input_body.width == 0
@@ -374,8 +440,8 @@ impl TuiState {
                 if !owner_current {
                     return changed;
                 }
-                if let Ok(content) = result {
-                    match owner {
+                match result {
+                    Ok(content) => match owner {
                         ClipboardOwner::Input {
                             text,
                             range,
@@ -388,13 +454,25 @@ impl TuiState {
                         {
                             self.selection.read = None;
                         }
-                        ClipboardOwner::Paste { .. } => {
-                            if let Some(text) = content {
+                        ClipboardOwner::Paste { .. } => match content {
+                            Some(clipboard::ClipboardContent::Text(text)) => {
                                 self.handle_event(Event::Paste(text));
                             }
-                        }
+                            Some(clipboard::ClipboardContent::Image(image)) => {
+                                self.paste_clipboard_image(image)
+                            }
+                            None => {}
+                        },
                         _ => {}
+                    },
+                    Err(clipboard::CopyError::Image(_))
+                        if matches!(owner, ClipboardOwner::Paste { .. }) =>
+                    {
+                        self.report_input_feedback(ComposerFeedback::Submission(
+                            messages::tui_paste_image_invalid().into(),
+                        ));
                     }
+                    Err(_) => {}
                 }
                 changed = true;
             }

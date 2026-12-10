@@ -1055,6 +1055,7 @@ fn readonly_state(
         repository_root: repository.into(),
         model_presentation: None,
         model_profiles: Vec::new(),
+        user_images_supported: None,
         restored_session: None,
         recovery_events: Vec::new(),
         instruction_notice: None,

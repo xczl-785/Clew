@@ -1,6 +1,6 @@
 //! Client-owned input copies, kept separate from the durable conversation.
 use clew::i18n::Text;
-use clew::{SteerError, TurnId, TurnInput, TurnInputError};
+use clew::{SteerError, TurnId, TurnInput, TurnInputError, user_image::PreparedUserImage};
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -79,8 +79,20 @@ impl Default for PendingInputs {
 
 impl PendingInputs {
     pub fn create(&mut self, content: String) -> Result<TurnInput, TurnInputError> {
+        self.create_attached(content, Vec::new())
+    }
+
+    pub(super) fn create_attached(
+        &mut self,
+        content: String,
+        images: Vec<PreparedUserImage>,
+    ) -> Result<TurnInput, TurnInputError> {
         self.next_input += 1;
-        TurnInput::new(format!("{}-{}", self.prefix, self.next_input), content)
+        TurnInput::with_attachments(
+            format!("{}-{}", self.prefix, self.next_input),
+            content,
+            images,
+        )
     }
 
     #[cfg(test)]
@@ -193,10 +205,15 @@ impl PendingInputs {
             .iter()
             .flat_map(|item| item.source_input_ids.clone())
             .collect();
-        // Existing inputs are nonempty, so joining them cannot fail validation.
+        let images = inputs
+            .iter()
+            .flat_map(|item| item.input.images().iter().cloned())
+            .collect();
+        // Merging accepted text used to be infallible. Image-bearing inputs can
+        // exceed the single-input budget together; leave them recoverable by ID.
         let input = self
-            .create(content)
-            .expect("merged Steer content is nonempty")
+            .create_attached(content, images)
+            .ok()?
             .with_skills(skills);
         self.pending
             .retain(|item| !(item.is_steer && item.status == PendingStatus::AwaitingRecord));

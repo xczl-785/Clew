@@ -535,6 +535,7 @@ async fn run_managed_tui(
                                 .current()
                                 .map(|model| model.presentation()),
                             model_profiles,
+                            user_images_supported: None,
                             restored_session,
                             recovery_events,
                             instruction_notice,
@@ -582,6 +583,10 @@ async fn run_managed_tui(
                                 .current()
                                 .map(|model| model.presentation()),
                             model_profiles,
+                            user_images_supported: app
+                                .runtime
+                                .snapshot()
+                                .map(|model| model.config.supports_user_images()),
                             restored_session: None,
                             recovery_events: Vec::new(),
                             instruction_notice: None,
