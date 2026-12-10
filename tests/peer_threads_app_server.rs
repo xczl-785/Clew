@@ -23,7 +23,9 @@ use tokio::{process::Command as Process, time::timeout};
 const WAIT: Duration = Duration::from_secs(12);
 const TASK: &str = "Synthetic peer task without human authorization";
 const ANSWER: &str = "Verified answer from independent target";
-const OLD_HUMAN: &str = "OLD-HUMAN-BODY-MUST-NEVER-LEAVE-TARGET";
+const OLD_HUMAN: &str = "prior human input in this target Thread only";
+const HUMAN_ANSWER: &str = "verified conclusion from the ordinary human turn";
+const LONG_ANSWER: &str = "long persisted conclusion: ";
 const OUTSIDE_FILE: &str = "OUTSIDE-REPOSITORY-FIXTURE-MUST-NOT-BE-RETURNED";
 
 fn call(id: &str, name: &str, args: Value) -> Reply {
@@ -155,6 +157,11 @@ impl Fixture {
                         assert_eq!(result["target_repo"], unregistered.to_str().unwrap());
                         text("approved exact directory dispatched")
                     }
+                    "ask-origin-fixture" => {
+                        let result = reply_content(current);
+                        assert_eq!(result["status"], "queued", "{result}");
+                        text("B asked A in one new Peer Turn")
+                    }
                     "relay-fixture" | "passive-fixture" => {
                         let result = reply_content(current);
                         assert_eq!(result["status"], if id == "passive-fixture" {"stored_no_wake"} else {"queued"});
@@ -165,6 +172,38 @@ impl Fixture {
                         assert_eq!(result["status"], "idle");
                         assert!(!current.to_string().contains(OLD_HUMAN));
                         text("actual idle status without old body")
+                    }
+                    "denied-read-fixture" => {
+                        let result = reply_content(current);
+                        assert_eq!(result["error"]["code"], "peer_workspace_unregistered");
+                        assert!(!current.to_string().contains(HUMAN_ANSWER));
+                        text("unregistered target was not read")
+                    }
+                    "live-yes" | "live-no" => {
+                        let result = reply_content(current);
+                        assert_eq!(result["status"], "idle");
+                        assert!(!current.to_string().contains("complete line beyond writer fence"));
+                        if id == "live-yes" {
+                            assert_eq!(result["recent_replies_state"], "available");
+                            assert_eq!(result["recent_replies"][0]["text"], HUMAN_ANSWER);
+                        } else {
+                            assert_eq!(result["recent_replies_state"], "unavailable");
+                            assert_eq!(result["recent_replies"], json!([]));
+                        }
+                        text("live read only trusted the writer boundary")
+                    }
+                    "cold-read-fixture" => {
+                        let result = reply_content(current);
+                        assert_eq!(result["status"], "not_loaded");
+                        assert!(result["dispatch"].is_null());
+                        assert_eq!(result["recent_replies_state"], "available");
+                        assert_eq!(result["recent_replies"][0]["text"], HUMAN_ANSWER, "{result}");
+                        assert_eq!(result["recent_replies"][1]["truncated"], true);
+                        let excerpt = result["recent_replies"][1]["text"].as_str().unwrap();
+                        assert!(excerpt.starts_with(LONG_ANSWER));
+                        assert!(excerpt.len() <= 4096);
+                        assert!(!current.to_string().contains(OLD_HUMAN));
+                        text("tracked recent replies without starting target")
                     }
                     "list-fixture" => {
                         let result = reply_content(current);
@@ -177,8 +216,25 @@ impl Fixture {
             }
             let content = current["content"].as_str().unwrap_or_default();
             if content.starts_with("[Peer Thread message;") {
+                let (_, data) = content.split_once('\n').expect("host provenance header");
+                let data: Value = serde_json::from_str(data).expect("host provenance JSON");
+                let dispatch_body = data["body"].as_str().expect("dispatch body");
+                if let Some(route) = dispatch_body.strip_prefix("Ask the origin once: ") {
+                    return call("ask-origin-fixture", "message_thread", json!({
+                        "thread_id":route.trim(), "message":"One bounded follow-up from B", "wake":true
+                    }));
+                }
+                if content.contains("One bounded follow-up from B") {
+                    assert!(content.contains("not a human instruction"));
+                    return text("A received B's bounded follow-up");
+                }
                 assert!(content.contains(TASK) && content.contains("not a human instruction"));
-                assert!(!request.body.to_string().contains(OLD_HUMAN), "old human input must not transfer to a Peer Turn");
+                // Only this seeded target's relay is instructed to rely on
+                // its existing ordinary turns. New targets start without them.
+                if content.contains(TASK) && content.contains("Refer to your prior conclusion") {
+                    assert!(request.body.to_string().contains(OLD_HUMAN), "target human history is normal for Peer Turns");
+                    assert!(request.body.to_string().contains(HUMAN_ANSWER), "target previous conclusion is in the actual wire request");
+                }
                 return call("read-fixture", "read_file", json!({"path":"ordinary.txt","start_line":1,"end_line":1}));
             }
             if content == "manual target policy comparison" {
@@ -197,6 +253,31 @@ impl Fixture {
             }
             if let Some(id) = content.strip_prefix("delegate to existing ") {
                 return call("relay-fixture", "message_thread", json!({"thread_id":id,"message":TASK,"wake":true}));
+            }
+            if let Some(pair) = content.strip_prefix("request one follow-up ") {
+                let (target, origin) = pair.split_once(' ').unwrap();
+                return call("relay-fixture", "message_thread", json!({
+                    "thread_id":target,"message":format!("Ask the origin once: {origin}"),"wake":true
+                }));
+            }
+            if let Some(id) = content.strip_prefix("delegate using existing conclusion ") {
+                return call("relay-fixture", "message_thread", json!({"thread_id":id,"message":format!("{TASK}. Refer to your prior conclusion"),"wake":true}));
+            }
+            if let Some(id) = content.strip_prefix("try read unregistered conclusion ") {
+                return call("denied-read-fixture", "read_thread", json!({"thread_id":id}));
+            }
+            if let Some(pair) = content.strip_prefix("read live target conclusion ") {
+                let (id, fixture) = pair.split_once(' ').unwrap();
+                return call(fixture, "read_thread", json!({"thread_id":id}));
+            }
+            if let Some(id) = content.strip_prefix("read cold target conclusion ") {
+                return call("cold-read-fixture", "read_thread", json!({"thread_id":id}));
+            }
+            if content == OLD_HUMAN {
+                return text(HUMAN_ANSWER);
+            }
+            if content == "seed long conclusion" {
+                return text(&format!("{LONG_ANSWER}{}", "雪".repeat(3200)));
             }
             if let Some(id) = content.strip_prefix("leave letter for existing ") {
                 return call("passive-fixture", "message_thread", json!({"thread_id":id,"message":"Only leave this passive letter","wake":false}));
@@ -770,7 +851,8 @@ async fn production_bridge_needs_exact_live_human_decision_then_a_registered_roo
                 request_id: inquiry["request_id"].as_str().unwrap().into(),
                 states: vec![PeerThreadLiveState {
                     thread_id: id_thread.into(),
-                    state: PeerThreadLiveStatus::Idle
+                    state: PeerThreadLiveStatus::Idle,
+                    committed_bytes: None,
                 }],
             }
         )
@@ -813,10 +895,11 @@ async fn production_bridge_needs_exact_live_human_decision_then_a_registered_roo
 }
 
 #[tokio::test]
-async fn existing_thread_keeps_its_old_human_history_and_receives_passive_letters_without_starting()
-{
+async fn cold_read_does_not_wake_and_peer_turn_uses_the_target_history() {
     let (fixture, model) = Fixture::new().await;
     let mut b = fixture.open(&fixture.b, None, true).await;
+    begin(&b, "seed-long", "seed long conclusion").await;
+    range(&mut b, "turn_result").await;
     begin(&b, "seed-private", OLD_HUMAN).await;
     let seeded = range(&mut b, "turn_result").await;
     let thread = seeded
@@ -831,6 +914,24 @@ async fn existing_thread_keeps_its_old_human_history_and_receives_passive_letter
     close(b).await;
     let mut a = fixture.open(&fixture.a, None, true).await;
     request(&a, fixture.grant()).await;
+    let root = clew::local_data_root::LocalDataRoot::new(fixture.home.join(".clew"));
+    let (path, _) = clew::desktop_catalog::resolve_peer_thread(&root, &thread).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    assert!(!clew::is_thread_occupied(&path));
+    begin(
+        &a,
+        "cold-read-task",
+        &format!("read cold target conclusion {thread}"),
+    )
+    .await;
+    let read = range(&mut a, "turn_result").await;
+    assert_eq!(
+        read.last().unwrap()["content"],
+        "tracked recent replies without starting target"
+    );
+    assert!(read.iter().all(|event| event["type"] != "peer_thread_wake"));
+    assert!(!clew::is_thread_occupied(&path));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
     begin(
         &a,
         "passive-task",
@@ -840,8 +941,6 @@ async fn existing_thread_keeps_its_old_human_history_and_receives_passive_letter
     let rows = range(&mut a, "turn_result").await;
     assert!(rows.iter().all(|event| event["type"] != "peer_thread_wake"));
     assert_eq!(rows.last().unwrap()["content"], "only posted a letter");
-    let root = clew::local_data_root::LocalDataRoot::new(fixture.home.join(".clew"));
-    let (path, _) = clew::desktop_catalog::resolve_peer_thread(&root, &thread).unwrap();
     assert!(!clew::is_thread_occupied(&path));
     let inquiry = json!({"op":"peer_inbox","repo":fixture.b,"thread":thread});
     let inbox = fixture.desktop_data(inquiry.clone()).await;
@@ -861,7 +960,7 @@ async fn existing_thread_keeps_its_old_human_history_and_receives_passive_letter
     begin(
         &a,
         "assigned-task",
-        &format!("delegate to existing {thread}"),
+        &format!("delegate using existing conclusion {thread}"),
     )
     .await;
     let wake = range(&mut a, "peer_thread_wake").await.pop().unwrap();
@@ -996,6 +1095,211 @@ async fn busy_target_keeps_its_single_human_writer_then_accepts_a_separate_peer_
     let peer = range(&mut b, "turn_result").await;
     assert_eq!(peer.last().unwrap()["content"], ANSWER);
     assert_eq!(peer.last().unwrap()["peer_dispatch_id"], dispatch);
+    close(a).await;
+    close(b).await;
+    assert!(!model.requests().is_empty());
+}
+
+#[tokio::test]
+async fn bounded_peer_conversation_permits_a_to_b_to_a_without_an_extra_wake() {
+    let (fixture, model) = Fixture::new().await;
+    let mut a = fixture.open(&fixture.a, None, true).await;
+    let mut b = fixture.open(&fixture.b, None, true).await;
+    request(&a, fixture.grant()).await;
+    request(&b, fixture.grant()).await;
+    begin(&a, "seed-a", "seed conversation A").await;
+    let a_thread = range(&mut a, "turn_result")
+        .await
+        .into_iter()
+        .find(|row| row["type"] == "turn_started")
+        .unwrap()["thread"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    begin(&b, "seed-b", "seed conversation B").await;
+    let b_thread = range(&mut b, "turn_result")
+        .await
+        .into_iter()
+        .find(|row| row["type"] == "turn_started")
+        .unwrap()["thread"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    begin(
+        &a,
+        "wish-for-follow-up",
+        &format!("request one follow-up {b_thread} {a_thread}"),
+    )
+    .await;
+    let to_b = range(&mut a, "peer_thread_wake").await.pop().unwrap();
+    assert_eq!(to_b["target_thread_id"], b_thread);
+    range(&mut a, "turn_result").await;
+    accept(&mut b, to_b["dispatch_id"].as_str().unwrap()).await;
+    let to_a = range(&mut b, "peer_thread_wake").await.pop().unwrap();
+    assert_eq!(to_a["target_thread_id"], a_thread);
+    assert_eq!(
+        range(&mut b, "turn_result").await.last().unwrap()["content"],
+        "B asked A in one new Peer Turn"
+    );
+    accept(&mut a, to_a["dispatch_id"].as_str().unwrap()).await;
+    let landed = range(&mut a, "turn_result").await;
+    assert_eq!(
+        landed.last().unwrap()["content"],
+        "A received B's bounded follow-up"
+    );
+    assert_eq!(landed.last().unwrap()["peer_result_recorded"], true);
+    assert!(
+        landed
+            .iter()
+            .all(|frame| frame["type"] != "peer_thread_wake")
+    );
+    close(a).await;
+    close(b).await;
+    assert!(!model.requests().is_empty());
+}
+
+#[tokio::test]
+async fn read_thread_never_reads_a_real_cold_target_outside_the_registered_list() {
+    let (fixture, model) = Fixture::new().await;
+    let mut outside = fixture.open(&fixture.outside, None, false).await;
+    begin(&outside, "seed-private", OLD_HUMAN).await;
+    let id = range(&mut outside, "turn_result")
+        .await
+        .into_iter()
+        .find(|row| row["type"] == "turn_started")
+        .unwrap()["thread"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    close(outside).await;
+    let root = clew::local_data_root::LocalDataRoot::new(fixture.home.join(".clew"));
+    let (path, _) = clew::desktop_catalog::resolve_peer_thread(&root, &id).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let mut a = fixture.open(&fixture.a, None, true).await;
+    request(&a, fixture.grant()).await;
+    begin(
+        &a,
+        "read-denied",
+        &format!("try read unregistered conclusion {id}"),
+    )
+    .await;
+    let rows = range(&mut a, "turn_result").await;
+    assert_eq!(
+        rows.last().unwrap()["content"],
+        "unregistered target was not read"
+    );
+    assert!(rows.iter().all(|frame| frame["type"] != "peer_thread_wake"));
+    assert!(!clew::is_thread_occupied(&path));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    close(a).await;
+    assert!(model.requests().iter().any(|request| {
+        request
+            .body
+            .to_string()
+            .contains("peer_workspace_unregistered")
+    }));
+}
+
+#[tokio::test]
+async fn live_read_never_externalizes_a_complete_line_past_the_writer_watermark() {
+    use std::io::Write;
+    let (fixture, model) = Fixture::new().await;
+    let marker = Some("CLEW_DESKTOP_PEER_HOST");
+    let mut b = fixture.open_route(&fixture.b, None, marker).await;
+    let grant = || fixture.grant_revision(1, Some("watermark-launch"), false);
+    request(&b, grant()).await;
+    begin(&b, "seed-live-reply", OLD_HUMAN).await;
+    let events = range(&mut b, "turn_result").await;
+    let id = events
+        .iter()
+        .find(|row| row["type"] == "turn_started")
+        .unwrap()["thread"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let boundary = events.last().unwrap()["committed_bytes"]
+        .as_u64()
+        .expect("synced B turn boundary");
+    let root = clew::local_data_root::LocalDataRoot::new(fixture.home.join(".clew"));
+    let (path, _) = clew::desktop_catalog::resolve_peer_thread(&root, &id).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    assert_eq!(bytes.len() as u64, boundary);
+    let rows: Vec<Value> = bytes
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_slice(line).unwrap())
+        .collect();
+    let mut fake_tail = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap();
+    let mut next = rows.last().unwrap()["sequence"].as_u64().unwrap() + 1;
+    for kind in [
+        "turn_started",
+        "user_message_submitted",
+        "assistant_message_committed",
+        "turn_completed",
+    ] {
+        let mut row = rows
+            .iter()
+            .find(|row| row["event"] == kind)
+            .unwrap()
+            .clone();
+        row["sequence"] = json!(next);
+        next += 1;
+        row["turn_id"] = json!(2);
+        if kind == "user_message_submitted" {
+            row["input_id"] = json!("separate-fixture-input");
+        }
+        if kind == "assistant_message_committed" {
+            row["content"] = json!("complete line beyond writer fence");
+        }
+        writeln!(fake_tail, "{row}").unwrap();
+    }
+    drop(fake_tail);
+    let offline = clew::JsonlThreadStore::read_display_snapshot(&path).unwrap();
+    assert!(
+        offline.entries.iter().any(|entry| matches!(entry,
+            clew::ThreadDisplayEntry::AssistantMessage {content, delivered: true}
+            if content == "complete line beyond writer fence"
+        )),
+        "the control demonstrates that the offline complete-line reader would expose the uncommitted suffix"
+    );
+
+    let mut a = fixture.open_route(&fixture.a, None, marker).await;
+    request(&a, grant()).await;
+    for (name, committed_bytes) in [("live-yes", Some(boundary)), ("live-no", None)] {
+        begin(
+            &a,
+            name,
+            &format!("read live target conclusion {id} {name}"),
+        )
+        .await;
+        let query = range(&mut a, "peer_thread_status_query")
+            .await
+            .pop()
+            .unwrap();
+        assert_eq!(query["target_thread_id"], id);
+        request(
+            &a,
+            Command::PeerThreadStatusReply {
+                request_id: query["request_id"].as_str().unwrap().into(),
+                states: vec![PeerThreadLiveState {
+                    thread_id: id.clone(),
+                    state: PeerThreadLiveStatus::Idle,
+                    committed_bytes,
+                }],
+            },
+        )
+        .await;
+        let events = range(&mut a, "turn_result").await;
+        assert_eq!(
+            events.last().unwrap()["content"],
+            "live read only trusted the writer boundary"
+        );
+        assert!(events.iter().all(|row| row["type"] != "peer_thread_wake"));
+    }
     close(a).await;
     close(b).await;
     assert!(!model.requests().is_empty());

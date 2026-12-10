@@ -363,8 +363,8 @@ fn title(path: &Path, part: &Path, id: &str) -> String {
     id.to_owned()
 }
 
-/// A peer-visible title is metadata, not the sidebar's first-message
-/// fallback. Orchestration never exports another Thread's old human text.
+/// A peer-visible title is metadata, not the sidebar's first-message fallback.
+/// Conversation excerpts, if requested, are a separate read projection.
 pub fn peer_title(path: &Path) -> Option<String> {
     custom_title(path, path.parent()?).and_then(|title| short_title(&title))
 }

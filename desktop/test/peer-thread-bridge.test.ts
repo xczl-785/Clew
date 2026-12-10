@@ -197,7 +197,16 @@ test("human FIFO, uncertain inputs, edit, Stop and other automatic claims beat p
 });
 
 import { DesktopStore } from "../src/main/store.ts";
-import { fromWire, initial, historyItem } from "../src/renderer/session.ts";
+import {
+  fromWire,
+  initial,
+  historyItem,
+  stopAccepted,
+  clearPeerWorkspaceApprovalCards,
+  put,
+  live,
+  forget,
+} from "../src/renderer/session.ts";
 import { liveNotice } from "../src/main/live-notice.ts";
 test("discovery never grants peer authority and stale renderer saves cannot toggle it", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "clew-peer-store-"));
@@ -350,12 +359,117 @@ test("registration cancellation is checked inside the store transaction", async 
     await rm(dir, { recursive: true, force: true });
   }
 });
-test("revocation while canonical lookup awaits cannot open a writer or submit claim",async()=>{
-  let enabled=true,opened=0,claimed=0;
-  const outcomes:any[]=[];
-  const peer={id:"sid",projectId:"p",registeredProjectId:"p",threadId:"t",repo:"/r",ask:async()=>{claimed++;return {accepted:true,status:"started"};}};
-  const bridge=new PeerThreadBridge({enabled:()=>enabled,target:async()=>{enabled=false;return {project_id:"p",repo:"/r"};},find:()=>undefined,open:async()=>{opened++;return peer;},valid:()=>true});
-  await bridge.wake({ask:async(c)=>{outcomes.push(c);return {};}},{dispatch_id:"d",target_thread_id:"t",target_repo:"/r"});
-  assert.equal(opened,0);assert.equal(outcomes[0].status,"authority_revoked");
-  enabled=true;bridge.offer(peer,"d");await assert.rejects(bridge.claim(peer,"d"),/authority_revoked/);assert.equal(claimed,0);
+test("revocation while canonical lookup awaits cannot open a writer or submit claim", async () => {
+  let enabled = true,
+    opened = 0,
+    claimed = 0;
+  const outcomes: any[] = [];
+  const peer = {
+    id: "sid",
+    projectId: "p",
+    registeredProjectId: "p",
+    threadId: "t",
+    repo: "/r",
+    ask: async () => {
+      claimed++;
+      return { accepted: true, status: "started" };
+    },
+  };
+  const bridge = new PeerThreadBridge({
+    enabled: () => enabled,
+    target: async () => {
+      enabled = false;
+      return { project_id: "p", repo: "/r" };
+    },
+    find: () => undefined,
+    open: async () => {
+      opened++;
+      return peer;
+    },
+    valid: () => true,
+  });
+  await bridge.wake(
+    {
+      ask: async (c) => {
+        outcomes.push(c);
+        return {};
+      },
+    },
+    { dispatch_id: "d", target_thread_id: "t", target_repo: "/r" },
+  );
+  assert.equal(opened, 0);
+  assert.equal(outcomes[0].status, "authority_revoked");
+  enabled = true;
+  bridge.offer(peer, "d");
+  await assert.rejects(bridge.claim(peer, "d"), /authority_revoked/);
+  assert.equal(claimed, 0);
+});
+
+test("terminal and accepted Stop remove only the live workspace approval", () => {
+  const event = (seq: number, value: unknown) => ({
+    kind: "event",
+    seq,
+    event: value,
+  });
+  const running = fromWire(
+    initial(),
+    event(1, {
+      type: "turn_started",
+      thread: "source",
+      session: "session",
+      turn: 1,
+    }),
+  );
+  const pending = fromWire(
+    running,
+    event(2, {
+      type: "peer_workspace_approval",
+      request_id: "d",
+      repo: "/outside",
+    }),
+  );
+  assert.equal(pending.peerWorkspaceApprovals?.length, 1);
+  assert.deepEqual(
+    stopAccepted(pending, 2).peerWorkspaceApprovals,
+    pending.peerWorkspaceApprovals,
+  );
+  assert.deepEqual(stopAccepted(pending, 1).peerWorkspaceApprovals, []);
+  assert.deepEqual(
+    fromWire(pending, event(3, { type: "turn_result", outcome: "cancelled" }))
+      .peerWorkspaceApprovals,
+    [],
+  );
+});
+
+test("confirmed disable clears peer workspace projections, not ordinary approval state", async () => {
+  const saved = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (callback) => {
+    queueMicrotask(() => callback(0));
+    return 1;
+  };
+  try {
+    const approval = {
+      request_id: 1,
+      tool: "run_command",
+      reason: "normal Ask",
+    };
+    put("disable-isolated-a", {
+      ...initial(),
+      asks: [approval],
+      peerWorkspaceApprovals: [{ requestId: "d", repo: "/outside" }],
+    });
+    put("disable-isolated-b", {
+      ...initial(),
+      peerWorkspaceApprovals: [{ requestId: "e", repo: "/elsewhere" }],
+    });
+    clearPeerWorkspaceApprovalCards();
+    assert.deepEqual(live("disable-isolated-a").peerWorkspaceApprovals, []);
+    assert.deepEqual(live("disable-isolated-b").peerWorkspaceApprovals, []);
+    assert.deepEqual(live("disable-isolated-a").asks, [approval]);
+  } finally {
+    forget("disable-isolated-a");
+    forget("disable-isolated-b");
+    await Promise.resolve();
+    globalThis.requestAnimationFrame = saved;
+  }
 });

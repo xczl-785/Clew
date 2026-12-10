@@ -51,6 +51,13 @@ function validBody(event: WireObject, seq: number): boolean {
     seq > 0 && scoped(event) && (task === undefined || id(task));
   switch (event.type) {
     case "peer_thread_status_query":
+      return (
+        seq > 0 &&
+        id(event.request_id) &&
+        (event.target_thread_id === undefined ||
+          event.target_thread_id === null ||
+          id(event.target_thread_id))
+      );
     case "peer_workspace_approval_closed":
       return seq > 0 && id(event.request_id);
     case "peer_workspace_approval":

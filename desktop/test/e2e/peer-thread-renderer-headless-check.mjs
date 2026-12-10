@@ -449,6 +449,27 @@ try {
     console.log(
       `PASS actual renderer: hidden target Ask badged, ${entry} visits existing writer; only explicit decision applies to exact target request`,
     );
+    // Turn collaboration off while a genuine-shaped card is pending.
+    // The disabled sidecar can no longer publish its close event.
+    await page.evaluate(() =>
+      window.qaEmit({
+        id: "hidden-target",
+        frame: {
+          kind: "event",
+          seq: 3,
+          event: {
+            type: "peer_workspace_approval",
+            source_thread_id: "target",
+            request_id: "held-while-disabled",
+            repo: "/synthetic/unregistered",
+          },
+        },
+      }),
+    );
+    const pendingWorkspace = page.getByRole("region", {
+      name: "跨会话目录审批",
+    });
+    await pendingWorkspace.waitFor({ timeout: 2500 });
     await page.getByTestId("settings").click();
     await page.waitForTimeout(100);
     await page
@@ -463,6 +484,16 @@ try {
         (c) => c[0] === "preference",
       ),
       [["preference", false]],
+    );
+    await page.getByTestId("settings-back").click();
+    await page.getByTestId("settings-page").waitFor({ state: "detached" });
+    assert.equal(
+      await page.getByTestId("thread-target").getAttribute("aria-current"),
+      "page",
+    );
+    assert.equal(await pendingWorkspace.count(), 0);
+    console.log(
+      "PASS actual renderer: confirmed opt-out removes pending workspace approval without a Rust close event",
     );
     assert.deepEqual(errors, []);
     await page.close();

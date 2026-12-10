@@ -21,19 +21,12 @@ pub enum CompactionOutcome {
     NothingToCompact,
 }
 
-/// The only prior model facts available to a Peer Turn start at its
-/// own durable input, regardless of which Thread holds the writer.
-pub(super) struct PeerTurnScope {
-    pub(super) dispatch_id: String,
-    pub(super) history_start: usize,
-}
-
 pub(super) struct TaskContext<'a> {
     pub(super) turn_id: TurnId,
     pub(super) cancellation: &'a TurnCancellation,
     pub(super) active: &'a turn_input::ActiveTurnInput,
     pub(super) steerable: bool,
-    pub(super) peer_scope: Option<&'a PeerTurnScope>,
+    pub(super) peer_dispatch_id: Option<&'a str>,
     pub(super) receipt: &'a mut TurnExecutionReceipt,
 }
 
@@ -285,7 +278,6 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
             self,
             Self::Collaboration
                 | Self::CommandCompletion
-                | Self::PeerThread(_)
                 | Self::Submitted {
                     subagent_source: Some(_),
                     ..
@@ -588,10 +580,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
             self.model.project_rule_projection_scope(),
             model_replaced,
         );
-        let peer_scope = task.peer_dispatch_id().map(|id| PeerTurnScope {
-            dispatch_id: id.to_owned(),
-            history_start: self.history.entries().len(),
-        });
+        let peer_dispatch_id = task.peer_dispatch_id().map(str::to_owned);
         self.refresh_skills(cancellation).await?;
         task.prepare(self)?;
         self.trace_records.clear();
@@ -608,7 +597,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         );
         tracing::Span::current().record("turn_id", turn_id.value());
         let task_kind = task.kind();
-        let sampled_model_context = if task.user_started()
+        let sampled_model_context = if (task.user_started() || peer_dispatch_id.is_some())
             && self
                 .thread_store
                 .as_ref()
@@ -631,7 +620,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                     cancellation,
                     active: &active,
                     steerable,
-                    peer_scope: peer_scope.as_ref(),
+                    peer_dispatch_id: peer_dispatch_id.as_deref(),
                     receipt,
                 },
             )
@@ -654,7 +643,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
             Err(error) => {
                 match &error {
                     TurnError::Cancelled => {
-                        if peer_scope.is_none() {
+                        if peer_dispatch_id.is_none() {
                             self.fence_command_followups(turn_id.value());
                         }
                         self.persist_event(turn_id, None, ThreadEvent::TurnCancelled)?;
@@ -664,10 +653,9 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                     | TurnError::SessionUnavailableAfterPersistenceFailure => {}
                     _ => {
                         let kind = error.failure_kind();
-                        // Peer Turns own no continuing command delivery. An
-                        // independent failure must not consume an earlier
-                        // Human Turn's background completion.
-                        if peer_scope.is_none() {
+                        // An independent Peer failure must not fence an
+                        // earlier Human Turn's background completion.
+                        if peer_dispatch_id.is_none() {
                             self.fence_command_followups(turn_id.value());
                         }
                         self.persist_turn_failed(turn_id, kind)?;

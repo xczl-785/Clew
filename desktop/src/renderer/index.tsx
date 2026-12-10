@@ -106,6 +106,7 @@ import {
   frame,
   runtimeStatusLabel,
   stopAccepted,
+  clearPeerWorkspaceApprovalCards,
   live,
   onBadge,
   put,
@@ -3459,6 +3460,7 @@ function App() {
     setPeerThreadProblem("");
     try {
       await api.setPeerThreads(enabled);
+      if (!enabled) clearPeerWorkspaceApprovalCards();
       const next = { ...uiCurrent.current, peerThreads: enabled };
       uiCurrent.current = next;
       setUi(next);

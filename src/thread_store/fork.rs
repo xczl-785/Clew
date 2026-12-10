@@ -1423,7 +1423,73 @@ mod tests {
     }
 
     #[test]
-    fn peer_dispatch_stays_typed_after_fork_and_is_never_a_human_compaction_pin() {
+    fn peer_downshift_preserves_typed_current_input_in_cold_recovery() {
+        use crate::collaboration_input::PeerThreadInput;
+        let (_root, _, mut source) = fixture();
+        start(&mut source, 1, "previous human input");
+        finish(&mut source, 1, "prior assistant answer");
+        source
+            .append(
+                "source-s",
+                2,
+                None,
+                ThreadEvent::TurnStarted {
+                    task_kind: TaskKind::Regular,
+                    sampled_model_context: None,
+                },
+            )
+            .unwrap();
+        let peer = PeerThreadInput::new(
+            "downshift-dispatch".into(),
+            "other".into(),
+            "Other".into(),
+            "/other-project".into(),
+            "keep precise Peer provenance".into(),
+            false,
+        )
+        .unwrap();
+        source
+            .append(
+                "source-s",
+                2,
+                None,
+                ThreadEvent::PeerThreadMessage {
+                    input: peer.clone(),
+                    historical: false,
+                },
+            )
+            .unwrap();
+        let retained = HistoryEntry::PeerThread(peer);
+        source
+            .compact_downshift(
+                "portable summary from larger model".into(),
+                vec![],
+                Default::default(),
+                None,
+                vec![retained.clone()],
+            )
+            .unwrap();
+        let expected = [
+            HistoryEntry::CompactionSummary("portable summary from larger model".into()),
+            retained,
+        ];
+        assert_eq!(source.restored_history().entries(), expected);
+        finish(&mut source, 2, "smaller model Peer answer");
+        let path = source.path().to_owned();
+        drop(source);
+        let cold = JsonlThreadStore::open(path).unwrap();
+        assert_eq!(
+            cold.restored_history().entries(),
+            [
+                expected[0].clone(),
+                expected[1].clone(),
+                HistoryEntry::AssistantMessage("smaller model Peer answer".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn active_peer_compaction_pin_stays_typed_after_fork_without_live_dispatch() {
         use crate::collaboration_input::PeerThreadInput;
         let (_root, catalog, mut source) = fixture();
         let input = PeerThreadInput::new(
@@ -1469,9 +1535,29 @@ mod tests {
         let inputs = source.compaction_user_inputs().unwrap();
         assert_eq!(
             inputs.entries,
-            [HistoryEntry::UserMessage("same text".into())]
+            [
+                HistoryEntry::UserMessage("same text".into()),
+                HistoryEntry::PeerThread(input.clone()),
+            ]
         );
+        assert!(inputs.references[1].is_exact());
+        source
+            .compact_with_user_inputs(
+                "summary from the active Peer Turn".into(),
+                false,
+                vec![],
+                Default::default(),
+                None,
+                inputs,
+                None,
+            )
+            .unwrap();
         finish(&mut source, 2, "peer answer");
+        assert_eq!(
+            source.compaction_user_inputs().unwrap().entries,
+            [HistoryEntry::UserMessage("same text".into())],
+            "a completed Peer input cannot occupy a recent-human pin"
+        );
         assert_eq!(
             live.peer_dispatch_terminal("dispatch-1", "source-s", 2)
                 .unwrap(),

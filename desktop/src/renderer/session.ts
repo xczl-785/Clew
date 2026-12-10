@@ -1104,6 +1104,7 @@ export function fromWire(s: Live, input: unknown): Live {
             : next.childCatalogRevision,
         childCatalogTouched: false,
         asks: [],
+        peerWorkspaceApprovals: [],
         preview: "",
         process: "",
         initialInput: e.outcome === "failed" ? s.initialInput : null,
@@ -1222,11 +1223,20 @@ export function put(id: string, next: Live) {
     old.thread !== next.thread ||
     old.status !== next.status ||
     old.asks.length !== next.asks.length ||
+    old.peerWorkspaceApprovals?.length !==
+      next.peerWorkspaceApprovals?.length ||
     old.outcome !== next.outcome
   )
     badgeDirty = true;
   pending.add(id);
   if (!raf) raf = requestAnimationFrame(flush);
+}
+/** Project cards are a projection of an active host request, not retained input. */
+export function clearPeerWorkspaceApprovalCards() {
+  for (const [id, state] of lives) {
+    if (state.peerWorkspaceApprovals?.length)
+      put(id, { ...state, peerWorkspaceApprovals: [] });
+  }
 }
 export function forget(id: string) {
   lives.delete(id);
@@ -1241,7 +1251,7 @@ export function frame(id: string, value: unknown) {
 // text. A late acknowledgement cannot mark the next turn or an ended one.
 export function stopAccepted(s: Live, turn: number): Live {
   return (s.status === "running" || s.status === "finishing") && s.turn === turn
-    ? { ...s, stopping: true }
+    ? { ...s, stopping: true, peerWorkspaceApprovals: [] }
     : s;
 }
 

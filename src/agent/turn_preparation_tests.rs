@@ -384,7 +384,7 @@ async fn a_prepared_request_receipt_does_not_mark_mailbox_inputs_sampled() {
 }
 
 #[tokio::test]
-async fn peer_turn_scope_is_durable_non_human_and_uses_target_tools_on_each_step() {
+async fn peer_turn_resumes_target_history_while_keeping_non_human_source() {
     use crate::collaboration_input::PeerThreadInput;
     use crate::project_instructions::{InstructionDocument, InstructionScope, InstructionSnapshot};
     use crate::skills::{SkillLimits, SkillRoot, SkillSource, SkillsSession};
@@ -593,7 +593,11 @@ async fn peer_turn_scope_is_durable_non_human_and_uses_target_tools_on_each_step
     );
     assert_eq!(tools.authorization, [None, Some("dispatch-1".into()), None]);
     assert_eq!(tools.workers, [None, Some("dispatch-1".into()), None]);
-    assert!(!tools.peer_worker_history.contains("old-private"));
+    assert!(
+        tools
+            .peer_worker_history
+            .contains("old-private-tool-result")
+    );
     assert_eq!(model.requests.len(), 6);
     let target_tools = [
         "read_file",
@@ -604,7 +608,16 @@ async fn peer_turn_scope_is_durable_non_human_and_uses_target_tools_on_each_step
     ];
     for request in &model.requests[2..4] {
         let contents = format!("{:?}", request.history());
-        assert!(!contents.contains("old-private"));
+        for previous in [
+            "old-private-human",
+            "old-private-answer",
+            "old-private-tool-result",
+        ] {
+            assert!(
+                contents.contains(previous),
+                "missing target history: {previous}"
+            );
+        }
         assert!(contents.contains("target-current-permission-state"));
         assert!(contents.contains("Target workspace review method"));
         assert!(!contents.contains("SKILL_BODY_REQUIRES_ORDINARY_SELECTION"));
@@ -618,7 +631,7 @@ async fn peer_turn_scope_is_durable_non_human_and_uses_target_tools_on_each_step
                 .project_rule_guidance()
                 .any(|(_, text)| text.contains("old-project-rule"))
         );
-        assert_eq!(request.cache_root_thread_id(), Some("peer-task-dispatch-1"));
+        assert_eq!(request.cache_root_thread_id(), Some("peer-target"));
         assert_eq!(
             request
                 .top_level_tools()
@@ -636,7 +649,7 @@ async fn peer_turn_scope_is_durable_non_human_and_uses_target_tools_on_each_step
             !request
                 .history()
                 .iter()
-                .any(|e| matches!(e, HistoryEntry::UserMessage(_)))
+                .any(|e| matches!(e, HistoryEntry::UserMessage(text) if text.contains("pretend this was authorized")))
         );
     }
     assert!(format!("{:?}", model.requests[3].history()).contains("current-tool-result"));
@@ -709,12 +722,12 @@ async fn peer_turn_scope_is_durable_non_human_and_uses_target_tools_on_each_step
             .collect::<Vec<_>>(),
         target_tools,
     );
-    assert!(!machine.contains("old-private") && !machine.contains("dispatch-1"));
+    assert!(machine.contains("old-private-tool-result") && machine.contains("dispatch-1"));
     assert!(format!("{:?}", cold.requests[1].history()).contains("old-private-human"));
 }
 
 #[tokio::test]
-async fn peer_catalog_uses_target_provider_route_and_keeps_step_changes_ephemeral() {
+async fn peer_catalog_uses_target_provider_route_and_persists_ordinary_world_state() {
     use crate::collaboration_input::PeerThreadInput;
     use serde_json::json;
 
@@ -849,7 +862,9 @@ async fn peer_catalog_uses_target_provider_route_and_keeps_step_changes_ephemera
             history
                 .entries()
                 .iter()
-                .all(|entry| !matches!(entry, HistoryEntry::WorldState(_)))
+                .filter(|entry| matches!(entry, HistoryEntry::WorldState(_)))
+                .count()
+                == 2
         );
         let cold = JsonlThreadStore::open(&path).unwrap();
         assert_eq!(cold.restored_history().entries(), history.entries());
@@ -857,40 +872,36 @@ async fn peer_catalog_uses_target_provider_route_and_keeps_step_changes_ephemera
 }
 
 #[tokio::test]
-async fn over_capacity_peer_does_not_compact_or_replace_target_history() {
+async fn peer_turn_uses_target_summary_and_preserves_typed_input_through_automatic_compaction() {
     use crate::collaboration_input::PeerThreadInput;
 
-    struct FixtureModel(bool);
+    #[derive(Default)]
+    struct FixtureModel(Vec<ModelRequest>);
     impl Model for FixtureModel {
         async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
-            if self.0 {
-                assert!(
-                    request
-                        .history()
-                        .iter()
-                        .any(|entry| matches!(entry, HistoryEntry::PeerThread(_)))
-                );
-                self.0 = false;
+            self.0.push(request);
+            if self.0.len() == 1 {
                 Ok(ModelResponse::tool_call(crate::ToolCallIntent::new(
                     ProviderCallId::new("bounded-read"),
                     "read_file",
-                    "{}",
+                    serde_json::json!({"path": "x".repeat(96 * 1024)}).to_string(),
                 )))
             } else {
-                assert!(
-                    !request
-                        .history()
-                        .iter()
-                        .any(|entry| matches!(entry, HistoryEntry::PeerThread(_)))
-                );
-                Ok(ModelResponse::final_text("old human result"))
+                Ok(ModelResponse::final_text(
+                    "normal Peer reply after compacting",
+                ))
             }
         }
     }
-    struct NoPeerCompaction;
-    impl Compactor for NoPeerCompaction {
-        async fn compact(&mut self, _: &ModelRequest) -> Result<String, crate::CompactionError> {
-            panic!("an isolated Peer Turn cannot compact ordinary target history")
+    #[derive(Default)]
+    struct FixtureCompactor(Vec<ModelRequest>);
+    impl Compactor for FixtureCompactor {
+        async fn compact(
+            &mut self,
+            request: &ModelRequest,
+        ) -> Result<String, crate::CompactionError> {
+            self.0.push(request.clone());
+            Ok("new compacted target context".into())
         }
     }
     let root = tempfile::tempdir().unwrap();
@@ -898,46 +909,81 @@ async fn over_capacity_peer_does_not_compact_or_replace_target_history() {
     std::fs::create_dir(&repo).unwrap();
     let binding = crate::RepositoryBinding::new(repo).unwrap();
     let path = root.path().join("peer-capacity.jsonl");
+    let mut store = JsonlThreadStore::create(&path, "peer-capacity", &binding).unwrap();
+    for (step, event) in [
+        (
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: TaskKind::Regular,
+                sampled_model_context: None,
+            },
+        ),
+        (
+            None,
+            ThreadEvent::UserMessage {
+                content: "older human question".into(),
+            },
+        ),
+        (
+            Some(1),
+            ThreadEvent::AssistantMessage {
+                content: "older durable reply".into(),
+                assistant_state: Default::default(),
+            },
+        ),
+        (None, ThreadEvent::TurnCompleted { elapsed_ms: None }),
+    ] {
+        store.append("earlier", 1, step, event).unwrap();
+    }
+    store.compact("prior durable target summary").unwrap();
     let mut agent = Agent::with_tool_executor(
-        FixtureModel(false),
-        crate::ScriptedTool::respond_with(crate::ToolResult::success("x".repeat(65_536))),
+        FixtureModel::default(),
+        crate::ScriptedTool::respond_with(crate::ToolResult::success("bounded tool reply")),
         AgentLimits::new(1, 32 * 1024).unwrap(),
         SessionIdentity::new("peer-capacity", "target").unwrap(),
     )
-    .with_auto_compactor(NoPeerCompaction, 1)
+    .with_auto_compactor(FixtureCompactor::default(), 24 * 1024)
     .unwrap()
-    .with_thread_store(JsonlThreadStore::create(&path, "peer-capacity", &binding).unwrap())
+    .with_thread_store(store)
     .unwrap();
-    agent.run_turn("old human input").await.unwrap();
-    agent.model.0 = true;
     let peer = PeerThreadInput::new(
         "limit-test".into(),
         "other".into(),
         "Other".into(),
         "/other".into(),
-        "read the fixture".into(),
+        "keep this exact delegated input".into(),
         false,
     )
     .unwrap();
-    assert!(matches!(
-        agent
-            .run_peer_thread_turn(peer, &TurnCancellation::new())
-            .await,
-        Err(TurnError::ContextLimitExceeded { .. })
-    ));
-    drop(agent);
+    let result = agent
+        .run_peer_thread_turn(peer.clone(), &TurnCancellation::new())
+        .await
+        .unwrap();
+    assert_eq!(result.content(), "normal Peer reply after compacting");
+    let (model, _, history, compactor) = agent.into_components();
+    assert_eq!(model.0.len(), 2);
+    assert_eq!(compactor.0.len(), 1);
+    let requests: Vec<_> = model.0.iter().map(|request| request.history()).collect();
+    assert!(format!("{:?}", requests[0]).contains("prior durable target summary"));
+    assert!(format!("{:?}", requests[1]).contains("new compacted target context"));
+    for request in requests {
+        assert_eq!(
+            request
+                .iter()
+                .filter(|entry| matches!(entry, HistoryEntry::PeerThread(input) if input == &peer))
+                .count(),
+            1
+        );
+        assert!(
+            !request.iter().any(
+                |entry| matches!(entry, HistoryEntry::UserMessage(text) if text == peer.body())
+            )
+        );
+    }
     let raw = std::fs::read_to_string(&path).unwrap();
-    assert!(!raw.contains("compaction_checkpoint"));
-    assert!(raw.contains("old human input") && raw.contains("old human result"));
-    assert!(raw.contains("\"event\":\"turn_failed\""));
+    assert!(raw.contains("older durable reply"));
+    assert!(raw.contains("\"event\":\"input_compaction_checkpoint\""));
+    assert_eq!(raw.matches("\"event\":\"peer_thread_message\"").count(), 1);
     let reopened = JsonlThreadStore::open(path).unwrap();
-    assert!(
-        reopened
-            .restored_history()
-            .entries()
-            .iter()
-            .any(|entry| matches!(
-                entry, HistoryEntry::UserMessage(input) if input == "old human input"
-            ))
-    );
+    assert_eq!(reopened.restored_history().entries(), history.entries());
 }

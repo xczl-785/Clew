@@ -1,4 +1,4 @@
-//! Select from the effective user events, not from rendered UserMessage strings.
+//! Select from effective input events, not from rendered model strings.
 use super::{ThreadEvent, ThreadRecord, ThreadStoreError};
 use crate::HistoryEntry;
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,9 @@ fn original(record: &ThreadRecord) -> Option<(Option<&str>, &str)> {
         | ThreadEvent::ImageUserMessageSubmitted {
             input_id, content, ..
         } => Some((Some(input_id), content)),
+        ThreadEvent::PeerThreadMessage { input, .. } if input.is_valid() => {
+            Some((Some(input.dispatch_id()), input.body()))
+        }
         _ => None,
     }
 }
@@ -72,6 +75,14 @@ pub(super) fn select(
         let current = active_scope.is_some_and(|(session, turn)| {
             record.session_id.as_ref() == Some(session) && record.turn_id == Some(*turn)
         });
+        // The active delegated input is exact; prior Peer inputs are not
+        // human constraints and never take a slot in the recent-user budget.
+        if matches!(
+            record.event,
+            ThreadEvent::PeerThreadMessage { historical, .. } if !current || historical
+        ) {
+            continue;
+        }
         if !current && (recent_count == RECENT_INPUTS || recent_budget == 0) {
             break;
         }
@@ -142,7 +153,12 @@ pub(super) fn resolve(
         if input_id != reference.input_id.as_deref() {
             return Err(ThreadStoreError::InvalidRecord);
         }
-        let entry = if let Some((head, tail)) = reference.excerpt {
+        let entry = if let ThreadEvent::PeerThreadMessage { input, .. } = &record.event {
+            if reference.excerpt.is_some() {
+                return Err(ThreadStoreError::InvalidRecord);
+            }
+            HistoryEntry::PeerThread(input.clone())
+        } else if let Some((head, tail)) = reference.excerpt {
             if head >= tail
                 || !content.is_char_boundary(head)
                 || !content.is_char_boundary(tail)

@@ -38,11 +38,11 @@ pub(crate) fn specifications() -> Vec<ToolSpec> {
     [
         ("list_threads", "List authorized, explicitly registered projects and their accessible top-level desktop Thread identities. This read does not start or resume anything. Use next_after if the result is incomplete.",
             json!({"after":id.clone(),"workspaces_after":id.clone(),"limit":{"type":"integer","minimum":1,"maximum":50}}), json!([])),
-        ("read_thread", "Read authorized Thread status and the result of your own dispatch only. Omit dispatch_id for status and your latest result for that target. Read your own Thread to see its unread passive peer messages. Never loads a history, exposes its prior human replies, or starts work.",
+        ("read_thread", "Read a registered Thread without starting it. Omit dispatch_id for status, your latest dispatch result, and up to three recent completed assistant replies (newest first, bounded excerpts). Specify dispatch_id to inspect only your own matching dispatch. Reading your own Thread also shows passive peer messages.",
             json!({"thread_id":id.clone(),"dispatch_id":id.clone()}), json!(["thread_id"])),
         ("create_thread", "Create an independent Desktop Thread with a new history in an existing absolute directory, and request to run the supplied task. Unregistered folders require a human registration decision in Desktop. No source permissions or prior history are inherited. Returns a durable dispatch identity, not evidence the target has already started.",
             json!({"cwd":{"type":"string","minLength":1},"message":message.clone(),"notify_on_complete":notify.clone()}), json!(["cwd","message"])),
-        ("message_thread", "Send to an authorized top-level Desktop Thread. wake:false only leaves a durable message, wake:true requests a new independent Peer Turn when the target can run; it will not interrupt a different Turn. Optional notify_on_complete is a one-time result notification, not a new task.",
+        ("message_thread", "Send to another authorized top-level Desktop Thread. wake:false leaves a message without starting work; wake:true requests a separate Turn on the target's normal history when it can run, without interrupting another Turn. A bounded chain allows follow-up questions; at the depth limit, leave a non-waking message or finish. Optional notify_on_complete is a one-time result notification, not a new task.",
             json!({"thread_id":id,"message":message,"wake":{"type":"boolean"},"notify_on_complete":notify}), json!(["thread_id","message","wake"])),
     ]
     .into_iter()
@@ -119,9 +119,7 @@ impl CallIdentity {
             step: context.step_id.value(),
             call: context.call_id.value(),
             id,
-            parent_dispatch: context
-                .peer_dispatch_id()
-                .map(|id| id.strip_prefix("peer-result-").unwrap_or(id).to_owned()),
+            parent_dispatch: context.peer_dispatch_id().map(str::to_owned),
         }
     }
 }
@@ -135,7 +133,12 @@ pub(crate) fn bounded_summary(text: &str) -> String {
 }
 
 pub(crate) fn failed(code: &'static str) -> ToolResult {
-    ToolResult::failure(json!({"error":{"code":code},"accepted":false}).to_string())
+    let mut body = json!({"error":{"code":code},"accepted":false});
+    if code == "peer_causal_depth_exceeded" {
+        body["error"]["suggestion"] =
+            "Use wake:false to leave a message, or finish this Turn.".into();
+    }
+    ToolResult::failure(body.to_string())
 }
 
 fn output(result: Result<Value, &'static str>) -> ToolResult {
@@ -292,8 +295,8 @@ use crate::peer_thread_journal::{
 };
 use clew::app_server_client::wire::{PeerThreadLiveState, PeerThreadRouteStatus};
 use clew::{
-    ConversationCatalog, ThreadPermissionStore, ToolFuture, desktop_catalog, is_thread_occupied,
-    local_data_root::LocalDataRoot,
+    ConversationCatalog, JsonlThreadStore, ThreadDisplayEntry, ThreadPermissionStore, ToolFuture,
+    desktop_catalog, is_thread_occupied, local_data_root::LocalDataRoot,
 };
 use tokio::sync::mpsc;
 
@@ -447,6 +450,9 @@ impl PeerThreadControl {
         if !self.production {
             return Err("desktop_peer_bridge_unavailable");
         }
+        if approve && self.root_thread(source)?.1.root() != self.current_repository {
+            return Err("peer_source_unavailable");
+        }
         self.desktop
             .decide_workspace(source, id, approve, self.grants.revision()?, |path| {
                 parse_repository(path).is_ok_and(|binding| binding.root() == path)
@@ -556,9 +562,11 @@ impl PeerThreadControl {
             return Err("peer_dispatch_not_next");
         }
         let journal = self.journal()?;
-        journal
-            .reconcile_writer(target, session)
-            .map_err(|error| error.code())?;
+        repeat_if_journal_busy(|| {
+            journal
+                .reconcile_writer(target, session)
+                .map_err(|error| error.code())
+        })?;
         let target = TargetTurn {
             thread_id: target.to_owned(),
             session_id: session.to_owned(),
@@ -579,9 +587,11 @@ impl PeerThreadControl {
             dispatch.kind == DispatchKind::Result,
         )
         .map_err(|_| "peer_input_invalid")?;
-        journal
-            .claim_exact_next(&target, id)
-            .map_err(|error| error.code())?;
+        repeat_if_journal_busy(|| {
+            journal
+                .claim_exact_next(&target, id)
+                .map_err(|error| error.code())
+        })?;
         Ok((input, target))
     }
 
@@ -656,9 +666,15 @@ impl PeerThreadControl {
                 && route.enabled()
                 && matches!(name.as_str(), "list_threads" | "read_thread")
             {
+                let target = (name == "read_thread")
+                    .then(|| serde_json::from_str::<ReadArguments>(&arguments).ok())
+                    .flatten()
+                    .filter(|args| args.dispatch_id.is_none() && valid_id(&args.thread_id))
+                    .filter(|args| route.root_thread(&args.thread_id).is_ok())
+                    .map(|args| args.thread_id);
                 tokio::select! {
                     _ = cancellation.cancelled() => return failed("peer_dispatch_cancelled"),
-                    value = route.desktop.query_statuses() => value,
+                    value = route.desktop.query_statuses(target.as_deref()) => value,
                 }
             } else {
                 BTreeMap::new()
@@ -717,7 +733,6 @@ impl PeerThreadControl {
                 &identity.id,
                 &identity.source,
                 destination.root(),
-                self.grants.revision()?,
                 cancellation,
             )
             .await?;
@@ -734,7 +749,7 @@ impl PeerThreadControl {
         args: &str,
         identity: &CallIdentity,
         cancellation: &TurnCancellation,
-        states: &BTreeMap<String, &'static str>,
+        states: &BTreeMap<String, PeerThreadLiveState>,
         approved: Option<&Path>,
     ) -> Result<Value, &'static str> {
         if args.len() > 48 * 1024 {
@@ -775,7 +790,7 @@ impl PeerThreadControl {
                 .map_err(|_| "peer_catalog_unavailable")?;
                 for thread in &mut threads {
                     if let Some(status) = states.get(&thread.thread_id) {
-                        thread.status = status;
+                        thread.status = status.state.as_str();
                     }
                 }
                 let next = if more {
@@ -798,12 +813,12 @@ impl PeerThreadControl {
                 let args: ReadArguments = serde_json::from_str(args).map_err(parse)?;
                 let target = self.root_thread(&args.thread_id)?;
                 let journal = self.journal()?;
-                let record = if let Some(id) = args.dispatch_id {
-                    if !valid_id(&id) {
+                let record = if let Some(id) = args.dispatch_id.as_deref() {
+                    if !valid_id(id) {
                         return Err("invalid_peer_arguments");
                     }
                     let read = journal
-                        .read_authorized(&identity.source, &id)
+                        .read_authorized(&identity.source, id)
                         .map_err(|error| error.code())?;
                     if read.dispatch.target_thread_id != args.thread_id {
                         return Err("peer_dispatch_unavailable");
@@ -815,7 +830,7 @@ impl PeerThreadControl {
                         .map_err(|error| error.code())?
                 };
                 let status = if let Some(status) = states.get(&args.thread_id) {
-                    status
+                    status.state.as_str()
                 } else if is_thread_occupied(&target.0) {
                     "writer_attached"
                 } else {
@@ -830,9 +845,30 @@ impl PeerThreadControl {
                 } else {
                     Vec::new()
                 };
+                let (recent_replies, recent_replies_state) = if args.dispatch_id.is_some() {
+                    (Vec::new(), "not_requested")
+                } else if let Some(replies) = recent_completed_replies(
+                    &args.thread_id,
+                    &target,
+                    states
+                        .get(&args.thread_id)
+                        .and_then(|state| state.committed_bytes),
+                ) {
+                    (replies, "available")
+                } else {
+                    (Vec::new(), "unavailable")
+                };
+                // A lengthy read can overlap with Stop, toggle-off or a change
+                // in registration. Do not publish data under stale approval.
+                if cancellation.is_cancelled() {
+                    return Err("peer_dispatch_cancelled");
+                }
+                self.authorized_workspace(&self.current_repository)?;
+                self.authorized_workspace(target.1.root())?;
                 Ok(
                     json!({"thread_id":args.thread_id,"status":status,"title":desktop_catalog::peer_title(&target.0),
-                    "dispatch":record.as_ref().map(public_dispatch),"passive_inbox":receipts}),
+                    "dispatch":record.as_ref().map(public_dispatch),"passive_inbox":receipts,
+                    "recent_replies":recent_replies,"recent_replies_state":recent_replies_state}),
                 )
             }
             "create_thread" => {
@@ -975,6 +1011,47 @@ impl PeerThreadControl {
         }
         Ok(receipt)
     }
+}
+
+fn recent_completed_replies(
+    id: &str,
+    target: &(PathBuf, RepositoryBinding),
+    writer_boundary: Option<u64>,
+) -> Option<Vec<Value>> {
+    let (path, repository) = target;
+    // Use the same no-writer, non-repairing effective history as the Desktop.
+    // The final-answer anchor excludes interrupted turns, intermediate assistant
+    // text, and superseded history, rather than guessing from rendered text.
+    let snapshot = JsonlThreadStore::read_committed_display_snapshot(path, writer_boundary).ok()?;
+    if snapshot.thread_id != id
+        || &snapshot.repository != repository
+        || snapshot.subagent_origin.is_some()
+    {
+        return None;
+    }
+    Some(
+        snapshot
+            .actions
+            .iter()
+            .rev()
+            .filter(|action| action.fork_cutoff.is_some())
+            .filter_map(|action| {
+                let ThreadDisplayEntry::AssistantMessage {
+                    content,
+                    delivered: true,
+                } = snapshot.entries.get(action.entry_index)?
+                else {
+                    return None;
+                };
+                if content.is_empty() {
+                    return None;
+                }
+                let text = bounded_summary(content);
+                Some(json!({"truncated": text.len() < content.len(), "text":text}))
+            })
+            .take(3)
+            .collect(),
+    )
 }
 
 // Short contention around one local durable write must not be silently

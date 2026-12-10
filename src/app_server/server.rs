@@ -902,6 +902,11 @@ where
                     "version": wire::VERSION, "repo": transport.repo,
                     "thread": transport.thread, "restored": restored,
                 });
+                if metadata_only
+                    && let Some(handle) = port.as_ref().and_then(SessionPort::thread_read_handle)
+                {
+                    response["committed_bytes"] = json!(handle.committed_byte_length());
+                }
                 if let Some(working) = lifecycle.working_model() {
                     response["workingModel"] = working;
                 }
@@ -1498,6 +1503,11 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     // from provider output, renderer navigation or the browser's contents.
     let manual_input = display.as_ref().and_then(|(owner, _)| owner.manual_input());
     let tagged = |mut body: Value| {
+        if body["type"] == "turn_result"
+            && let Some(handle) = &fork_handle
+        {
+            body["committed_bytes"] = json!(handle.committed_byte_length());
+        }
         if command_completion
             && matches!(body["type"].as_str(), Some("turn_started" | "turn_result"))
         {

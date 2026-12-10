@@ -243,8 +243,13 @@ impl ThreadReadHandle {
         self.committed_bytes.fetch_add(bytes, Ordering::Release);
     }
 
+    /// Live append boundary, advanced only after the writer has synced a record.
+    pub fn committed_byte_length(&self) -> u64 {
+        self.committed_bytes.load(Ordering::Acquire)
+    }
+
     pub(super) fn committed_payload(&self) -> Result<Vec<u8>, ThreadStoreError> {
-        let length = self.committed_bytes.load(Ordering::Acquire);
+        let length = self.committed_byte_length();
         let mut bytes = Vec::new();
         File::open(&self.path)
             .map_err(read_error)?
@@ -305,6 +310,34 @@ impl JsonlThreadStore {
     ) -> Result<ThreadDisplaySnapshot, ThreadStoreError> {
         let path = path.as_ref();
         let bytes = fs::read(path).map_err(read_error)?;
+        display_snapshot(path, &bytes)
+    }
+
+    /// Read effective history across control-plane processes without opening a
+    /// writer. A live target supplies its own synced boundary; a cold target
+    /// uses a nonblocking shared probe while copying bytes, never an exclusive
+    /// lease or a repair. Decode only after releasing the probe.
+    pub fn read_committed_display_snapshot(
+        path: &Path,
+        writer_boundary: Option<u64>,
+    ) -> Result<ThreadDisplaySnapshot, ThreadStoreError> {
+        let bytes = if let Some(length) = writer_boundary {
+            read_committed_prefix(path, length)?
+        } else {
+            let lock_path = thread_lock_path(path);
+            if !fs::symlink_metadata(&lock_path)
+                .map_err(read_error)?
+                .is_file()
+            {
+                return Err(ThreadStoreError::InvalidRecord);
+            }
+            let lock = File::open(lock_path).map_err(read_error)?;
+            lock.try_lock_shared().map_err(|error| match error {
+                TryLockError::WouldBlock => ThreadStoreError::ThreadAlreadyActive,
+                TryLockError::Error(error) => read_error(error),
+            })?;
+            read_committed_prefix(path, fs::metadata(path).map_err(read_error)?.len())?
+        };
         display_snapshot(path, &bytes)
     }
 
@@ -376,6 +409,22 @@ impl JsonlThreadStore {
                 )
         }))
     }
+}
+
+fn read_committed_prefix(path: &Path, length: u64) -> Result<Vec<u8>, ThreadStoreError> {
+    if length == 0 || length > 64 * 1024 * 1024 {
+        return Err(ThreadStoreError::InvalidRecord);
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .map_err(read_error)?
+        .take(length)
+        .read_to_end(&mut bytes)
+        .map_err(read_error)?;
+    if bytes.len() as u64 != length || bytes.last() != Some(&b'\n') {
+        return Err(ThreadStoreError::InvalidRecord);
+    }
+    Ok(bytes)
 }
 
 fn read_error(error: std::io::Error) -> ThreadStoreError {

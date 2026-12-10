@@ -3,6 +3,7 @@
 //! identities and eligibility; every mutation is serialized and made durable here.
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions, TryLockError},
     io::{Read, Write},
     path::{Component, Path, PathBuf},
@@ -100,6 +101,29 @@ pub(crate) struct Record {
     #[serde(default)]
     pub route_status: Option<RouteStatus>,
     pub state: DispatchState,
+    #[serde(default)]
+    lineage: Lineage,
+}
+
+/// Retain causal identity and wake depth on the child, not the parent's body.
+/// Sequence distinguishes an evicted parent from a later reuse of its ID.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Lineage {
+    parent_sequence: Option<u64>,
+    depth: usize,
+}
+impl Lineage {
+    const ROOT: Self = Self {
+        parent_sequence: None,
+        depth: 1,
+    };
+
+    fn child(self, parent_sequence: u64, wake: bool) -> Self {
+        Self {
+            parent_sequence: Some(parent_sequence),
+            depth: self.depth + usize::from(wake),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,7 +136,6 @@ pub(crate) enum JournalError {
     NotFound,
     NotAuthorized,
     Full,
-    CausalCycle,
     CausalDepth,
     NotNext,
     Suspended,
@@ -139,7 +162,6 @@ impl JournalError {
             Self::NotFound => "peer_dispatch_not_found",
             Self::NotAuthorized => "peer_dispatch_not_authorized",
             Self::Full => "peer_journal_full",
-            Self::CausalCycle => "peer_causal_cycle",
             Self::CausalDepth => "peer_causal_depth_exceeded",
             Self::NotNext => "peer_dispatch_not_next",
             Self::Suspended => "peer_dispatch_suspended",
@@ -153,8 +175,8 @@ impl JournalError {
 }
 
 // Retention bounds are mailbox/storage safeguards, not execution concurrency.
-// Completed entries are not silently evicted: forgetting IDs could replay work.
-const MAX_DISPATCHES: usize = 1024;
+// Terminal IDs are deduplicated only while retained; live work never ages out.
+const MAX_TERMINALS: usize = 1024;
 const MAX_PENDING: usize = 128;
 const MAX_CHAIN_DEPTH: usize = 16;
 const MAX_BODY_BYTES: usize = 64 * 1024;
@@ -167,14 +189,17 @@ struct Document {
     #[serde(default)]
     desktop_launch_id: Option<String>,
     next_sequence: u64,
+    #[serde(default)]
+    evicted_through: u64,
     records: Vec<Record>,
 }
 impl Default for Document {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: 2,
             desktop_launch_id: None,
             next_sequence: 1,
+            evicted_through: 0,
             records: Vec::new(),
         }
     }
@@ -207,7 +232,7 @@ impl Journal {
         }
         ensure_directory(&directory)?;
         let journal = Self { directory };
-        journal.transaction(|_| Ok(()))?;
+        journal.load()?;
         Ok(journal)
     }
 
@@ -287,22 +312,18 @@ impl Journal {
             }) {
                 return Err(JournalError::Conflict);
             }
-            if document
-                .records
-                .iter()
-                .filter(|r| r.dispatch.kind != DispatchKind::Result)
-                .count()
-                >= MAX_DISPATCHES
-                || document
-                    .records
-                    .iter()
-                    .filter(|r| !matches!(r.state, DispatchState::Terminal { .. }))
-                    .count()
-                    >= MAX_PENDING
-            {
+            // A notification can outlive its pruned originating operation. Its
+            // stable ID is occupied until the notification itself leaves retention.
+            if document.records.iter().any(|r| {
+                r.dispatch.kind == DispatchKind::Result
+                    && r.dispatch.parent_id.as_deref() == Some(&dispatch.id)
+            }) {
+                return Err(JournalError::Conflict);
+            }
+            if document.records.iter().filter(|r| !is_terminal(r)).count() >= MAX_PENDING {
                 return Err(JournalError::Full);
             }
-            validate_lineage(document, &dispatch)?;
+            let lineage = admit_lineage(document, &dispatch)?;
             let target_ready = dispatch.kind != DispatchKind::Create;
             let record = Record {
                 dispatch,
@@ -311,6 +332,7 @@ impl Journal {
                 suspended: None,
                 route_status: None,
                 state: DispatchState::Queued,
+                lineage,
             };
             document.next_sequence = document
                 .next_sequence
@@ -362,7 +384,7 @@ impl Journal {
     }
 
     pub(crate) fn get_for_target(&self, target: &str, id: &str) -> Result<Record, JournalError> {
-        self.transaction(|document| {
+        self.query(|document| {
             let record = find(document, id)?;
             if record.dispatch.target_thread_id != target {
                 return Err(JournalError::NotAuthorized);
@@ -371,7 +393,7 @@ impl Journal {
         })
     }
     pub(crate) fn read_authorized(&self, source: &str, id: &str) -> Result<Record, JournalError> {
-        self.transaction(|document| {
+        self.query(|document| {
             let record = find(document, id)?;
             if record.dispatch.source_thread_id != source {
                 return Err(JournalError::NotAuthorized);
@@ -384,7 +406,7 @@ impl Journal {
         source: &str,
         target: &str,
     ) -> Result<Option<Record>, JournalError> {
-        self.transaction(|document| {
+        self.query(|document| {
             Ok(document
                 .records
                 .iter()
@@ -400,7 +422,7 @@ impl Journal {
     /// Non-consuming and bounded by admission. Includes passive letters,
     /// suspended work and unknown outcomes; never mistakes them for wake offers.
     pub(crate) fn pending_for_target(&self, target: &str) -> Result<Vec<Record>, JournalError> {
-        self.transaction(|document| {
+        self.query(|document| {
             Ok(document
                 .records
                 .iter()
@@ -521,8 +543,8 @@ impl Journal {
                 if document.records.iter().any(|r| r.dispatch.id == receipt.id) {
                     return Err(JournalError::Corrupt);
                 }
-                // Admission reserves one result record for every ordinary
-                // dispatch. Completion is not refused by the pending-work cap.
+                // Finishing this record frees the pending slot used by its
+                // one return receipt; the pair is committed atomically.
                 let returned = Record {
                     dispatch: receipt,
                     sequence: document.next_sequence,
@@ -530,6 +552,7 @@ impl Journal {
                     suspended: record.suspended,
                     route_status: None,
                     state: DispatchState::Queued,
+                    lineage: record.lineage.child(record.sequence, true),
                 };
                 document.next_sequence = document
                     .next_sequence
@@ -590,7 +613,7 @@ impl Journal {
         })
     }
     pub(crate) fn is_current_launch(&self, launch: &str) -> Result<bool, JournalError> {
-        self.transaction(|document| Ok(document.desktop_launch_id.as_deref() == Some(launch)))
+        self.query(|document| Ok(document.desktop_launch_id.as_deref() == Some(launch)))
     }
 
     pub(crate) fn suspend_thread(
@@ -634,6 +657,17 @@ impl Journal {
         })
     }
 
+    fn query<T>(
+        &self,
+        inspect: impl FnOnce(&Document) -> Result<T, JournalError>,
+    ) -> Result<T, JournalError> {
+        // Only journal.json is read. Atomic replacement gives observers an
+        // old or new committed snapshot, so a pure lookup need not contend
+        // with the writer or touch its lock. Writes still recheck invariants
+        // under the one stable lock before changing the document.
+        inspect(&self.load()?)
+    }
+
     fn transaction<T>(
         &self,
         action: impl FnOnce(&mut Document) -> Result<T, JournalError>,
@@ -659,7 +693,7 @@ impl Journal {
         let before = document.clone();
         let result = action(&mut document)?;
         if document != before {
-            self.save(&document)?;
+            self.save(&mut document)?;
         }
         Ok(result)
     }
@@ -688,16 +722,13 @@ impl Journal {
         if bytes.len() as u64 > MAX_FILE_BYTES {
             return Err(JournalError::Corrupt);
         }
-        let document: Document =
+        let mut document: Document =
             serde_json::from_slice(&bytes).map_err(|_| JournalError::Corrupt)?;
-        validate_document(&document)?;
+        validate_document(&mut document)?;
         Ok(document)
     }
-    fn save(&self, document: &Document) -> Result<(), JournalError> {
-        let bytes = serde_json::to_vec(document).map_err(|_| JournalError::WriteFailed)?;
-        if retained_and_reserved_bytes(document, bytes.len())? > MAX_FILE_BYTES {
-            return Err(JournalError::Full);
-        }
+    fn save(&self, document: &mut Document) -> Result<(), JournalError> {
+        let bytes = document.encode_for_commit(MAX_FILE_BYTES)?;
         let temporary = self.directory.join("journal.pending");
         // A leftover temporary is never a committed receipt. The stable lock is
         // held; only this owner's regular temporary can be removed and replaced.
@@ -737,38 +768,62 @@ impl Journal {
     }
 }
 
-// Reserve future durable facts when accepting work, not when it finishes.
-// JSON strings can expand to six bytes per input byte. These are conservative
-// storage bounds, unrelated to model token accounting or execution capacity.
-fn retained_and_reserved_bytes(
-    document: &Document,
-    serialized_bytes: usize,
-) -> Result<u64, JournalError> {
-    const TERMINAL_STATE: usize = MAX_SUMMARY_BYTES * 6 + 2 * 256 + 512;
-    const RESULT_WITH_TERMINAL: usize =
-        MAX_SUMMARY_BYTES * 6 + 2 * 8192 * 6 + 4096 + TERMINAL_STATE + 128;
-    let mut total = serialized_bytes as u64;
-    for record in &document.records {
-        if matches!(record.state, DispatchState::Terminal { .. }) {
-            continue;
+fn is_terminal(record: &Record) -> bool {
+    matches!(record.state, DispatchState::Terminal { .. })
+}
+
+impl Document {
+    /// A single ordered journal, pruned only while preparing an atomic commit.
+    /// Keep all pending records and evict oldest terminal sequence numbers first.
+    fn evict_terminals(&mut self, mut count: usize) {
+        if count == 0 {
+            return;
         }
-        let state = serde_json::to_vec(&record.state)
-            .map_err(|_| JournalError::WriteFailed)?
-            .len();
-        let suspended = serde_json::to_vec(&record.suspended)
-            .map_err(|_| JournalError::WriteFailed)?
-            .len();
-        let route = serde_json::to_vec(&record.route_status)
-            .map_err(|_| JournalError::WriteFailed)?
-            .len();
-        total += (TERMINAL_STATE.saturating_sub(state)
-            + 64usize.saturating_sub(suspended)
-            + 64usize.saturating_sub(route)) as u64;
-        if record.dispatch.notify_on_complete {
-            total += RESULT_WITH_TERMINAL as u64;
+        self.records.retain(|record| {
+            if count == 0 || !is_terminal(record) {
+                return true;
+            }
+            count -= 1;
+            self.evicted_through = self.evicted_through.max(record.sequence);
+            false
+        });
+    }
+
+    fn encode_for_commit(&mut self, file_limit: u64) -> Result<Vec<u8>, JournalError> {
+        let terminals = self
+            .records
+            .iter()
+            .filter(|record| is_terminal(record))
+            .count();
+        self.evict_terminals(terminals.saturating_sub(MAX_TERMINALS));
+        loop {
+            let bytes = serde_json::to_vec(self).map_err(|_| JournalError::WriteFailed)?;
+            let excess = (bytes.len() as u64).saturating_sub(file_limit);
+            if excess == 0 {
+                return Ok(bytes);
+            }
+            // JSON entry byte counts are exact (including escapes); remove a
+            // minimum oldest prefix and re-encode the resulting real document.
+            // Updating the watermark can add digits, so verify the final bytes.
+            let mut savings = 0;
+            let mut remove = 0;
+            for record in self.records.iter().filter(|record| is_terminal(record)) {
+                remove += 1;
+                let comma = usize::from(self.records.len() > remove);
+                savings += (serde_json::to_vec(record)
+                    .map_err(|_| JournalError::WriteFailed)?
+                    .len()
+                    + comma) as u64;
+                if savings >= excess {
+                    break;
+                }
+            }
+            if savings < excess {
+                return Err(JournalError::Full);
+            }
+            self.evict_terminals(remove);
         }
     }
-    Ok(total)
 }
 
 fn find<'a>(document: &'a Document, id: &str) -> Result<&'a Record, JournalError> {
@@ -836,29 +891,19 @@ fn validate_dispatch(dispatch: &Dispatch) -> Result<(), JournalError> {
         Ok(())
     }
 }
-fn validate_lineage(document: &Document, dispatch: &Dispatch) -> Result<(), JournalError> {
-    let mut parent = dispatch.parent_id.as_deref();
-    let mut depth = 0;
-    if let Some(id) = parent
-        && find(document, id)?.dispatch.target_thread_id != dispatch.source_thread_id
-    {
+fn admit_lineage(document: &Document, dispatch: &Dispatch) -> Result<Lineage, JournalError> {
+    let Some(parent_id) = &dispatch.parent_id else {
+        return Ok(Lineage::ROOT);
+    };
+    let parent = find(document, parent_id)?;
+    if parent.dispatch.target_thread_id != dispatch.source_thread_id {
         return Err(JournalError::NotAuthorized);
     }
-    while let Some(id) = parent {
-        depth += 1;
-        if depth >= MAX_CHAIN_DEPTH {
-            return Err(JournalError::CausalDepth);
-        }
-        let previous = &find(document, id)?.dispatch;
-        if dispatch.wake
-            && (previous.source_thread_id == dispatch.target_thread_id
-                || previous.target_thread_id == dispatch.target_thread_id)
-        {
-            return Err(JournalError::CausalCycle);
-        }
-        parent = previous.parent_id.as_deref();
+    let lineage = parent.lineage.child(parent.sequence, dispatch.wake);
+    if dispatch.wake && lineage.depth > MAX_CHAIN_DEPTH {
+        return Err(JournalError::CausalDepth);
     }
-    Ok(())
+    Ok(lineage)
 }
 fn result_dispatch(record: &Record, target: &TargetTurn, result: &TerminalResult) -> Dispatch {
     let original = &record.dispatch;
@@ -884,9 +929,36 @@ fn result_dispatch(record: &Record, target: &TargetTurn, result: &TerminalResult
         kind: DispatchKind::Result,
     }
 }
-fn validate_document(document: &Document) -> Result<(), JournalError> {
-    if document.version != 1
-        || document.records.len() > MAX_DISPATCHES * 2
+// V1 retained all parents/results, so reconstruct lineage from that exact
+// history. This is read-only until the next real journal transaction commits.
+fn restore_legacy_lineage(document: &mut Document) -> Result<(), JournalError> {
+    let mut preceding: HashMap<String, (u64, Lineage)> = HashMap::new();
+    for record in &mut document.records {
+        record.lineage = match &record.dispatch.parent_id {
+            None => Lineage::ROOT,
+            Some(id) => {
+                let (sequence, parent) = preceding.get(id).ok_or(JournalError::Corrupt)?;
+                parent.child(*sequence, record.dispatch.wake)
+            }
+        };
+        preceding.insert(
+            record.dispatch.id.clone(),
+            (record.sequence, record.lineage),
+        );
+    }
+    Ok(())
+}
+
+fn validate_document(document: &mut Document) -> Result<(), JournalError> {
+    let legacy = document.version == 1;
+    let records_limit = if legacy {
+        2 * MAX_TERMINALS
+    } else {
+        MAX_TERMINALS + MAX_PENDING
+    };
+    if !(legacy || document.version == 2)
+        || document.records.len() > records_limit
+        || (legacy && document.evicted_through != 0)
         || document
             .desktop_launch_id
             .as_deref()
@@ -894,62 +966,96 @@ fn validate_document(document: &Document) -> Result<(), JournalError> {
     {
         return Err(JournalError::Corrupt);
     }
-    let mut ids = std::collections::HashSet::new();
+    if legacy {
+        restore_legacy_lineage(document)?;
+    }
+
+    let mut ids = HashMap::with_capacity(document.records.len());
     let mut sequence = 0;
-    let mut active = std::collections::HashSet::new();
-    let mut calls = std::collections::HashSet::new();
-    let mut turns = std::collections::HashSet::new();
-    let mut ordinary = 0;
+    let mut active = HashSet::new();
+    let mut calls = HashSet::new();
+    let mut turns = HashSet::new();
+    let mut pending = 0;
     for record in &document.records {
-        validate_dispatch(&record.dispatch).map_err(|_| JournalError::Corrupt)?;
-        if !ids.insert(&record.dispatch.id) || record.sequence <= sequence {
+        let d = &record.dispatch;
+        validate_dispatch(d).map_err(|_| JournalError::Corrupt)?;
+        if record.sequence <= sequence || ids.contains_key(d.id.as_str()) {
             return Err(JournalError::Corrupt);
         }
         sequence = record.sequence;
-        if record.dispatch.kind != DispatchKind::Result {
-            ordinary += 1;
-            if ordinary > MAX_DISPATCHES
+        if !is_terminal(record) {
+            pending += 1;
+        }
+        if d.kind != DispatchKind::Result
+            && (d.id.starts_with("peer-result-")
                 || !calls.insert((
-                    &record.dispatch.source_thread_id,
-                    &record.dispatch.source_session_id,
-                    record.dispatch.source_turn_id,
-                    record.dispatch.source_call_id,
-                ))
+                    &d.source_thread_id,
+                    &d.source_session_id,
+                    d.source_turn_id,
+                    d.source_call_id,
+                )))
+        {
+            return Err(JournalError::Corrupt);
+        }
+        if d.kind != DispatchKind::Create && !record.target_ready {
+            return Err(JournalError::Corrupt);
+        }
+
+        let retained_parent: Option<&Record> = match (&d.parent_id, record.lineage.parent_sequence)
+        {
+            (None, None) if record.lineage == Lineage::ROOT && d.kind != DispatchKind::Result => {
+                None
+            }
+            (Some(parent_id), Some(parent_seq))
+                if parent_seq > 0 && parent_seq < record.sequence =>
+            {
+                match ids
+                    .get(parent_id.as_str())
+                    .copied()
+                    .filter(|parent: &&Record| parent.sequence == parent_seq)
+                {
+                    Some(parent)
+                        if parent.dispatch.target_thread_id == d.source_thread_id
+                            && parent.lineage.child(parent_seq, d.wake) == record.lineage =>
+                    {
+                        Some(parent)
+                    }
+                    Some(_) => return Err(JournalError::Corrupt),
+                    None if parent_seq <= document.evicted_through => None,
+                    None => return Err(JournalError::Corrupt),
+                }
+            }
+            _ => return Err(JournalError::Corrupt),
+        };
+        let max_depth = MAX_CHAIN_DEPTH + usize::from(d.kind == DispatchKind::Result || !d.wake);
+        if record.lineage.depth == 0 || record.lineage.depth > max_depth {
+            return Err(JournalError::Corrupt);
+        }
+        if d.kind == DispatchKind::Result {
+            let parent_id = d.parent_id.as_deref().ok_or(JournalError::Corrupt)?;
+            if d.id.strip_prefix("peer-result-") != Some(parent_id)
+                || d.source_call_id != 0
+                || d.source_title != d.source_thread_id
             {
                 return Err(JournalError::Corrupt);
             }
-            validate_lineage(document, &record.dispatch).map_err(|_| JournalError::Corrupt)?;
-        }
-        if record.dispatch.kind != DispatchKind::Create && !record.target_ready {
-            return Err(JournalError::Corrupt);
-        }
-        if let Some(parent) = &record.dispatch.parent_id {
-            let preceding = document
-                .records
-                .iter()
-                .find(|r| r.dispatch.id == *parent && r.sequence < record.sequence)
-                .ok_or(JournalError::Corrupt)?;
-            if record.dispatch.kind == DispatchKind::Result {
-                if let DispatchState::Terminal { target, result } = &preceding.state {
-                    if !preceding.dispatch.notify_on_complete
-                        || record.dispatch != result_dispatch(preceding, target, result)
-                    {
-                        return Err(JournalError::Corrupt);
-                    }
-                } else {
-                    return Err(JournalError::Corrupt);
+            if let Some(parent) = retained_parent {
+                match &parent.state {
+                    DispatchState::Terminal { target, result }
+                        if parent.dispatch.notify_on_complete
+                            && *d == result_dispatch(parent, target, result) => {}
+                    _ => return Err(JournalError::Corrupt),
                 }
             }
-        } else if record.dispatch.kind == DispatchKind::Result {
-            return Err(JournalError::Corrupt);
         }
+
         match &record.state {
             DispatchState::Queued => {}
             DispatchState::Claimed { target }
             | DispatchState::Unknown { target, .. }
             | DispatchState::Terminal { target, .. } => {
                 validate_target(target).map_err(|_| JournalError::Corrupt)?;
-                if target.thread_id != record.dispatch.target_thread_id
+                if target.thread_id != d.target_thread_id
                     || !record.target_ready
                     || !turns.insert((&target.thread_id, &target.session_id, target.turn_id))
                 {
@@ -962,23 +1068,34 @@ fn validate_document(document: &Document) -> Result<(), JournalError> {
                 }
             }
         }
-        if let DispatchState::Terminal { result, .. } = &record.state {
-            if result.summary.len() > MAX_SUMMARY_BYTES {
-                return Err(JournalError::Corrupt);
-            }
-            if record.dispatch.notify_on_complete
-                && !document
-                    .records
-                    .iter()
-                    .any(|r| r.dispatch.id == format!("peer-result-{}", record.dispatch.id))
+        if let DispatchState::Terminal { result, .. } = &record.state
+            && result.summary.len() > MAX_SUMMARY_BYTES
+        {
+            return Err(JournalError::Corrupt);
+        }
+        ids.insert(d.id.as_str(), record);
+    }
+    if pending > MAX_PENDING
+        || (!legacy && document.records.len() - pending > MAX_TERMINALS)
+        || (legacy && calls.len() > MAX_TERMINALS)
+        || document.next_sequence <= sequence.max(document.evicted_through)
+    {
+        return Err(JournalError::Corrupt);
+    }
+    for record in &document.records {
+        if is_terminal(record) && record.dispatch.notify_on_complete {
+            // The receipt is younger; FIFO cannot remove it while leaving the
+            // original Terminal record. Missing here is still a broken commit.
+            let receipt_id = format!("peer-result-{}", record.dispatch.id);
+            if !ids
+                .get(receipt_id.as_str())
+                .is_some_and(|receipt| receipt.lineage.parent_sequence == Some(record.sequence))
             {
                 return Err(JournalError::Corrupt);
             }
         }
     }
-    if document.next_sequence <= sequence {
-        return Err(JournalError::Corrupt);
-    }
+    document.version = 2;
     Ok(())
 }
 fn ensure_directory(path: &Path) -> Result<(), JournalError> {
@@ -1276,20 +1393,10 @@ mod tests {
     }
 
     #[test]
-    fn causal_cycles_and_forged_parent_are_rejected_but_new_human_chain_is_independent() {
+    fn another_threads_parent_is_rejected_and_self_dispatch_still_invalid() {
         let root = tempfile::tempdir().unwrap();
         let j = Journal::open(root.path()).unwrap();
         j.enqueue(dispatch("ab", "a", "b")).unwrap();
-        let mut ba = dispatch("ba", "b", "a");
-        ba.parent_id = Some("ab".into());
-        assert_eq!(j.enqueue(ba.clone()), Err(JournalError::CausalCycle));
-        ba.wake = false;
-        j.enqueue(ba).unwrap();
-        assert_eq!(
-            j.claim_exact_next(&target("a", "test", 1), "ba"),
-            Err(JournalError::NotNext)
-        );
-        assert_eq!(j.list_inbox("a").unwrap()[0].dispatch.id, "ba");
         let mut forged = dispatch("forged", "c", "d");
         forged.parent_id = Some("ab".into());
         assert_eq!(j.enqueue(forged), Err(JournalError::NotAuthorized));
@@ -1298,7 +1405,7 @@ mod tests {
         j.enqueue(bc).unwrap();
         let mut ca = dispatch("ca", "c", "a");
         ca.parent_id = Some("bc".into());
-        assert_eq!(j.enqueue(ca), Err(JournalError::CausalCycle));
+        assert!(j.enqueue(ca).is_ok());
         j.enqueue(dispatch("independent", "b", "a")).unwrap();
         let mut self_wake = dispatch("self", "a", "a");
         assert_eq!(j.enqueue(self_wake.clone()), Err(JournalError::Invalid));
@@ -1322,7 +1429,7 @@ mod tests {
         j.finish("ab", &t, completed("reply")).unwrap();
         let mut echo = dispatch("echo", "a", "b");
         echo.parent_id = Some("peer-result-ab".into());
-        assert_eq!(j.enqueue(echo), Err(JournalError::CausalCycle));
+        assert_eq!(j.enqueue(echo).unwrap().lineage.depth, 3);
         let mut next = dispatch("ac", "a", "c");
         next.parent_id = Some("peer-result-ab".into());
         j.enqueue(next).unwrap();
@@ -1345,8 +1452,10 @@ mod tests {
         }
         let mut excessive = dispatch("too-deep", &format!("t-{MAX_CHAIN_DEPTH}"), "final");
         excessive.parent_id = parent;
-        assert_eq!(j.enqueue(excessive), Err(JournalError::CausalDepth));
-        for index in MAX_CHAIN_DEPTH..MAX_PENDING {
+        assert_eq!(j.enqueue(excessive.clone()), Err(JournalError::CausalDepth));
+        excessive.wake = false;
+        assert_eq!(j.enqueue(excessive).unwrap().lineage.depth, MAX_CHAIN_DEPTH);
+        for index in MAX_CHAIN_DEPTH + 1..MAX_PENDING {
             j.enqueue(dispatch(&format!("pending-{index}"), "a", "b"))
                 .unwrap();
         }
@@ -1419,6 +1528,26 @@ mod tests {
         assert_eq!(
             j.read_authorized("a", "failed"),
             Err(JournalError::NotFound)
+        );
+    }
+
+    #[test]
+    fn pure_inbox_and_receipt_reads_do_not_contend_with_a_journal_writer() {
+        let root = tempfile::tempdir().unwrap();
+        let writer = Journal::open(root.path()).unwrap();
+        let committed = writer.enqueue(dispatch("op", "a", "b")).unwrap();
+        let lock = File::options()
+            .read(true)
+            .write(true)
+            .open(writer.directory.join("journal.lock"))
+            .unwrap();
+        lock.try_lock().unwrap();
+        let observer = Journal::open(root.path()).unwrap();
+        assert_eq!(observer.get_for_target("b", "op").unwrap(), committed);
+        assert_eq!(observer.list_inbox("b").unwrap(), vec![committed]);
+        assert_eq!(
+            observer.enqueue(dispatch("other", "a", "b")),
+            Err(JournalError::Busy)
         );
     }
 
@@ -1536,40 +1665,6 @@ mod tests {
         ));
     }
     #[test]
-    fn admission_reserves_terminal_and_return_space_even_for_maximally_escaped_summaries() {
-        let root = tempfile::tempdir().unwrap();
-        let j = Journal::open(root.path()).unwrap();
-        let mut d = dispatch("reserve", "a", "b");
-        d.notify_on_complete = true;
-        j.enqueue(d).unwrap();
-        let cost = |j: &Journal| {
-            j.transaction(|doc| {
-                retained_and_reserved_bytes(doc, serde_json::to_vec(doc).unwrap().len())
-            })
-            .unwrap()
-        };
-        let initial = cost(&j);
-        let t = target("b", &"x".repeat(256), u64::MAX);
-        j.claim_exact_next(&t, "reserve").unwrap();
-        assert!(cost(&j) <= initial);
-        j.record_route_status("b", "reserve", RouteStatus::TargetUnavailable)
-            .unwrap();
-        assert!(cost(&j) <= initial);
-        j.finish("reserve", &t, completed(&"\0".repeat(MAX_SUMMARY_BYTES)))
-            .unwrap();
-        assert!(cost(&j) <= initial);
-        let sender = target("a", &"y".repeat(256), u64::MAX);
-        j.claim_exact_next(&sender, "peer-result-reserve").unwrap();
-        j.finish(
-            "peer-result-reserve",
-            &sender,
-            completed(&"\0".repeat(MAX_SUMMARY_BYTES)),
-        )
-        .unwrap();
-        assert!(cost(&j) <= initial);
-        Journal::open(root.path()).unwrap();
-    }
-    #[test]
     fn a_durable_target_turn_cannot_be_reassigned_to_a_later_dispatch() {
         let root = tempfile::tempdir().unwrap();
         let j = Journal::open(root.path()).unwrap();
@@ -1666,6 +1761,335 @@ mod tests {
         assert_eq!(
             j.claim_exact_next(&target("b", "worker", 1), "unbound"),
             Err(JournalError::Suspended)
+        );
+    }
+    #[test]
+    fn bidirectional_wake_executes_as_an_independent_peer_turn() {
+        let root = tempfile::tempdir().unwrap();
+        let j = Journal::open(root.path()).unwrap();
+        j.enqueue(dispatch("ask-b", "a", "b")).unwrap();
+        j.claim_exact_next(&target("b", "thread-b", 1), "ask-b")
+            .unwrap();
+        let mut question = dispatch("ask-a", "b", "a");
+        question.parent_id = Some("ask-b".into());
+        j.enqueue(question).unwrap();
+        j.claim_exact_next(&target("a", "thread-a", 1), "ask-a")
+            .unwrap();
+    }
+
+    #[test]
+    fn terminal_window_rolls_without_replaying_retained_calls_or_losing_active_records() {
+        let root = tempfile::tempdir().unwrap();
+        let j = Journal::open(root.path()).unwrap();
+        let mut document = Document::default();
+        for index in 0..1023_u64 {
+            let d = dispatch(&format!("done-{index}"), "a", "b");
+            document.records.push(Record {
+                dispatch: d,
+                sequence: index + 1,
+                target_ready: true,
+                suspended: None,
+                route_status: None,
+                lineage: Lineage::ROOT,
+                state: DispatchState::Terminal {
+                    target: target("b", "old-session", index + 1),
+                    result: completed("done"),
+                },
+            });
+        }
+        document.next_sequence = 1024;
+        j.save(&mut document).unwrap();
+        let mut waiting = dispatch("waiting", "a", "c");
+        waiting.wake = false;
+        j.enqueue(waiting).unwrap();
+        for index in 0..6 {
+            let id = format!("new-{index}");
+            let candidate = dispatch(&id, "a", "b");
+            j.enqueue(candidate.clone()).unwrap();
+            let turn = target("b", "new-session", index + 1);
+            j.claim_exact_next(&turn, &id).unwrap();
+            let terminal = j.finish(&id, &turn, completed("fresh fact")).unwrap();
+            assert_eq!(j.enqueue(candidate).unwrap(), terminal);
+        }
+        let reopened = Journal::open(root.path()).unwrap();
+        assert_eq!(
+            reopened.read_authorized("a", "done-0"),
+            Err(JournalError::NotFound)
+        );
+        assert!(reopened.read_authorized("a", "done-5").is_ok());
+        assert_eq!(reopened.pending_for_target("c").unwrap().len(), 1);
+        assert_eq!(
+            reopened
+                .load()
+                .unwrap()
+                .records
+                .iter()
+                .filter(|r| matches!(r.state, DispatchState::Terminal { .. }))
+                .count(),
+            1024
+        );
+    }
+    fn seed_terminal_records(j: &Journal, count: usize) {
+        let mut doc = j.load().unwrap();
+        for index in 0..count {
+            let sequence = doc.next_sequence;
+            doc.next_sequence += 1;
+            doc.records.push(Record {
+                dispatch: dispatch(&format!("seed-{index}"), "fixture-a", "fixture-b"),
+                sequence,
+                target_ready: true,
+                suspended: None,
+                route_status: None,
+                lineage: Lineage::ROOT,
+                state: DispatchState::Terminal {
+                    target: target("fixture-b", "seeded", sequence),
+                    result: completed("fixture terminal"),
+                },
+            });
+        }
+        j.save(&mut doc).unwrap();
+    }
+
+    #[test]
+    fn fifo_can_prune_a_parent_without_reviving_or_losing_live_children_and_return() {
+        let root = tempfile::tempdir().unwrap();
+        let j = Journal::open(root.path()).unwrap();
+        let mut original = dispatch("original", "a", "b");
+        original.notify_on_complete = true;
+        let original_record = j.enqueue(original.clone()).unwrap();
+        let b_turn = target("b", "b-session", 1);
+        j.claim_exact_next(&b_turn, "original").unwrap();
+        let mut child = dispatch("child", "b", "c");
+        child.parent_id = Some("original".into());
+        j.enqueue(child.clone()).unwrap();
+        let c_turn = target("c", "c-session", 1);
+        j.claim_exact_next(&c_turn, "child").unwrap();
+        seed_terminal_records(&j, MAX_TERMINALS);
+        assert!(j.get_for_target("b", "original").is_ok());
+        assert!(j.get_for_target("c", "child").is_ok());
+
+        // An atomic replacement failure must neither prune the old record nor
+        // reveal a synthetic result. Retry with the exact same durable fact.
+        fs::create_dir(j.directory.join("journal.pending")).unwrap();
+        assert_eq!(
+            j.finish("original", &b_turn, completed("public result")),
+            Err(JournalError::Unavailable)
+        );
+        assert_eq!(
+            j.read_authorized("a", "original").unwrap().state,
+            DispatchState::Claimed {
+                target: b_turn.clone()
+            }
+        );
+        assert_eq!(
+            j.get_for_target("a", "peer-result-original"),
+            Err(JournalError::NotFound)
+        );
+        fs::remove_dir(j.directory.join("journal.pending")).unwrap();
+        j.finish("original", &b_turn, completed("public result"))
+            .unwrap();
+
+        let j = Journal::open(root.path()).unwrap();
+        assert_eq!(
+            j.read_authorized("a", "original"),
+            Err(JournalError::NotFound)
+        );
+        assert_eq!(
+            j.enqueue(original),
+            Err(JournalError::Conflict),
+            "retained receipt reserves its stable identity"
+        );
+        let child_record = j.get_for_target("c", "child").unwrap();
+        let receipt = j.get_for_target("a", "peer-result-original").unwrap();
+        assert_eq!(
+            child_record.state,
+            DispatchState::Claimed {
+                target: c_turn.clone()
+            }
+        );
+        assert_eq!(
+            child_record.lineage.parent_sequence,
+            Some(original_record.sequence)
+        );
+        assert_eq!(receipt.lineage, child_record.lineage);
+        assert_eq!(receipt.state, DispatchState::Queued);
+
+        let a_turn = target("a", "a-session", 1);
+        j.claim_exact_next(&a_turn, &receipt.dispatch.id).unwrap();
+        let mut follow = dispatch("follow", "a", "b");
+        follow.parent_id = Some(receipt.dispatch.id.clone());
+        assert_eq!(j.enqueue(follow).unwrap().lineage.depth, 3);
+        j.finish(&receipt.dispatch.id, &a_turn, completed("return read"))
+            .unwrap();
+        j.finish("child", &c_turn, completed("child done")).unwrap();
+        assert_eq!(
+            j.get_for_target("a", &receipt.dispatch.id)
+                .unwrap()
+                .sequence,
+            receipt.sequence
+        );
+        assert!(j.pending_for_target("a").unwrap().is_empty());
+        Journal::open(root.path()).unwrap();
+    }
+
+    #[test]
+    fn actual_json_byte_limit_prunes_only_oldest_terminals_and_never_pending() {
+        let root = tempfile::tempdir().unwrap();
+        let j = Journal::open(root.path()).unwrap();
+        seed_terminal_records(&j, 3);
+        let mut live = dispatch("live", "a", "b");
+        live.body = "⛄\0".repeat(10_000);
+        j.enqueue(live).unwrap();
+        let mut doc = j.load().unwrap();
+        let original_bytes = serde_json::to_vec(&doc).unwrap().len();
+        assert!(original_bytes > 90_000, "escaped actual JSON fixture");
+        // One old terminal is sufficient; a giant active body must stay exact.
+        let encoded = doc
+            .encode_for_commit((original_bytes - 100) as u64)
+            .unwrap();
+        assert!(encoded.len() <= original_bytes - 100);
+        assert_eq!(
+            doc.records
+                .iter()
+                .map(|r| r.dispatch.id.as_str())
+                .collect::<Vec<_>>(),
+            ["seed-1", "seed-2", "live"]
+        );
+        assert_eq!(doc.evicted_through, 1);
+        let actual: Document = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(actual.records[2].dispatch.body, "⛄\0".repeat(10_000));
+
+        let on_disk = fs::read(j.directory.join("journal.json")).unwrap();
+        assert_eq!(doc.encode_for_commit(100), Err(JournalError::Full));
+        assert_eq!(fs::read(j.directory.join("journal.json")).unwrap(), on_disk);
+        assert!(j.pending_for_target("b").unwrap().len() == 1);
+    }
+
+    #[test]
+    fn legacy_file_reopens_read_only_then_upgrades_with_intact_result_and_depth() {
+        let root = tempfile::tempdir().unwrap();
+        let j = Journal::open(root.path()).unwrap();
+        let mut d = dispatch("legacy", "a", "b");
+        d.notify_on_complete = true;
+        j.enqueue(d).unwrap();
+        let t = target("b", "b-writer", 1);
+        j.claim_exact_next(&t, "legacy").unwrap();
+        j.finish("legacy", &t, completed("legacy final")).unwrap();
+        let path = j.directory.join("journal.json");
+        let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        old["version"] = 1.into();
+        old.as_object_mut().unwrap().remove("evicted_through");
+        for record in old["records"].as_array_mut().unwrap() {
+            record.as_object_mut().unwrap().remove("lineage");
+        }
+        let legacy = serde_json::to_vec(&old).unwrap();
+        fs::write(&path, &legacy).unwrap();
+
+        let reopened = Journal::open(root.path()).unwrap();
+        assert_eq!(
+            reopened
+                .get_for_target("a", "peer-result-legacy")
+                .unwrap()
+                .lineage
+                .depth,
+            2
+        );
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            legacy,
+            "read/reopen does not rewrite the file"
+        );
+        let a_turn = target("a", "a-writer", 1);
+        reopened
+            .claim_exact_next(&a_turn, "peer-result-legacy")
+            .unwrap();
+        let latest: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(latest["version"], 2);
+        assert_eq!(latest["records"][1]["lineage"]["depth"], 2);
+        assert!(
+            matches!(reopened.read_authorized("a","legacy").unwrap().state,DispatchState::Terminal{result,..} if result==completed("legacy final"))
+        );
+    }
+
+    #[test]
+    #[ignore = "opt-in: exercises >1024 real locked/synced journal admissions, claims and finishes"]
+    fn stress_real_file_more_than_1024_completions_roll_continuously() {
+        let root = tempfile::tempdir().unwrap();
+        let j = Journal::open(root.path()).unwrap();
+        let start = std::time::Instant::now();
+        for turn in 1..=MAX_TERMINALS as u64 + 8 {
+            let id = format!("work-{turn}");
+            j.enqueue(dispatch(&id, "a", "b")).unwrap();
+            let t = target("b", "worker", turn);
+            j.claim_exact_next(&t, &id).unwrap();
+            j.finish(&id, &t, completed("done")).unwrap();
+        }
+        let reopened = Journal::open(root.path()).unwrap();
+        let doc = reopened.load().unwrap();
+        assert_eq!(doc.records.len(), MAX_TERMINALS);
+        assert_eq!(doc.evicted_through, 8);
+        assert_eq!(doc.records.first().unwrap().dispatch.id, "work-9");
+        assert_eq!(doc.records.last().unwrap().dispatch.id, "work-1032");
+        eprintln!(
+            "{} completions in {:?}; actual journal {} bytes",
+            MAX_TERMINALS + 8,
+            start.elapsed(),
+            fs::metadata(j.directory.join("journal.json"))
+                .unwrap()
+                .len()
+        );
+    }
+    #[test]
+    fn deepest_alternating_turn_can_return_once_then_only_leave_passive_mail_after_rolling() {
+        let root = tempfile::tempdir().unwrap();
+        let j = Journal::open(root.path()).unwrap();
+        let mut previous: Option<(String, TargetTurn)> = None;
+        for hop in 1..=MAX_CHAIN_DEPTH {
+            let (source, destination) = if hop % 2 == 1 { ("a", "b") } else { ("b", "a") };
+            let id = format!("depth-{hop}");
+            let mut d = dispatch(&id, source, destination);
+            d.parent_id = previous.as_ref().map(|(id, _)| id.clone());
+            d.notify_on_complete = hop == MAX_CHAIN_DEPTH;
+            assert_eq!(j.enqueue(d).unwrap().lineage.depth, hop);
+            let t = target(destination, "writer", hop as u64);
+            j.claim_exact_next(&t, &id).unwrap();
+            if let Some((old_id, old_t)) = previous.replace((id, t)) {
+                j.finish(&old_id, &old_t, completed("forwarded")).unwrap();
+            }
+        }
+        let (deepest, deepest_turn) = previous.unwrap();
+        seed_terminal_records(&j, MAX_TERMINALS);
+        j.finish(&deepest, &deepest_turn, completed("deep result"))
+            .unwrap();
+        let j = Journal::open(root.path()).unwrap();
+        assert_eq!(j.get_for_target("a", &deepest), Err(JournalError::NotFound));
+        let result_id = format!("peer-result-{deepest}");
+        let t = target("b", "writer", (MAX_CHAIN_DEPTH + 1) as u64);
+        assert_eq!(
+            j.claim_exact_next(&t, &result_id).unwrap().lineage.depth,
+            MAX_CHAIN_DEPTH + 1
+        );
+        let mut follow = dispatch("follow", "b", "a");
+        follow.parent_id = Some(result_id.clone());
+        assert_eq!(j.enqueue(follow.clone()), Err(JournalError::CausalDepth));
+        follow.wake = false;
+        let letter = j.enqueue(follow).unwrap();
+        assert_eq!(letter.lineage.depth, MAX_CHAIN_DEPTH + 1);
+        assert_eq!(
+            j.claim_exact_next(
+                &target("a", "writer", (MAX_CHAIN_DEPTH + 2) as u64),
+                "follow"
+            ),
+            Err(JournalError::NotNext)
+        );
+        j.finish(&result_id, &t, completed("reported")).unwrap();
+        assert_eq!(
+            Journal::open(root.path())
+                .unwrap()
+                .pending_for_target("a")
+                .unwrap()
+                .len(),
+            1
         );
     }
 }

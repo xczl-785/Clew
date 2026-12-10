@@ -124,10 +124,57 @@ const peerThreadBindings = new Map<string, PeerBinding>();
 const coldPeerSessions = new Set<string>();
 const adoptPeerSession = new Map<string, (view: unknown) => Promise<Session>>();
 const peerThreadStates = new Map<string, "idle" | "running">();
-const peerWorkspaceApprovals = new Map<
-  string,
-  { peer: Peer; requestId: string; repo: string; source: string }
->();
+const peerThreadCommittedBytes = new Map<string, number>();
+type PeerWorkspacePending = {
+  peer: Peer;
+  connection: string;
+  requestId: string;
+  repo: string;
+  source: string;
+  document: number;
+  cancelling?: Promise<void>;
+};
+const peerWorkspaceApprovals = new Map<string, PeerWorkspacePending>();
+function cancelPeerWorkspaceApproval(
+  key: string,
+  pending: PeerWorkspacePending,
+) {
+  if (peerWorkspaceApprovals.get(key) !== pending) return Promise.resolve();
+  return (pending.cancelling ??= (async () => {
+    try {
+      if (sessions.get(pending.connection) !== pending.peer) return;
+      const receipt = await pending.peer.ask({
+        method: "peer_workspace_approval_decision",
+        request_id: pending.requestId,
+        approve: false,
+      });
+      if (
+        !receipt ||
+        typeof receipt !== "object" ||
+        !("accepted" in receipt) ||
+        receipt.accepted !== true
+      )
+        throw Error("workspace_approval_cancel_unconfirmed");
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      // Stale or disabled means there is no live request left to abandon.
+      if (
+        code !== "peer_workspace_approval_stale" &&
+        code !== "peer_control_request_stale" &&
+        code !== "peer_threads_disabled" &&
+        sessions.get(pending.connection) === pending.peer &&
+        peerWorkspaceApprovals.get(key) === pending
+      ) {
+        await release(pending.connection).catch(() => {});
+        if (pending.document === workbenchDocument && !sessions.has(pending.connection))
+          sendFrame(pending.connection, { kind: "disconnected", reason: "workspace_approval_cancel_unconfirmed" });
+      }
+    } finally {
+      if (peerWorkspaceApprovals.get(key) === pending)
+        peerWorkspaceApprovals.delete(key);
+    }
+  })());
+}
 const peerThreadLaunchId = randomUUID();
 let peerThreadRevision = 1;
 let peerThreadPreferenceWriting = false;
@@ -572,10 +619,18 @@ async function openBoundSession(
           }
         }
       }
-      if (f.kind === "disconnected") peerThreadStates.delete(id);
-      if (f.kind === "event" && f.event.type === "turn_result")
+      if (f.kind === "disconnected") {
+        peerThreadStates.delete(id);
+        peerThreadCommittedBytes.delete(id);
+      }
+      if (f.kind === "event" && f.event.type === "turn_result") {
         peerThreadStates.set(id, "idle");
+        const bytes = f.event.committed_bytes;
+        if (typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes > 0)
+          peerThreadCommittedBytes.set(id, bytes);
+      }
       if (f.kind === "event" && f.event.type === "peer_thread_status_query") {
+        const target = f.event.target_thread_id;
         if (peerThreadsEnabled())
           void child
             .ask({
@@ -584,9 +639,13 @@ async function openBoundSession(
               states: [...peerThreadBindings.values()].flatMap((b) => {
                 const state = peerThreadStates.get(b.id),
                   live = sessions.get(b.id);
-                return state && live && !startingSessions.has(live)
-                  ? [{ thread_id: b.threadId, state }]
-                  : [];
+                if (!state || !live || startingSessions.has(live)) return [];
+                // Use the writer's last synced boundary from its own hello /
+                // turn facts. A read never sends an RPC to the target.
+                const bytes = b.threadId === target
+                  ? peerThreadCommittedBytes.get(b.id)
+                  : undefined;
+                return [{ thread_id: b.threadId, state, ...(bytes !== undefined ? { committed_bytes: bytes } : {}) }];
               }),
             })
             .catch(() => {});
@@ -598,12 +657,20 @@ async function openBoundSession(
           f.event.source_thread_id !== sessionThreads.get(child)
         )
           return;
-        peerWorkspaceApprovals.set(id + ":" + f.event.request_id, {
+        const key = id + ":" + f.event.request_id;
+        const pending: PeerWorkspacePending = {
           peer: child,
+          connection: id,
           requestId: String(f.event.request_id),
           repo: String(f.event.repo),
           source: String(f.event.source_thread_id),
-        });
+          document: workbenchDocument,
+        };
+        peerWorkspaceApprovals.set(key, pending);
+        if (!win || !readyWorkbenchWindow(win)) {
+          void cancelPeerWorkspaceApproval(key, pending);
+          return;
+        }
       }
       if (
         f.kind === "event" &&
@@ -682,6 +749,7 @@ async function openBoundSession(
       peerThreadBridge.release(id);
       peerThreadBindings.delete(id);
       peerThreadStates.delete(id);
+      peerThreadCommittedBytes.delete(id);
       for (const [key, pending] of peerWorkspaceApprovals)
         if (pending.peer === child) peerWorkspaceApprovals.delete(key);
       coldPeerSessions.delete(id);
@@ -716,6 +784,8 @@ async function openBoundSession(
           ask: (command) => child.ask(command),
         });
       peerThreadStates.set(id, "idle");
+      if (h.committedBytes !== undefined)
+        peerThreadCommittedBytes.set(id, h.committedBytes);
       if (background) coldPeerSessions.add(id);
       if (peerThreadsEnabled()) {
         try {
@@ -2119,21 +2189,28 @@ function routes() {
         throw Error("authority_revoked");
       const key = id + ":" + requestId,
         pending = peerWorkspaceApprovals.get(key);
-      if (
-        !pending ||
-        pending.peer !== p ||
-        pending.source !== sessionThreads.get(p)
-      )
-        throw Error("approval_expired");
-      let canonical: string | undefined;
-      if (approve) {
-        canonical = await realpath(pending.repo);
+      if (!pending) throw Error("approval_expired");
+      const assertCurrent = () => {
         if (
-          !sameProject(canonical, pending.repo) ||
-          !(await stat(canonical)).isDirectory()
+          !peerThreadsEnabled() ||
+          peerWorkspaceApprovals.get(key) !== pending ||
+          pending.peer !== p ||
+          sessions.get(id) !== p ||
+          pending.source !== sessionThreads.get(p) ||
+          pending.document !== workbenchDocument ||
+          pending.cancelling
         )
-          throw Error("approval_path_changed");
-      }
+          throw Error("approval_expired");
+      };
+      assertCurrent();
+      const canonical = approve ? await realpath(pending.repo) : undefined;
+      if (
+        canonical !== undefined &&
+        (!sameProject(canonical, pending.repo) ||
+          !(await stat(canonical)).isDirectory())
+      )
+        throw Error("approval_path_changed");
+      assertCurrent();
       const raw = await p.ask({
         method: "peer_workspace_approval_decision",
         request_id: requestId,
@@ -2147,44 +2224,43 @@ function routes() {
       )
         throw Error("approval_expired");
       if (!approve) {
-        peerWorkspaceApprovals.delete(key);
+        if (peerWorkspaceApprovals.get(key) === pending)
+          peerWorkspaceApprovals.delete(key);
         return;
       }
-      if (
-        !("repo" in raw) ||
-        raw.repo !== pending.repo ||
-        !peerThreadsEnabled() ||
-        peerWorkspaceApprovals.get(key) !== pending
-      )
-        throw Error("approval_expired");
-      if (!sameProject(await realpath(pending.repo), canonical!))
-        throw Error("approval_path_changed");
-      if (
-        !peerThreadsEnabled() ||
-        peerWorkspaceApprovals.get(key) !== pending ||
-        sessions.get(id) !== p
-      )
-        throw Error("approval_expired");
-      // The user explicitly approves both registration and creation. No renderer path is accepted.
-      await store.register(canonical!, (resolved) => {
-        if (!sameProject(resolved, canonical!))
-          throw Error("approval_path_changed");
+      try {
+        assertCurrent();
         if (
-          !peerThreadsEnabled() ||
-          peerWorkspaceApprovals.get(key) !== pending ||
-          sessions.get(id) !== p
+          !("repo" in raw) ||
+          raw.repo !== pending.repo ||
+          canonical === undefined
         )
           throw Error("approval_expired");
-      });
-      await syncPeerThreadRoots();
-      if (!peerThreadsEnabled() || peerWorkspaceApprovals.get(key) !== pending)
-        throw Error("approval_expired");
-      await p.ask({
-        method: "peer_workspace_approval_registered",
-        request_id: requestId,
-        revision: peerThreadRevision,
-      });
-      peerWorkspaceApprovals.delete(key);
+        if (!sameProject(await realpath(pending.repo), canonical))
+          throw Error("approval_path_changed");
+        assertCurrent();
+        // The user approves both registration and creation, but a saved root
+        // does not confirm this dispatch unless its exact request still lives.
+        await store.register(canonical, (resolved) => {
+          if (!sameProject(resolved, canonical))
+            throw Error("approval_path_changed");
+          assertCurrent();
+        });
+        await syncPeerThreadRoots();
+        assertCurrent();
+        await p.ask({
+          method: "peer_workspace_approval_registered",
+          request_id: requestId,
+          revision: peerThreadRevision,
+        });
+        if (peerWorkspaceApprovals.get(key) === pending)
+          peerWorkspaceApprovals.delete(key);
+      } catch (error) {
+        // A successful decision is not a registration receipt. Cancel this
+        // exact still-pending approval rather than leave an unusable card.
+        await cancelPeerWorkspaceApproval(key, pending);
+        throw error;
+      }
     },
     peerInbox: async (rawProject, rawThread) => {
       if (!peerThreadsEnabled()) throw Error("peer_threads_disabled");
@@ -2268,12 +2344,10 @@ function routes() {
     },
     interrupt: async (id, t) => {
       const owner = peer(id);
-      for (const [key, pending] of peerWorkspaceApprovals)
-        if (pending.peer === owner) peerWorkspaceApprovals.delete(key);
       const turn = integer(t);
       desktopDisplays.get(text(id, 128))?.cancel(turn);
       browserPreviews.control.cancelConnection(id, turn);
-      await peer(id).ask({ method: "interrupt", turn });
+      await owner.ask({ method: "interrupt", turn });
     },
     approve: async (id, r, d: Decision) => {
       if (!["once", "deny", "abort"].includes(d))
@@ -2665,6 +2739,9 @@ function createWindow() {
   w.webContents.on("did-start-navigation", (event) => {
     if (event.isMainFrame && !event.isSameDocument) {
       const departed = workbenchDocument++;
+      for (const [key, pending] of peerWorkspaceApprovals)
+        if (pending.document === departed)
+          void cancelPeerWorkspaceApproval(key, pending);
       userImageDrafts.clear(departed);
       void localTerminals.drain(departed);
       browserPreviews.drain(departed);

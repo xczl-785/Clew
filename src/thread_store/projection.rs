@@ -885,6 +885,11 @@ pub(super) fn pre_sampling_input(
                     attachments: image_attachments.clone(),
                 });
             }
+            ThreadEvent::PeerThreadMessage { input, .. }
+                if retained.is_empty() && input.is_valid() =>
+            {
+                retained.push(HistoryEntry::PeerThread(input.clone()));
+            }
             ThreadEvent::SkillContexts { contexts }
                 if matches!(
                     retained.first(),

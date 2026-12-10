@@ -234,6 +234,7 @@ export class Peer {
     repo: string;
     thread: string | null;
     restored: null;
+    committedBytes?: number;
     workingModel?: WorkingModel;
     desktopDisplay?: true;
     desktopBrowserControl?: true;
@@ -256,6 +257,11 @@ export class Peer {
       repo: h.repo as string,
       thread: h.thread as string | null,
       restored: null,
+      ...(typeof h.committed_bytes === "number" &&
+      Number.isSafeInteger(h.committed_bytes) &&
+      h.committed_bytes > 0
+        ? { committedBytes: h.committed_bytes }
+        : {}),
       ...(h.desktopDisplay === true ? { desktopDisplay: true as const } : {}),
       ...(h.desktopBrowserControl === true
         ? { desktopBrowserControl: true as const }

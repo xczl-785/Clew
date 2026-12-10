@@ -21,7 +21,6 @@ where
         let after_compaction = self
             .thread_store
             .as_ref()
-            .filter(|_| !peer)
             .and_then(JsonlThreadStore::pending_compaction_observation)
             .map(|checkpoint_sequence| crate::usage::PostCompactionRequest {
                 checkpoint_sequence,
@@ -156,10 +155,7 @@ where
         let (response, usage) = sample.into_parts();
         // Media usage still goes to the durable usage ledger below, but it
         // must never calibrate future portable-text context estimates.
-        if !peer
-            && !has_images
-            && let (Some(usage), Some(estimate)) = (usage, request_tokens)
-        {
+        if !has_images && let (Some(usage), Some(estimate)) = (usage, request_tokens) {
             self.token_anchor = Some((usage, estimate));
         }
 
