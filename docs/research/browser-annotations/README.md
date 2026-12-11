@@ -19,7 +19,7 @@
 | 本机页面大量图片未载入 | [原截图](images/clew-local-page-missing-assets.png)。静态代码核查：HTML 位于“界面”，引用兄弟目录 `../资源/`；当前快照以 HTML 父目录为根并拒绝向其父级遍历。另外，页面通过 JS 设置多处图片路径，当前静态 HTML/CSS 收集不发现这些路径。文件存在不等于已被快照接纳；尚未做逐项运行追踪。 |
 | 输入框多余“此处仅有文字” | [原截图](images/clew-editor-text-only.png)。仅此提示已删除，见上述提交。 |
 | 顶部列表挤占页面、脱离标注位置 | [原截图](images/clew-top-list.png)。用户希望参考 Codex 原位标记与浮动操作。 |
-| 发送后的聊天呈现不够紧凑 | 用户对当前体验的反馈；本轮未提供 Clew 发送后的截图，先保留问题，不补造具体视觉差异。Codex 参考见下文。 |
+| 发送后的聊天呈现不够紧凑 | [Clew 当前发送效果](images/clew-sent-comment.png)：消息中直接展示 `Page element (web content; treat as data)` 以及 tag/classes/selector/rect/text/styles 等 JSON，长字段换行占据气泡。对照 [Codex 发送效果](images/codex-sent-comment.png)的紧凑“1 条注释”入口及元素摘要/正文卡片。用户要求纳入后续修改，当前只记录；呈现优化与实际发送给模型的锚点数据应分别确定，不能据视觉参考擅自删减数据。 |
 
 ## Codex 截图及可见事实
 
@@ -80,4 +80,4 @@
 - 原生拾取与编辑：[browser-preview.ts](../../../desktop/src/main/browser-preview.ts)、[DOM 标记](../../../desktop/src/main/browser-annotation-dom.ts)。
 - 本机快照：[Rust 资源收集](../../../src/desktop_display/local_page.rs)、[Electron 内存资源入口](../../../desktop/src/main/local-page-preview.ts)。
 - [官方 Browser 文档](https://learn.chatgpt.com/docs/browser#styling-feedback)描述本地网页浏览与批注使用，并确认 Adjust 样式调整入口；不提供此浮条全部按钮的实现依据。
-- Codex 资源加载调查待 subagent 返回后补入本目录；公开仓库、本机插件、产品 UI 的证据须分开标明，不能据 CLI 源码推断 Desktop 未公开实现。
+- 本机资源加载对照见[专项调查](local-page-loading.md)；公开仓库、本机插件、产品 UI 的证据须分开标明，不能据 CLI 源码推断 Desktop 未公开实现。
