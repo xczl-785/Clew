@@ -44,6 +44,10 @@ Windows 可双击工作区根目录的 `package-clew-desktop.cmd`，依次安装
 
 [独立使用旅程与限制](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/capabilities/evidence/desktop-standalone.md) · [设置及模型接入](../docs/capabilities/desktop-local.md#设置与模型) · [能力与范围](../docs/capabilities/desktop-local.md) · [范围与取舍](../docs/archive/plans/cba-desktop-gui.md) · [验收与平台限制](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/capabilities/evidence/desktop-acceptance.md)
 
+## 共源 H5 预览
+
+在本目录运行 `npm run preview`，打开 <http://localhost:4176>。聊天与右侧批注直接使用正式组件、HTML 和样式；顶栏可切换待发送、已发送、主题与宽度。宿主、网页区域和发送结果使用隔离示例，不连接真实模型或本机用户数据。启动、修改与验证方式见[预览说明](preview/README.md)。
+
 ## 工程自检
 
 在本目录运行以下命令。前四个不启动真实账户，也不把示例写入系统剪贴板。真实桌面 E2E 是另一个入口，使用隔离 HOME 和本机合成模型；见[独立验收的复跑命令](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/capabilities/evidence/desktop-acceptance.md)。

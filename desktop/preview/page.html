@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-Hans">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'unsafe-eval'; base-uri 'none'; form-action 'none'"
+    />
+    <title>批注示例网页</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 1100px;
+        padding: 32px 16px 64px;
+        color: #102d4d;
+        background: #eef4fb;
+        font:
+          16px/1.6 "Segoe UI",
+          "Microsoft YaHei",
+          sans-serif;
+      }
+      h1 {
+        font-size: 32px;
+        line-height: 1.3;
+        letter-spacing: -0.5px;
+        margin: 4px 0 12px;
+      }
+      .intro {
+        margin: 0 0 22px;
+        font-size: 14px;
+      }
+      section {
+        padding: 26px 24px;
+        margin-bottom: 20px;
+        background: white;
+        border-radius: 14px;
+      }
+      h2 {
+        font-size: 23px;
+        line-height: 1.3;
+        margin: 0 0 24px;
+      }
+      button {
+        color: #112c47;
+        border: 1px solid #9b9b9b;
+        background: #efefef;
+        border-radius: 2px;
+        padding: 7px 12px;
+        font: inherit;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #e4e4e4;
+      }
+      p {
+        margin: 18px 0 0;
+      }
+      .status {
+        color: #50697f;
+        font-size: 14px;
+      }
+      details p {
+        margin-top: 16px;
+      }
+      summary {
+        cursor: pointer;
+      }
+      footer {
+        padding: 0 24px;
+        font-size: 12px;
+        color: #6e8096;
+      }
+    </style>
+  </head>
+  <body>
+    <h1 id="heading">Agent 操控实验室</h1>
+    <p class="intro">
+      仅用于本地预览，不联网，不提交数据。标注时点击只选择元素。
+    </p>
+    <section id="counter-card">
+      <h2>按钮测试</h2>
+      <button id="count" type="button">计数加一</button>
+      <p>计数：<span id="count-value">0</span></p>
+    </section>
+    <section id="feedback-card">
+      <h2>反馈测试</h2>
+      <button id="secondary" type="button">切换反馈</button>
+      <p id="feedback">尚未操作</p>
+      <p class="status">
+        两个按钮可用来验证多条批注、编辑、删除和截图随消息发送。
+      </p>
+    </section>
+    <section>
+      <details>
+        <summary id="details">展开隐藏说明</summary>
+        <p>展开后可以继续滚动页面，查看批注标记是否跟随真实元素。</p>
+      </details>
+    </section>
+    <footer>Clew · 隔离示例页面</footer>
+    <script>
+      let count = 0,
+        feedback = false;
+      document
+        .getElementById("count")
+        .addEventListener(
+          "click",
+          () => (document.getElementById("count-value").textContent = ++count),
+        );
+      document.getElementById("secondary").addEventListener("click", () => {
+        feedback = !feedback;
+        document.getElementById("feedback").textContent = feedback
+          ? "反馈已切换"
+          : "尚未操作";
+      });
+    </script>
+  </body>
+</html>

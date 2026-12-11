@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="zh-Hans">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Clew · 共源 H5 预览</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+      }
+      body {
+        font:
+          12px/18px "Segoe UI",
+          "Microsoft YaHei",
+          sans-serif;
+        color: #495362;
+        background: #e9edf2;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        height: 36px;
+        padding: 0 12px;
+        gap: 10px;
+        background: #f7f9fc;
+        border-bottom: 1px solid #dce0e6;
+      }
+      strong {
+        font-size: 12px;
+        font-weight: 600;
+        color: #1d232e;
+      }
+      .scope {
+        color: #697586;
+        font-size: 11px;
+      }
+      .grow {
+        flex: 1;
+      }
+      button {
+        font: inherit;
+        padding: 4px 8px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: #495362;
+        cursor: pointer;
+      }
+      button:hover:not(:disabled) {
+        background: #e6eaf0;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      button:focus-visible {
+        outline: 2px solid #356ecc;
+        outline-offset: 1px;
+      }
+      #status {
+        max-width: 160px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-size: 11px;
+      }
+      main {
+        display: flex;
+        justify-content: center;
+        height: calc(100% - 36px);
+      }
+      iframe {
+        display: block;
+        width: 100%;
+        height: 100%;
+        border: 0;
+        background: white;
+      }
+      body.compact iframe {
+        max-width: 900px;
+      }
+      @media (max-width: 850px) {
+        .scope {
+          display: none;
+        }
+        header {
+          gap: 2px;
+          padding: 0 8px;
+        }
+        #status {
+          max-width: 85px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong>共源预览</strong
+      ><span class="scope">真实界面组件 · 仅示例数据 · 不连接真实宿主</span
+      ><span class="grow"></span><span id="status" role="status">载入中…</span
+      ><button data-action="reset" disabled>重置</button
+      ><button data-action="seed" disabled>示例批注</button
+      ><button data-action="sent" disabled>已发送</button
+      ><button data-action="theme" disabled>明暗切换</button
+      ><button id="compact">紧凑宽度</button
+      ><button id="refresh">刷新源码</button>
+    </header>
+    <main>
+      <iframe
+        id="workbench"
+        src="/app/"
+        title="Clew 正式聊天和批注界面预览"
+      ></iframe>
+    </main>
+    <script>
+      const frame = document.getElementById("workbench");
+      const status = document.getElementById("status");
+      window.addEventListener("message", (event) => {
+        if (
+          event.source !== frame.contentWindow ||
+          event.origin !== location.origin
+        )
+          return;
+        if (event.data?.channel === "clew-preview-ready") {
+          status.textContent = "示例就绪";
+          document
+            .querySelectorAll("[data-action]")
+            .forEach((button) => (button.disabled = false));
+        }
+        if (
+          event.data?.channel === "clew-preview-status" &&
+          typeof event.data.text === "string"
+        )
+          status.textContent = event.data.text;
+      });
+      document.querySelectorAll("[data-action]").forEach((button) =>
+        button.addEventListener("click", () => {
+          frame.contentWindow.postMessage(
+            { channel: "clew-preview-control", action: button.dataset.action },
+            location.origin,
+          );
+        }),
+      );
+      document.getElementById("compact").addEventListener("click", (event) => {
+        document.body.classList.toggle("compact");
+        event.currentTarget.textContent = document.body.classList.contains(
+          "compact",
+        )
+          ? "恢复宽度"
+          : "紧凑宽度";
+      });
+      document
+        .getElementById("refresh")
+        .addEventListener("click", () => frame.contentWindow.location.reload());
+    </script>
+  </body>
+</html>

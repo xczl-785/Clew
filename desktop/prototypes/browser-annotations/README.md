@@ -1,5 +1,7 @@
 # 浏览器批注 H5 交互稿
 
+此目录保留已通过的专项设计基线。持续体验与修改正式聊天、批注界面，请优先使用[共源 H5 入口](../../preview/README.md)，避免继续维护两套界面。
+
 这是用户已体验通过的可编辑 H5 基线，正式实现按[盘点与渐进计划](../../../docs/research/browser-annotations/implementation-plan.md)推进；生产交付及原生验收状态以 [STATUS](../../../docs/STATUS.md) 为准。资源加载不在本次范围内。
 
 ## 运行

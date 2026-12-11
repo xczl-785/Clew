@@ -29,6 +29,8 @@
 
 ## 接下来从哪里继续
 
+- 聊天与右侧批注已建立[共源 H5 预览入口](../desktop/preview/README.md)：`desktop` 下运行 `npm run preview`，访问本机 4176。直接构建正式 renderer、批注 HTML/preload，示例宿主与 iframe 适配独立归属 `desktop/preview/`，不改生产入口。支持页面点选、编辑/卡外取消/删除、附件与模拟发送、已发送场景、明暗/紧凑宽度和重置；11 项浏览器验收、生产及预览 typecheck、生产及预览 build 通过，无外部请求或控制台错误。截图为示例网页静态快照，原生 Guest/可信边界、真实截图采集及供应商不在本入口证明范围；旧专项 H5 保留为设计历史，后续界面迭代优先沿共源入口推进。
+
 - 浏览器批注已按通过的 H5 完成正式实现与定向验证：[盘点、分片及证据](research/browser-annotations/implementation-plan.md)。原位连续批注、可信浮条、保存同步聊天草稿、普通发送与截图/条数历史、双版本和失败恢复已接通；48 项定向测试、完整 renderer、新旧原生隐藏窗口夹具、typecheck/build 与 Cargo 全目标检查通过，Windows 独立目录包已生成并核对归档资产。用户已反馈正式界面效果良好，真实供应商仍待体验；shell 全套有一项未涉及的 peer-thread 测试失败，Rust 格式检查有基线差异。独立截图按用户要求保留禁用占位，实际功能未实施；未替换本机日常安装，元素/截图准入不扩展，资源加载继续暂缓。
 
 - TUI 设计重做暂缓：本轮实验效果未被用户接受，实验 TUI 不合入主线；[设计稿已保存](design/tui/README.md)，待用户修改后再确认实施范围，重启条件见 [Deferred](DEFERRED.md#tui-设计重做)。

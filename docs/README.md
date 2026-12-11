@@ -26,7 +26,7 @@
 
 ## 核心入口速查
 
-- **开发策略**：[界面原型先行](guides/ui-prototyping-strategy.md)（按条件使用 H5、复用正式组件、区分原型与正式验证；长期预览入口的评估也归此文）。
+- **开发策略**：[界面原型先行](guides/ui-prototyping-strategy.md)（按条件使用 H5、复用正式组件、区分原型与正式验证）；聊天与右侧批注使用[共源 H5 预览](../desktop/preview/README.md)。
 
 - **行为契约**：[总入口](contracts/BEHAVIOR_CONTRACT.md) · [Turn 控制](contracts/TURN_CONTROL_CONTRACT.md) · [持久恢复](contracts/PERSISTENCE_CONTRACT.md) · [权限执行](contracts/PERMISSION_EXECUTION_CONTRACT.md) · [编辑](contracts/EDITING_CONTRACT.md) · [仓库读取](contracts/REPOSITORY_CONTRACT.md) · [Subagent 协作](contracts/SUBAGENT_CONTRACT.md) · [模型服务](contracts/MODEL_SERVICE_CONTRACT.md) · [模型协议](contracts/MODEL_PROTOCOL_CONTRACT.md) · [桌面契约](contracts/DESKTOP_CONTRACT.md) · [界面契约](contracts/INTERFACE_CONTRACT.md) · [文件引用](contracts/FILE_REFERENCES_CONTRACT.md) · [Skills](contracts/SKILLS_CONTRACT.md) · [项目规则](contracts/PROJECT_INSTRUCTIONS_CONTRACT.md) · [网页检索](contracts/WEB_RETRIEVAL_CONTRACT.md) · [MCP](contracts/MCP_CONTRACT.md) · [观测](contracts/OBSERVABILITY_CONTRACT.md) · [日志](contracts/LOGGING_CONTRACT.md)
 - **架构设计**：[总览](architecture/ARCHITECTURE.md) · [桌面与应用宿主](architecture/desktop.md) · [模型接入](architecture/model-access.md) · [模型协议](architecture/model-protocols.md) · [交互展示](architecture/interaction.md) · [共享消息生命周期](architecture/shared-message-lifecycle.md)

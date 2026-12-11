@@ -60,7 +60,7 @@
 
 当前已有的[批注原型](../../desktop/prototypes/browser-annotations/README.md)复用正式样式和 `ComposerToolbar`，但外壳 JSX、示例网页和批注状态仍有独立实现。正式 [renderer 集成夹具](../../desktop/test/browser-annotation-composer-check.mjs)可加载真实 App 并隔离宿主。两者证明共源预览有可用基础，不能声称已经有完整且持续同步的产品 H5。
 
-本次只确定策略与评估，不新建通用预览框架。若后续实施长期入口，先选一个当前真实页面做小切片：复用已有构建/预览脚本，在 API/宿主边界提供显式 fixture，验证启动、修改反馈、状态切换和生产隔离。优先验证是否减少重复修改，再扩展到新页面；不要求一次覆盖全部功能。
+当前已从聊天与右侧批注建立[共源 H5 预览入口](../../desktop/preview/README.md)：直接构建正式 renderer、批注浮层 HTML 与 preload，在宿主边界提供显式 fixture。后续优先沿此入口扩展有实际需要的场景，验证是否减少重复修改；不要求一次覆盖全部功能，也不据此引入通用预览框架。
 
 长期入口应满足以下维护原则：
 
