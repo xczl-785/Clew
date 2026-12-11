@@ -587,9 +587,6 @@
   .prototype-app.app {
     --navw: 176px;
   }
-  .prototype-app .compose-tools .compose-control:last-child {
-    display: none;
-  }
 }
 @media (max-width: 850px) {
   .prototype-app.app.nav-on.review-on {

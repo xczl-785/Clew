@@ -13,9 +13,43 @@ try {
   });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    window.prototypeBridgeCalls = [];
+    window.clew = new Proxy(
+      {},
+      {
+        get:
+          (_target, name) =>
+          (...args) => {
+            window.prototypeBridgeCalls.push({ name, args });
+            return Promise.resolve();
+          },
+      },
+    );
+  });
   await page.goto("http://localhost:4175");
   const button = (name) => page.getByRole("button", { name, exact: true });
   const noteText = page.getByRole("textbox", { name: "批注正文", exact: true });
+  assert.equal(await button("按住查看原始页面").count(), 0);
+  const tools = await page.locator(".compose-tools").boundingBox();
+  const config = await page.locator(".compose-config").boundingBox();
+  const submit = await page.locator(".compose-submit").boundingBox();
+  assert(
+    tools.x < config.x && config.x < submit.x,
+    "production toolbar keeps tools left, model and reasoning right",
+  );
+  assert.equal(
+    await page.locator(".compose-tools .compose-permission-control").count(),
+    1,
+  );
+  await page.getByTestId("composer-add").click();
+  await page.getByTestId("composer-reference").click();
+  assert.deepEqual(
+    await page.evaluate(() => window.prototypeBridgeCalls),
+    [],
+    "prototype toolbar never invokes host file picker",
+  );
+  await page.keyboard.press("Escape");
   await button("批注").click();
   await page.locator('[data-pick="counter"]').click();
   assert.equal(
@@ -29,6 +63,26 @@ try {
     path: evidence + "editor.png",
   });
   await button("保存").click();
+  assert.match(
+    await page.locator(".composer .annotation-chip").innerText(),
+    /1 条注释/,
+  );
+  assert.equal(
+    await page.locator(".annotation-toolbar").count(),
+    1,
+    "saving shows chat draft while picking continues",
+  );
+  await page.locator(".composer .annotation-chip-wrap").hover();
+  assert.equal(
+    await page
+      .locator(".composer .annotation-thumbnail img")
+      .evaluate((img) => img.complete && img.naturalWidth > 0),
+    true,
+  );
+  await page.screenshot({
+    animations: "disabled",
+    path: evidence + "live-draft.png",
+  });
   await button("批注 1").hover();
   await page.screenshot({
     animations: "disabled",
@@ -76,12 +130,6 @@ try {
   await button("隐藏标记").click();
   assert.equal(await button("批注 1").count(), 0);
   await button("显示标记").click();
-  const original = button("按住查看原始页面");
-  await original.hover();
-  await page.mouse.down();
-  assert.equal(await button("批注 1").count(), 0);
-  await page.mouse.up();
-  assert.equal(await button("批注 1").count(), 1);
   await button("发送").click();
   await page.locator(".composer .annotation-chip-wrap").hover();
   await button("删除批注 2").click();
@@ -163,7 +211,7 @@ try {
   await button("恢复分栏").click();
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: pick interception, save/cancel, attachment-only transfer, shared edits, detach/delete, hide/original, immutable send, refresh invalidation, scroll alignment, dark/compact layout; no browser errors.",
+    "PASS: production composer layout, original-page button removed, live saved-note attachments and images, pick interception, save/cancel, shared edits, detach/delete, hide, immutable send, refresh invalidation, scroll alignment, dark/compact layout; no browser errors.",
   );
 } finally {
   await browser.close();

@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Icon, type IconName } from "../../src/renderer/parts";
 import { Divider } from "../../src/renderer/resize";
+import { PrototypeComposerToolbar } from "./PrototypeComposerToolbar";
 import { targets, exampleNotes, type Note } from "./fixture";
 import "../../src/renderer/style.css";
 import "../../src/renderer/workspace-polish.css";
@@ -89,7 +90,6 @@ function App() {
   const [attached, setAttached] = useState<number[]>([]);
   const [edit, setEdit] = useState<Edit | null>(null);
   const [hidden, setHidden] = useState(false);
-  const [original, setOriginal] = useState(false);
   const [hoverTarget, setHoverTarget] = useState<string | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
   const [rects, setRects] = useState<Record<string, Rect>>({});
@@ -180,7 +180,6 @@ function App() {
       }
     };
     const release = () => {
-      setOriginal(false);
       drag.current = null;
     };
     window.addEventListener("keydown", key);
@@ -234,6 +233,7 @@ function App() {
     setNotes((old) =>
       edit.id ? old.map((n) => (n.id === edit.id ? note : n)) : [...old, note],
     );
+    setAttached((old) => (old.includes(note.id) ? old : [...old, note.id]));
     endEdit();
   }
   function remove(id: number) {
@@ -283,7 +283,7 @@ function App() {
     setEdit(null);
     setPicking(seed);
     setNotes(seed ? exampleNotes.map((n) => ({ ...n, version })) : []);
-    setAttached([]);
+    setAttached(seed ? exampleNotes.map((n) => n.id) : []);
     setSent([]);
     setText("");
     setCount(0);
@@ -520,7 +520,7 @@ function App() {
                   )}
                   <textarea
                     aria-label="聊天输入"
-                    placeholder="向 Clew 发送消息"
+                    placeholder="向 Clew 描述任务…"
                     value={text}
                     onChange={(e) => setText(e.target.value)}
                     onKeyDown={(e) => {
@@ -534,36 +534,21 @@ function App() {
                       }
                     }}
                   />
-                  <div className="composer-toolbar">
-                    <div className="compose-tools">
-                      <Tool icon="plus" label="添加附件（原型外）" disabled />
-                      <button className="compose-control" disabled>
-                        <span>GPT-5.4</span>
-                        <Icon n="down" size={12} />
+                  <PrototypeComposerToolbar
+                    notify={notify}
+                    actions={
+                      <button
+                        className="round send"
+                        aria-label="发送消息"
+                        disabled={
+                          !!edit || (!text.trim() && !attachedNotes.length)
+                        }
+                        onClick={send}
+                      >
+                        <Icon n="send" />
                       </button>
-                      <button className="compose-control" disabled>
-                        高<Icon n="down" size={12} />
-                      </button>
-                    </div>
-                    <span className="grow" />
-                    <button
-                      className="round send"
-                      aria-label="发送消息"
-                      disabled={
-                        !!edit || (!text.trim() && !attachedNotes.length)
-                      }
-                      onClick={send}
-                    >
-                      <Icon n="send" />
-                    </button>
-                  </div>
-                </div>
-                <div className="compose-foot">
-                  <span>
-                    <Icon n="permission-ask" size={12} />
-                    按需批准
-                  </span>
-                  <span>本地交互稿</span>
+                    }
+                  />
                 </div>
               </div>
             </div>
@@ -691,7 +676,7 @@ function App() {
                 <footer>Browser interaction fixture · Clew</footer>
               </div>
               <div className="annotation-overlay" aria-label="页面批注">
-                {!original && visible(highlight) && (picking || edit) && (
+                {visible(highlight) && (picking || edit) && (
                   <div
                     className="annotation-highlight"
                     style={{
@@ -702,8 +687,7 @@ function App() {
                     }}
                   />
                 )}
-                {!original &&
-                  !hidden &&
+                {!hidden &&
                   (picking || edit) &&
                   notes
                     .filter((n) => n.version === version)
@@ -752,7 +736,7 @@ function App() {
                         </div>
                       );
                     })}
-                {edit && !original && (
+                {edit && (
                   <section
                     className="annotation-editor"
                     role="dialog"
@@ -904,27 +888,6 @@ function App() {
                     setPreview(null);
                   }}
                 />
-                <button
-                  className="ib"
-                  title="按住查看原始页面"
-                  aria-label="按住查看原始页面"
-                  onPointerDown={(e) => {
-                    setOriginal(true);
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                  }}
-                  onPointerUp={() => setOriginal(false)}
-                  onPointerCancel={() => setOriginal(false)}
-                  onKeyDown={(e) => {
-                    if (e.key === " " || e.key === "Enter") {
-                      e.preventDefault();
-                      setOriginal(true);
-                    }
-                  }}
-                  onKeyUp={() => setOriginal(false)}
-                  onBlur={() => setOriginal(false)}
-                >
-                  <Icon n="right-side" size={16} />
-                </button>
                 <Tool
                   icon="trash"
                   label="清空本页未发送批注"
@@ -985,9 +948,11 @@ function App() {
             </header>
             <p>复用 Desktop 现有样式和图标；此入口只使用模拟页面与内存数据。</p>
             <ol>
-              <li>点右侧「批注」，选中元素，填写并保存。</li>
+              <li>
+                点右侧「批注」，选中元素，填写并保存；左侧实时显示批注附件。
+              </li>
               <li>悬停编号预览；点击编号返回编辑。</li>
-              <li>浮条「发送」把批注附入聊天输入框。</li>
+              <li>可继续标注；浮条「发送」结束标注，回到聊天。</li>
               <li>悬停附件检查，铅笔返回网页原位编辑。</li>
               <li>补充文字，点聊天发送，查看紧凑消息。</li>
             </ol>
