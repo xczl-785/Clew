@@ -9,6 +9,7 @@
 | [MISSION.md](MISSION.md) | 项目定位、核心坚持与明确非目标 | 定位或范围真正变化时 |
 | [STATUS.md](STATUS.md) | 当前主线状态、活跃专项与待实机确认事项 | 阶段或验收状态变化后 |
 | [DEFERRED.md](DEFERRED.md) | 延期主题、延期理由与重启条件 | 延期范围或重启条件变化时 |
+| [design/tui/](design/tui/README.md) | 待用户修改的 TUI HTML 设计资产；重启条件归 [Deferred](DEFERRED.md#tui-设计重做) | 用户修改设计稿或确认重新实施时 |
 | `contracts/` | 必须遵守的可测试行为契约；从 [BEHAVIOR_CONTRACT.md](contracts/BEHAVIOR_CONTRACT.md) 进入各主题 | 确认的行为规则变化时 |
 | `architecture/` | 系统总览、模块责任与依赖方向；入口见 [ARCHITECTURE.md](architecture/ARCHITECTURE.md) | 责任边界或核心结构变化时 |
 | `capabilities/` | 当前已实现能力、入口与回归影响面；入口见 [capabilities/README.md](capabilities/README.md) | 已验证能力增删或变化时 |
@@ -33,4 +34,4 @@
 
 - `src/prompts/coding.md` 与 `src/prompts/compact.md` 是编译时嵌入的默认编码与压缩提示词，属于实现输入而非项目规则文档。
 - 测试夹具说明位于 [tests/fixtures/repositories/README.md](../tests/fixtures/repositories/README.md)。
-- 文档从当前视角维护有效结论，不在多处复制状态；共用协作流程位于工作区根目录 [WORKFLOW.md](../../WORKFLOW.md)。
+- 文档从当前视角维护有效结论，不在多处复制状态；共用协作流程位于工作区根目录 [WORKFLOW.md](../WORKFLOW.md)。

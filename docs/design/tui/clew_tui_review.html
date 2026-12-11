@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Clew TUI · 三项设计评阅</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0e13;--panel:#121721;--line:#283141;--text:#dce4ef;--muted:#9aa8bc;--accent:#8ec8dc;--cw:8.4px;--rh:22px}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif}button,select{font:inherit}button{cursor:pointer;color:var(--muted);background:#121822;border:1px solid var(--line);border-radius:6px;padding:6px 12px}button:hover{color:var(--text);border-color:#52647a}button:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}button[aria-pressed=true]{background:#20323e;border-color:#5a8da1;color:#d9f1fa}header{max-width:1320px;margin:auto;padding:28px 28px 20px}h1{font-size:20px;letter-spacing:.02em;margin:0 0 6px;font-weight:600}header p{margin:0;color:var(--muted);font-size:13px}.workspace{max-width:1320px;margin:auto;padding:0 28px 32px}.controls{display:flex;flex-wrap:wrap;gap:14px 24px;align-items:center;padding:14px 0 20px}.control{display:flex;align-items:center;gap:6px}.control>span,.control label{font-size:12px;color:var(--muted);margin-right:3px}.scenes{display:flex;gap:8px;flex-wrap:wrap}.scenes button{padding:9px 15px}.stage{display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:24px;align-items:start}.terminal-shell{border:1px solid #303a49;border-radius:8px;overflow:hidden;background:#0e1117;box-shadow:0 14px 44px #0003}.terminal-title{height:36px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;border-bottom:1px solid #283141;color:var(--muted);font-size:12px;background:#151b25;gap:16px}.terminal-title span:last-child{white-space:nowrap}.scroll{overflow:auto}.tty{width:max-content;padding:14px;font-family:Consolas,"Microsoft YaHei",monospace;font-size:14px;font-variant-ligatures:none;line-height:var(--rh);background:#0e1117}.row{display:flex;height:var(--rh);width:calc(var(--cols)*var(--cw));white-space:pre}.cell{display:block;flex:none;width:var(--cw);height:var(--rh);line-height:var(--rh);text-align:center;white-space:pre;overflow:hidden}.cell.wide{width:calc(2*var(--cw))}.tty.grid .row{background-image:linear-gradient(to right,#8ec8dc12 1px,transparent 1px);background-size:var(--cw) 100%;box-shadow:inset 0 -1px #8ec8dc12}.tty.grid .cell{background-color:transparent!important}.review h2{font-size:14px;font-weight:600;margin:0 0 8px}.review p{color:var(--muted);font-size:13px;margin:0 0 18px}.review .number{color:var(--accent);font-size:11px;letter-spacing:.08em;margin-bottom:4px}.review section{border-bottom:1px solid var(--line);margin-bottom:18px}.review section:last-child{border:0}.status{font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:10px 24px;margin-top:16px}select{background:#121822;color:var(--text);padding:5px 9px;border:1px solid var(--line);border-radius:5px}.footnote{margin:22px 0 0;color:#8796ac;font-size:12px;max-width:850px}.legend{display:flex;gap:18px;color:var(--muted);font-size:12px;padding-top:14px}.legend b{color:var(--text);font-weight:500}@media(max-width:1050px){.stage{grid-template-columns:1fr}.review{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}.review section{border:0}.workspace,header{padding-left:18px;padding-right:18px}}@media(max-width:650px){.review{grid-template-columns:1fr}.controls{gap:12px}.terminal-title{padding:0 10px}.terminal-title span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+</style>
+<header><h1>Clew TUI <span style="color:#8ec8dc;font-weight:400">/ 三项设计评阅</span></h1><p>集中看阅读层级、输入区高度与强调程度。所有场景使用同一套字符栅格。</p></header>
+<main class="workspace">
+  <nav class="scenes" aria-label="代表场景">
+    <button data-scene="chat" aria-pressed="true">01 普通对话</button>
+    <button data-scene="running" aria-pressed="false">02 运行中</button>
+    <button data-scene="input" aria-pressed="false">03 窄屏输入</button>
+  </nav>
+  <div class="controls">
+    <div class="control"><label for="size">终端</label><select id="size"><option value="116">116 × 28</option><option value="96">96 × 25</option><option value="80">80 × 23</option></select></div>
+    <div class="control"><span>输入区</span><button data-height="adaptive" aria-pressed="true">随内容伸缩</button><button data-height="fixed" aria-pressed="false">固定 5 行</button></div>
+    <div class="control"><span>强调</span><button data-tone="calm" aria-pressed="true">安静</button><button data-tone="strong" aria-pressed="false">较强</button></div>
+    <button id="detail" aria-pressed="false">展开已完成过程</button><button id="grid" aria-pressed="false">检查栅格</button>
+  </div>
+  <div class="stage">
+    <section class="terminal-shell" aria-label="终端视觉预览"><div class="terminal-title"><span id="scene-title">普通对话 · 过程与答复</span><span id="dimensions">116 × 28</span></div><div class="scroll"><div id="tty" class="tty" role="img" aria-label="普通对话终端视觉模拟"></div></div></section>
+    <aside class="review" aria-label="请重点看这三项">
+      <section><div class="number">01 / 阅读层级</div><h2>能否先找到答复？</h2><p>用户请求有轻底色；过程默认只留摘要；最终答复独立起段。展开后，已完成工具仍保持低强调。</p></section>
+      <section><div class="number">02 / 输入高度</div><h2>留给对话多少空间？</h2><p>伸缩模式：空输入占 3 行，有内容时按换行增长，上限 5 行。可切到固定 5 行，在 80 列下比较。</p></section>
+      <section><div class="number">03 / 视觉强调</div><h2>安静，还是更醒目？</h2><p>安静模式只突出角色、当前动作与输入焦点；较强模式恢复工具名粗体、状态色和明显键帽。</p></section>
+    </aside>
+  </div>
+  <div class="status"><span id="layout-summary"></span><span>场景切换保留对比选项；窄屏输入自动切到 80 列。</span></div>
+  <p class="footnote">这是排版与状态展示稿。顶部控件用于比较设计，画布中的终端快捷键不执行真实命令；不以本稿推定现有产品的操作契约。</p>
+</main>
+<script>
+const state={scene:'chat',cols:116,rows:28,height:'adaptive',tone:'calm',detail:false,grid:false};
+const T={bg:'#0e1117',text:'#e0e6ef',soft:'#b2bfd0',muted:'#94a2b6',faint:'#8998ad',accent:'#8ec8dc',green:'#92bc9e',error:'#f09197',user:'#171f2a',input:'#151c26',line:'#344153',key:'#263545'};
+const segmenter=new Intl.Segmenter('zh',{granularity:'grapheme'});
+const chars=s=>[...segmenter.segment(s)].map(x=>x.segment);
+function width(ch){return /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Extended_Pictographic}]/u.test(ch)||/[\u3000-\u303f\uff01-\uff60]/u.test(ch)?2:1;}
+const columns=s=>chars(s).reduce((n,ch)=>n+width(ch),0);
+function shorten(s,n){if(columns(s)<=n)return s;let out='';for(const ch of chars(s)){if(columns(out)+width(ch)>n-1)break;out+=ch;}return out+'…';}
+function wrap(s,n){let lines=[],line='',used=0;for(const ch of chars(s)){const w=width(ch);if(used+w>n){lines.push(line);line='';used=0;}line+=ch;used+=w;}if(line||!lines.length)lines.push(line);return lines;}
+const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+class Buffer{
+ constructor(w,h){this.w=w;this.h=h;this.cells=Array.from({length:h},()=>Array.from({length:w},()=>({ch:' ',fg:T.text,bg:T.bg,bold:false,w:1})));}
+ fill(x,y,w,h,bg){for(let r=Math.max(0,y);r<Math.min(this.h,y+h);r++)for(let c=Math.max(0,x);c<Math.min(this.w,x+w);c++)this.cells[r][c]={ch:' ',fg:T.text,bg,bold:false,w:1};}
+ put(x,y,text,fg=T.text,bg,bold=false){if(y<0||y>=this.h)return x;for(const ch of chars(text)){const w=width(ch);if(x+w>this.w)break;if(x>=0){this.cells[y][x]={ch,fg,bg:bg??this.cells[y][x].bg,bold,w};if(w===2)this.cells[y][x+1]={cont:true};}x+=w;}return x;}
+ right(x,y,s,fg=T.muted,bg,bold=false){return this.put(x-columns(s),y,s,fg,bg,bold);}
+ line(x,y,n){this.put(x,y,'─'.repeat(Math.max(0,n)),T.line);}
+ html(){return this.cells.map(row=>'<div class="row">'+row.map(c=>c.cont?'':`<span class="cell${c.w===2?' wide':''}" style="color:${c.fg};background:${c.bg};font-weight:${c.bold?700:400}">${esc(c.ch)}</span>`).join('')+'</div>').join('');}
+}
+function paint(){
+ const {cols:W,rows:H}=state, strong=state.tone==='strong',b=new Buffer(W,H);
+ const inputText=state.scene==='input'?'参考 @src/tui/rendering.rs 调整布局，保留长路径与中文混排的完整内容。完成后再运行定向布局检查。':'';
+ const inputLines=inputText?wrap(inputText,W-10):[];
+ const inner=state.height==='fixed'?3:Math.max(1,Math.min(3,inputLines.length));
+ const inputH=inner+2, dock=H-inputH-1, pending=state.scene==='running'?1:0,bodyH=dock-pending;
+ const text=(x,y,s,fg=T.text,bold=false)=>b.put(x,y,s,fg,undefined,bold);
+ let y=0;
+ // User request wraps as prose; paths in process summaries can be elided.
+ const request=state.scene==='running'?'排查 peer_threads 并发死锁，保留现有会话写入顺序，并补充回归测试。':'把权限拒绝的具体原因传给模型，避免重复尝试同一条被拒绝的命令。';
+ const reqLines=wrap(request,W-10);b.fill(2,y,W-4,reqLines.length+1,T.user);
+ text(4,y,'你',T.accent,true);y++;
+ for(const line of reqLines)text(4,y++,line);
+ y++;
+ if(state.scene==='running'){
+   text(2,y,'⠋',T.accent);text(4,y,'正在验证锁顺序',T.text,true);b.right(W-3,y++,'12.4s',T.muted);
+   text(4,y++,state.detail?'已完成 3 项检查':'▸ 已完成 3 项检查 · 可展开查看',T.muted);
+   if(state.detail){for(const s of ['search_grep  Mutex::lock · src/peer_threads.rs','read_file    src/peer_thread_desktop.rs','apply_patch  src/peer_threads.rs (+18 −9)']){text(4,y++,'✓ '+shorten(s,W-9),strong?T.green:T.muted,strong);}}
+   y++;
+   text(4,y,'⠋',T.accent);text(6,y++,'run_command',strong?T.accent:T.text,strong);
+   text(6,y++,shorten('cargo test peer_threads --nocapture',W-10),T.soft);
+   text(6,y++,'正在等待测试结果…',T.muted);
+   if(y+4<bodyH){y++;text(4,y++,'当前进度',T.muted);for(const line of wrap('已将写锁的获取顺序固定为主会话 → 子会话；正在验证取消与结果回传不会交叉持锁。',W-9))text(4,y++,line,T.soft);}
+ }else{
+   text(2,y,'✓',strong?T.green:T.muted);text(4,y++,state.detail?'已完成 2 项工具操作':'▸ 已完成 2 项工具操作 · 可展开查看',T.muted);
+   if(state.detail){for(const s of ['read_file    src/permission.rs (L84–L162)','apply_patch  src/tool_error.rs (+14 −4)'])text(4,y++,shorten(s,W-8),strong?T.green:T.muted,strong);}
+   y++;text(2,y,'◇',T.accent);text(4,y++,'答复 · 已完成',T.text,true);
+   for(const line of wrap('已补齐权限拒绝原因的传递。模型现在能收到具体策略和拒绝理由，不再只看到 Forbidden。',W-9))text(4,y++,line);
+   y++;
+   text(4,y++,'改动',T.soft,true);
+   for(const s of ['• ToolError 保存结构化拒绝原因。','• 权限拒绝沿工具回执传递，审批策略保持原样。'])for(const line of wrap(s,W-9)){if(y<bodyH)text(4,y++,line,T.soft);}
+   if(y+2<bodyH){y++;text(4,y++,'验证',T.soft,true);text(4,y++,'✓ 定向测试通过 · 4 passed',strong?T.green:T.soft);}
+ }
+ if(pending){text(2,dock-1,'↳ 已排队',T.accent);text(13,dock-1,shorten('完成后检查 clippy 警告',W-16),T.soft);}
+ b.line(2,dock,W-4);
+ const left=state.scene==='running'?' 运行中 · 可插话 ':' Clew · master ';
+ text(3,dock,left,state.scene==='running'?T.accent:T.soft);
+ const meta=W<96?' sonnet-4-6 · 38% · Ask ':' claude-sonnet-4-6 · 上下文 38% · Ask ';
+ b.right(W-3,dock,meta,T.muted,T.bg);
+ b.fill(2,dock+1,W-4,inner,T.input);
+ const shown=inputLines.length?inputLines:['继续追问或输入下一条指令…'];
+ for(let i=0;i<Math.min(inner,shown.length);i++){text(4,dock+1+i,i===0?'›':' ',T.accent);b.put(6,dock+1+i,shown[i],inputLines.length?T.text:T.faint,T.input);}
+ if(inputLines.length){const row=dock+Math.min(inner,inputLines.length),last=shown[Math.min(inner,inputLines.length)-1];b.put(6+columns(last),row,'▏',T.accent,T.input);}
+ b.line(2,dock+inner+1,W-4);
+ const hint=inputLines.length?` ${Math.min(inner,inputLines.length)}/${inputLines.length} 行 · Shift+Enter 换行 `:' Shift+Enter 换行 ';
+ b.right(W-3,dock+inner+1,hint,T.muted,T.bg);
+ const keys=state.scene==='running'?[['Enter','插话'],['Tab','排队'],['Esc','停止'],['/','命令']]:[['Enter','发送'],['/','命令'],['@','文件'],['$','技能']];
+ let x=2;for(const [key,label]of keys){if(x+columns(key)+columns(label)+5>W-2)break;x=b.put(x,H-1,' '+key+' ',strong?T.text:T.soft,strong?T.key:T.bg,strong);x=b.put(x,H-1,' '+label+'   ',T.muted);}
+ const tty=document.getElementById('tty');tty.style.setProperty('--cols',W);tty.innerHTML=b.html();tty.classList.toggle('grid',state.grid);
+ const titles={chat:'普通对话 · 过程与答复',running:'运行中 · 当前动作与排队',input:'窄屏输入 · 长文本与阅读空间'};
+ document.getElementById('scene-title').textContent=titles[state.scene];tty.setAttribute('aria-label',titles[state.scene]+'终端视觉模拟');
+ document.getElementById('dimensions').textContent=`${W} × ${H}`;
+ document.getElementById('layout-summary').textContent=`输入区 ${inputH} 行 · 正文可用 ${bodyH} 行 · ${state.tone==='calm'?'安静':'较强'}强调`;
+ for(const el of document.querySelectorAll('[data-scene]'))el.setAttribute('aria-pressed',el.dataset.scene===state.scene);
+ for(const el of document.querySelectorAll('[data-height]'))el.setAttribute('aria-pressed',el.dataset.height===state.height);
+ for(const el of document.querySelectorAll('[data-tone]'))el.setAttribute('aria-pressed',el.dataset.tone===state.tone);
+ const detail=document.getElementById('detail');detail.setAttribute('aria-pressed',state.detail);detail.textContent=state.detail?'收起已完成过程':'展开已完成过程';
+ document.getElementById('grid').setAttribute('aria-pressed',state.grid);document.getElementById('size').value=W;
+}
+function size(n){state.cols=n;state.rows=n===116?28:n===96?25:23;}
+document.querySelectorAll('[data-scene]').forEach(el=>el.onclick=()=>{state.scene=el.dataset.scene;if(state.scene==='input')size(80);paint();});
+document.querySelectorAll('[data-height]').forEach(el=>el.onclick=()=>{state.height=el.dataset.height;paint();});
+document.querySelectorAll('[data-tone]').forEach(el=>el.onclick=()=>{state.tone=el.dataset.tone;paint();});
+document.getElementById('size').onchange=e=>{size(+e.target.value);paint();};
+document.getElementById('detail').onclick=()=>{state.detail=!state.detail;paint();};
+document.getElementById('grid').onclick=()=>{state.grid=!state.grid;paint();};
+paint();
+</script>
+</html>
