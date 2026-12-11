@@ -52,6 +52,15 @@ try {
   await page.keyboard.press("Escape");
   await button("批注").click();
   await page.locator('[data-pick="counter"]').click();
+  await noteText.fill("新建时不保存的内容");
+  await page.locator('[data-pick="heading"]').click();
+  assert.equal(
+    await noteText.count(),
+    0,
+    "outside click cancels new editor without selecting another element",
+  );
+  assert.equal(await page.locator(".composer .annotation-chip").count(), 0);
+  await page.locator('[data-pick="counter"]').click();
   assert.equal(
     await page.getByTestId("counter-value").innerText(),
     "0",
@@ -90,7 +99,13 @@ try {
   });
   await button("批注 1").click();
   await noteText.fill("不应保存的修改");
-  await page.keyboard.press("Escape");
+  await page.locator('[data-pick="counter"]').click();
+  assert.equal(await noteText.count(), 0);
+  assert.equal(
+    await page.getByTestId("counter-value").innerText(),
+    "0",
+    "outside cancellation must not activate the page button",
+  );
   await button("批注 1").click();
   assert.equal(await noteText.inputValue(), "按钮增加圆角，突出主操作。");
   await button("取消").click();
@@ -109,6 +124,18 @@ try {
     path: evidence + "attachment.png",
   });
   await button("编辑批注 1").click();
+  await noteText.fill("从聊天进入后取消的修改");
+  await page.locator('[data-pick="counter"]').click();
+  assert.equal(await noteText.count(), 0);
+  assert.equal(
+    await page.locator(".annotation-toolbar").count(),
+    0,
+    "outside cancellation restores normal browsing for composer-origin editing",
+  );
+  assert.equal(await page.getByTestId("counter-value").innerText(), "0");
+  await page.locator(".composer .annotation-chip-wrap").hover();
+  await button("编辑批注 1").click();
+  assert.equal(await noteText.inputValue(), "按钮增加圆角，突出主操作。");
   await noteText.fill("按钮增加圆角，使用蓝色主按钮。");
   await button("保存").click();
   assert.equal(

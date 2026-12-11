@@ -163,6 +163,19 @@ function App() {
     setHoverTarget(null);
   };
   useEffect(() => {
+    if (!edit) return;
+    const cancelOutside = (event: MouseEvent) => {
+      const card = editor.current?.closest(".annotation-editor");
+      if (!(event.target instanceof Node) || card?.contains(event.target))
+        return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      endEdit();
+    };
+    document.addEventListener("click", cancelOutside, true);
+    return () => document.removeEventListener("click", cancelOutside, true);
+  }, [edit]);
+  useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.isComposing) return;
       if (e.key === "Escape") {
@@ -962,7 +975,7 @@ function App() {
               仅解除附加；逐条删除同步草稿与附件；浮条清空移除所有未发送批注。刷新后保留已附摘要，但无法原位编辑。
             </p>
             <p>
-              Esc 取消当前编辑，再按退出标注。Ctrl+Enter
+              点击编辑卡外或 Esc 取消当前编辑；再按 Esc 退出标注。Ctrl+Enter
               保存批注。分栏边界可拖动，浮条拖动柄支持方向键。
             </p>
             <p className="muted">
