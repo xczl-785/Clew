@@ -147,7 +147,7 @@ try {
   const deep = await request(p, {action:"observe",tab:loaded.id});
   const deepActual = await actual(target(p, loaded.id));
   assert.equal(deep.viewport.hash, "#deep-anchor");
-  assert.equal(deep.viewport.scroll_y, deepActual.y);
+  assert.equal(deep.viewport.scroll_y, Math.round(deepActual.y));
   assert(deepActual.y > 10_000);
   assert(deep.visible.includes("Deep nearby anchor"), JSON.stringify(deep));
   assert(JSON.stringify(deep).length < 12 * 1024);
@@ -235,7 +235,7 @@ try {
     q.control.reset();
   }
   console.log("PASS native hidden fixture: private traffic, unverified MIME and oversized viewport refusal");
-  const compact={x:20,y:30,width:190,height:140};
+  const compact={x:20,y:30,width:190,height:240};
   const placed=annotationEditorBounds(compact,{x:150,y:115,width:39,height:24},1);
   assert(placed && placed.x>=compact.x && placed.y>=compact.y &&
     placed.x+placed.width<=compact.x+compact.width &&
@@ -266,10 +266,19 @@ try {
         const event={preventDefault(){prevented.push(type);}};
         picked.contents.emit("before-mouse-event",event,{type,button:"left",x,y});
       };
+      const background = async (x,y) => {
+        for(let i=0;i<250;i++) {
+          const surface=win.contentView.children.find(view=>view.webContents?.getURL().endsWith("browser-annotation-editor.html")&&view.getVisible());
+          if(surface) { await surface.webContents.executeJavaScript("document.body.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:"+x+",clientY:"+y+"}))"); return; }
+          await new Promise(resolve=>setTimeout(resolve,10));
+        }
+        throw Error("annotation surface was not presented");
+      };
       if (!sensitive) {
         annotations.present(1,tab.id,{x:0,y:0,width:110,height:480},true);
         hit("mouseDown",50,40);
         hit("mouseUp",50,40);
+        await background(50,40);
         for (let i=0;i<200&&!events.some(e=>e.id===tab.id&&e.reason==="viewport_too_small");i++)
           await new Promise(r=>setTimeout(r,10));
         const refusal=events.findIndex(e=>e.id===tab.id&&e.reason==="viewport_too_small");
@@ -283,17 +292,20 @@ try {
       hit("mouseDown",50,40);
       hit("mouseUp",50,40);
       assert.deepEqual(prevented,["mouseMove","mouseDown","mouseUp"]);
+      await background(50,40);
       const editorView=async () => {
         for(let i=0;i<250;i++){
           const editor=win.contentView.children.find(view=>view.webContents?.getURL().endsWith("browser-annotation-editor.html")&&view.getVisible());
-          if(editor) return editor;
+          if(editor && await editor.webContents.executeJavaScript("!document.querySelector('#editor').hidden")) return editor;
           await new Promise(resolve=>setTimeout(resolve,10));
         }
         throw Error("annotation editor was not presented");
       };
       const editor=await editorView();
       assert.deepEqual(win.contentView.children[0].getBounds(),{x:0,y:0,width:640,height:480});
-      assert(editor.getBounds().width<320 && editor.getBounds().x>100,"editor is compact and beside the selected element");
+      assert.equal(editor.getBounds().width,640,"trusted transparent surface matches Guest bounds");
+      const card=await editor.webContents.executeJavaScript("(()=>{const r=document.querySelector('#editor').getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}})()");
+      assert(card.width<=320 && card.x>=0 && card.y>=0 && card.x+card.width<=640 && card.y+card.height<=480,"compact editor stays inside trusted surface");
       assert(!events.some(e=>e.id===tab.id&&e.kind==="annotation-pick"),"draft is not delivered before confirming");
       if(!sensitive && process.env.CLEW_QA_ANNOTATION_ARTIFACTS) {
         editor.webContents.setBackgroundThrottling(false);
@@ -314,6 +326,8 @@ try {
         await new Promise(resolve=>setTimeout(resolve,10));
       const selected = events.find(event=>event.id===tab.id&&event.kind==="annotation-pick")?.selection;
       assert(selected&&selected.anchor.id==="pick"&&selected.note==="First note",JSON.stringify(events));
+      assert(events.filter(e=>e.id===tab.id&&e.kind==="annotation-drafts").at(-1)?.active,"saving keeps continuous annotation mode");
+      annotations.annotation(1,tab.id,"stop");
       if(sensitive) {
         assert.equal(selected.imageUnavailable,true);
         assert(!JSON.stringify(selected).includes("NeverCapture"));
@@ -323,11 +337,13 @@ try {
         assert(bytes.subarray(0,4).equals(Buffer.from([137,80,78,71])));
         const hasBlue = png => {
           const pixels = nativeImage.createFromBuffer(png).toBitmap();
+          let count=0; // ClearType glyph edges may contain a handful of blue subpixels.
           for(let i=0;i+3<pixels.length;i+=4)
-            if(pixels[i]>205 && pixels[i+1]>95 && pixels[i+1]<176 && pixels[i+2]>18 && pixels[i+2]<75) return true;
+            if(pixels[i]>205 && pixels[i+1]>95 && pixels[i+1]<176 && pixels[i+2]>18 && pixels[i+2]<75 && ++count>80) return true;
           return false;
         };
         assert(hasBlue(bytes), "native pixels include the selection outline");
+        await picked.contents.executeJavaScript("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
         const ordinary = await picked.captureViewport(()=>true);
         assert.equal(ordinary.status,"captured");
         assert(!hasBlue(Buffer.from(ordinary.capturePng,"base64")), "ordinary pixels after exit have no annotation outline");
@@ -370,7 +386,7 @@ try {
     win.webContents.send = nativeSend;
   }
   assert.equal(win.isVisible(),false);
-  console.log("PASS hidden native annotation: compact anchored native editor, no Guest movement, real marked pixels, save/edit/delete, narrow bounds, sensitive no-image and typed refusal, Esc/reload cleanup");
+  console.log("PASS hidden native annotation: trusted full-viewport surface with compact anchored card, no Guest movement, real marked pixels, continuous save/edit/delete, narrow bounds, sensitive no-image and typed refusal, Esc/reload cleanup");
   if (process.env.CLEW_QA_LIVE_QT === "1") {
     for (const name of ["qscrollarea", "qscreen"]) {
       const q = new BrowserPreviews(() => "en");

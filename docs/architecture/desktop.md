@@ -26,6 +26,9 @@ Renderer 装配仍按窗口拥有一次事件订阅、原会话/写端映射、S
 | `renderer/delivery-coordinator.ts` | 绑定来源会话/连接的用户输入认领与投递协调；以真实记录回执确认，不从接纳推断模型已读。 |
 | `renderer/workspace-presentation.ts` | 用户/工具请求的展现意图；与 `workbench-display` 回读的实际 DOM 可见性分开，仍由宿主判授权。 |
 | `renderer/transcript-viewport.ts` | 对话局部滚动、跟随与阅读位置；不改执行顺序、输入或持久记录。 |
+| `renderer/annotation-draft-owner.ts` | 窗口级来源浏览器/文档/批注版本投影、附加关系和真实 input ID 提交快照；正文与真实目标仍由 main 持有，不复制权限或建立新发送链。 |
+
+批注的可信透明 `WebContentsView` 由 `main/browser-annotation-editor.ts` 与专用 preload 拥有，页面只绘制不可交互选框；`browser-preview.ts` 沿原控制权和截图资格执行，isolated DOM 保留真实 Element 身份。`BrowserAnnotationAttachment` 只向主进程请求编辑/删除；普通聊天提交复用既有图片暂存、Start/Steer/Queue 与 `delivery-coordinator` 真实回执，迟到清理同时核对文档及保存版本。`browser-annotation-delivery.ts` 只编码/校验用户内容，`SentBrowserAnnotations` 作可逆只读显示，既有历史图片仍由 `HistoryImages` 管理。
 
 这些模块在 `desktop/src/` 下，入口组合既有 owner；不是新的并行状态库或另一套执行循环。
 

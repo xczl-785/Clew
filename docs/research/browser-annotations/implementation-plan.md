@@ -44,6 +44,14 @@ main 发布来源浏览器的草稿快照（active/editing/available/drafts）�
 
 ## 验证与当前阶段
 
-当前进入第 1、2 片。H5 视觉已通过；正式实施、原生窗口与供应商调用尚未验收。
+第 1–4 片已完成实施、定向验证和 Windows 目录打包；当前等待用户正式窗口体验。H5 视觉已通过；真实供应商尚未验收。
+
+已获得的证据：48 项编码/来源版本/输入恢复/图片所有权定向测试通过；完整 renderer 夹具覆盖保存不执行、原位编辑、来源隔离、既有普通图与批注截图合发、真实回执及失败取回重试不重复合成；真实 Electron 隐藏窗口夹具覆盖可信 surface、真实 PNG、暂停恢复、文档与保存双版本、deferred cleanup、surface 异常退出保留草稿；旧截图观察夹具保留敏感无图与私密拒绝。TypeScript/build 和 `cargo check --locked -p clew --all-targets` 通过。
+
+边界：Rust `cargo fmt --all -- --check` 报现有基线格式差异，本次未改 Rust 或扩大格式修改；shell 全套有未涉及的 peer-thread 唤醒用例失败（expected 2 / actual 0），未修该范围外模块，批注相关定向用例通过。打包与原生夹具不等于真实供应商验收。
+
+Windows 交付执行 `npm run package:dir`，目录入口为 `desktop/release/win-unpacked/Clew Desktop.exe`，需保留整个目录。已核对 ASAR 内正式 renderer、可信 surface HTML/preload、双版本守卫及 sidecar 存在；未重启用户现有应用或替换日常安装。原生 surface 进程故障会撤下选取并保留已保存草稿，夹具另验同文档新版保存/取消与延后清理；失败取回两图输入后重试仍精确两图。
+
+维护入口：`node --test src/renderer/annotation-draft-owner.test.mjs test/browser-annotation-delivery.test.mjs`、`node test/browser-annotation-presentation-check.mjs`、`node test/browser-annotation-composer-check.mjs`、`node test/e2e/browser-annotation-headless-check.mjs`、`node test/e2e/browser-annotation-native-check.mjs`；旧完整观察夹具通过 `CLEW_QA_TMPDIR=<repo>/.scratch node test/e2e/browser-observation-native-hidden-check.mjs` 重跑。命令均在 `desktop` 执行，画像/临时 profile 不触碰用户日常数据。
 
 验证分层：编码/草稿/版本纯测试；真实 Chromium DOM 与卡片交互；主进程 current/revision/权限与截图夹具；原生 Electron 的透明 sibling、焦点、滚动、点击穿透、拖动及缩窄。真实模型调用不作为核心行为的唯一证据。Rust wire/Cargo 若未变不增加无关 Cargo 检查；公共类型按项目要求补全目标检查。

@@ -16,6 +16,9 @@ import { positiveSequence, sameEditInput } from "../edit-input-facts";
 import { ConversationTitle } from "./ConversationTitle";
 import { MAX_DRAFT_IMAGES, type ImageDraftRow } from "./image-drafts";
 import { useImageDraftOwner, type ImageDraftSource } from "./image-draft-owner";
+import { AnnotationDraftOwner, annotationDraftGuard, type AnnotationDraftRow, type AnnotationSubmission } from "./annotation-draft-owner";
+import { BrowserAnnotationAttachment } from "./BrowserAnnotationAttachment";
+import { annotationImage, encodeBrowserAnnotations, decodeBrowserAnnotations } from "./browser-annotation-delivery";
 import { HistoryImages, ImageDraftStrip, imageError } from "./ImageAttachments";
 import {
   toastNotice,
@@ -329,6 +332,12 @@ function Conversation({
   draft,
   draftSkills,
   imageRows,
+  annotationRows = [],
+  annotationBusy = false,
+  annotationEditing = false,
+  editAnnotation,
+  removeAnnotation,
+  detachAnnotations,
   pickImages,
   addImages,
   removeImage,
@@ -409,6 +418,12 @@ function Conversation({
   draft: string;
   draftSkills: readonly DraftSkill[];
   imageRows: readonly ImageDraftRow[];
+  annotationRows?: readonly AnnotationDraftRow[];
+  annotationBusy?: boolean;
+  annotationEditing?: boolean;
+  editAnnotation?: (row: AnnotationDraftRow) => void;
+  removeAnnotation?: (row: AnnotationDraftRow) => void;
+  detachAnnotations?: () => void;
   pickImages: () => Promise<void>;
   addImages: (files: File[]) => Promise<void>;
   removeImage: (id: string) => void;
@@ -637,11 +652,13 @@ function Conversation({
     (imageRows.some((row) => row.status !== "ready") || coldImageUnsupported);
   const [imageDrag, setImageDrag] = useState(false);
   const imageInputDisabled =
-    !project || lockedHistory || waiting || historyBusy;
+    !project || lockedHistory || waiting || historyBusy || annotationBusy;
   const canSubmit =
     !!project &&
     !lockedHistory &&
-    (!!draft.trim() || imageRows.length > 0) &&
+    (!!draft.trim() || imageRows.length > 0 || annotationRows.length > 0) &&
+    !annotationBusy && !annotationEditing && annotationRows.length <= 5 &&
+    !(annotationRows.some(row => !!row.draft.image) && (coldImageUnsupported || imageRows.length >= MAX_DRAFT_IMAGES)) &&
     !imageBlocked &&
     !waiting &&
     !historyBusy &&
@@ -1532,8 +1549,8 @@ function Conversation({
                                       )
                                   : tr("待发")}
                               </span>
-                              <span className="queued-text" title={q.text}>
-                                {q.text}
+                              <span className="queued-text" title={decodeBrowserAnnotations(q.text)?.text ?? q.text}>
+                                {decodeBrowserAnnotations(q.text) ? `${decodeBrowserAnnotations(q.text)!.text} · ${decodeBrowserAnnotations(q.text)!.annotations.length} ${translate("条注释", "annotation(s)", "條註解")}` : q.text}
                                 {!!q.images?.length && (
                                   <small>
                                     {translate(
@@ -1739,6 +1756,9 @@ function Conversation({
                   send();
                 }}
               >
+                <BrowserAnnotationAttachment rows={annotationRows} disabled={waiting || annotationBusy || annotationEditing} edit={row => editAnnotation?.(row)} remove={row => removeAnnotation?.(row)} detach={() => detachAnnotations?.()}/>
+                {annotationRows.length > 5 && <p className="image-note" role="alert">{translate("每次最多发送 5 条批注，请移除部分批注后重试。", "Send up to 5 annotations at a time. Remove some annotations first.", "每次最多傳送 5 條批註，請移除部分批註後重試。")}</p>}
+                {annotationRows.some(row => !!row.draft.image) && (coldImageUnsupported || imageRows.length >= MAX_DRAFT_IMAGES) && <p className="image-note" role="alert">{translate("批注截图需要一个图片附件名额及支持图片的模型。请调整图片或模型后发送。", "Annotation screenshots need one image attachment slot and a model that supports images.", "批註截圖需要一個圖片附件名額及支援圖片的模型。請調整圖片或模型後傳送。")}</p>}
                 <ImageDraftStrip
                   rows={imageRows}
                   remove={(id) => {
@@ -2126,6 +2146,13 @@ function Conversation({
 }
 function App() {
   const imageDrafts = useImageDraftOwner(api, imageError);
+  const [, annotationRevision] = useState(0);
+  const [annotationDrafts] = useState(() => new AnnotationDraftOwner(() => annotationRevision(value => value + 1)));
+  const [annotationPreparing, setAnnotationPreparing] = useState<Set<string>>(() => new Set());
+  const annotationPreparationLocks = useRef(new Set<string>());
+  useEffect(() => api.onBrowserPreview(event => {
+    if (event.kind === "annotation-drafts") annotationDrafts.accept(event);
+  }), [annotationDrafts]);
   // Like the live TUI process, later view launches can inherit the last accepted
   // choice. On cold startup only the shared Rust model resolver supplies it.
   const [workbenchModel, setWorkbenchModel] = useState<WorkingModel>();
@@ -2658,7 +2685,10 @@ function App() {
           ...(steeredSkills.current.get(sid) ?? []),
           input,
         ]),
-      recordImages: (sid, inputId) => imageDrafts.record(sid, inputId),
+      recordImages: (sid, inputId) => {
+        imageDrafts.record(sid, inputId);
+        for (const row of annotationDrafts.record(sid, inputId)) void api.browserAnnotation(row.browser, "remove", row.draft.number, annotationDraftGuard(row)).catch(() => {});
+      },
       holdQueueOnTerminal: (sid) => {
         armed.current.delete(sid);
         queueDue.current.delete(sid);
@@ -2696,6 +2726,21 @@ function App() {
     return tid ? byThread(view.pid, tid) : view.key;
   };
   const dk = sourceDraftKey(v);
+  useEffect(() => {
+    const cancelOutside = (event: MouseEvent) => {
+      const scope = liveSelection.current.sel;
+      const browsers = annotationDrafts.editingBrowsers(scope);
+      if (!browsers.length) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      for (const browser of browsers)
+        void api
+          .browserAnnotation(browser, "stop")
+          .catch((error) => fail(apiError(error)));
+    };
+    document.addEventListener("click", cancelOutside, true);
+    return () => document.removeEventListener("click", cancelOutside, true);
+  }, [annotationDrafts]);
   const draft = (dk && ui.drafts[dk]) || "";
   const draftVersions = useRef(new Map<string, number>());
   const editDraft = (key: string, text: string, operation?: DraftChange) => {
@@ -4016,7 +4061,7 @@ function App() {
       patchView(origin.key, (view) => ({ ...view, busy: false }));
     }
   };
-  const execute = async (text?: string) => {
+  const execute = async (text?: string, annotationRows?: AnnotationSubmission, plainText = text) => {
     if (
       !v ||
       !p ||
@@ -4091,6 +4136,7 @@ function App() {
             ? imageDrafts.rows(k).map((row) => row.image!.ref)
             : undefined,
         };
+        if (annotationRows?.length && !annotationDrafts.current(annotationRows)) throw Error("annotation_draft_changed");
         setLocal((state) => {
           const reserved = reserveInput(state, actual, input);
           return draftVersions.current.get(storedKey) === originalVersion
@@ -4101,6 +4147,8 @@ function App() {
                 draftSkills: state.draftSkills,
               };
         });
+        if (annotationRows?.length) annotationDrafts.claim(sid, inputId, annotationRows);
+        if (annotationRows?.length && draftVersions.current.get(storedKey) === originalVersion) setLocal(state => state.drafts[storedKey] === plainText ? withDraft(state, storedKey, "") : state);
         // The original new-draft key may have just migrated to a thread key.
         if (
           actual !== storedKey &&
@@ -4309,6 +4357,7 @@ function App() {
     )
       return;
     const first = queueFor(key)[0];
+    if (owner) annotationDrafts.rebind(first.id, sid, owner.key);
     if (
       first.images?.length &&
       !imageDrafts.ready("input:" + first.id, first.images)
@@ -4612,7 +4661,7 @@ function App() {
     if (armed.current.has(sid)) dispatch.current(sid);
     queueMicrotask(() => resumeIdleFollowup.current(sid));
   };
-  const enqueue = (text: string, kind: "text" | "compact" = "text") => {
+  const enqueue = (text: string, kind: "text" | "compact" = "text", annotationRows?: AnnotationSubmission) => {
     if (!v?.sid || !dk || (!text.trim() && !imageDrafts.rows(v.key).length))
       return;
     const rows = kind === "text" ? imageDrafts.rows(v.key) : [];
@@ -4626,6 +4675,7 @@ function App() {
     if (!uiCurrent.current.queuedSteers?.[dk]) armed.current.set(sid, dk);
     const skills = uiCurrent.current.draftSkills?.[dk];
     const id = crypto.randomUUID();
+    if (annotationRows?.length) annotationDrafts.claim(sid, id, annotationRows);
     const images = rows.length ? rows.map((row) => row.image!.ref) : undefined;
     if (images) imageDrafts.move(v.key, "input:" + id);
     setQueue(
@@ -4643,6 +4693,97 @@ function App() {
       true,
     );
   };
+  const submitComposer = async (text: string, queued = false) => {
+    const origin = v;
+    if (!origin || !p || annotationPreparationLocks.current.has(origin.key))
+      return;
+    const rows = annotationDrafts.rows(origin.key).map((row) => ({ ...row }));
+    if (!rows.length) {
+      if (queued) enqueue(text);
+      else await execute(text);
+      return;
+    }
+    if (rows.length > 5 || annotationDrafts.editing(origin.key)) return;
+    const sourceKey = sourceDraftKey(origin);
+    const version = draftVersions.current.get(sourceKey);
+    const stage = "annotation-compose:" + crypto.randomUUID();
+    const preparedIds = new Set<string>();
+    annotationPreparationLocks.current.add(origin.key);
+    setAnnotationPreparing((old) => new Set(old).add(origin.key));
+    const current = () => {
+      const selected = liveSelection.current;
+      return (
+        selected.pid === origin.pid &&
+        selected.sel === origin.key &&
+        !selected.settingsRoute &&
+        !selected.dlg &&
+        annotationDrafts.current(rows) &&
+        !annotationDrafts.editing(origin.key) &&
+        draftVersions.current.get(sourceKey) === version
+      );
+    };
+    try {
+      const drafts = rows.map((row, i) => ({ ...row.draft, number: i + 1 }));
+      const encoded = encodeBrowserAnnotations(
+        drafts,
+        text,
+        new Date().toISOString(),
+      );
+      const file = await annotationImage(drafts);
+      if (!current()) return;
+      if (file) {
+        if (imageDrafts.rows(origin.key).length >= MAX_DRAFT_IMAGES)
+          throw Error("image_count");
+        await imageDrafts.prepare(
+          stage,
+          {
+            projectId: origin.pid,
+            threadId:
+              origin.tid ||
+              (origin.sid && live(origin.sid).thread) ||
+              undefined,
+          },
+          [file],
+          fail,
+          1,
+        );
+        const prepared = imageDrafts.rows(stage);
+        if (prepared.length !== 1 || prepared[0].status !== "ready")
+          throw Error("annotation_image");
+        if (!current()) return;
+        if (imageDrafts.rows(origin.key).length >= MAX_DRAFT_IMAGES)
+          throw Error("image_count");
+        for (const row of prepared) preparedIds.add(row.id);
+        imageDrafts.merge([origin.key, stage], origin.key);
+      }
+      if (!current()) return;
+      if (queued) {
+        enqueue(encoded, "text", rows);
+        await persistDelivery();
+      } else await execute(encoded, rows, text);
+    } catch (error) {
+      patchView(origin.key, (old) => ({
+        ...old,
+        error: /image_count/.test(errText(error))
+          ? imageError(error)
+          : translate(
+              "批注未能提交，草稿已保留。",
+              "Could not submit annotations. Drafts are preserved.",
+              "批註未能提交，草稿已保留。",
+            ),
+      }));
+    } finally {
+      imageDrafts.discard(stage);
+      for (const row of imageDrafts.rows(origin.key))
+        if (preparedIds.has(row.id)) imageDrafts.remove(origin.key, row.id);
+      annotationPreparationLocks.current.delete(origin.key);
+      setAnnotationPreparing((old) => {
+        const next = new Set(old);
+        next.delete(origin.key);
+        return next;
+      });
+    }
+  };
   const unqueue = (id: string) => {
     if (
       !dk ||
@@ -4651,6 +4792,7 @@ function App() {
     )
       return;
     imageDrafts.discard("input:" + id);
+    for (const row of annotationDrafts.discardInput(id)) void api.browserAnnotation(row.browser, "remove", row.draft.number, annotationDraftGuard(row)).catch(() => {});
     setQueue(dk, (q) => q.filter((item) => item.id !== id));
   };
   const restoreQueued = (id: string) => {
@@ -4662,7 +4804,11 @@ function App() {
       (v.sid && queueLocks.current.has(v.sid))
     )
       return;
-    if (uiCurrent.current.drafts[dk] || imageDrafts.rows(v.key).length) {
+    if (
+      uiCurrent.current.drafts[dk] ||
+      imageDrafts.rows(v.key).length ||
+      annotationDrafts.rows(v.key).length
+    ) {
       fail(
         translate(
           "请先处理当前草稿，再取回待发消息。",
@@ -4674,8 +4820,23 @@ function App() {
     }
     const item = queueFor(dk).find((q) => q.id === id);
     if (!item) return;
-    if (item.images?.length)
-      imageDrafts.restore("input:" + id, v.key, item.images);
+    const annotation = decodeBrowserAnnotations(item.text);
+    const regenerateScreenshot =
+      annotation && annotationDrafts.hasCapturedImages(id);
+    let restoredImages = item.images;
+    if (regenerateScreenshot && restoredImages?.length) {
+      const generated = imageDrafts.rows("input:" + id).at(-1);
+      if (generated && generated.image?.ref.id === restoredImages.at(-1)?.id)
+        imageDrafts.remove("input:" + id, generated.id);
+      restoredImages = restoredImages.slice(0, -1);
+    }
+    if (annotation && !annotationDrafts.restoreInput(id))
+      annotationDrafts.import(
+        v.key,
+        annotation.annotations.map((draft) => ({ ...draft })),
+      );
+    if (restoredImages?.length)
+      imageDrafts.restore("input:" + id, v.key, restoredImages);
     setLocal((state) =>
       withDraft(
         withQueue(
@@ -4684,7 +4845,7 @@ function App() {
           queueItems(state, dk).filter((q) => q.id !== id),
         ),
         dk,
-        item.text,
+        annotation?.text ?? item.text,
         item.skills,
       ),
     );
@@ -5783,6 +5944,23 @@ function App() {
         draft={draft}
         draftSkills={ui.draftSkills?.[dk] ?? []}
         imageRows={imageDrafts.rows(visibleView?.key ?? "")}
+        annotationRows={annotationDrafts.rows(visibleView?.key ?? "")}
+        annotationBusy={annotationPreparing.has(visibleView?.key ?? "")}
+        annotationEditing={annotationDrafts.editing(visibleView?.key ?? "")}
+        detachAnnotations={() => { if (visibleView) annotationDrafts.detach(visibleView.key); }}
+        removeAnnotation={row => {
+          if (row.available) void api.browserAnnotation(row.browser, "remove", row.draft.number, annotationDraftGuard(row)).then(result => { if (result.ok) annotationDrafts.remove(row.key); else fail(translate("未能删除批注，请重试。", "Could not delete the annotation. Try again.", "未能刪除批註，請重試。")); }).catch(error => fail(apiError(error)));
+          else annotationDrafts.remove(row.key);
+        }}
+        editAnnotation={row => {
+          if (!row.available || !visibleView || visibleView.key !== v?.key || !workspace.items.some(page => page.id === row.browser)) return;
+          workspace.select(row.browser);
+          revealWorkspace();
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (liveSelection.current.sel !== row.scope) return;
+            void api.browserAnnotation(row.browser, "edit", row.draft.number, annotationDraftGuard(row)).then(result => { if (!result.ok) fail(translate("来源页面暂时无法编辑，请显示页面后重试。", "Show the source page and try editing again.", "來源網頁暫時無法編輯，請顯示網頁後重試。")); }).catch(error => fail(apiError(error)));
+          }));
+        }}
         pickImages={() => prepareDraftImages("picker")}
         addImages={(files) => prepareDraftImages(files)}
         removeImage={(id) => {
@@ -5842,7 +6020,7 @@ function App() {
               }
             : undefined
         }
-        act={execute}
+        act={text => submitComposer(text)}
         archiveFailure={inlineArchiveFailure}
         dismissArchiveFailure={() => {
           if (inlineArchiveFailure)
@@ -5936,7 +6114,7 @@ function App() {
         canPromoteQueued={!!(v?.sid && activeSteerScope(v.sid))}
         promoteQueued={(id) => void promoteQueued(id)}
         reconcileQueued={() => void reconcileQueued()}
-        queueItem={enqueue}
+        queueItem={text => { void submitComposer(text, true); }}
         unqueue={unqueue}
         restoreQueued={restoreQueued}
         startQueue={() => void manualQueue()}
@@ -5975,61 +6153,14 @@ function App() {
           close={closeWorkspace}
           returnTo={restoreRightFocus}
           annotationDelivery={
-            (!v.archiveState || v.archiveState === "active") && dk
-              ? async (text, file, annotationCurrent) => {
-                  const origin = v;
-                  const stillCurrent = () => {
-                    const sel = liveSelection.current;
-                    const current = viewRefs.current[sel.sel];
-                    return annotationCurrent() && current && sel.pid === p.id &&
-                      sel.sel === origin.key && !sel.settingsRoute && !sel.dlg &&
-                      (!current.archiveState || current.archiveState === "active") &&
-                      !locks.current.has(origin.key) && sourceDraftKey(current) === dk;
-                  };
-                  if (origin.busy || !stillCurrent() || queueFor(dk).length >= 32 ||
-                      uiCurrent.current.queuedSteers?.[dk] ||
-                      pendingSentEdit(p.id, origin.tid || (origin.sid && live(origin.sid).thread) || ""))
-                    return false;
-                  let sid = origin.sid;
-                  if (!sid || live(sid).status === "closed") sid = await execute();
-                  if (!sid || !stillCurrent() || !["idle","running"].includes(live(sid).status)) return false;
-                  const id = crypto.randomUUID();
-                  const stage = "annotation:" + id;
-                  let images: DesktopQueueItem["images"];
-                  if (file) {
-                    await imageDrafts.prepare(stage,{
-                      projectId:p.id, threadId:live(sid).thread || origin.tid || undefined,
-                    },[file],fail,1);
-                    const row=imageDrafts.rows(stage)[0];
-                    if (!stillCurrent() || row?.status!=="ready" || !row.image) {
-                      imageDrafts.discard(stage);
-                      return false;
-                    }
-                    images=[row.image.ref];
-                  }
-                  if (queueFor(dk).length>=32 || !stillCurrent() || uiCurrent.current.queuedSteers?.[dk]) {
-                    imageDrafts.discard(stage);
-                    return false;
-                  }
-                  const wasArmed = armed.current.get(sid) === dk;
-                  const wasEmpty = queueFor(dk).length === 0;
-                  if(images) imageDrafts.move(stage,"input:"+id);
-                  setQueue(dk, items=>[...items,{id,text,images,kind:"annotation"}]);
-                  try {
-                    await persistDelivery();
-                  } catch(error) {
-                    setQueue(dk,items=>items.filter(item=>item.id!==id));
-                    imageDrafts.discard("input:"+id);
-                    throw error;
-                  }
-                  // A committed queue row owns delivery. Later transport
-                  // errors stay on the normal writer/receipt path, not in
-                  // the unrelated composer or a second browser send.
-                  if (armAnnotationQueue(armed.current.get(sid)===dk,wasArmed,wasEmpty,queueFor(dk)[0]?.id,id)) {
-                    armed.current.set(sid,dk);
-                    dispatch.current(sid);
-                  }
-                  return true;
+            v && (!v.archiveState || v.archiveState === "active")
+              ? {
+                  bind: browser => annotationDrafts.bind(browser, v.key),
+                  finish: () => {
+                    if (liveSelection.current.sel !== v.key) return;
+                    workspace.setExpanded(false);
+                    setFocusConversation({ key: v.key, revision: Date.now() });
+                  },
                 }
               : undefined
           }

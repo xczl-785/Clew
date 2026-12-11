@@ -9,9 +9,13 @@ import {
 } from "./browser-control.ts";
 import {
   BrowserAnnotationEditor,
-  annotationEditorBounds,
+  type AnnotationSurfaceAction,
+  type AnnotationSurfaceState,
 } from "./browser-annotation-editor.ts";
-import { runBrowserAnnotation } from "./browser-annotation-dom.ts";
+import {
+  runBrowserAnnotation,
+  type AnnotationLayout,
+} from "./browser-annotation-dom.ts";
 import {
   navigateBrowserFragment,
   runBrowserProgram,
@@ -120,6 +124,7 @@ type Preview = {
   escape: boolean;
   annotation?: Annotation;
   annotationDrafts?: Map<number, BrowserAnnotationSelection>;
+  annotationCleanup?: Map<number, string>;
 };
 type Annotation = {
   guest: Guest;
@@ -128,6 +133,14 @@ type Annotation = {
   number: number;
   busy: boolean;
   locked: boolean;
+  operation: number;
+  active: boolean;
+  hidden: boolean;
+  suspended?: boolean;
+  saving?: boolean;
+  layoutBusy?: boolean;
+  layout: AnnotationLayout;
+  editing?: AnnotationSurfaceState["editing"];
   editor?: BrowserAnnotationEditor;
   latest?: { x: number; y: number };
 };
@@ -434,11 +447,13 @@ export class BrowserPreviews {
     wc.on("before-mouse-event", (event, mouse) => {
       const pick = tab.annotation;
       if (!pick || !this.currentAnnotation(tab, pick)) return;
+      if (mouse.type === "mouseWheel" && !pick.locked) return;
       event.preventDefault(); // before Blink/page listeners, even capture handlers
       const point = {
         x: mouse.x / wc.getZoomFactor(),
         y: mouse.y / wc.getZoomFactor(),
       };
+      if (pick.editor) return; // Trusted surface owns selection while visible.
       if (mouse.type === "mouseMove" && !pick.locked) {
         pick.latest = point;
         void this.hoverAnnotation(tab, pick);
@@ -468,8 +483,10 @@ export class BrowserPreviews {
       }
       if (pick && this.currentAnnotation(tab, pick) && !input.isComposing) {
         event.preventDefault();
-        if (input.type === "keyDown" && input.key === "Escape")
-          this.clearAnnotation(tab);
+        if (input.type === "keyDown" && input.key === "Escape") {
+          if (pick.editing) this.finishAnnotationEdit(tab, pick);
+          else this.clearAnnotation(tab);
+        }
         if (
           input.type === "keyDown" &&
           !pick.locked &&
@@ -1123,16 +1140,331 @@ export class BrowserPreviews {
     return { target };
   }
 
+  private annotationSnapshot(tab: Preview, available = true) {
+    const pick = tab.annotation;
+    this.emit(tab, {
+      id: tab.id,
+      kind: "annotation-drafts",
+      documentRevision: tab.documentRevision,
+      drafts: [...(tab.annotationDrafts?.values() ?? [])],
+      active: !!pick?.active && !pick.suspended,
+      editing: !!pick?.editing,
+      available,
+    });
+  }
+
+  private surfaceState(tab: Preview, pick: Annotation): AnnotationSurfaceState {
+    return {
+      locale: this.locale(),
+      theme: this.annotationTheme(),
+      active: pick.active,
+      hidden: pick.hidden,
+      drafts: [...(tab.annotationDrafts?.values() ?? [])].map(
+        ({ image: _image, ...draft }) => draft,
+      ),
+      layout: pick.layout,
+      zoom: pick.guest.view.webContents.getZoomFactor(),
+      ...(pick.editing
+        ? {
+            editing: {
+              ...pick.editing,
+              selection: { ...pick.editing.selection, image: undefined },
+            },
+          }
+        : {}),
+    };
+  }
+
+  private async updateAnnotationSurface(tab: Preview, pick: Annotation) {
+    if (!this.currentAnnotation(tab, pick) || pick.layoutBusy) return;
+    pick.layoutBusy = true;
+    try {
+      const layout = await runBrowserAnnotation(pick.guest.view.webContents, {
+        kind: "layout",
+        href: pick.href,
+      });
+      if (!this.currentAnnotation(tab, pick)) return;
+      if (layout && typeof layout === "object" && "markers" in layout)
+        pick.layout = layout;
+      pick.editor?.update(this.surfaceState(tab, pick));
+    } catch {
+    } finally {
+      pick.layoutBusy = false;
+    }
+  }
+
+  private async mountAnnotationSurface(tab: Preview, pick: Annotation) {
+    const editor = (pick.editor = new BrowserAnnotationEditor());
+    const mounted = await editor.mount(
+      tab.owner,
+      pick.guest.view.getBounds(),
+      this.surfaceState(tab, pick),
+      () => this.currentAnnotation(tab, pick),
+      (value) => {
+        void this.annotationSurfaceAction(tab, pick, value);
+      },
+      () => {
+        if (tab.annotation !== pick) return;
+        this.emit(tab, {
+          id: tab.id,
+          kind: "annotation-pick",
+          reason: "editor_unavailable",
+        });
+        this.clearAnnotation(tab);
+      },
+    );
+    if (!mounted && tab.annotation === pick) {
+      this.emit(tab, {
+        id: tab.id,
+        kind: "annotation-pick",
+        reason: "editor_unavailable",
+      });
+      this.clearAnnotation(tab);
+      return;
+    }
+    await this.updateAnnotationSurface(tab, pick);
+  }
+
+  private async annotationSurfaceAction(
+    tab: Preview,
+    pick: Annotation,
+    value: AnnotationSurfaceAction,
+  ) {
+    if (!this.currentAnnotation(tab, pick)) return;
+    const wc = pick.guest.view.webContents;
+    if (value.action === "layout") {
+      await this.updateAnnotationSurface(tab, pick);
+      return;
+    }
+    if (value.action === "cancel") {
+      this.finishAnnotationEdit(tab, pick);
+      return;
+    }
+    if (value.action === "save") {
+      if (
+        !pick.editing ||
+        pick.saving ||
+        !value.note?.trim() ||
+        value.note.length > 600 ||
+        "reason" in this.annotationSource(tab)
+      )
+        return;
+      pick.saving = true;
+      const editing = pick.editing;
+      try {
+        const committed = await runBrowserAnnotation(wc, {
+          kind: "commit",
+          href: pick.href,
+          number: editing.selection.number,
+          note: value.note.trim(),
+        });
+        if (!this.currentAnnotation(tab, pick) || pick.editing !== editing)
+          return;
+        if (committed === true) {
+          const draft = {
+            ...editing.selection,
+            note: value.note.trim(),
+            draftRevision: randomUUID(),
+          };
+          (tab.annotationDrafts ??= new Map()).set(draft.number, draft);
+          this.emit(tab, {
+            id: tab.id,
+            kind: "annotation-pick",
+            selection: draft,
+          });
+        } else
+          this.emit(tab, {
+            id: tab.id,
+            kind: "annotation-pick",
+            reason: "document_unverified",
+          });
+        this.finishAnnotationEdit(tab, pick);
+      } finally {
+        pick.saving = false;
+      }
+      return;
+    }
+    if (value.action === "scroll") {
+      if (
+        pick.locked ||
+        pick.editing ||
+        typeof value.x !== "number" ||
+        typeof value.y !== "number"
+      )
+        return;
+      const bounds = pick.guest.view.getBounds();
+      if (
+        value.x < 0 ||
+        value.y < 0 ||
+        value.x > bounds.width ||
+        value.y > bounds.height
+      )
+        return;
+      wc.sendInputEvent({
+        type: "mouseWheel",
+        x: Math.round(value.x),
+        y: Math.round(value.y),
+        deltaX: Math.max(-600, Math.min(600, value.deltaX || 0)),
+        deltaY: Math.max(-600, Math.min(600, value.deltaY || 0)),
+        canScroll: true,
+      });
+      return;
+    }
+    if (value.action === "hover" || value.action === "pick") {
+      if (
+        !pick.active ||
+        pick.locked ||
+        typeof value.x !== "number" ||
+        typeof value.y !== "number"
+      )
+        return;
+      const zoom = wc.getZoomFactor(),
+        bounds = pick.guest.view.getBounds();
+      if (
+        value.x < 0 ||
+        value.y < 0 ||
+        value.x > bounds.width ||
+        value.y > bounds.height
+      )
+        return;
+      const point = { x: value.x / zoom, y: value.y / zoom };
+      if (value.action === "hover") {
+        pick.latest = point;
+        void this.hoverAnnotation(tab, pick);
+      } else {
+        const number = [1, 2, 3, 4, 5].find(
+          (n) => !tab.annotationDrafts?.has(n),
+        );
+        if (!number) {
+          this.emit(tab, {
+            id: tab.id,
+            kind: "annotation-pick",
+            reason: "busy",
+          });
+          return;
+        }
+        pick.number = number;
+        pick.locked = true;
+        await this.lockAnnotation(tab, pick, point);
+      }
+      return;
+    }
+    this.annotation(tab.document, tab.id, value.action, value.number);
+  }
+
+  private finishAnnotationEdit(tab: Preview, pick: Annotation) {
+    if (tab.annotation !== pick) return;
+    const editedNumber = pick.editing?.selection.number;
+    if (editedNumber !== undefined) {
+      const revision = tab.annotationCleanup?.get(editedNumber);
+      tab.annotationCleanup?.delete(editedNumber);
+      if (
+        revision &&
+        tab.annotationDrafts?.get(editedNumber)?.draftRevision === revision
+      ) {
+        tab.annotationDrafts.delete(editedNumber);
+        void runBrowserAnnotation(pick.guest.view.webContents, {
+          kind: "remove",
+          href: pick.href,
+          number: editedNumber,
+        }).catch(() => {});
+      }
+    }
+    pick.editing = undefined;
+    pick.locked = false;
+    void runBrowserAnnotation(pick.guest.view.webContents, {
+      kind: "clear-candidate",
+      href: pick.href,
+    }).catch(() => {});
+    if (!pick.active) {
+      this.clearAnnotation(tab);
+      return;
+    }
+    this.annotationSnapshot(tab);
+    void this.updateAnnotationSurface(tab, pick);
+  }
+
   annotation(
     document: number,
     id: unknown,
     action: unknown,
     number: unknown,
-    note?: unknown,
+    _note?: unknown,
   ): BrowserAnnotationResult {
     const tab = this.get(document, id);
-    if (action === "stop") {
+    if (
+      _note &&
+      typeof _note === "object" &&
+      "documentRevision" in _note &&
+      (typeof _note.documentRevision !== "number" ||
+        !Number.isSafeInteger(_note.documentRevision) ||
+        _note.documentRevision !== tab.documentRevision)
+    )
+      return { ok: false, reason: "document_unverified" };
+    if (
+      (action === "edit" || action === "remove") &&
+      _note &&
+      typeof _note === "object" &&
+      "draftRevision" in _note &&
+      (typeof _note.draftRevision !== "string" ||
+        tab.annotationDrafts?.get(Number(number))?.draftRevision !==
+          _note.draftRevision)
+    )
+      return { ok: false, reason: "document_unverified" };
+    if (
+      action === "remove" &&
+      _note &&
+      typeof _note === "object" &&
+      tab.annotation?.editing?.selection.number === number
+    ) {
+      if ("draftRevision" in _note && typeof _note.draftRevision === "string") {
+        (tab.annotationCleanup ??= new Map()).set(
+          Number(number),
+          _note.draftRevision,
+        );
+        return { ok: true };
+      }
+      return { ok: false, reason: "busy" };
+    }
+    if (action === "stop" || action === "finish") {
+      if (tab.annotation?.editing) {
+        this.finishAnnotationEdit(tab, tab.annotation);
+        return { ok: true };
+      }
       this.clearAnnotation(tab);
+      if (action === "finish")
+        this.emit(tab, {
+          id: tab.id,
+          kind: "annotation-finish",
+          documentRevision: tab.documentRevision,
+        });
+      return { ok: true };
+    }
+    if (action === "clear") {
+      if (tab.annotation?.editing) return { ok: false, reason: "busy" };
+      tab.annotationDrafts?.clear();
+      tab.annotationCleanup?.clear();
+      const wc = tab.guest?.view.webContents;
+      if (wc && !wc.isDestroyed())
+        void runBrowserAnnotation(wc, { kind: "clear" }).catch(() => {});
+      this.annotationSnapshot(tab);
+      if (tab.annotation)
+        void this.updateAnnotationSurface(tab, tab.annotation);
+      return { ok: true };
+    }
+    if (action === "hide") {
+      const pick = tab.annotation;
+      if (!pick || pick.editing || !this.currentAnnotation(tab, pick))
+        return { ok: false, reason: "busy" };
+      pick.hidden = !pick.hidden;
+      void runBrowserAnnotation(pick.guest.view.webContents, {
+        kind: "display",
+        href: pick.href,
+        visible: true,
+        hidden: pick.hidden,
+      })
+        .then(() => this.updateAnnotationSurface(tab, pick))
+        .catch(() => {});
       return { ok: true };
     }
     if (action === "parent" || action === "child") {
@@ -1157,6 +1489,20 @@ export class BrowserPreviews {
       throw Error("invalid_browser_annotation");
     if (action === "remove") {
       tab.annotationDrafts?.delete(number);
+      const wc = tab.guest?.view.webContents;
+      if (wc && !wc.isDestroyed())
+        void runBrowserAnnotation(wc, {
+          kind: "remove",
+          href: tab.state.url,
+          number,
+        }).catch(() => {});
+      if (tab.annotation?.editing?.selection.number === number)
+        this.finishAnnotationEdit(tab, tab.annotation);
+      else {
+        this.annotationSnapshot(tab);
+        if (tab.annotation)
+          void this.updateAnnotationSurface(tab, tab.annotation);
+      }
       return { ok: true };
     }
     const source = this.annotationSource(tab);
@@ -1165,25 +1511,62 @@ export class BrowserPreviews {
       action === "edit" ? tab.annotationDrafts?.get(number) : undefined;
     if (action === "edit" && !saved)
       return { ok: false, reason: "document_unverified" };
-    if (!this.control.beginAnnotation(tab.scope))
-      return { ok: false, reason: "busy" };
-    const pick: Annotation = {
-      guest: tab.guest!,
-      href: tab.state.url,
-      revision: tab.documentRevision,
-      number,
-      busy: false,
-      locked: !!saved,
-    };
-    tab.annotation = pick;
-    this.emit(tab, { id: tab.id, kind: "annotation", active: true });
-    if (saved)
-      void this.editAnnotation(
-        tab,
-        pick,
-        saved,
-        typeof note === "string" ? note.slice(0, 600) : saved.note,
-      );
+    let pick = tab.annotation;
+    if (pick?.editing || pick?.locked) return { ok: false, reason: "busy" };
+    if (!pick) {
+      if (!this.control.beginAnnotation(tab.scope))
+        return { ok: false, reason: "busy" };
+      pick = {
+        guest: tab.guest!,
+        href: tab.state.url,
+        revision: tab.documentRevision,
+        number,
+        busy: false,
+        locked: false,
+        operation: 0,
+        active: action === "start",
+        hidden: false,
+        layout: { markers: [] },
+      };
+      tab.annotation = pick;
+      void this.mountAnnotationSurface(tab, pick);
+    } else if (action === "start") pick.active = true;
+    this.emit(tab, { id: tab.id, kind: "annotation", active: pick.active });
+    this.annotationSnapshot(tab);
+    void runBrowserAnnotation(pick.guest.view.webContents, {
+      kind: "display",
+      href: pick.href,
+      visible: true,
+      hidden: pick.hidden,
+    }).catch(() => {});
+    if (saved) {
+      pick.locked = true;
+      const captured = pick;
+      void runBrowserAnnotation(pick.guest.view.webContents, {
+        kind: "restore",
+        href: pick.href,
+        number,
+      })
+        .then((rect) => {
+          if (!this.currentAnnotation(tab, captured)) return;
+          if (tab.annotationDrafts?.get(number) !== saved) {
+            this.finishAnnotationEdit(tab, captured);
+            return;
+          }
+          if (!rect || typeof rect !== "object" || !("x" in rect)) {
+            this.emit(tab, {
+              id: tab.id,
+              kind: "annotation-pick",
+              reason: "document_unverified",
+            });
+            this.finishAnnotationEdit(tab, captured);
+            return;
+          }
+          captured.layout.current = rect;
+          void this.editAnnotation(tab, captured, saved);
+        })
+        .catch(() => this.finishAnnotationEdit(tab, captured));
+    }
     return { ok: true };
   }
 
@@ -1191,63 +1574,27 @@ export class BrowserPreviews {
     tab: Preview,
     pick: Annotation,
     selection: BrowserAnnotationSelection,
-    note?: string,
   ) {
     if (!this.currentAnnotation(tab, pick)) return false;
-    const guest = pick.guest.view.getBounds();
-    const bounds = annotationEditorBounds(
-      guest,
-      selection.anchor.rect,
-      pick.guest.view.webContents.getZoomFactor(),
-    );
-    if (!bounds) {
+    const bounds = pick.guest.view.getBounds();
+    if (bounds.width < 164 || bounds.height < 208) {
       this.emit(tab, {
         id: tab.id,
         kind: "annotation-pick",
         reason: "viewport_too_small",
       });
-      this.clearAnnotation(tab);
+      this.finishAnnotationEdit(tab, pick);
       return false;
     }
-    const editor = (pick.editor = new BrowserAnnotationEditor());
-    const done = (text?: string) => {
-      if (tab.annotation !== pick) return;
-      if (
-        text &&
-        this.currentAnnotation(tab, pick) &&
-        !("reason" in this.annotationSource(tab))
-      ) {
-        const draft = { ...selection, note: text };
-        (tab.annotationDrafts ??= new Map()).set(pick.number, draft);
-        this.emit(tab, {
-          id: tab.id,
-          kind: "annotation-pick",
-          selection: draft,
-        });
-      }
-      this.clearAnnotation(tab);
+    pick.editing = {
+      key: randomUUID(),
+      selection,
+      removable: tab.annotationDrafts?.has(selection.number) ?? false,
     };
-    const mounted = await editor.mount(
-      tab.owner,
-      bounds,
-      this.locale(),
-      this.annotationTheme(),
-      !!selection.imageUnavailable,
-      () => this.currentAnnotation(tab, pick),
-      done,
-      note,
-    );
-    if (!mounted && tab.annotation === pick) {
-      this.emit(tab, {
-        id: tab.id,
-        kind: "annotation-pick",
-        reason: "editor_unavailable",
-      });
-      this.clearAnnotation(tab);
-    }
-    return mounted;
+    this.annotationSnapshot(tab);
+    await this.updateAnnotationSurface(tab, pick);
+    return true;
   }
-
   stopControl(token: unknown) {
     const scope = this.control.stop(token);
     if (scope && this.active?.scope === scope)
@@ -1258,6 +1605,7 @@ export class BrowserPreviews {
     return (
       this.active === tab &&
       tab.annotation === pick &&
+      !pick.suspended &&
       this.tabs.get(tab.id) === tab &&
       tab.guest === pick.guest &&
       tab.documentRevision === pick.revision &&
@@ -1275,14 +1623,37 @@ export class BrowserPreviews {
   private clearAnnotation(tab: Preview, reset = false) {
     const pick = tab.annotation;
     tab.annotation = undefined;
-    if (reset) tab.annotationDrafts?.clear();
+    if (reset) {
+      tab.annotationDrafts?.clear();
+      tab.annotationCleanup?.clear();
+    }
     if (pick) {
       pick.editor?.close(tab.owner);
       this.control.endAnnotation(tab.scope);
       const wc = pick.guest.view.webContents;
       if (!wc.isDestroyed())
-        void runBrowserAnnotation(wc, { kind: "clear" }).catch(() => {});
+        void runBrowserAnnotation(
+          wc,
+          reset
+            ? { kind: "clear" }
+            : {
+                kind: "display",
+                href: pick.href,
+                visible: false,
+                hidden: pick.hidden,
+              },
+        ).catch(() => {});
     }
+    if (
+      reset &&
+      !pick &&
+      tab.guest &&
+      !tab.guest.view.webContents.isDestroyed()
+    )
+      void runBrowserAnnotation(tab.guest.view.webContents, {
+        kind: "clear",
+      }).catch(() => {});
+    this.annotationSnapshot(tab, !reset);
     if (pick || reset)
       this.emit(tab, {
         id: tab.id,
@@ -1290,6 +1661,43 @@ export class BrowserPreviews {
         active: false,
         ...(reset ? { reset: true as const } : {}),
       });
+  }
+
+  private suspendAnnotation(tab: Preview) {
+    const pick = tab.annotation;
+    if (!pick || pick.suspended) return;
+    pick.suspended = true;
+    pick.operation++;
+    if (!pick.editing) pick.locked = false;
+    pick.editor?.present(null);
+    this.control.endAnnotation(tab.scope);
+    const wc = pick.guest.view.webContents;
+    if (!wc.isDestroyed())
+      void runBrowserAnnotation(wc, {
+        kind: "display",
+        href: pick.href,
+        visible: false,
+        hidden: pick.hidden,
+      }).catch(() => {});
+    this.annotationSnapshot(tab);
+  }
+
+  private resumeAnnotation(tab: Preview) {
+    const pick = tab.annotation;
+    if (!pick) return;
+    if (pick.suspended) {
+      if (!this.control.beginAnnotation(tab.scope)) return;
+      pick.suspended = false;
+      void runBrowserAnnotation(pick.guest.view.webContents, {
+        kind: "display",
+        href: pick.href,
+        visible: true,
+        hidden: pick.hidden,
+      }).catch(() => {});
+    }
+    pick.editor?.present(pick.guest.view.getBounds());
+    this.annotationSnapshot(tab);
+    void this.updateAnnotationSurface(tab, pick);
   }
 
   private async hoverAnnotation(tab: Preview, pick: Annotation) {
@@ -1319,6 +1727,7 @@ export class BrowserPreviews {
     point: { x: number; y: number },
   ) {
     const wc = pick.guest.view.webContents;
+    const operation = ++pick.operation;
     let editing = false;
     try {
       const source = this.annotationSource(tab);
@@ -1338,14 +1747,15 @@ export class BrowserPreviews {
         ...point,
         lock: true,
       });
-      if (!this.currentAnnotation(tab, pick)) return;
-      if (!anchor || typeof anchor !== "object") {
+      if (!this.currentAnnotation(tab, pick) || operation !== pick.operation)
+        return;
+      if (!anchor || typeof anchor !== "object" || !("tag" in anchor)) {
         this.emit(tab, {
           id: tab.id,
           kind: "annotation-pick",
           reason: "element_restricted",
         });
-        this.clearAnnotation(tab);
+        this.finishAnnotationEdit(tab, pick);
         return;
       }
       const selection: BrowserAnnotationSelection = {
@@ -1361,7 +1771,9 @@ export class BrowserPreviews {
         action: { action: "screenshot" as const },
       };
       const current = () =>
-        this.currentAnnotation(tab, pick) && target.captureCurrent() === null;
+        this.currentAnnotation(tab, pick) &&
+        operation === pick.operation &&
+        target.captureCurrent() === null;
       // Same sensitive DOM policy and native-pixel verification as ordinary
       // capture. Only source of authorization differs: this trusted user pick.
       let captureActive = true;
@@ -1416,7 +1828,8 @@ export class BrowserPreviews {
       if (this.currentAnnotation(tab, pick))
         this.emit(tab, { id: tab.id, kind: "annotation-pick" });
     } finally {
-      if (!editing && tab.annotation === pick) this.clearAnnotation(tab);
+      if (!editing && tab.annotation === pick && operation === pick.operation)
+        this.finishAnnotationEdit(tab, pick);
     }
   }
 
@@ -1513,7 +1926,7 @@ export class BrowserPreviews {
       // A retiring React panel must not hide the following visible tab.
       if (this.active === tab) {
         this.active = undefined;
-        this.clearAnnotation(tab, true);
+        this.suspendAnnotation(tab);
         this.syncVisibility(tab);
       }
       return;
@@ -1525,7 +1938,7 @@ export class BrowserPreviews {
     if (this.active && this.active !== tab) {
       const previous = this.active;
       this.active = undefined;
-      this.clearAnnotation(previous, true);
+      this.suspendAnnotation(previous);
       this.syncVisibility(previous);
     }
     tab.bounds = bounds;
@@ -1550,6 +1963,7 @@ export class BrowserPreviews {
       !bounds ||
       owner.isDestroyed()
     ) {
+      this.suspendAnnotation(tab);
       if (view.getVisible()) this.control.hidden(tab.id);
       view.setVisible(false);
       return;
@@ -1563,25 +1977,21 @@ export class BrowserPreviews {
     const w = clamp(bounds.x + bounds.width, width) - x;
     const h = clamp(bounds.y + bounds.height, height) - y;
     if (w <= 0 || h <= 0) {
+      this.suspendAnnotation(tab);
       if (view.getVisible()) this.control.hidden(tab.id);
       view.setVisible(false);
       return;
     }
-    const old = view.getBounds();
-    if (
-      tab.annotation?.editor &&
-      (old.x !== x || old.y !== y || old.width !== w || old.height !== h)
-    )
-      this.clearAnnotation(tab);
     view.setBounds({ x, y, width: w, height: h });
     const wasVisible = view.getVisible();
     view.setVisible(true);
     if (!wasVisible) this.control.shown(tab.id);
+    this.resumeAnnotation(tab);
   }
 
   hideActiveMarker() {
     if (this.active) {
-      this.clearAnnotation(this.active, true);
+      this.suspendAnnotation(this.active);
       this.control.hidden(this.active.id);
     }
   }

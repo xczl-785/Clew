@@ -1,29 +1,350 @@
 <!doctype html>
 <html>
-<head>
-<meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
-<style>
-:root { color-scheme: light dark; font: 13px system-ui,sans-serif; }
-* { box-sizing: border-box; }
-html,body { margin:0; width:100%; height:100%; overflow:hidden; background:transparent; }
-section { margin:1px 3px; padding:5px 6px; border:1px solid color-mix(in srgb, CanvasText 17%, Canvas); background:Canvas; color:CanvasText; border-radius:21px; box-shadow:0 2px 5px #0003; }
-form { display:flex; gap:4px; align-items:center; }
-textarea { border:0; outline:none; flex:1; min-width:0; height:30px; padding:6px 3px 3px 6px; resize:none; background:transparent; color:inherit; font:inherit; }
-button { flex:none; display:grid; place-items:center; height:27px; width:27px; padding:0; border:0; border-radius:100%; font:15px system-ui; cursor:pointer; }
-#cancel { background:transparent; color:inherit; }
-#cancel:hover,#cancel:focus-visible { background:color-mix(in srgb,CanvasText 10%,Canvas); }
-#submit { background:#1572cf; color:#fff; }
-#submit:disabled { cursor:default; background:color-mix(in srgb,CanvasText 20%,Canvas); }
-</style>
-</head>
-<body>
-<section aria-label="Annotation">
-  <form>
-    <textarea maxlength="600" aria-label="Annotation text" autocomplete="off" spellcheck="false"></textarea>
-    <button type="button" id="cancel" aria-label="Cancel">×</button>
-    <button type="submit" id="submit" aria-label="Save annotation" disabled>✓</button>
-  </form>
-</section>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
+    />
+    <style>
+      :root {
+        color-scheme: light dark;
+        font:
+          13px/20px -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          "Microsoft YaHei",
+          sans-serif;
+        --paper: light-dark(#fff, #24272d);
+        --ink: light-dark(#1d2026, #e6eaf0);
+        --muted: light-dark(#5c6470, #a9b0bc);
+        --edge: light-dark(#dce0e6, #363c47);
+        --hover: light-dark(#ebedf1, #2b3039);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+        color: var(--ink);
+      }
+      body {
+        cursor: crosshair;
+        user-select: none;
+      }
+      button,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        border: 0;
+        background: transparent;
+        cursor: pointer;
+        border-radius: 7px;
+      }
+      button:hover {
+        background: var(--hover);
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      button:focus-visible {
+        outline: 2px solid #2788ef;
+        outline-offset: 2px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      svg {
+        width: 16px;
+        height: 16px;
+        vertical-align: middle;
+        flex: none;
+      }
+      #markers {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      .mark {
+        position: absolute;
+        width: 26px;
+        height: 26px;
+        border: 2px solid white;
+        border-radius: 50%;
+        background: #2788ef;
+        color: white;
+        font: 600 12px/22px system-ui;
+        pointer-events: auto;
+        padding: 0;
+        cursor: pointer;
+      }
+      .mark:hover {
+        background: #146fce;
+      }
+      #preview {
+        position: absolute;
+        z-index: 3;
+        max-width: 240px;
+        min-width: 150px;
+        padding: 10px 12px;
+        border: 1px solid var(--edge);
+        border-radius: 10px;
+        background: var(--paper);
+        box-shadow: 0 6px 24px #18223516;
+        font-size: 12px;
+        line-height: 19px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        cursor: pointer;
+      }
+      #editor {
+        position: absolute;
+        z-index: 4;
+        width: 320px;
+        padding: 12px;
+        border: 1px solid var(--edge);
+        border-radius: 15px;
+        background: var(--paper);
+        box-shadow: 0 6px 24px #18223516;
+        cursor: auto;
+        user-select: text;
+      }
+      #editor header {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 11px;
+        color: var(--muted);
+        padding: 0 2px 8px;
+      }
+      #target {
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      code {
+        font:
+          10px ui-monospace,
+          Consolas,
+          monospace;
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: var(--hover);
+        margin-right: 6px;
+      }
+      textarea {
+        display: block;
+        width: 100%;
+        height: 76px;
+        resize: none;
+        padding: 4px 2px;
+        border: 0;
+        outline: none;
+        background: transparent;
+        font-size: 13px;
+        line-height: 21px;
+      }
+      #editor footer {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        margin-top: 8px;
+      }
+      #editor footer button {
+        height: 30px;
+        padding: 5px 12px;
+        border-radius: 999px;
+        font-size: 12px;
+      }
+      #editor footer #delete {
+        padding: 5px 8px;
+      }
+      #cancel {
+        border: 1px solid var(--edge);
+      }
+      #submit {
+        background: var(--ink);
+        color: var(--paper);
+      }
+      .grow {
+        flex: 1;
+      }
+      #no-image {
+        font-size: 10px;
+        color: var(--muted);
+      }
+      #toolbar {
+        position: absolute;
+        z-index: 5;
+        display: flex;
+        align-items: center;
+        gap: 3px;
+        width: min(344px, calc(100% - 24px));
+        height: 42px;
+        left: max(12px, calc(50% - 172px));
+        bottom: 20px;
+        padding: 6px;
+        border-radius: 14px;
+        background: #2d2d2f;
+        color: white;
+        box-shadow: 0 5px 18px #0003;
+        cursor: auto;
+        font-size: 12px;
+        user-select: none;
+      }
+      #toolbar button {
+        color: #ddd;
+        width: 28px;
+        height: 28px;
+        padding: 4px;
+      }
+      #toolbar button:hover {
+        background: #49494c;
+      }
+      #toolbar button[aria-pressed="true"] {
+        background: #505054;
+        color: #acd3ff;
+      }
+      #toolbar #drag {
+        width: 18px;
+        padding: 0;
+        cursor: grab;
+        touch-action: none;
+      }
+      #toolbar #drag:active {
+        cursor: grabbing;
+      }
+      #count {
+        font-size: 11px;
+        white-space: nowrap;
+        font-weight: 550;
+        margin-right: auto;
+      }
+      #toolbar #finish {
+        width: auto;
+        padding: 5px 12px;
+        border-radius: 999px;
+        background: #2868cd;
+        color: white;
+      }
+      #toolbar #finish:hover {
+        background: #347de9;
+      }
+      @media (max-width: 330px) {
+        #count {
+          display: none;
+        }
+        #toolbar #finish {
+          margin-left: auto;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          scroll-behavior: auto !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="markers"></div>
+    <button id="preview" hidden></button>
+    <section id="editor" hidden aria-label="编辑批注">
+      <form>
+        <header>
+          <span id="target"><code></code><span></span></span
+          ><span id="number"></span>
+        </header>
+        <textarea
+          maxlength="600"
+          aria-label="批注正文"
+          autocomplete="off"
+          spellcheck="false"
+        ></textarea>
+        <footer>
+          <button
+            id="delete"
+            type="button"
+            title="删除当前批注"
+            aria-label="删除当前批注"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.65"
+              stroke-linecap="round"
+            >
+              <path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6" />
+            </svg></button
+          ><span id="no-image" hidden>无图</span><span class="grow"></span
+          ><button id="cancel" type="button">取消</button
+          ><button id="submit" type="submit" disabled>保存</button>
+        </footer>
+      </form>
+    </section>
+    <div id="toolbar" hidden aria-label="批注工具栏">
+      <button id="drag" title="移动工具栏" aria-label="移动工具栏">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.65"
+        >
+          <circle cx="8" cy="5" r="1" />
+          <circle cx="16" cy="5" r="1" />
+          <circle cx="8" cy="12" r="1" />
+          <circle cx="16" cy="12" r="1" />
+          <circle cx="8" cy="19" r="1" />
+          <circle cx="16" cy="19" r="1" />
+        </svg></button
+      ><span id="count"></span
+      ><button id="hide" title="隐藏标记" aria-label="隐藏标记">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.65"
+        >
+          <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Z" />
+          <circle cx="12" cy="12" r="3" />
+        </svg></button
+      ><button
+        id="clear"
+        title="清空本页未发送批注"
+        aria-label="清空本页未发送批注"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.65"
+        >
+          <path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6" />
+        </svg></button
+      ><button id="finish">发送</button
+      ><button
+        id="stop"
+        title="退出批注，保留草稿"
+        aria-label="退出批注，保留草稿"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.65"
+        >
+          <path d="m6 6 12 12M18 6 6 18" />
+        </svg>
+      </button>
+    </div>
+  </body>
 </html>

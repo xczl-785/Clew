@@ -569,6 +569,7 @@ export type BrowserAnnotationResult =
   { ok: true } | { ok: false; reason: BrowserAnnotationRefusal };
 export type BrowserAnnotationSelection = {
   number: number;
+  draftRevision?: string;
   anchor: BrowserAnnotationAnchor;
   note?: string;
   image?: string;
@@ -578,6 +579,16 @@ export type BrowserPreviewEvent =
   | { id: string; kind: "state"; state: BrowserPreviewState }
   | { id: string; kind: "escape" }
   | { id: string; kind: "annotation"; active: boolean; reset?: true }
+  | {
+      id: string;
+      kind: "annotation-drafts";
+      documentRevision: number;
+      drafts: BrowserAnnotationSelection[];
+      active: boolean;
+      editing: boolean;
+      available: boolean;
+    }
+  | { id: string; kind: "annotation-finish"; documentRevision: number }
   | {
       id: string;
       kind: "annotation-pick";
@@ -733,9 +744,18 @@ export interface DesktopAPI {
   browserPreviewClose(id: string): Promise<void>;
   browserAnnotation(
     id: string,
-    action: "start" | "stop" | "parent" | "child" | "edit" | "remove",
+    action:
+      | "start"
+      | "stop"
+      | "parent"
+      | "child"
+      | "edit"
+      | "remove"
+      | "finish"
+      | "clear"
+      | "hide",
     number?: number,
-    note?: string,
+    note?: string | { documentRevision: number; draftRevision?: string },
   ): Promise<BrowserAnnotationResult>;
   localPagePresent(
     project: string,

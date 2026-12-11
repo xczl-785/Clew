@@ -1,4 +1,4 @@
-import type { BrowserAnnotationAnchor } from "../shared";
+import type { BrowserAnnotationAnchor, BrowserPreviewRect } from "../shared";
 import { browserWorld, secretField } from "./browser-control-dom";
 
 type AnnotationCall =
@@ -12,8 +12,19 @@ type AnnotationCall =
       lock: boolean;
     }
   | { kind: "step"; href: string; number: number; parent: boolean }
+  | { kind: "commit"; href: string; number: number; note: string }
+  | { kind: "remove"; href: string; number: number }
+  | { kind: "restore"; href: string; number: number }
+  | { kind: "display"; href: string; visible: boolean; hidden: boolean }
+  | { kind: "layout"; href: string }
+  | { kind: "clear-candidate"; href: string }
   | { kind: "verify"; href: string }
   | { kind: "painted"; href: string };
+
+export type AnnotationLayout = {
+  markers: { number: number; rect: BrowserPreviewRect }[];
+  current?: BrowserPreviewRect;
+};
 
 function annotationProgram(
   input: AnnotationCall,
@@ -26,11 +37,18 @@ function annotationProgram(
       element?: Element;
       children: Element[];
       rect?: string;
+      visible: boolean;
+      hidden: boolean;
+      marks: Map<
+        number,
+        { element: Element; host: HTMLDivElement; label: HTMLDivElement }
+      >;
     };
   };
   let state = isolated.__clewAnnotation;
   if (input.kind === "clear") {
     state?.host.remove();
+    state?.marks.forEach((mark) => mark.host.remove());
     delete isolated.__clewAnnotation;
     return null;
   }
@@ -70,6 +88,119 @@ function annotationProgram(
         }
       : undefined;
   };
+  const positionMarks = () => {
+    const markers: AnnotationLayout["markers"] = [];
+    state?.marks.forEach((mark, number) => {
+      const rect =
+        mark.element.isConnected && !blocked(mark.element)
+          ? geometry(mark.element)
+          : undefined;
+      mark.host.style.setProperty(
+        "display",
+        rect && state?.visible && !state.hidden ? "block" : "none",
+        "important",
+      );
+      if (!rect) return;
+      markers.push({ number, rect });
+      for (const [key, value] of Object.entries({
+        left: rect.x,
+        top: rect.y,
+        width: rect.width,
+        height: rect.height,
+      }))
+        mark.host.style.setProperty(key, value + "px", "important");
+    });
+    return markers;
+  };
+  const numberStyle =
+    "position:absolute;right:-18px;top:-10px;width:26px;height:26px;box-sizing:border-box;border:2px solid white;border-radius:50%;background:#2788ef;color:white;text-align:center;font:600 12px/22px system-ui";
+  if (input.kind === "layout") {
+    const markers = positionMarks();
+    const current =
+      state?.element?.isConnected && !blocked(state.element)
+        ? geometry(state.element)
+        : undefined;
+    if (state && current)
+      for (const [key, value] of Object.entries({
+        left: current.x,
+        top: current.y,
+        width: current.width,
+        height: current.height,
+      }))
+        state.host.style.setProperty(key, value + "px", "important");
+    return {
+      markers,
+      ...(current ? { current } : {}),
+    } satisfies AnnotationLayout;
+  }
+  if (input.kind === "display") {
+    if (state) {
+      state.visible = input.visible;
+      state.hidden = input.hidden;
+      if (!input.visible) {
+        state.host.style.setProperty("display", "none", "important");
+        state.host.remove();
+        state.marks.forEach((mark) => mark.host.remove());
+      } else {
+        if (!state.host.isConnected)
+          document.documentElement.append(state.host);
+        state.marks.forEach((mark) => {
+          if (!mark.host.isConnected)
+            document.documentElement.append(mark.host);
+        });
+      }
+    }
+    positionMarks();
+    return true;
+  }
+  if (input.kind === "clear-candidate") {
+    if (state) {
+      state.element = undefined;
+      state.host.style.setProperty("display", "none", "important");
+    }
+    return true;
+  }
+  if (input.kind === "remove") {
+    state?.marks.get(input.number)?.host.remove();
+    state?.marks.delete(input.number);
+    return true;
+  }
+  if (input.kind === "restore") {
+    const mark = state?.marks.get(input.number);
+    const rect =
+      mark?.element.isConnected && !blocked(mark.element)
+        ? geometry(mark.element)
+        : undefined;
+    if (!state || !mark || !rect) return null;
+    state.element = mark.element;
+    state.rect = JSON.stringify(rect);
+    state.host.style.setProperty("display", "block", "important");
+    state.label.style.cssText = numberStyle;
+    state.label.textContent = String(input.number);
+    positionMarks();
+    return rect;
+  }
+  if (input.kind === "commit") {
+    if (
+      !state?.element?.isConnected ||
+      blocked(state.element) ||
+      !geometry(state.element)
+    )
+      return false;
+    state.marks.get(input.number)?.host.remove();
+    const host = document.createElement("div"),
+      label = document.createElement("div");
+    host.attachShadow({ mode: "closed" }).append(label);
+    host.style.cssText =
+      "all:initial!important;position:fixed!important;pointer-events:none!important;z-index:2147483646!important";
+    label.style.cssText = numberStyle;
+    label.textContent = String(input.number);
+    document.documentElement.append(host);
+    state.marks.set(input.number, { element: state.element, host, label });
+    state.host.style.setProperty("display", "none", "important");
+    positionMarks();
+    return true;
+  }
   if (input.kind === "verify" || input.kind === "painted") {
     const el = state?.element;
     const valid = () =>
@@ -106,7 +237,14 @@ function annotationProgram(
     label.style.cssText =
       "position:absolute;max-width:100%;background:#176ac0;color:white;font:12px/1.4 system-ui;white-space:nowrap;overflow:hidden";
     document.documentElement.append(host);
-    state = isolated.__clewAnnotation = { host, label, children: [] };
+    state = isolated.__clewAnnotation = {
+      host,
+      label,
+      children: [],
+      marks: new Map(),
+      visible: true,
+      hidden: false,
+    };
   }
   let element = state.element;
   if (input.kind === "pick") {
@@ -170,6 +308,10 @@ function annotationProgram(
   state.label.textContent = locked
     ? String(input.number)
     : label + " · " + rect.width + "×" + rect.height;
+  if (locked) state.label.style.cssText = numberStyle;
+  else
+    state.label.style.cssText =
+      "position:absolute;left:0;top:0;max-width:100%;background:#176ac0;color:white;font:12px/1.4 system-ui;white-space:nowrap;overflow:hidden;padding:2px 6px;border-radius:0 0 4px 0";
   if (!locked) return null;
   const ancestors: string[] = [];
   for (
@@ -235,7 +377,13 @@ function annotationProgram(
 export function runBrowserAnnotation(
   contents: Pick<Electron.WebContents, "executeJavaScriptInIsolatedWorld">,
   input: AnnotationCall,
-): Promise<BrowserAnnotationAnchor | boolean | null> {
+): Promise<
+  | BrowserAnnotationAnchor
+  | BrowserPreviewRect
+  | AnnotationLayout
+  | boolean
+  | null
+> {
   return contents.executeJavaScriptInIsolatedWorld(
     browserWorld,
     [

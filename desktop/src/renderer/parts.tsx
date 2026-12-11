@@ -46,6 +46,8 @@ export type IconName =
   | "branch"
   | "file"
   | "image"
+  | "trash"
+  | "comment"
   | "close"
   | "terminal"
   | "globe"
@@ -64,6 +66,13 @@ export type IconName =
   | "release"
   | "reply";
 const icons: Record<IconName, React.ReactNode> = {
+  trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6" />,
+  comment: (
+    <>
+      <path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" />
+      <path d="M7 9h10M7 13h6" />
+    </>
+  ),
   image: (
     <>
       <rect x="3" y="3" width="18" height="18" rx="3" />
@@ -423,9 +432,16 @@ export const Message = memo(function Message({
   actions?: React.ReactNode;
 }) {
   const t = useI18n();
-  const annotations = item.kind === "user" ? decodeBrowserAnnotations(item.text) : null;
+  const annotations =
+    item.kind === "user" ? decodeBrowserAnnotations(item.text) : null;
   if (item.kind === "peer_thread")
-    return <PeerThreadMessage item={item} open={onPeerThreadOpen} sourceTitle={peerSourceTitle} />;
+    return (
+      <PeerThreadMessage
+        item={item}
+        open={onPeerThreadOpen}
+        sourceTitle={peerSourceTitle}
+      />
+    );
   if (item.kind === "subagent_feedback")
     return <SubagentFeedback item={item} transcript={transcript} />;
   const presentation = toolPresentation(item, t);
@@ -488,10 +504,18 @@ export const Message = memo(function Message({
       )}
       <article
         aria-label={item.kind === "user" ? "你" : "Clew"}
-        className={"message " + item.kind + (annotations ? " browser-annotation-message" : "")}
+        className={
+          "message " +
+          item.kind +
+          (annotations ? " browser-annotation-message" : "")
+        }
         data-pending-steer={item.pendingSteer ? "true" : undefined}
       >
-        {annotations ? <SentBrowserAnnotations value={annotations} /> : !!item.text && <Rich text={item.text} />}
+        {annotations ? (
+          <SentBrowserAnnotations value={annotations} />
+        ) : (
+          !!item.text && <Rich text={item.text} />
+        )}
         {!transcript && item.elapsedMs !== undefined && (
           <p className="message-elapsed">{elapsedLabel(item.elapsedMs, t)}</p>
         )}
@@ -711,7 +735,9 @@ export function PeerThreadMessage({
     workspace = item.source_workspace;
   const title =
     sourceTitle ||
-    (item.source_title && item.source_title !== source ? item.source_title : "") ||
+    (item.source_title && item.source_title !== source
+      ? item.source_title
+      : "") ||
     t("协作会话", "Collaboration thread", "對話協作");
   const origin = t("来自会话", "From thread", "來自對話");
   const detail = [workspace ? windowsPathSpelling(workspace) : "", source]
@@ -774,27 +800,39 @@ export function PeerThreadMessage({
   );
 }
 
-export function PeerDestination({ link, title, open }: {
+export function PeerDestination({
+  link,
+  title,
+  open,
+}: {
   link: PeerLink;
   title: string;
   open: (thread: string, workspace: string) => void;
 }) {
-  const t = useI18n(), { target, reply } = link;
-  const state = reply?.state === "completed"
-    ? t("已完成", "Completed", "已完成")
-    : reply?.state === "failed"
-      ? t("任务失败", "Task failed", "任務失敗")
-      : reply?.state === "cancelled"
-        ? t("任务已停止", "Task stopped", "任務已停止")
-        : reply?.state === "recent"
-          ? t("最近答复", "Recent reply", "最近答覆")
-          : t("已投递 · 暂无结果", "Delivered · no result yet", "已投遞 · 暫無結果");
+  const t = useI18n(),
+    { target, reply } = link;
+  const state =
+    reply?.state === "completed"
+      ? t("已完成", "Completed", "已完成")
+      : reply?.state === "failed"
+        ? t("任务失败", "Task failed", "任務失敗")
+        : reply?.state === "cancelled"
+          ? t("任务已停止", "Task stopped", "任務已停止")
+          : reply?.state === "recent"
+            ? t("最近答复", "Recent reply", "最近答覆")
+            : t(
+                "已投递 · 暂无结果",
+                "Delivered · no result yet",
+                "已投遞 · 暫無結果",
+              );
   return (
     <button
       type="button"
       className="peer-destination"
       data-testid="peer-target-open"
-      aria-label={t("打开目标会话", "Open target thread", "開啟目標對話") + " · " + title}
+      aria-label={
+        t("打开目标会话", "Open target thread", "開啟目標對話") + " · " + title
+      }
       title={windowsPathSpelling(target.repo) + " · " + target.threadId}
       onClick={() => open(target.threadId, target.repo)}
     >

@@ -35,6 +35,8 @@ process.exit(
       "dist/tests/shell-ui-persistence.test.cjs",
       "dist/tests/delivery-coordinator.test.cjs",
       "dist/tests/composer-delivery.test.cjs",
+      "src/renderer/annotation-draft-owner.test.mjs",
+      "test/browser-annotation-delivery.test.mjs",
     ],
     { stdio: "inherit" },
   ).status ?? 1,
