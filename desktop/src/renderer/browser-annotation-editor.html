@@ -15,7 +15,6 @@ button { flex:none; display:grid; place-items:center; height:27px; width:27px; p
 #cancel:hover,#cancel:focus-visible { background:color-mix(in srgb,CanvasText 10%,Canvas); }
 #submit { background:#1572cf; color:#fff; }
 #submit:disabled { cursor:default; background:color-mix(in srgb,CanvasText 20%,Canvas); }
-#status { padding-inline:7px; color:GrayText; font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 </style>
 </head>
 <body>
@@ -25,7 +24,6 @@ button { flex:none; display:grid; place-items:center; height:27px; width:27px; p
     <button type="button" id="cancel" aria-label="Cancel">×</button>
     <button type="submit" id="submit" aria-label="Save annotation" disabled>✓</button>
   </form>
-  <div id="status" role="status"></div>
 </section>
 </body>
 </html>

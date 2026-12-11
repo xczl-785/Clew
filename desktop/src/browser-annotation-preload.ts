@@ -5,7 +5,6 @@ window.addEventListener("DOMContentLoaded", () => {
   const input = document.querySelector("textarea")!;
   const submit = document.querySelector<HTMLButtonElement>("#submit")!;
   const cancel = document.querySelector<HTMLButtonElement>("#cancel")!;
-  const status = document.querySelector("#status")!;
   input.addEventListener("input", () => {
     submit.disabled = !input.value.trim();
   });
@@ -59,12 +58,6 @@ window.addEventListener("DOMContentLoaded", () => {
       submit.title = add;
       cancel.setAttribute("aria-label", stop);
       cancel.title = stop;
-      if (state.imageUnavailable)
-        status.textContent = tw
-          ? "此處僅有文字"
-          : zh
-            ? "此处仅有文字"
-            : "Text only for this selection";
       if (typeof state.note === "string") {
         input.value = state.note.slice(0, 600);
         submit.disabled = !input.value.trim();
