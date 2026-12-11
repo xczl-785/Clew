@@ -12,6 +12,16 @@ const number = new Intl.NumberFormat();
 const tokens = (value: string | null) =>
   value === null ? "—" : number.format(BigInt(value));
 
+function cacheHitRate(summary: UsageTokens) {
+  if (summary.cached === null) return "未报告";
+  const input = BigInt(summary.input);
+  const cached = BigInt(summary.cached);
+  if (cached + BigInt(summary.cacheWrite ?? "0") > input) return "数据异常";
+  if (input === 0n) return "—";
+  const tenths = (cached * 1000n + input / 2n) / input;
+  return `${tenths / 10n}.${tenths % 10n}%`;
+}
+
 function Metrics({ summary }: { summary: UsageTokens }) {
   return (
     <dl className="usage-metrics">
@@ -26,6 +36,10 @@ function Metrics({ summary }: { summary: UsageTokens }) {
       <div>
         <dt>缓存读取</dt>
         <dd>{tokens(summary.cached)}</dd>
+      </div>
+      <div>
+        <dt>缓存命中率</dt>
+        <dd>{cacheHitRate(summary)}</dd>
       </div>
       {summary.cacheWrite !== null && summary.cacheWrite !== "0" && (
         <div>
@@ -68,7 +82,7 @@ export function UsagePanel({ projectId, threadId, close }: Props) {
   return (
     <Dialog
       label="用量"
-      description="当前对话已记录的 Token 用量（不含费用估算）。"
+      description="当前对话已记录的 Token 用量（不含费用估算）。缓存命中率为缓存读取占计费输入的比例。"
       size="regular"
       close={close}
     >
