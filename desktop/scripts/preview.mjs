@@ -5,7 +5,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const desktop = fileURLToPath(new URL("..", import.meta.url));
-const preview = path.join(desktop, "preview");
 const args = process.argv.slice(2);
 const option = (name) => {
   const at = args.indexOf(name);
@@ -13,7 +12,29 @@ const option = (name) => {
     ? args[at + 1]
     : args.find((arg) => arg.startsWith(name + "="))?.slice(name.length + 1);
 };
-const port = Number(option("--port") || process.env.CLEW_PREVIEW_PORT || 4176);
+const experiment = option("--experiment");
+if (
+  (args.includes("--experiment") && !experiment) ||
+  (experiment !== undefined && !/^[a-z0-9][a-z0-9-]{0,63}$/.test(experiment))
+)
+  throw Error("Experiment name: use 1–64 lowercase letters, digits or hyphens");
+const sourceRoot = experiment
+  ? path.join(desktop, "preview/experiments", experiment)
+  : desktop;
+if (experiment) {
+  const metadata = JSON.parse(
+    await readFile(path.join(sourceRoot, "experiment.json"), "utf8"),
+  );
+  if (metadata.kind !== "clew-ui-experiment" || metadata.name !== experiment)
+    throw Error("Invalid experiment snapshot");
+}
+const preview = path.join(sourceRoot, "preview");
+const source = (file) => path.join(sourceRoot, file);
+const port = Number(
+  option("--port") ||
+    process.env.CLEW_PREVIEW_PORT ||
+    (experiment ? 4177 : 4176),
+);
 const host = option("--host") || "127.0.0.1";
 if (!Number.isInteger(port) || port < 1 || port > 65535)
   throw Error("Invalid preview port");
@@ -33,18 +54,18 @@ const base = {
 const builds = await Promise.all([
   context({
     ...base,
-    entryPoints: ["src/renderer/index.tsx"],
-    outfile: "preview/build/app.js",
+    entryPoints: [source("src/renderer/index.tsx")],
+    outfile: path.join(preview, "build/app.js"),
   }),
   context({
     ...base,
-    entryPoints: ["preview/host.ts"],
-    outfile: "preview/build/host.js",
+    entryPoints: [source("preview/host.ts")],
+    outfile: path.join(preview, "build/host.js"),
   }),
   context({
     ...base,
-    entryPoints: ["src/browser-annotation-preload.ts"],
-    outfile: "preview/build/surface.js",
+    entryPoints: [source("src/browser-annotation-preload.ts")],
+    outfile: path.join(preview, "build/surface.js"),
     plugins: [
       {
         name: "preview-only-electron-surface",
@@ -120,10 +141,7 @@ try {
       try {
         if (url.pathname === "/app/" || url.pathname === "/app") {
           const html = csp(
-            await readFile(
-              path.join(desktop, "src/renderer/index.html"),
-              "utf8",
-            ),
+            await readFile(source("src/renderer/index.html"), "utf8"),
             appCsp,
           )
             .replace('href="./index.css"', 'href="/build/app.css"')
@@ -138,7 +156,7 @@ try {
         if (url.pathname === "/surface/" || url.pathname === "/surface") {
           const html = csp(
             await readFile(
-              path.join(desktop, "src/renderer/browser-annotation-editor.html"),
+              source("src/renderer/browser-annotation-editor.html"),
               "utf8",
             ),
             surfaceCsp,
@@ -156,7 +174,23 @@ try {
           return;
         }
         res.setHeader("Content-Type", file[1]);
-        res.end(await readFile(file[0]));
+        const content = await readFile(file[0]);
+        res.end(
+          url.pathname === "/"
+            ? content
+                .toString()
+                .replace(
+                  "共源预览",
+                  experiment ? `需求实验：${experiment}` : "预览基线",
+                )
+                .replace(
+                  "真实界面组件 · 仅示例数据 · 不连接真实宿主",
+                  experiment
+                    ? "独立副本 · 用完退出 · 不覆盖基线"
+                    : "正式界面基线 · 新需求请复制实验 · 仅示例数据",
+                )
+            : content,
+        );
       } catch (error) {
         if (error?.code === "ENOENT")
           res.writeHead(404).end("Preview asset not generated");
@@ -172,7 +206,9 @@ try {
       process.exitCode = 1;
     });
     server.listen(port, "127.0.0.1", () =>
-      console.log(`Clew shared-source preview: http://localhost:${port}`),
+      console.log(
+        `Clew ${experiment ? `experiment ${experiment}` : "baseline"}: http://localhost:${port}\nEditable source: ${sourceRoot}`,
+      ),
     );
     const close = async () => {
       server.close();

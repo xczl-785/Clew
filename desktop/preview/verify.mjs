@@ -130,10 +130,13 @@ try {
         new URL("../scripts/preview.mjs", import.meta.url),
         "utf8",
       );
-      assert.match(runner, /entryPoints:\s*\["src\/renderer\/index\.tsx"\]/);
       assert.match(
         runner,
-        /entryPoints:\s*\["src\/browser-annotation-preload\.ts"\]/,
+        /entryPoints:\s*\[source\("src\/renderer\/index\.tsx"\)\]/,
+      );
+      assert.match(
+        runner,
+        /entryPoints:\s*\[source\("src\/browser-annotation-preload\.ts"\)\]/,
       );
       assert.match(runner, /src\/renderer\/browser-annotation-editor\.html/);
       assert.doesNotMatch(runner, /entryPoints:\s*\["preview\/.*\.css"\]/);

@@ -1,4 +1,4 @@
 {
   "extends": "./tsconfig.json",
-  "include": ["src", "preview/**/*.ts"]
+  "include": ["src", "preview/host.ts", "preview/surface-bridge.ts"]
 }

@@ -1,6 +1,35 @@
-# 共源 H5 预览入口
+# H5 预览基线与需求实验
 
-在 `desktop` 运行 `npm run preview`，打开 <http://localhost:4176>。修改源码后 esbuild 自动重建，点击顶栏“刷新源码”查看；也可以普通浏览器刷新。`npm run preview -- --port 4177` 可改端口，服务始终只绑定本机回环地址。`npm run preview -- --build` 仅构建，不启动服务。
+在 `desktop` 运行 `npm run preview`，打开 <http://localhost:4176> 查看当前正式界面的预览基线。需求探索通常先复制独立实验稿，在副本里修改 UI，体验确认后再正式实现；需求结束后退出实验，基线按正式结果同步。此页提供操作方法，策略与适用条件见[界面原型先行策略](../../docs/guides/ui-prototyping-strategy.md)，不新增固定审批。
+
+## 创建和使用需求实验
+
+例如要探索输入框调整，在 `desktop` 运行：
+
+```sh
+npm run preview:experiment -- create composer-layout
+npm run preview -- --experiment composer-layout
+```
+
+打开 <http://localhost:4177>，顶栏会标明“需求实验：composer-layout”。可编辑源在 `preview/experiments/composer-layout/`：`src/renderer/` 是聊天及样式副本，`src/browser-annotation-preload.ts` 和 `src/renderer/browser-annotation-editor.html` 是批注副本，`preview/host.ts` 提供模拟状态。修改这些副本即可演示尚未实现的需求，正式 `desktop/src/` 和基线不受影响。esbuild 自动重建后，点击“刷新源码”查看。
+
+创建命令复制当时工作区的界面源码及 fixture，不依赖后续正式源码更新；包括尚未提交的本地修改，创建前可先核对基线是否符合当前体验。`experiment.json` 记录来源提交和创建时间，不代表源树当时干净。副本会包含 `src/` 的类型与宿主引用依赖，浏览器只构建原预览使用的入口，不运行复制的原生宿主。依赖仍使用当前 `desktop/node_modules`，不是完整依赖归档。
+
+同一需求继续编辑这份实验即可。名称使用 1–64 位小写英文字母、数字和连字符，已有目录不会被覆盖。目录默认被 Git 忽略，适合一次性本地探索；需要跨机器交接时，单独交付指定实验源或必要设计证据，不把本地路径当成已交付。基线与实验可以同时运行；多个实验可用 `--port 4178` 指定不同端口。
+
+## 正式落地与退出实验
+
+确认效果后，按正式工程的组件、数据与权限边界实施，可选择复用实验中有用的布局、样式和组件。实验目录不整体覆盖正式源码，也不直接提升为基线。
+
+正式界面完成后，通常在基线入口重建、体验相关状态，核对正式效果与实验的差异，必要时更新 `preview/host.ts`、示例截图和交互检查。当前基线直接构建正式源码，因此“同步”主要是按实际结果核对和调整示例适配，不再复制一份长期维护的产品 UI。
+
+需求已完成、放弃或实验不再有用时，可以先把有价值的设计结论归入对应需求资料，停止实验服务，再删除实验稿：
+
+```sh
+npm run preview:experiment -- discard composer-layout
+```
+
+命令只删除具备匹配标识的指定实验目录，不改变正式源码或基线；不会自动清理其他实验或历史专项稿。若还需对照实施，实验可暂留到不再需要时再退出。
 
 当前可体验正式聊天界面、输入工具栏、草稿附件、模拟发送及截图历史，以及右侧连续批注、原位编辑、编号、浮条和禁用截图入口。顶栏可重置、载入两条示例批注、切换已发送场景、明暗和紧凑宽度。所有项目、对话、模型配置、发送结果均为内存示例；刷新会复位，不读取本机凭据或用户会话，不调用真实模型或命令。
 
@@ -16,13 +45,15 @@
 | 示例截图                                       | `preview/fixtures/page.png`，由本地示例网页生成的静态图片，供附件与历史消息验证            |
 | 预览控制条与服务                               | `preview/index.html`、`scripts/preview.mjs`                                                |
 
-`build/` 是可再生输出，不手工编辑、不提交；这里不复制正式 React 界面或 CSS。原专项 [批注 H5](../prototypes/browser-annotations/README.md) 仍保留设计历史，共源入口的正式界面跟随生产源码。
+上表是基线的源码归属；实验运行时全部对应到指定实验目录内的副本，构建不回退读取正式源码。`build/` 是可再生输出，不手工编辑、不提交。原专项 [批注 H5](../prototypes/browser-annotations/README.md) 仍保留设计历史。
 
-修改聊天或批注设计时，直接修改上表的正式 UI 源码；示例状态与宿主事件才修改 `host.ts`。服务会自动重建，点击“刷新源码”加载新结果。新增场景优先延续此入口，不再复制整套聊天结构。
+基线入口默认端口 4176，实验默认 4177；`--port` 可调整，服务始终只绑定本机回环地址。实验间短暂复制是为了快速探索，需求结束后退出，不承担两套界面的长期同步。
 
 ## 验证
 
 在 `desktop` 运行 `npm run preview:build`、`npm run preview:typecheck`；服务运行时另开终端运行 `npm run preview:check`。检查使用独立 Edge 浏览器上下文，验证真实组件的批注编辑、附件与模拟发送，并将截图写入忽略的 `preview/evidence/`。示例截图是 `/page/` 的固定快照，不会随页面操作实时采集；修改示例网页后应重新截图更新 `fixtures/page.png`。
+
+实验可用 `npm run preview:build -- --experiment composer-layout` 构建；类型检查用 `npx tsc --noEmit -p preview/experiments/composer-layout/tsconfig.json`。现有交互检查也可通过环境变量 `CLEW_PREVIEW_URL=http://localhost:4177` 指向实验服务；若需求改变了原交互，按新目标调整验证，不为跑旧断言退回设计。
 
 ## 平台模拟边界
 

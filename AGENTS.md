@@ -15,7 +15,7 @@ Clew（Clew）是面向任意本地代码库、长期用于个人本地日常开
 | 当前任务 | 唯一事实来源 |
 | --- | --- |
 | 判断项目定位、范围或非目标 | [docs/MISSION.md](docs/MISSION.md) |
-| 决定 UI 设计与交互是否先做 H5、以及如何复用和验证 | [界面原型先行策略](docs/guides/ui-prototyping-strategy.md)（按条件使用，小改不机械制稿） |
+| 决定 UI 设计与交互是否先做 H5、以及如何复用和验证 | [界面原型先行策略](docs/guides/ui-prototyping-strategy.md)（基线复制实验、正式落地后同步、实验用完退出；按条件使用） |
 | 实现、修改或评审可观察行为、工具、权限、协议、桌面/TUI | 从 [行为契约总入口](docs/contracts/BEHAVIOR_CONTRACT.md) 进入对应主题契约 |
 | 决定模块责任、类型归属或依赖方向 | [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) |
 | 判断当前已实现能力、入口与回归影响面 | [docs/capabilities/README.md](docs/capabilities/README.md) |

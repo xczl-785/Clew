@@ -16,6 +16,7 @@
     "dev": "npm run sidecar && npm run build && electron .",
     "typecheck": "tsc --noEmit",
     "preview": "node scripts/preview.mjs",
+    "preview:experiment": "node scripts/preview-experiment.mjs",
     "preview:build": "node scripts/preview.mjs --build",
     "preview:typecheck": "tsc --noEmit -p tsconfig.preview.json",
     "preview:check": "node preview/verify.mjs",

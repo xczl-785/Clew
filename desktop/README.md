@@ -46,7 +46,7 @@ Windows 可双击工作区根目录的 `package-clew-desktop.cmd`，依次安装
 
 ## 共源 H5 预览
 
-在本目录运行 `npm run preview`，打开 <http://localhost:4176>。聊天与右侧批注直接使用正式组件、HTML 和样式；顶栏可切换待发送、已发送、主题与宽度。宿主、网页区域和发送结果使用隔离示例，不连接真实模型或本机用户数据。启动、修改与验证方式见[预览说明](preview/README.md)。
+在本目录运行 `npm run preview`，打开 <http://localhost:4176> 查看正式界面的预览基线。探索新需求可运行 `npm run preview:experiment -- create <需求名>`，再用 `npm run preview -- --experiment <需求名>` 启动独立副本（默认 4177）；用完退出，正式落地后按实际结果同步基线。宿主、网页区域和发送结果使用隔离示例，不连接真实模型或本机用户数据。编辑、验证与清理方式见[预览说明](preview/README.md)。
 
 ## 工程自检
 
