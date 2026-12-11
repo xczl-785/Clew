@@ -13,6 +13,8 @@ import {
 export { Rich };
 import { detail } from "./session";
 import { toolPresentation } from "./activity";
+import { decodeBrowserAnnotations } from "./browser-annotation-delivery";
+import { SentBrowserAnnotations } from "./SentBrowserAnnotations";
 import type { TurnReview } from "./TurnReview";
 import "./dialogs-polish.css";
 import {
@@ -421,6 +423,7 @@ export const Message = memo(function Message({
   actions?: React.ReactNode;
 }) {
   const t = useI18n();
+  const annotations = item.kind === "user" ? decodeBrowserAnnotations(item.text) : null;
   if (item.kind === "peer_thread")
     return <PeerThreadMessage item={item} open={onPeerThreadOpen} sourceTitle={peerSourceTitle} />;
   if (item.kind === "subagent_feedback")
@@ -485,10 +488,10 @@ export const Message = memo(function Message({
       )}
       <article
         aria-label={item.kind === "user" ? "你" : "Clew"}
-        className={"message " + item.kind}
+        className={"message " + item.kind + (annotations ? " browser-annotation-message" : "")}
         data-pending-steer={item.pendingSteer ? "true" : undefined}
       >
-        {!!item.text && <Rich text={item.text} />}
+        {annotations ? <SentBrowserAnnotations value={annotations} /> : !!item.text && <Rich text={item.text} />}
         {!transcript && item.elapsedMs !== undefined && (
           <p className="message-elapsed">{elapsedLabel(item.elapsedMs, t)}</p>
         )}

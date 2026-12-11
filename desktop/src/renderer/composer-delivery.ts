@@ -5,6 +5,7 @@ import type {
   ImageAttachmentRef,
 } from "../shared";
 import type { DraftSkill } from "../draft-skills";
+import { decodeBrowserAnnotations } from "./browser-annotation-delivery";
 export type ComposerDraft = {
   text: string;
   skills?: DraftSkill[];
@@ -199,26 +200,29 @@ export function recoverDelivery(
   recoverAnnotations = true,
 ): ShellUI {
   for (const [key, list] of Object.entries(state.pendingInputs ?? {})) {
-    const images = list.filter(
+    const units = list.filter(
       (item) =>
         item.sessionId === sessionId &&
         (!onlyId || item.id === onlyId) &&
         (!item.annotation || recoverAnnotations) &&
-        (item.images?.length || item.annotation),
+        (item.images?.length ||
+          item.annotation ||
+          decodeBrowserAnnotations(item.text)),
     );
-    if (!images.length) continue;
+    if (!units.length) continue;
     const queue = queueItems(state, key);
-    // Preserve each image-bearing input as a unit and keep FIFO, including pure images.
+    // Keep image-bearing and explicitly encoded annotation inputs indivisible.
+    // The decoded text is presentation data, never the legacy annotation grant.
     // A full queue leaves the pending copies recoverable rather than truncating.
-    if (queue.length + images.length > 32) continue;
+    if (queue.length + units.length > 32) continue;
     state = withQueue(state, key, [
-      ...images.map((item) => ({
+      ...units.map((item) => ({
         ...item,
         kind: item.annotation ? ("annotation" as const) : ("text" as const),
       })),
       ...queue,
     ]);
-    for (const item of images) state = recordInput(state, sessionId!, item.id);
+    for (const item of units) state = recordInput(state, sessionId!, item.id);
   }
   const pendingInputs = { ...state.pendingInputs },
     drafts = { ...state.drafts },
@@ -237,12 +241,14 @@ export function recoverDelivery(
         x.sessionId === sessionId &&
         (!onlyId || x.id === onlyId) &&
         !x.images?.length &&
-        !x.annotation,
+        !x.annotation &&
+        !decodeBrowserAnnotations(x.text),
     );
     const queued =
       key === queueKey &&
       !state.queuedSteers?.[key] &&
-      !state.queuedImages?.[key]?.some((refs) => refs.length)
+      !state.queuedImages?.[key]?.some((refs) => refs.length) &&
+      !state.queuedDrafts?.[key]?.some((text) => decodeBrowserAnnotations(text))
         ? (queuedDrafts[key] ?? []).flatMap((text, i) =>
             queuedKinds[key]?.[i] === "compact" ||
             queuedKinds[key]?.[i] === "annotation"
@@ -338,6 +344,13 @@ export function cancelledSteer(
       (x) => x.sessionId === sessionId && x.isSteer,
     );
     if (!candidates.length) continue;
+    // Multiple independent inputs cannot be joined around a versioned suffix.
+    // Let ordinary recovery retain them as separate queue units instead.
+    if (
+      candidates.length > 1 &&
+      candidates.some((item) => decodeBrowserAnnotations(item.text))
+    )
+      return;
     const images = candidates.flatMap((item) => item.images ?? []);
     if (
       images.length > 4 ||

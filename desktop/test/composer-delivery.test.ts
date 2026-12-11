@@ -15,6 +15,159 @@ import {
   commandCandidates,
 } from "../src/renderer/local-commands";
 import { checkedUI } from "../src/main/store";
+import {
+  encodeBrowserAnnotations,
+  decodeBrowserAnnotations,
+} from "../src/renderer/browser-annotation-delivery";
+
+const annotatedText = (prefix = "") =>
+  encodeBrowserAnnotations(
+    [
+      {
+        number: 1,
+        note: "adjust this button",
+        anchor: {
+          tag: "button",
+          classes: [],
+          selector: "#action",
+          rect: { x: 0, y: 0, width: 40, height: 20 },
+          text: "Action",
+          styles: {
+            display: "block",
+            fontSize: "14px",
+            color: "black",
+            padding: "0",
+          },
+        },
+      },
+    ],
+    prefix,
+  );
+
+test("text-only annotation recovery preserves exact ordinary queue units and later typing", () => {
+  const text = annotatedText("ordinary prefix");
+  let state = reserveInput(
+    { drafts: { a: "later typing", b: "other view" } },
+    "a",
+    { id: "annotated", sessionId: "s", text },
+    false,
+  );
+  state = reserveInput(
+    state,
+    "a",
+    { id: "plain", sessionId: "s", text: "separate failed input" },
+    false,
+  );
+  const recovered = recoverDelivery(state, "s", "a");
+  assert.equal(recovered.drafts.a, "separate failed input\nlater typing");
+  assert.equal(recovered.drafts.b, "other view");
+  assert.equal(recovered.pendingInputs?.a, undefined);
+  assert.deepEqual(queueItems(recovered, "a"), [
+    {
+      id: "annotated",
+      text,
+      kind: "text",
+      images: undefined,
+      skills: [],
+    },
+  ]);
+  assert.equal(
+    decodeBrowserAnnotations(queueItems(recovered, "a")[0].text)?.text,
+    "ordinary prefix",
+  );
+  assert.equal(queueItems(recovered, "a")[0].kind, "text");
+  assert.deepEqual(recoverDelivery(recovered, "s", "a"), recovered);
+});
+
+test("queue recovery retains a lane containing explicit annotations without merging its messages", () => {
+  const text = annotatedText();
+  const state = withQueue({ drafts: { a: "later typing" } }, "a", [
+    { id: "before", text: "before", kind: "text" },
+    { id: "note", text, kind: "text" },
+    { id: "after", text: "after", kind: "text" },
+  ]);
+  const recoveredQueue = recoverDelivery(state, null, "a");
+  assert.deepEqual(queueItems(recoveredQueue, "a"), queueItems(state, "a"));
+  assert.deepEqual(recoveredQueue.drafts, state.drafts);
+  const restarted = recoverAfterRestart(
+    reserveInput(
+      { drafts: { a: "later typing" } },
+      "a",
+      { id: "note", sessionId: "gone", text },
+      false,
+    ),
+  );
+  assert.equal(restarted.drafts.a, "later typing");
+  assert.equal(queueItems(restarted, "a")[0].text, text);
+  assert.equal(queueItems(restarted, "a")[0].kind, "text");
+  assert.deepEqual(recoverAfterRestart(restarted), restarted);
+});
+
+test("bounded annotation recovery leaves pending data intact and only rescues requested identity", () => {
+  const text = annotatedText();
+  const full = withQueue(
+    { drafts: { a: "later typing" } },
+    "a",
+    Array.from({ length: 32 }, (_, index) => ({
+      id: "q" + index,
+      text: "queue " + index,
+      kind: "text" as const,
+    })),
+  );
+  const pending = reserveInput(
+    full,
+    "a",
+    { id: "note", sessionId: "s", text },
+    false,
+  );
+  const recovered = recoverDelivery(pending, "s");
+  assert.equal(recovered.pendingInputs?.a?.[0].text, text);
+  assert.equal(recovered.drafts.a, "later typing");
+  assert.equal(queueItems(recovered, "a").length, 32);
+  let mixed = reserveInput(
+    { drafts: {} },
+    "a",
+    { id: "one", sessionId: "s", text },
+    false,
+  );
+  mixed = reserveInput(mixed, "a", { id: "two", sessionId: "s", text }, false);
+  const one = recoverDelivery(mixed, "s", undefined, "one");
+  assert.equal(one.pendingInputs?.a?.[0].id, "two");
+  assert.equal(queueItems(one, "a")[0].id, "one");
+});
+
+test("annotation Steer salvage keeps one input reversible and refuses to join independent messages", () => {
+  const text = annotatedText();
+  const state = reserveInput({ drafts: {} }, "a", {
+    id: "one",
+    sessionId: "s",
+    text,
+    isSteer: true,
+  });
+  assert.equal(cancelledSteer(state, "s", "retry")?.input.text, text);
+  const multiple = reserveInput(state, "a", {
+    id: "two",
+    sessionId: "s",
+    text: "other instruction",
+    isSteer: true,
+  });
+  assert.equal(cancelledSteer(multiple, "s", "retry"), undefined);
+  const recovered = recoverDelivery(multiple, "s");
+  assert.equal(queueItems(recovered, "a")[0].text, text);
+  assert.equal(recovered.drafts.a, "other instruction");
+  const malformed = text.replace('version="1"', 'version="2"');
+  assert.equal(
+    recoverDelivery(
+      reserveInput({ drafts: {} }, "a", {
+        id: "bad",
+        sessionId: "s",
+        text: malformed,
+      }),
+      "s",
+    ).drafts.a,
+    malformed,
+  );
+});
 
 test("send ACK is not durable: terminal restores exact steer and later typing in originating draft", () => {
   let s = reserveInput({ drafts: { a: "  follow\nup  ", b: "other" } }, "a", {
