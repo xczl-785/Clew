@@ -82,6 +82,13 @@ window.addEventListener("DOMContentLoaded", () => {
       "描述你希望如何調整這裡…",
     );
     byId("no-image").textContent = copy("无图", "No image", "無圖");
+    const captureLabel = copy(
+      "截取屏幕截图（暂未实现）",
+      "Capture screenshot (not implemented yet)",
+      "擷取螢幕截圖（暫未實作）",
+    );
+    byId("capture").title = captureLabel;
+    byId("capture").setAttribute("aria-label", captureLabel);
     for (const id of ["hide", "clear", "finish", "stop"])
       (byId(id) as HTMLButtonElement).disabled =
         !!next.editing ||

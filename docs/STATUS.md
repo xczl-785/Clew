@@ -29,7 +29,7 @@
 
 ## 接下来从哪里继续
 
-- 浏览器批注已按通过的 H5 完成正式实现与定向验证：[盘点、分片及证据](research/browser-annotations/implementation-plan.md)。原位连续批注、可信浮条、保存同步聊天草稿、普通发送与截图/条数历史、双版本和失败恢复已接通；48 项定向测试、完整 renderer、新旧原生隐藏窗口夹具、typecheck/build 与 Cargo 全目标检查通过，Windows 独立目录包已生成并核对归档资产。尚待用户在正式窗口和真实供应商体验；shell 全套有一项未涉及的 peer-thread 测试失败，Rust 格式检查有基线差异。未替换本机日常安装，元素/截图准入不扩展，资源加载继续暂缓。
+- 浏览器批注已按通过的 H5 完成正式实现与定向验证：[盘点、分片及证据](research/browser-annotations/implementation-plan.md)。原位连续批注、可信浮条、保存同步聊天草稿、普通发送与截图/条数历史、双版本和失败恢复已接通；48 项定向测试、完整 renderer、新旧原生隐藏窗口夹具、typecheck/build 与 Cargo 全目标检查通过，Windows 独立目录包已生成并核对归档资产。用户已反馈正式界面效果良好，真实供应商仍待体验；shell 全套有一项未涉及的 peer-thread 测试失败，Rust 格式检查有基线差异。独立截图按用户要求保留禁用占位，实际功能未实施；未替换本机日常安装，元素/截图准入不扩展，资源加载继续暂缓。
 
 - TUI 设计重做暂缓：本轮实验效果未被用户接受，实验 TUI 不合入主线；[设计稿已保存](design/tui/README.md)，待用户修改后再确认实施范围，重启条件见 [Deferred](DEFERRED.md#tui-设计重做)。
 - Desktop 累计与最近请求缓存命中率已合入主线；能力与定向回归见[用量能力 MS-019](capabilities/model-services.md#ms-019-模型用量与缓存命中观测)。本小项关闭，逐轮趋势、前缀原因与上下文组成仍在 Deferred。

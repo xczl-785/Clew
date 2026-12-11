@@ -147,6 +147,17 @@ try {
       action,
     );
   await update(state);
+  assert.equal(await page.locator("#capture").isDisabled(), true);
+  assert.match(
+    await page.locator("#capture").getAttribute("title"),
+    /暂未实现/,
+  );
+  await page.locator("#capture").evaluate((el) => el.click());
+  assert.equal(
+    await last("capture"),
+    undefined,
+    "disabled screenshot placeholder must not send an action",
+  );
   await page.locator('.mark[data-number="1"]').hover();
   assert.equal(await page.locator("#preview").innerText(), "First note");
   await page.locator("#preview").click();
@@ -156,6 +167,7 @@ try {
     editing: { key: "first-edit", selection: state.drafts[0], removable: true },
   };
   await update(editing);
+  assert.equal(await page.locator("#capture").isDisabled(), true);
   const input = page.locator("textarea");
   await input.fill("Unsaved user input");
   await update(editing);

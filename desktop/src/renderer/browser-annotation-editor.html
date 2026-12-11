@@ -210,6 +210,9 @@
       #toolbar button:hover {
         background: #49494c;
       }
+      #toolbar button:disabled:hover {
+        background: transparent;
+      }
       #toolbar button[aria-pressed="true"] {
         background: #505054;
         color: #acd3ff;
@@ -307,6 +310,24 @@
           <circle cx="16" cy="19" r="1" />
         </svg></button
       ><span id="count"></span
+      ><button
+        id="capture"
+        disabled
+        title="截取屏幕截图（暂未实现）"
+        aria-label="截取屏幕截图（暂未实现）"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.65"
+          stroke-linecap="round"
+        >
+          <path
+            d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3"
+          />
+          <circle cx="12" cy="12" r="3" />
+        </svg></button
       ><button id="hide" title="隐藏标记" aria-label="隐藏标记">
         <svg
           viewBox="0 0 24 24"
