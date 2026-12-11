@@ -36,7 +36,7 @@ if (process.argv.includes("--build")) {
         "build/index.js.map",
         "build/index.css.map",
       ].includes(file) &&
-      !/^assets\/(heading|counter|nickname|submit|details|card)\.png$/.test(
+      !/^assets\/(heading|counter|nickname|submit|details|card|webpage)\.png$/.test(
         file,
       )
     ) {

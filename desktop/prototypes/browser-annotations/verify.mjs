@@ -163,6 +163,35 @@ try {
   assert.equal(await page.locator(".composer .annotation-row").count(), 1);
   await button("发送消息").click();
   assert.match(await page.locator(".sent-message").innerText(), /1 条注释/);
+  const screenshot = page.locator(".sent-message .history-image-tile img");
+  await screenshot.waitFor();
+  assert.equal(
+    await screenshot.evaluate((img) => img.complete && img.naturalWidth > 0),
+    true,
+  );
+  assert(
+    await page
+      .locator(".sent-message")
+      .evaluate(
+        (el) =>
+          el.querySelector(".history-image-tile").getBoundingClientRect()
+            .bottom <=
+          el.querySelector(".sent-chip-wrap").getBoundingClientRect().top,
+      ),
+    "webpage screenshot sits above annotation chip",
+  );
+  await page.screenshot({
+    animations: "disabled",
+    path: evidence + "sent-with-screenshot.png",
+  });
+  await button("查看批注网页截图").click();
+  assert.equal(
+    await page
+      .getByRole("dialog", { name: "网页截图预览", exact: true })
+      .isVisible(),
+    true,
+  );
+  await button("关闭截图预览").click();
   assert.equal(
     await page.locator(".composer .annotation-chip-wrap").count(),
     0,

@@ -497,6 +497,20 @@
 .sent-chip-wrap {
   margin: 0 0 0 auto;
 }
+.sent-screenshot-strip {
+  margin: 0 0 6px auto;
+}
+.prototype-screenshot-stage {
+  display: grid;
+  place-items: center;
+  overflow: auto;
+}
+.prototype-screenshot-stage > img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
 .sent-chip-wrap > .annotation-chip {
   min-height: 32px;
   padding: 5px 10px;

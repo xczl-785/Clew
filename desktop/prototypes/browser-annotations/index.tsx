@@ -9,6 +9,7 @@ import "../../src/renderer/workspace-polish.css";
 import "../../src/renderer/nav-polish.css";
 import "../../src/renderer/right-workspace.css";
 import "../../src/renderer/composer-toolbar.css";
+import "../../src/renderer/image-attachments.css";
 import "./prototype.css";
 
 type Rect = { x: number; y: number; width: number; height: number };
@@ -18,7 +19,35 @@ type Edit = {
   text: string;
   returnToPicking: boolean;
 };
-type Sent = { id: number; text: string; notes: Note[]; time: string };
+type Sent = {
+  id: number;
+  text: string;
+  notes: Note[];
+  time: string;
+  screenshot?: string;
+};
+function ScreenshotPreview({ src, close }: { src: string; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="history-image-viewer"
+      aria-label="网页截图预览"
+      onCancel={close}
+    >
+      <header className="history-image-viewer-toolbar">
+        <span className="history-image-counter">网页截图</span>
+        <Tool icon="close" label="关闭截图预览" onClick={close} />
+      </header>
+      <div className="history-image-viewer-content prototype-screenshot-stage">
+        <img src={src} alt="批注来源网页的截图" />
+      </div>
+    </dialog>
+  );
+}
 function AnnotationIcon({ kind }: { kind: "trash" | "eye" | "grip" }) {
   return (
     <svg
@@ -96,6 +125,7 @@ function App() {
   const [area, setArea] = useState({ width: 600, height: 600 });
   const [text, setText] = useState("");
   const [sent, setSent] = useState<Sent[]>([]);
+  const [screenshotPreview, setScreenshotPreview] = useState<string>();
   const [count, setCount] = useState(0);
   const [nickname, setNickname] = useState("");
   const [shownName, setShownName] = useState("");
@@ -269,6 +299,7 @@ function App() {
         id: Date.now(),
         text: text.trim(),
         notes: attachedNotes.map((n) => ({ ...n })),
+        screenshot: attachedNotes.length ? "./assets/webpage.png" : undefined,
         time: new Date().toLocaleTimeString("zh-CN", {
           hour: "2-digit",
           minute: "2-digit",
@@ -486,6 +517,21 @@ function App() {
                     {s.text && (
                       <div className="rich sent-text">
                         <p>{s.text}</p>
+                      </div>
+                    )}
+                    {s.screenshot && (
+                      <div className="history-image-strip sent-screenshot-strip">
+                        <button
+                          className="history-image-tile"
+                          aria-label="查看批注网页截图"
+                          onClick={() => setScreenshotPreview(s.screenshot)}
+                        >
+                          <img
+                            className="history-image-thumbnail"
+                            src={s.screenshot}
+                            alt="批注网页截图"
+                          />
+                        </button>
                       </div>
                     )}
                     {!!s.notes.length && (
@@ -966,6 +1012,12 @@ function App() {
         </dialog>
         {!wide && <Divider side="review" value={width} save={setWidth} />}
       </main>
+      {screenshotPreview && (
+        <ScreenshotPreview
+          src={screenshotPreview}
+          close={() => setScreenshotPreview(undefined)}
+        />
+      )}
       {toast && (
         <div className="prototype-toast" role="status">
           {toast}
