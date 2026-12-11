@@ -484,18 +484,46 @@
   width: 13px;
   height: 13px;
 }
+.conversation .transcript .message.user.sent-message {
+  padding: 0;
+  background: transparent;
+}
+.sent-text {
+  padding: 10px 16px;
+  border-radius: 18px;
+  background: var(--turn-bubble);
+  margin-bottom: 8px;
+}
 .sent-chip-wrap {
-  margin-top: 5px;
+  margin: 0 0 0 auto;
+}
+.sent-chip-wrap > .annotation-chip {
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  gap: 5px;
+  border-color: var(--dock-edge);
 }
 .sent-popover {
   left: auto;
   right: 0;
+  width: 280px;
+  padding: 0 12px;
+  border-radius: 16px;
+}
+.sent-popover .annotation-row {
+  padding: 12px 0;
+}
+.sent-popover .annotation-row-content p {
+  font-size: 13px;
+  line-height: 20px;
 }
 .message-time {
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 11px;
+  line-height: 16px;
   text-align: right;
-  margin-top: 5px;
+  margin-top: 7px;
 }
 .prototype-toast {
   position: fixed;

@@ -168,6 +168,21 @@ try {
     0,
   );
   await page.locator(".sent-chip-wrap").hover();
+  assert.equal(
+    await page.locator(".sent-popover img, .sent-popover button").count(),
+    0,
+    "sent preview matches text-only read-only reference",
+  );
+  assert.match(
+    await page.locator(".sent-popover .annotation-meta").innerText(),
+    /button.*计数加一/s,
+  );
+  assert.equal(
+    await page
+      .locator(".sent-message")
+      .evaluate((el) => getComputedStyle(el).backgroundColor),
+    "rgba(0, 0, 0, 0)",
+  );
   await page.screenshot({
     animations: "disabled",
     path: evidence + "sent.png",

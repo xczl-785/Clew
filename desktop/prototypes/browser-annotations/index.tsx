@@ -483,18 +483,47 @@ function App() {
                 </article>
                 {sent.map((s) => (
                   <article key={s.id} className="message user sent-message">
-                    <div className="rich">{s.text && <p>{s.text}</p>}</div>
+                    {s.text && (
+                      <div className="rich sent-text">
+                        <p>{s.text}</p>
+                      </div>
+                    )}
                     {!!s.notes.length && (
                       <div
                         className="annotation-chip-wrap sent-chip-wrap"
                         tabIndex={0}
                       >
                         <button className="annotation-chip">
-                          <Icon n="reply" size={14} />
+                          <svg
+                            aria-hidden="true"
+                            width="13"
+                            height="13"
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          >
+                            <path d="M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H8l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z" />
+                            <path d="M5 5.5h6M5 8h4" />
+                          </svg>
                           {s.notes.length} 条注释
                         </button>
                         <div className="annotation-popover sent-popover">
-                          {cards(s.notes)}
+                          <div className="annotation-cards">
+                            {s.notes.map((n) => (
+                              <article className="annotation-row" key={n.id}>
+                                <div className="annotation-row-content">
+                                  <div className="annotation-meta">
+                                    <code>{n.tag}</code>
+                                    <span>{n.label}</span>
+                                  </div>
+                                  <p>{n.text}</p>
+                                </div>
+                              </article>
+                            ))}
+                          </div>
                         </div>
                       </div>
                     )}
