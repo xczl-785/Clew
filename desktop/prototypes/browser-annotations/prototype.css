@@ -1,0 +1,618 @@
+/* New annotation surfaces only. Shell styles are imported from the live renderer. */
+.prototype-strip {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--workbench-rule);
+  background: var(--workbench-shell);
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.prototype-strip > span,
+.prototype-strip > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.prototype-strip b {
+  font-weight: 500;
+  padding: 1px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+}
+.prototype-strip button {
+  padding: 3px 7px;
+  font-size: 11px;
+}
+.prototype-app.app {
+  height: calc(100dvh - 32px);
+  --navw: 208px;
+  --review-chat-min: 352;
+  --revieww: var(--previewreview, var(--userreview, 52vw));
+}
+.prototype-app.app[data-right-expanded="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.prototype-app.app.nav-on[data-right-expanded="true"] {
+  grid-template-columns: var(--navw) minmax(0, 1fr);
+}
+.prototype-app .right-workspace {
+  position: relative;
+}
+.prototype-app .composer-wrap {
+  overflow: visible;
+  z-index: 5;
+}
+.prototype-app .composer-context {
+  color: var(--text-muted);
+  font-size: 12px;
+  padding: 0 4px 8px;
+}
+.prototype-page-link {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.prototype-app .browser-preview {
+  position: relative;
+}
+.prototype-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: #eef4fb;
+}
+.demo-page {
+  color-scheme: light;
+  color: #102d4d;
+  padding: 32px 16px 72px;
+  font:
+    16px/1.6 "Segoe UI",
+    "Microsoft YaHei",
+    sans-serif;
+}
+.demo-page h1 {
+  font-size: 32px;
+  line-height: 1.3;
+  letter-spacing: -0.5px;
+  margin: 4px 0 12px;
+  font-weight: 700;
+}
+.demo-page .demo-intro {
+  margin: 0 0 22px;
+  font-size: 14px;
+}
+.demo-page section {
+  margin: 0 0 20px;
+  padding: 26px 24px;
+  background: white;
+  border-radius: 14px;
+}
+.demo-page h2 {
+  font-size: 23px;
+  margin: 0 0 24px;
+  line-height: 1.3;
+}
+.demo-page button {
+  color: #112c47;
+  border: 1px solid #9b9b9b;
+  background: #efefef;
+  border-radius: 2px;
+  padding: 7px 12px;
+  font: inherit;
+}
+.demo-page button:hover {
+  background: #e4e4e4;
+}
+.demo-page input {
+  color: #112c47;
+  background: white;
+  min-width: 0;
+  width: 200px;
+  border: 1px solid #8c8c8c;
+  border-radius: 1px;
+  padding: 9px 10px;
+  font: inherit;
+}
+.demo-page form {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.demo-page section > p {
+  margin-top: 18px;
+}
+.demo-page summary {
+  cursor: pointer;
+}
+.demo-page details p {
+  margin-top: 16px;
+}
+.demo-page footer {
+  padding: 0 24px;
+  color: #6e8096;
+  font-size: 12px;
+}
+[data-picking="true"] .demo-page,
+[data-picking="true"] .demo-page * {
+  cursor: crosshair;
+}
+/* Overlay uses the scroll viewport's coordinate system, independent of page scroll. */
+.demo-page {
+  height: 100%;
+  overflow: auto;
+}
+.annotation-overlay {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.annotation-highlight {
+  position: absolute;
+  border: 2px solid #2788ef;
+  background: #2788ef0d;
+  pointer-events: none;
+}
+.annotation-marker-wrap {
+  position: absolute;
+  pointer-events: auto;
+  z-index: 2;
+}
+.annotation-marker {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #2788ef;
+  color: white;
+  font:
+    600 12px/26px "Segoe UI",
+    sans-serif;
+  padding: 0;
+  box-shadow: 0 0 0 2px white;
+}
+.annotation-marker:not(:disabled):hover {
+  background: #146fce;
+}
+.annotation-marker:disabled {
+  opacity: 1;
+}
+.annotation-preview {
+  display: block;
+  position: absolute;
+  top: 26px;
+  min-width: 150px;
+  width: max-content;
+  max-width: 240px;
+  padding: 10px 12px;
+  margin-top: 0;
+  text-align: left;
+  color: var(--text-primary);
+  background: var(--canvas-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  box-shadow: var(--shadow-float);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.annotation-editor {
+  pointer-events: auto;
+  position: absolute;
+  z-index: 3;
+  color: var(--text-primary);
+  background: var(--canvas-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: 15px;
+  padding: 12px;
+  box-shadow: var(--shadow-float);
+  animation: annotation-enter 0.14s ease-out;
+}
+.annotation-editor header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  padding: 0 2px 8px;
+}
+.editor-target {
+  display: flex;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+.editor-target code,
+.annotation-meta code {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--surface-hover);
+  font-size: 10px;
+  color: var(--text-muted);
+  flex: none;
+}
+.annotation-editor textarea {
+  display: block;
+  width: 100%;
+  height: 76px;
+  resize: none;
+  border: 0;
+  background: transparent;
+  line-height: 21px;
+  padding: 4px 2px;
+  font-size: 13px;
+}
+.annotation-editor textarea:focus-visible {
+  outline: none;
+}
+.annotation-editor:has(textarea:focus-visible) {
+  border-color: var(--border-control);
+}
+.annotation-editor footer {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 8px;
+}
+.annotation-editor .note-cancel,
+.annotation-editor .note-save {
+  border-radius: 999px;
+  font-size: 12px;
+  padding: 5px 12px;
+}
+.note-cancel {
+  border: 1px solid var(--border-subtle);
+}
+.annotation-editor .note-save {
+  color: var(--action-text);
+  background: var(--action-fill);
+}
+.annotation-editor .note-save:hover {
+  background: var(--text-muted);
+}
+.annotation-toolbar {
+  position: absolute;
+  z-index: 4;
+  bottom: 20px;
+  left: max(12px, calc(50% - 190px));
+  width: min(380px, calc(100% - 24px));
+  display: flex;
+  align-items: center;
+  padding: 6px;
+  gap: 3px;
+  border-radius: 14px;
+  background: #2d2d2f;
+  color: #fff;
+  box-shadow: 0 5px 18px #0003;
+  font-size: 12px;
+}
+.annotation-toolbar .ib {
+  color: #ddd;
+  width: 28px;
+  height: 28px;
+}
+.annotation-toolbar button:not(:disabled):hover {
+  background: #49494c;
+}
+.annotation-toolbar .ib[aria-pressed="true"] {
+  background: #505054;
+  color: #acd3ff;
+}
+.toolbar-status {
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 550;
+  margin-right: auto;
+}
+.toolbar-divider {
+  height: 16px;
+  width: 1px;
+  background: #ffffff26;
+  margin-inline: 2px;
+}
+.toolbar-drag {
+  color: #bbb;
+  width: 18px;
+  padding: 0;
+  cursor: grab;
+  touch-action: none;
+}
+.toolbar-drag:active {
+  cursor: grabbing;
+}
+.annotation-toolbar .toolbar-send {
+  padding: 5px 12px;
+  border-radius: 999px;
+  color: white;
+  background: #2868cd;
+  font-size: 12px;
+}
+.annotation-toolbar .toolbar-send:not(:disabled):hover {
+  background: #347de9;
+}
+.annotation-chip-wrap {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  outline-offset: 4px;
+}
+.annotation-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  padding: 3px 8px;
+  color: var(--text-primary);
+  background: var(--canvas-raised);
+  font-size: 12px;
+}
+.annotation-chip .ib {
+  width: 18px;
+  height: 20px;
+  margin-right: -3px;
+}
+.annotation-chip .ib svg {
+  width: 12px;
+  height: 12px;
+}
+.chip-label {
+  padding: 0;
+  font-size: 12px;
+}
+.annotation-popover {
+  display: none;
+  position: absolute;
+  z-index: 20;
+  bottom: calc(100% + 8px);
+  left: -1px;
+  width: min(390px, calc(100vw - 32px));
+  max-height: 340px;
+  overflow-y: auto;
+  padding: 4px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  background: var(--canvas-raised);
+  box-shadow: var(--shadow-float);
+}
+.annotation-chip-wrap::before {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  height: 10px;
+  width: 100%;
+}
+.annotation-chip-wrap:hover > .annotation-popover,
+.annotation-chip-wrap:focus-within > .annotation-popover {
+  display: block;
+  animation: annotation-enter 0.14s ease-out;
+}
+.annotation-row {
+  display: flex;
+  gap: 10px;
+  padding: 12px 0;
+  min-width: 0;
+}
+.annotation-row + .annotation-row {
+  border-top: 1px solid var(--border-subtle);
+}
+.annotation-thumbnail {
+  position: relative;
+  display: grid;
+  place-items: center;
+  align-self: flex-start;
+  width: 42px;
+  height: 34px;
+  flex: none;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface);
+  color: var(--text-muted);
+  border-radius: 5px;
+}
+.annotation-thumbnail span {
+  position: absolute;
+  bottom: -3px;
+  right: -3px;
+  background: #2788ef;
+  color: white;
+  border: 1px solid white;
+  border-radius: 50%;
+  font-size: 9px;
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+}
+.annotation-thumbnail img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 3px;
+  background: white;
+  border-radius: 5px;
+}
+.annotation-row-content {
+  min-width: 0;
+  flex: 1;
+}
+.annotation-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.annotation-meta > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.annotation-row-content p {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 19px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.annotation-row-content small {
+  color: var(--intent-warn);
+  font-size: 10px;
+}
+.annotation-row-actions {
+  display: flex;
+  flex: none;
+  gap: 0;
+}
+.annotation-row-actions .ib {
+  width: 24px;
+  height: 24px;
+}
+.annotation-row-actions svg {
+  width: 13px;
+  height: 13px;
+}
+.sent-chip-wrap {
+  margin-top: 5px;
+}
+.sent-popover {
+  left: auto;
+  right: 0;
+}
+.message-time {
+  color: var(--text-muted);
+  font-size: 10px;
+  text-align: right;
+  margin-top: 5px;
+}
+.prototype-toast {
+  position: fixed;
+  z-index: 50;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(90vw, 560px);
+  padding: 10px 16px;
+  color: var(--text-primary);
+  background: var(--canvas-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  box-shadow: var(--shadow-float);
+  font-size: 12px;
+  pointer-events: none;
+}
+.prototype-help-backdrop {
+  position: fixed;
+  z-index: 60;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--desktop-scrim);
+}
+.prototype-help {
+  width: min(540px, 100%);
+  max-height: 85vh;
+  overflow: auto;
+  padding: 24px;
+  border-radius: 16px;
+  background: var(--canvas-raised);
+  box-shadow: var(--shadow-dialog);
+}
+.prototype-help header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.prototype-help h2 {
+  font-size: 18px;
+}
+.prototype-help h3 {
+  font-size: 14px;
+  margin: 18px 0 8px;
+}
+.prototype-help p,
+.prototype-help li {
+  font-size: 13px;
+  line-height: 1.8;
+}
+.prototype-help p + p {
+  margin-top: 12px;
+}
+@keyframes annotation-enter {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@container browser-preview (max-width: 400px) {
+  .annotation-toolbar .toolbar-status,
+  .annotation-toolbar .toolbar-divider,
+  .annotation-toolbar button[aria-label="截取屏幕截图（待单独设计）"] {
+    display: none;
+  }
+  .annotation-toolbar .toolbar-send {
+    margin-left: auto;
+  }
+  .annotation-toolbar .ib {
+    width: 25px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+@media (max-width: 1050px) {
+  .prototype-app.app {
+    --navw: 176px;
+  }
+  .prototype-app .compose-tools .compose-control:last-child {
+    display: none;
+  }
+}
+@media (max-width: 850px) {
+  .prototype-app.app.nav-on.review-on {
+    grid-template-columns: minmax(300px, 1fr) minmax(390px, 1.2fr);
+  }
+  .prototype-app .sidebar {
+    display: none;
+  }
+  .prototype-app .sidebar-toggle {
+    display: none;
+  }
+  .prototype-app.app.nav-on[data-right-expanded="true"] {
+    grid-template-columns: 1fr;
+  }
+  .prototype-strip > span > span {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  body {
+    overflow: auto;
+  }
+  .prototype-app.app.nav-on.review-on {
+    min-width: 700px;
+  }
+}

@@ -29,7 +29,7 @@
 
 ## 接下来从哪里继续
 
-- 浏览器反馈专项正在分析：[Codex 截图与交互问题](research/browser-annotations/README.md)。仅输入框多余提示已交付；当前先核实右侧批注交互，发送后呈现留待后续，本机资源加载另行只读调研。
+- 浏览器反馈专项：[Codex 截图与交互问题](research/browser-annotations/README.md)。仅输入框多余提示已在生产交付；当前按用户确认先用[独立 H5 交互稿](../desktop/prototypes/browser-annotations/README.md)验证原位批注、聊天附件和发送呈现，直接复用 Desktop 样式，体验确认后再实施正式界面。原型主流程 Chromium 检查与定向 TypeScript 检查通过，尚待用户体验；资源加载本轮暂不处理。
 
 - TUI 设计重做暂缓：本轮实验效果未被用户接受，实验 TUI 不合入主线；[设计稿已保存](design/tui/README.md)，待用户修改后再确认实施范围，重启条件见 [Deferred](DEFERRED.md#tui-设计重做)。
 - Desktop 累计与最近请求缓存命中率已合入主线；能力与定向回归见[用量能力 MS-019](capabilities/model-services.md#ms-019-模型用量与缓存命中观测)。本小项关闭，逐轮趋势、前缀原因与上下文组成仍在 Deferred。

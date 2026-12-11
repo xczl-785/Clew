@@ -10,6 +10,7 @@
 - 用户已用 Codex 参考方向替代先前自拟的 hover + 尾部 X 方案。Hover 可按实测融合，不默认保留尾部 X 或其他未经核实的规则。
 - 本机网页资源对照已完成只读调查，见[专项调查](local-page-loading.md)；实现尚未启动。
 - 用户已确认：聊天批注附件 hover 展开；附件铅笔返回网页原位编辑，与直接在网页编辑一致。状态转换和场景走查见[交互闭环草案](interaction-loop.md)，建议规则仍待集中纠偏。
+- 用户已确认先做 H5 交互与 UI 稿，优先复用当前 Desktop 样式和布局，体验确认后再实施正式界面；当前可编辑源与运行入口见[批注 H5 原型](../../../desktop/prototypes/browser-annotations/README.md)。原型包含聊天附件与发送呈现的模拟闭环，不代表这些生产修改已实施。资源加载本轮暂不处理。
 
 当前已实现能力与权限边界仍见[桌面能力](../../capabilities/desktop-local.md)与[桌面契约](../../contracts/DESKTOP_CONTRACT.md)。此处不覆盖它们。
 
