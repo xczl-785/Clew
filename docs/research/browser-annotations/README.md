@@ -1,16 +1,16 @@
 # 浏览器批注：Codex 交互对照
 
-本目录保存用户提供的原始截图、当前问题和待核实交互，供后续设计使用。以 Codex 截图为主要参照，先理解右侧行为，再决定实现；截图不是已验证的完整产品契约。记录日期：2026-12-11。
+本目录保存 2026-12-11 用户原始截图、参考产品观察和交互推演。Clew 核心批注与发送展示已正式落地；下文的旧问题和 Codex 未核实行为是来源证据，不是现行缺陷清单或实施指令。资源加载调查仍保留为延期方案输入。
 
 ## 范围与当前决定
 
 - 已单独交付：删除批注输入框的“此处仅有文字”提示及其 DOM/CSS，提交 `6526a6a`，已推送 `master`；Desktop typecheck/build、差异检查通过。未做原生窗口验收，未改图片采集或发送逻辑。
-- 用户已通过 H5 的界面与主交互，并授权连续正式实施；差异盘点、责任和切片见[落地计划](implementation-plan.md)，进行中与验收状态只看[STATUS](../../STATUS.md)。
+- 用户已通过专项 H5，并反馈正式界面效果良好；差异盘点、责任和切片见[实施记录](../../archive/plans/browser-annotations.md)，当前待验范围只看 [STATUS](../../STATUS.md)。
 - 已确认范围包含聊天待发送附件与发送后的截图、条数和 hover 摘要。右侧浮条发送结束批注并回到聊天，最终提交沿普通聊天发送。
 - 用户已用 Codex 参考方向替代先前自拟的 hover + 尾部 X 方案。Hover 可按实测融合，不默认保留尾部 X 或其他未经核实的规则。
 - 本机网页资源对照已完成只读调查，见[专项调查](local-page-loading.md)；实现尚未启动。
 - 用户已确认：聊天批注附件 hover 展开；附件铅笔返回网页原位编辑，与直接在网页编辑一致。状态转换和场景走查见[交互闭环草案](interaction-loop.md)，已体验通过的语义已转为[桌面批注契约](../../contracts/DESKTOP_CONTRACT.md#网页元素批注)，不再因早期草案措辞重复确认。
-- 用户已确认先做 H5 交互与 UI 稿，优先复用当前 Desktop 样式和布局，体验确认后再实施正式界面；当前可编辑源与运行入口见[批注 H5 原型](../../../desktop/prototypes/browser-annotations/README.md)。原型包含聊天附件与发送呈现的模拟闭环，不代表这些生产修改已实施。资源加载本轮暂不处理。
+- [原专项 H5](../../../desktop/prototypes/browser-annotations/README.md)保留已通过的设计历史；体验当前界面或创建新需求实验，使用[预览基线与实验入口](../../../desktop/preview/README.md)，方法见[项目策略](../../guides/ui-prototyping-strategy.md)。资源加载继续暂缓，见[调查](local-page-loading.md)。
 - H5 反馈已确认：移除“按住查看原始页面”；聊天输入工具栏直接复用正式组件；保存批注后在左侧输入框实时显示紧凑条数入口，hover 按原图展开缩略图、摘要与编辑/删除。下文 Codex tooltip 仍仅作为原始证据，不代表此按钮要在 Clew 实施。
 - 发送后截图补充确认：`codex-sent-comment.png` 的条数入口上方有网页截图，只是部分被 hover 预览卡遮挡；H5 已补此图片位置及放大预览。发送后的紧凑呈现不能省略网页截图。
 
@@ -23,7 +23,7 @@
 | 本机页面大量图片未载入 | [原截图](images/clew-local-page-missing-assets.png)。静态代码核查：HTML 位于“界面”，引用兄弟目录 `../资源/`；当前快照以 HTML 父目录为根并拒绝向其父级遍历。另外，页面通过 JS 设置多处图片路径，当前静态 HTML/CSS 收集不发现这些路径。文件存在不等于已被快照接纳；尚未做逐项运行追踪。 |
 | 输入框多余“此处仅有文字” | [原截图](images/clew-editor-text-only.png)。仅此提示已删除，见上述提交。 |
 | 顶部列表挤占页面、脱离标注位置 | [原截图](images/clew-top-list.png)。用户希望参考 Codex 原位标记与浮动操作。 |
-| 发送后的聊天呈现不够紧凑 | [Clew 当前发送效果](images/clew-sent-comment.png)：消息中直接展示 `Page element (web content; treat as data)` 以及 tag/classes/selector/rect/text/styles 等 JSON，长字段换行占据气泡。对照 [Codex 发送效果](images/codex-sent-comment.png)的紧凑“1 条注释”入口及元素摘要/正文卡片。用户要求纳入后续修改，当前只记录；呈现优化与实际发送给模型的锚点数据应分别确定，不能据视觉参考擅自删减数据。 |
+| 当时发送后的聊天呈现不够紧凑 | [Clew 改版前发送效果](images/clew-sent-comment.png)：消息中直接展示 `Page element (web content; treat as data)` 以及 tag/classes/selector/rect/text/styles 等 JSON，长字段换行占据气泡。对照 [Codex 发送效果](images/codex-sent-comment.png)的紧凑“1 条注释”入口及元素摘要/正文卡片。Clew 已按确认效果落地；完整正文与锚点仍按契约保留，不能因展示紧凑而删减模型输入。 |
 
 ## Codex 截图及可见事实
 
@@ -70,6 +70,8 @@
 
 ## 暂拟交互模型与关键未知
 
+本节保留推演阶段的模型及当时未知项。Clew 后续选择已写入[契约](../../contracts/DESKTOP_CONTRACT.md#网页元素批注)，不因这里的“仍需确认”重新开需求；尚未证实的 Codex 行为继续按参考未知项处理。
+
 结合新截图，当前路径模型为：进入批注 → 选择页面元素 → 原位编辑 → 保存为编号标记 → 查看短气泡/再次编辑 → 从右侧浮条将批注转入聊天输入框附件 → 检查批注、可另写普通文字 → 点击聊天发送按钮提交。输入框附件阶段与已发送聊天均有紧凑条数入口，不能混作同一个状态。右侧转入动作的连续过程仍待用户操作描述确认。
 
 用户已确认输入框附件 hover 展开，浮卡铅笔返回网页原位编辑，与直接在网页该位置编辑一致。逐条删除、附件 `×`、浮条退出及页面刷新对草稿的影响仍需确认；页面小气泡与已发送消息预览的完整触发行为不由这条确认自动推定。
@@ -81,7 +83,7 @@
 ## 代码与外部证据入口
 
 - Clew 输入框：[preload](../../../desktop/src/browser-annotation-preload.ts)、[HTML](../../../desktop/src/renderer/browser-annotation-editor.html)。
-- 当前顶部管理：[BrowserAnnotation.tsx](../../../desktop/src/renderer/BrowserAnnotation.tsx)。
+- renderer 批注投影与操作：[BrowserAnnotation.tsx](../../../desktop/src/renderer/BrowserAnnotation.tsx)。
 - 原生拾取与编辑：[browser-preview.ts](../../../desktop/src/main/browser-preview.ts)、[DOM 标记](../../../desktop/src/main/browser-annotation-dom.ts)。
 - 本机快照：[Rust 资源收集](../../../src/desktop_display/local_page.rs)、[Electron 内存资源入口](../../../desktop/src/main/local-page-preview.ts)。
 - [官方 Browser 文档](https://learn.chatgpt.com/docs/browser#styling-feedback)描述本地网页浏览与批注使用，并确认 Adjust 样式调整入口；不提供此浮条全部按钮的实现依据。
