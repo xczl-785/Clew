@@ -1,10 +1,10 @@
 # Current Status
 
-本文只记录 Clew 主线交付、当前工作与待验状态，不取代[行为契约](contracts/BEHAVIOR_CONTRACT.md)或[能力索引](capabilities/README.md)。核对基线：2026-12-08（仓库已压扁并更名为 Clew，补齐独立 TUI 打包与安装/发版闭环）。后续提交以 Git 为准，以下不是分支准入或新任务授权。
+本文只记录 Clew 主线交付、当前工作与待验状态，不取代[行为契约](contracts/BEHAVIOR_CONTRACT.md)或[能力索引](capabilities/README.md)。本次核对截至 2026-12-15 的 `master`（`6594d89`）。后续提交以 Git 为准。
 
 ## 当前交付边界
 
-- 本批已同意实施的修复与能力已合入 `master`；本次只收拢文档与冗余分支，不新开功能。已结束的 `docs/cba-governance` 不再是活跃专项。
+- 当前已确认的开发任务均已合入 `master`，暂无进行中的专项。延期项尚未排期。
 - **已合入不等于用户已验收。** 确定性测试、回环请求与 Mac 隔离验证只证明各自覆盖范围；Windows 原生界面、真实供应商与用户最终体验仍按下表核对。
 - Desktop 与 TUI 共享本地 Rust 核心、配置、历史、凭据和权限语义；同一 Thread 保持单写者。验证不重启用户现有应用，不以文档治理触发全量构建或全量测试。
 - 明确延期项和未决故障保留在 [DEFERRED.md](DEFERRED.md)。普通模型提前结束、子目录规则等不因本批技术交付而算作已实现。
@@ -21,9 +21,14 @@
 | 右侧工作区、浏览器与桌面结构 | `66064af` 项目行新对话与拖动扩大；`0be23d0` / `d1ae1cd` / `9d61082` 的 Canvas 截图资格、range/select 及有界滚轮，`546754a` 的截图夹具修正已合。桌面目录、输入持久化/投递和视口责任拆分见[桌面架构](architecture/desktop.md)。 | 截图已产生、已展示、已送达模型是不同事实；不承诺任意页面/控件。Mac 既有隔离证据不替代 Windows 焦点、窗口与真实视觉任务验收。 |
 | 仓库产品化、更名与独立 TUI/Desktop 打包 | 已压扁仓库并归档移除 `PermissionSandboxLab`（tag `archive/permission-sandbox-lab`），全量更名为 `Clew` / `Clew Desktop`（数据根 `~/.clew`）；新增独立 TUI 打包（`scripts/package-tui.ps1`/`.sh`）、用户安装/更新脚本（`scripts/install.ps1`/`.sh`）及统一的 [TUI / Desktop 发布流程](../.github/workflows/release.yml)，Windows 本机打包、首次安装与重复更新实测通过。 | macOS Actions 实跑与 GitHub 仓库更名公开后的在线 `install.ps1`/`install.sh` 实测待验；新名 Clew Desktop 安装向导待验。 |
 
-## 本地切片：Desktop 图片输入覆写
+## 近期 Desktop 交付与验证
 
-- 切片 2 已实现：模型设置读写 `imageInput`、Custom 创建及模型编辑表单三态选择器、非账号型 SDK 编辑入口；能力与证据见[模型服务 MS-008](capabilities/model-services.md#ms-008-provider配置与后台目录补全)。按本次用户要求未提交、未推送。
+- **12-15 全局指令编辑器**（`6594d89`）：编辑器按可用高度伸缩，预留底部操作栏空间，修改后在文件路径旁显示「未保存」。Desktop 构建和类型检查通过。使用临时模拟接口在 Chromium 的 1240×872 和 1240×600 窗口验证了长文本编辑、取消与保存，编辑前后操作栏位置稳定，正文在编辑器内滚动。原生 Electron 体验待验。
+- **12-10 会话模型与图片准入**：按根会话保存和恢复工作模型（`0961d48`），桌面图片预检跟随所选模型（`d5f712b`），补充了不支持的附件不会进入实际发送请求的测试（`e436eea`）。
+
+### 12-09 图片输入覆写
+
+- `c2c9820` 已合入并推送至 `master`。模型设置支持读写 `imageInput`，Custom 新建及模型编辑表单提供三态选择器，非账号型 SDK 模型也可进入编辑。详见[模型服务 MS-008](capabilities/model-services.md#ms-008-provider配置与后台目录补全)。以下为该次交付时的验证记录。
 - 必要验证通过：`cargo fmt`、`cargo test --locked -p clew --bin clew model_setup`（5 项）、`cargo check --locked -p clew --all-targets`、Desktop typecheck/build；图片字段的主进程定向测试通过。Rust 检查仍有非本片的 unused/dead-code 告警。
 - 附加检查未全绿：主进程完整模型设置测试 9/10，通过图片字段用例，但账号断开确认文案断言不符；设置界面组件脚本通过 SDK 回填、新建默认和简/繁/英图片选项断言，之后在无关 MCP 隐藏元素等待处失败。未修改这两处范围外逻辑；未进行真实供应商调用或原生 Electron 人工验收。
 
