@@ -158,7 +158,6 @@ export function GlobalRulesSettings() {
   }
 
   const displayPath = file ? formatDisplayPath(file.path) : "";
-  const showFooter = busy || dirty || Boolean(notice) || needsReload || !file;
 
   return (
     <section
@@ -184,13 +183,16 @@ export function GlobalRulesSettings() {
             <div className="cba-global-rules-meta">
               <span
                 className="cba-global-rules-badge"
-                data-active={file.active ? "true" : "false"}
+                role="status"
+                data-active={!dirty && file.active ? "true" : "false"}
               >
-                {file.active
-                  ? t("已生效", "Active", "已生效")
-                  : file.exists
-                    ? t("内容为空", "Empty", "內容為空")
-                    : t("保存时新建", "Created on save", "儲存時建立")}
+                {dirty
+                  ? t("未保存", "Unsaved", "未儲存")
+                  : file.active
+                    ? t("已生效", "Active", "已生效")
+                    : file.exists
+                      ? t("内容为空", "Empty", "內容為空")
+                      : t("保存时新建", "Created on save", "儲存時建立")}
               </span>
               <code className="cba-settings-path" title={displayPath}>
                 {displayPath}
@@ -321,113 +323,107 @@ export function GlobalRulesSettings() {
           </>
         )}
       </div>
-      {showFooter && (
-          <div className="cba-global-rules-footer">
-            <p role="status" className="cba-global-rules-status">
-              {busy
-                ? t("正在处理…", "Working…", "處理中…")
-                : dirty
-                  ? t("有未保存的修改", "Unsaved changes", "有未儲存的變更")
-                  : notice === "saved"
-                    ? t(
-                        "已保存，下轮生效。",
-                        "Saved. Takes effect on the next turn.",
-                        "已儲存，下一輪生效。",
-                      )
-                    : notice === "changed"
-                      ? t(
-                          "已保存，下轮按当前文件读取。",
-                          "Saved. Next turn will read the current file.",
-                          "已儲存，下一輪依目前檔案讀取。",
-                        )
-                      : null}
-            </p>
-            <div className="cba-global-rules-actions">
-              {(needsReload || !file) && (
-                <button
-                  type="button"
-                  className="cba-settings-secondary"
-                  disabled={busy}
-                  onClick={() => void reload()}
-                >
-                  {dirty
-                    ? t(
-                        "重新读取（保留草稿）",
-                        "Reload, keep draft",
-                        "重新讀取（保留草稿）",
-                      )
-                    : t("重新读取", "Reload", "重新讀取")}
-                </button>
-              )}
-              {file && dirty && (
-                <>
-                  <button
-                    type="button"
-                    className="cba-settings-secondary"
-                    disabled={busy}
-                    onClick={cancel}
-                  >
-                    {t("取消", "Cancel", "取消")}
-                  </button>
-                  <button
-                    type="button"
-                    className="cba-settings-secondary cba-global-rules-save"
-                    disabled={
-                      busy || !valid || needsReload || Boolean(otherSource)
-                    }
-                    onClick={() => void save()}
-                  >
-                    {t("保存", "Save", "儲存")}
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-        {(!valid || problem || (notice === "reloaded" && dirty)) && (
-          <div className="cba-global-rules-feedback">
-            {!valid && (
-              <p className="cba-settings-error" role="alert">
-                {t(
-                  "最多 32 KiB，不含空字符。",
-                  "Maximum 32 KiB, without NUL.",
-                  "最多 32 KiB，不含空字元。",
-                )}
-              </p>
-            )}
-            {problem && (
-              <p className="cba-settings-error" role="alert">
-                {errorText()}
-              </p>
-            )}
-            {otherSource && (
+      <div className="cba-global-rules-footer">
+        <p role="status" className="cba-global-rules-status">
+          {busy
+            ? t("正在处理…", "Working…", "處理中…")
+            : notice === "saved"
+              ? t(
+                  "已保存，下轮生效。",
+                  "Saved. Takes effect on the next turn.",
+                  "已儲存，下一輪生效。",
+                )
+              : notice === "changed"
+                ? t(
+                    "已保存，下轮按当前文件读取。",
+                    "Saved. Next turn will read the current file.",
+                    "已儲存，下一輪依目前檔案讀取。",
+                  )
+                : null}
+        </p>
+        <div className="cba-global-rules-actions">
+          {(needsReload || !file) && (
+            <button
+              type="button"
+              className="cba-settings-secondary"
+              disabled={busy}
+              onClick={() => void reload()}
+            >
+              {dirty
+                ? t(
+                    "重新读取（保留草稿）",
+                    "Reload, keep draft",
+                    "重新讀取（保留草稿）",
+                  )
+                : t("重新读取", "Reload", "重新讀取")}
+            </button>
+          )}
+          {file && dirty && (
+            <>
               <button
                 type="button"
                 className="cba-settings-secondary"
                 disabled={busy}
-                onClick={() => useFile(otherSource)}
+                onClick={cancel}
               >
-                {t(
-                  "丢弃草稿并载入当前文件",
-                  "Discard draft and load current file",
-                  "捨棄草稿並載入目前檔案",
-                )}
+                {t("取消", "Cancel", "取消")}
               </button>
-            )}
-            {notice === "reloaded" && dirty && file && (
-              <details>
-                <summary>
-                  {t(
-                    "查看磁盘上的最新版",
-                    "View the latest saved text",
-                    "檢視磁碟上的最新版本",
-                  )}
-                </summary>
-                <pre>{file.content}</pre>
-              </details>
-            )}
-          </div>
-        )}
+              <button
+                type="button"
+                className="cba-settings-secondary cba-global-rules-save"
+                disabled={busy || !valid || needsReload || Boolean(otherSource)}
+                onClick={() => void save()}
+              >
+                {t("保存", "Save", "儲存")}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+      {(!valid || problem || (notice === "reloaded" && dirty)) && (
+        <div className="cba-global-rules-feedback">
+          {!valid && (
+            <p className="cba-settings-error" role="alert">
+              {t(
+                "最多 32 KiB，不含空字符。",
+                "Maximum 32 KiB, without NUL.",
+                "最多 32 KiB，不含空字元。",
+              )}
+            </p>
+          )}
+          {problem && (
+            <p className="cba-settings-error" role="alert">
+              {errorText()}
+            </p>
+          )}
+          {otherSource && (
+            <button
+              type="button"
+              className="cba-settings-secondary"
+              disabled={busy}
+              onClick={() => useFile(otherSource)}
+            >
+              {t(
+                "丢弃草稿并载入当前文件",
+                "Discard draft and load current file",
+                "捨棄草稿並載入目前檔案",
+              )}
+            </button>
+          )}
+          {notice === "reloaded" && dirty && file && (
+            <details>
+              <summary>
+                {t(
+                  "查看磁盘上的最新版",
+                  "View the latest saved text",
+                  "檢視磁碟上的最新版本",
+                )}
+              </summary>
+              <pre>{file.content}</pre>
+            </details>
+          )}
+        </div>
+      )}
     </section>
   );
 }

@@ -1,5 +1,36 @@
+.cba-settings-content:has(> #cba-settings-panel-rules:not([hidden])),
+#cba-settings-panel-rules {
+  height: 100%;
+}
+
+#cba-settings-panel-rules {
+  grid-template-rows: auto 1fr;
+}
+
+.cba-settings-page .cba-global-rules {
+  min-height: 0;
+  grid-template-rows: auto minmax(14rem, 1fr) auto;
+}
+
+.cba-global-rules .cba-md-editor-shell {
+  display: flex;
+  flex-direction: column;
+}
+
+.cba-global-rules .cba-md-editor-host {
+  flex: 1;
+  min-height: 0;
+}
+
+.cba-global-rules .cba-md-editor-host .cm-editor {
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+}
+
 .cba-global-rules .cba-global-rules-editor {
   display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 14px 16px;
