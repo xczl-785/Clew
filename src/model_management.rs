@@ -3005,7 +3005,6 @@ mod tests {
 
     #[tokio::test]
     async fn vertex_key_tui_save_runs_the_common_catalog_job_and_keeps_default() {
-        use std::time::Duration;
         let fixture = Fixture::new(Some(include_str!("../config.example.json")));
         let mut manager = fixture.management();
         let credentials = FakeCredentials::default();
@@ -3030,14 +3029,22 @@ mod tests {
             )
             .unwrap();
         assert_eq!(manager.background_catalogs.len(), 1);
-        let id = manager.background_catalogs[0].service.clone();
-        tokio::time::timeout(Duration::from_secs(3), async {
-            while !manager.collect_catalog_with_credentials(&credentials) {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
+        let job = &mut manager.background_catalogs[0];
+        let id = job.service.clone();
+        // This test covers the save → queued job → persisted profiles path.
+        // Public catalog HTTP/parsing is tested separately, not against live latency here.
+        std::mem::replace(&mut job.cancellation, TurnCancellation::new()).cancel();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        job.receiver = receiver;
+        let models = crate::model_catalog::parse(&serde_json::json!({"data":[
+            {"id":"gemini-2.5-pro"},
+            {"id":"gemini-2.5-flash"},
+            {"id":"gemini-2.5-flash-lite"},
+            {"id":"gemini-3-pro-preview"}
+        ]}))
         .unwrap();
+        assert!(sender.send(Ok(models)).is_ok());
+        assert!(manager.collect_catalog_with_credentials(&credentials));
         let view = manager.view_with_credentials(&credentials);
         assert!(
             view.rows
