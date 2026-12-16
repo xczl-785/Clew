@@ -168,8 +168,10 @@ try {
   );
   const sdk = service("Disconnected fixture");
   await sdk.getByRole("button", { name: "编辑", exact: true }).click();
-  await sdk.getByTestId("model-service-save").waitFor();
-  await sdk.getByRole("button", { name: "编辑", exact: true }).click();
+  const editor = page.getByTestId("model-service-dialog");
+  await editor.getByTestId("model-service-save").waitFor();
+  await editor.getByRole("button", { name: "取消", exact: true }).click();
+  await editor.waitFor({ state: "hidden" });
   const disconnect = (row) =>
     row.getByRole("button", { name: "断开", exact: true }).click();
   if (output) {

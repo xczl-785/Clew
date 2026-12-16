@@ -772,7 +772,10 @@ mod tests {
 
     #[test]
     fn bundled_snapshot_loads_and_resolves_all_fixed_providers() {
-        let (gpt, _) = lookup(ServiceBackend::OpenaiSdk, "gpt-6.1-sol").expect("gpt-6.1-sol");
+        // Test the bundled data explicitly: other tests may install an
+        // independent reference into the process-wide runtime overlay.
+        let bundled = |backend, id| lookup_from(None, backend, id);
+        let (gpt, _) = bundled(ServiceBackend::OpenaiSdk, "gpt-6.1-sol").expect("gpt-6.1-sol");
         assert_eq!(gpt.reasoning.supported, Some(true));
         assert_eq!(
             gpt.reasoning.effort,
@@ -781,30 +784,30 @@ mod tests {
         assert_eq!(gpt.context, Some(1_050_000));
         assert_eq!(gpt.output, Some(128_000));
 
-        // Dated alias resolves via date suffix stripping.
+        // The bundled snapshot recognizes the documented dated aliases.
         let (gpt54_dated, _) =
-            lookup(ServiceBackend::OpenaiSdk, "gpt-5.4-2026-03-05").expect("gpt-5.4 dated");
+            bundled(ServiceBackend::OpenaiSdk, "gpt-5.4-2026-03-05").expect("gpt-5.4 dated");
         assert_eq!(gpt54_dated.id, "gpt-5.4");
         assert!(gpt54_dated.reasoning.effort.contains(&"none".to_owned()));
 
-        let (gpt41, _) = lookup(ServiceBackend::OpenaiSdk, "gpt-4.1-2025-04-14").expect("gpt-4.1");
+        let (gpt41, _) = bundled(ServiceBackend::OpenaiSdk, "gpt-4.1-2025-04-14").expect("gpt-4.1");
         assert_eq!(gpt41.reasoning.supported, Some(false));
 
         let (neon, _) =
-            lookup(ServiceBackend::GoogleVertex, "gemini-4-neon").expect("gemini-4-neon");
+            bundled(ServiceBackend::GoogleVertex, "gemini-4-neon").expect("gemini-4-neon");
         assert_eq!(neon.reasoning.supported, Some(true));
         assert_eq!(neon.reasoning.effort, ["low", "medium", "high", "xhigh"]);
         assert_eq!(neon.reasoning.default_effort.as_deref(), Some("high"));
 
         let (flash25, _) =
-            lookup(ServiceBackend::GeminiDeveloper, "gemini-2.5-flash").expect("gemini-2.5-flash");
+            bundled(ServiceBackend::GeminiDeveloper, "gemini-2.5-flash").expect("gemini-2.5-flash");
         assert_eq!(flash25.reasoning.supported, Some(true));
         assert!(flash25.reasoning.toggle);
         assert!(flash25.reasoning.budget.is_some());
         let meta = to_capability_metadata(&flash25.reasoning).unwrap();
         assert_eq!(meta.levels, ["none", "high", "max"]);
 
-        let (m4, _) = lookup(ServiceBackend::MinimaxSdk, "MiniMax-M4").expect("MiniMax-M4");
+        let (m4, _) = bundled(ServiceBackend::MinimaxSdk, "MiniMax-M4").expect("MiniMax-M4");
         assert_eq!(
             m4.reasoning.effort,
             ["low", "medium", "high", "xhigh", "max"]
