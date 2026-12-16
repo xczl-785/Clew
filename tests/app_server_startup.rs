@@ -53,7 +53,10 @@ fn startup_diagnostic(stderr: &[u8]) -> String {
     std::str::from_utf8(stderr)
         .unwrap()
         .split_inclusive('\n')
-        .filter(|line| !line.starts_with("Diagnostic logging: dropped="))
+        .filter(|line| {
+            !line.starts_with("Diagnostic logging: dropped=")
+                && !line.starts_with("诊断日志：丢弃 ")
+        })
         .collect()
 }
 
