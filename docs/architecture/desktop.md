@@ -21,6 +21,10 @@ Renderer 装配仍按窗口拥有一次事件订阅、原会话/写端映射、S
 
 | 所有者 | 责任与不做事项 |
 | --- | --- |
+| `renderer/index.tsx` → `App.tsx` / `Conversation.tsx` | 入口只挂载应用与固定样式顺序；应用壳持有会话切换、草稿、通知与工作区，对话视图持有局部交互与焦点回报。 |
+| `renderer/ModelManagement.tsx` 与各模型设置面板 | 原管理器持有刷新、反馈、打开目标与退出阻塞；服务、目录、档案和可见性分别渲染，不拥有独立的配置提交。 |
+| `main/workspace-file-routes.ts` | 工作区文件、审阅与该类搜索取消；统一 IPC 入口、窗口归属和项目/文档校验仍由 `main/index.ts` 装配。 |
+| `main/browser-preview-presentation.ts` | 只计算视图边界与批注的对外投影；标签页、Guest、批注编辑和销毁仍由 `main/browser-preview.ts` 持有。 |
 | `renderer/active-thread-catalog.ts` | 当前项目的会话目录读取、刷新与旧响应隔离；不另持久化会话事实。 |
 | `renderer/shell-ui-persistence.ts` | ShellUI 草稿及界面状态的写入顺序；不成为 Thread 历史所有者。 |
 | `renderer/delivery-coordinator.ts` | 绑定来源会话/连接的用户输入认领与投递协调；以真实记录回执确认，不从接纳推断模型已读。 |
