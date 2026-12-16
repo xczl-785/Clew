@@ -963,7 +963,7 @@ async fn desktop_file_suggestions_are_scoped_paths_not_turns() {
 }
 
 #[tokio::test]
-async fn desktop_reasoning_cas_is_loaded_only_at_the_next_turn_on_the_same_connection() {
+async fn desktop_reasoning_cas_does_not_replace_an_existing_threads_working_reasoning() {
     let f = Fixture::new();
     let sidecar_config = f.0.join("home/.clew/config.json");
     fs::create_dir_all(sidecar_config.parent().unwrap()).unwrap();
@@ -987,7 +987,9 @@ async fn desktop_reasoning_cas_is_loaded_only_at_the_next_turn_on_the_same_conne
         let mut first = Some((arrived, held));
         for (question, effort) in [
             ("first fixture question", "low"),
-            ("second fixture question", "high"),
+            // The existing root thread has its own working reasoning.
+            // Updating the shared profile is not a thread model selection.
+            ("second fixture question", "low"),
         ] {
             let (stream, _) = listener.accept().await.unwrap();
             let (r, mut w) = stream.into_split();
