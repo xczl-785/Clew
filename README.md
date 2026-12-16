@@ -22,12 +22,11 @@ Rust 核心控制面 · TUI 与 Desktop 双端独立分发 · 全部数据留在
 
 ---
 
-<!-- 实机截图预留位（准备好截图后放入 docs/assets/ 并取消注释即可）：
-<p align="center">
-  <img src="docs/assets/clew-desktop.png" alt="Clew Desktop" width="49%" />
-  <img src="docs/assets/clew-tui.png" alt="Clew TUI" width="49%" />
-</p>
--->
+[![Clew Desktop](docs/assets/clew-desktop.png)](docs/assets/clew-desktop.png)
+
+[![Clew TUI](docs/assets/clew-tui.png)](docs/assets/clew-tui.png)
+
+*Mac 实机截图，使用示例仓库和本地模拟模型。点击图片可查看原图。*
 
 > **当前阶段**：`0.1.x` 早期个人日常开发版，核心机制已稳定运行，部分平台细节与发布签名仍在持续完善中。
 

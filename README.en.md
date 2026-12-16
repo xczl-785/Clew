@@ -22,12 +22,11 @@ Rust core control plane · Independent TUI & Desktop clients · All local state 
 
 ---
 
-<!-- Screenshots placeholder (add images under docs/assets/ and uncomment):
-<p align="center">
-  <img src="docs/assets/clew-desktop.png" alt="Clew Desktop" width="49%" />
-  <img src="docs/assets/clew-tui.png" alt="Clew TUI" width="49%" />
-</p>
--->
+[![Clew Desktop](docs/assets/clew-desktop.png)](docs/assets/clew-desktop.png)
+
+[![Clew TUI](docs/assets/clew-tui.png)](docs/assets/clew-tui.png)
+
+*Captured on macOS with a sample repository and a simulated local model. Select an image to view it at full size.*
 
 > **Status**: `0.1.x` early personal-use release. Core workflows are usable day to day; platform polish and release code signing are still in progress.
 
