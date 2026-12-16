@@ -8,7 +8,12 @@ const base = new URL(process.env.CLEW_PREVIEW_URL || "http://localhost:4176");
 assert.ok(["localhost", "127.0.0.1", "[::1]"].includes(base.hostname));
 const evidence = fileURLToPath(new URL("./evidence/", import.meta.url));
 await mkdir(evidence, { recursive: true });
-const browser = await chromium.launch({ channel: "msedge", headless: true });
+const browser = await chromium.launch({
+  ...(process.env.CLEW_QA_BROWSER_EXECUTABLE
+    ? { executablePath: process.env.CLEW_QA_BROWSER_EXECUTABLE }
+    : { channel: "msedge" }),
+  headless: true,
+});
 const context = await browser.newContext({
   viewport: { width: 1440, height: 1000 },
 });
