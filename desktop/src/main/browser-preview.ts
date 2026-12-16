@@ -20,6 +20,11 @@ import {
   navigateBrowserFragment,
   runBrowserProgram,
 } from "./browser-control-dom.ts";
+import {
+  annotationDraftEvent,
+  annotationEditorState,
+  previewViewBounds,
+} from "./browser-preview-presentation.ts";
 import type { DesktopTaskSource } from "./desktop-task-source.ts";
 import { BlockList, isIP } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -1141,38 +1146,26 @@ export class BrowserPreviews {
   }
 
   private annotationSnapshot(tab: Preview, available = true) {
-    const pick = tab.annotation;
-    this.emit(tab, {
-      id: tab.id,
-      kind: "annotation-drafts",
-      documentRevision: tab.documentRevision,
-      drafts: [...(tab.annotationDrafts?.values() ?? [])],
-      active: !!pick?.active && !pick.suspended,
-      editing: !!pick?.editing,
-      available,
-    });
+    this.emit(
+      tab,
+      annotationDraftEvent(
+        tab.id,
+        tab.documentRevision,
+        tab.annotationDrafts,
+        tab.annotation,
+        available,
+      ),
+    );
   }
 
   private surfaceState(tab: Preview, pick: Annotation): AnnotationSurfaceState {
-    return {
-      locale: this.locale(),
-      theme: this.annotationTheme(),
-      active: pick.active,
-      hidden: pick.hidden,
-      drafts: [...(tab.annotationDrafts?.values() ?? [])].map(
-        ({ image: _image, ...draft }) => draft,
-      ),
-      layout: pick.layout,
-      zoom: pick.guest.view.webContents.getZoomFactor(),
-      ...(pick.editing
-        ? {
-            editing: {
-              ...pick.editing,
-              selection: { ...pick.editing.selection, image: undefined },
-            },
-          }
-        : {}),
-    };
+    return annotationEditorState(
+      this.locale(),
+      this.annotationTheme(),
+      tab.annotationDrafts,
+      pick,
+      pick.guest.view.webContents.getZoomFactor(),
+    );
   }
 
   private async updateAnnotationSurface(tab: Preview, pick: Annotation) {
@@ -1970,19 +1963,14 @@ export class BrowserPreviews {
     }
     const [width, height] = owner.getContentSize();
     const zoom = owner.webContents.getZoomFactor();
-    const clamp = (v: number, limit: number) =>
-      Math.max(0, Math.min(limit, Math.round(v * zoom)));
-    const x = clamp(bounds.x, width);
-    const y = clamp(bounds.y, height);
-    const w = clamp(bounds.x + bounds.width, width) - x;
-    const h = clamp(bounds.y + bounds.height, height) - y;
-    if (w <= 0 || h <= 0) {
+    const clipped = previewViewBounds(bounds, width, height, zoom);
+    if (!clipped) {
       this.suspendAnnotation(tab);
       if (view.getVisible()) this.control.hidden(tab.id);
       view.setVisible(false);
       return;
     }
-    view.setBounds({ x, y, width: w, height: h });
+    view.setBounds(clipped);
     const wasVisible = view.getVisible();
     view.setVisible(true);
     if (!wasVisible) this.control.shown(tab.id);

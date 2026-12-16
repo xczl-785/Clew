@@ -77,19 +77,9 @@ import {
   archiveFailureAfterResume,
   observeArchiveState,
 } from "./thread-archive-failure.ts";
-import {
-  isReviewWorktree,
-  reviewFiles,
-  reviewPatch,
-  openReviewFile,
-} from "./workspace-review.ts";
-import {
-  canPreviewWorkspaceFile,
-  listWorkspaceFiles,
-  previewWorkspaceFile,
-  searchWorkspaceFiles,
-  workspaceRevealPath,
-} from "./workspace-files.ts";
+import { isReviewWorktree } from "./workspace-review.ts";
+import { canPreviewWorkspaceFile } from "./workspace-files.ts";
+import { createWorkspaceFileRoutes } from "./workspace-file-routes.ts";
 import type {
   Decision,
   Page,
@@ -284,8 +274,10 @@ const browserPreviews = new BrowserPreviews(
   () => browserControlLocale,
   () => {
     const theme = store.ui().theme;
-    return theme === "dark" || (theme !== "light" && nativeTheme.shouldUseDarkColors)
-      ? "dark" : "light";
+    return theme === "dark" ||
+      (theme !== "light" && nativeTheme.shouldUseDarkColors)
+      ? "dark"
+      : "light";
   },
 );
 registerLocalPageScheme();
@@ -397,7 +389,6 @@ function project(id: unknown) {
   return store.get(text(id, 64));
 }
 const desktopDisplays = new Map<string, DesktopDisplayOwner>();
-let fileSearch: AbortController | undefined;
 let archiveSearch: AbortController | undefined;
 async function withWorkspaceFiles<T>(
   id: unknown,
@@ -1291,6 +1282,12 @@ function routes() {
     ...models,
     ...account.routes,
     ...mcp.routes,
+    ...createWorkspaceFileRoutes({
+      projectPath: (id) => project(id).path,
+      text,
+      withWorkspaceFiles,
+      showItemInFolder: (location) => shell.showItemInFolder(location),
+    }),
     prepareImage: async (rawScope, bytes: unknown) => {
       const scope = imageScope(rawScope);
       const workbench = imageWorkbench(scope);
@@ -2477,7 +2474,13 @@ function routes() {
       browserPreviews.stopControl(token);
     },
     browserAnnotation: (id, action, number, payload) =>
-      browserPreviews.annotation(workbenchDocument, id, action, number, payload),
+      browserPreviews.annotation(
+        workbenchDocument,
+        id,
+        action,
+        number,
+        payload,
+      ),
     browserPreviewNavigate: (id, action, address) =>
       browserPreviews.navigate(workbenchDocument, id, action, address),
     browserPreviewPresent: (id, bounds, escape) => {
@@ -2581,8 +2584,6 @@ function routes() {
     terminalResize: (id, cols, rows) =>
       localTerminals.resize(workbenchDocument, id, cols, rows),
     terminalClose: (id) => localTerminals.close(workbenchDocument, id),
-    reviewFiles: (k) => reviewFiles(project(k).path),
-    reviewPatch: (k, file) => reviewPatch(project(k).path, text(file, 4096)),
     desktopDisplayOpenLocalPage: async (connection, request, showing) => {
       const action = desktopDisplays
         .get(text(connection, 128))
@@ -2661,35 +2662,6 @@ function routes() {
     acknowledgeDesktopDisplay: (id, request, outcome) =>
       desktopDisplays.get(text(id, 128))?.acknowledge(request, outcome) ??
       false,
-    openReviewFile: (k, file) =>
-      openReviewFile(project(k).path, text(file, 4096)),
-    workspaceFilesList: (k, dir) =>
-      withWorkspaceFiles(k, (root) =>
-        listWorkspaceFiles(root, dir === "" ? dir : text(dir, 4096)),
-      ),
-    workspaceFilesSearch: async (k, q) => {
-      const query = text(q, 256);
-      fileSearch?.abort();
-      const current = new AbortController();
-      fileSearch = current;
-      try {
-        return await withWorkspaceFiles(k, (root) =>
-          searchWorkspaceFiles(root, query, current.signal),
-        );
-      } finally {
-        if (fileSearch === current) fileSearch = undefined;
-      }
-    },
-    workspaceFilesPreview: (k, file) =>
-      withWorkspaceFiles(k, (root) =>
-        previewWorkspaceFile(root, text(file, 4096)),
-      ),
-    workspaceFilesReveal: async (k, file) => {
-      const location = await withWorkspaceFiles(k, (root) =>
-        workspaceRevealPath(root, text(file, 4096)),
-      );
-      shell.showItemInFolder(location);
-    },
   };
   for (const [key, handler] of Object.entries(handlers))
     ipcMain.handle("cba:" + key, (e, ...args) => {
