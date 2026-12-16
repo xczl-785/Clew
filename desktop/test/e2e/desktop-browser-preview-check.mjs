@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { newFixture, receipt } from "./fixture.mjs";
+import { releaseSession, releaseState } from "./thread-menu.mjs";
 
 assert(
   path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""),
@@ -637,6 +638,8 @@ try {
   await go(origin + "/two");
   const c = await urlShows(origin + "/two");
   assert.notEqual(c.id, a.id);
+  await js(c.id, "document.cookie = 'removed_project_guest=keep'");
+  assert.match(await js(c.id, "document.cookie"), /removed_project_guest=keep/);
   await by("project-open").click();
   await right.waitFor({ state: "hidden" });
   await toggle.click();
@@ -814,6 +817,66 @@ try {
       "full public URL Enter + bare-domain chooser, real HTTPS redirects and CDN, private-network refusal and guest isolation",
     );
   }
+  // The real finished turn still owns an open sidecar connection. Release it
+  // through the normal conversation menu before attempting project removal.
+  await releaseState(page, "ready").waitFor();
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
+
+  // Scope B's guest was hidden, not destroyed, when we went back to A.
+  assert.ok(
+    (await views()).some((view) => view.id === c.id && !view.shown),
+    "project removal must start with a live hidden guest",
+  );
+  const originalProject = await page.evaluate(
+    async (repo) => (await window.clew.projects()).find((p) => p.path === repo),
+    f.repo,
+  );
+  assert.ok(originalProject);
+  await by("project-menu-" + originalProject.id).click();
+  await page
+    .getByRole("menuitem", { name: "从桌面移除", exact: true })
+    .click();
+  const removal = page.getByRole("dialog", { name: "从桌面移除项目" });
+  await removal.getByTestId("project-remove-confirm").click();
+  await by("project-" + originalProject.id)
+    .waitFor({ state: "hidden" })
+    .catch(async (cause) => {
+      throw Error(
+        "project removal did not complete: " +
+          (await removal.getByRole("alert").allTextContents()).join("; "),
+        { cause },
+      );
+    });
+  await until(
+    async () =>
+      !(await views()).some((view) => view.id === c.id) &&
+      (await app.evaluate(
+        ({ webContents }, id) => !webContents.fromId(id),
+        c.id,
+      )),
+    "project removal destroys old hidden guest, not just detaches it",
+  );
+  await app.evaluate(({ dialog }, repo) => {
+    dialog.showOpenDialog = async () => ({
+      canceled: false,
+      filePaths: [repo],
+    });
+  }, f.repo);
+  await by("project-open").click();
+  await by("project-" + originalProject.id).waitFor();
+  await toggle.click();
+  assert.equal(
+    await tab(1).count(),
+    0,
+    "reopened project has no stale preview tab",
+  );
+  await launch(1);
+  await go(origin + "/two");
+  const reopened = await urlShows(origin + "/two");
+  assert.notEqual(reopened.id, c.id, "reopened project uses a new native guest");
+  assert.equal(await js(reopened.id, "document.cookie"), "");
+  mark("project removal destroys hidden guest; re-register creates a clean preview");
   assert.equal(await app.evaluate(() => globalThis.previewExtraWindows), 0);
   assert.equal(f.seen.length, 1, "no web data or actions sent to Agent");
   assert.deepEqual(rendererErrors, []);
