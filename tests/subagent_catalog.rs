@@ -6,27 +6,23 @@ use clew::{
 use std::{fs, path::PathBuf};
 
 struct Fixture {
-    root: PathBuf,
+    _root: tempfile::TempDir,
     catalog: ConversationCatalog,
 }
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "m4-catalog-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(root.join("repo")).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("repo")).unwrap();
         let catalog = ConversationCatalog::at(
-            root.join("data"),
-            RepositoryBinding::new(root.join("repo")).unwrap(),
+            root.path().join("data"),
+            RepositoryBinding::new(root.path().join("repo")).unwrap(),
         )
         .unwrap();
         fs::create_dir(catalog.workspace_dir().join("subagents")).unwrap();
-        Self { root, catalog }
+        Self {
+            _root: root,
+            catalog,
+        }
     }
     fn child(&self, id: &str, parent: &str) -> PathBuf {
         let path = self
@@ -44,11 +40,6 @@ impl Fixture {
             .unwrap(),
         );
         path
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 fn model() -> SavedModelIdentity {

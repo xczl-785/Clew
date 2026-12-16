@@ -1,17 +1,10 @@
 use super::*;
 
-fn fixture() -> (PathBuf, RepositoryBinding, PathBuf) {
-    let dir = std::env::temp_dir().join(format!(
-        "usage-store-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir_all(dir.join("repo")).unwrap();
-    let binding = RepositoryBinding::new(dir.join("repo")).unwrap();
-    let path = dir.join("thread.jsonl");
+fn fixture() -> (tempfile::TempDir, RepositoryBinding, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("repo")).unwrap();
+    let binding = RepositoryBinding::new(dir.path().join("repo")).unwrap();
+    let path = dir.path().join("thread.jsonl");
     (dir, binding, path)
 }
 
@@ -24,7 +17,7 @@ fn new_thread_declares_usage_tracking_without_an_extra_record() {
     let header: serde_json::Value = serde_json::from_str(&content).unwrap();
     assert_eq!(header["usage_tracking"], true);
     drop(store);
-    fs::remove_dir_all(dir).unwrap();
+    drop(dir);
 }
 
 fn sample(cached: Option<u64>, write: Option<u64>) -> UsageSample {
@@ -122,7 +115,7 @@ fn usage_survives_two_reopens_and_compaction_then_extends_in_a_new_session() {
         Some(0)
     );
     drop(store);
-    fs::remove_dir_all(dir).unwrap();
+    drop(dir);
 }
 
 #[test]
@@ -184,7 +177,7 @@ fn duplicate_usage_and_missing_scope_are_rejected_without_increasing_totals() {
     assert_eq!(store.usage_snapshot().requests, 1);
     assert_eq!(store.usage_snapshot().cached_total(), None);
     drop(store);
-    fs::remove_dir_all(dir).unwrap();
+    drop(dir);
 }
 
 #[test]
@@ -219,7 +212,7 @@ fn duplicate_durable_identity_is_rejected_on_inspection_and_open() {
         JsonlThreadStore::open(&path).unwrap_err(),
         ThreadStoreError::InvalidRecord
     );
-    fs::remove_dir_all(dir).unwrap();
+    drop(dir);
 }
 
 #[test]
@@ -245,7 +238,7 @@ fn old_header_is_incomplete_and_truncated_tail_does_not_invent_usage() {
     assert_eq!(store.usage_snapshot().requests, 1);
     assert_eq!(store.usage_snapshot().cached_total(), Some(80));
     drop(store);
-    fs::remove_dir_all(dir).unwrap();
+    drop(dir);
 }
 
 #[test]
@@ -283,7 +276,7 @@ fn failed_sync_does_not_publish_usage_but_recovery_reads_the_actual_record() {
     assert_eq!(store.usage_snapshot().requests, 1);
     assert!(store.restored_history().entries().is_empty());
     drop(store);
-    fs::remove_dir_all(dir).unwrap();
+    drop(dir);
 }
 
 #[test]
@@ -365,7 +358,7 @@ fn compaction_receipts_dedupe_by_trigger_without_replacing_ordinary_usage() {
     let cold = JsonlThreadStore::open(&path).unwrap();
     assert_eq!(cold.usage_snapshot(), &snapshot);
     drop(cold);
-    fs::remove_dir_all(dir).unwrap();
+    drop(dir);
 }
 
 #[test]
@@ -436,6 +429,6 @@ fn cold_read_rejects_stale_or_duplicate_post_compaction_links() {
             JsonlThreadStore::read_display_snapshot(&path),
             Err(ThreadStoreError::InvalidRecord)
         ));
-        fs::remove_dir_all(dir).unwrap();
+        drop(dir);
     }
 }

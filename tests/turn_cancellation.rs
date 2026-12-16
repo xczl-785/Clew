@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use clew::{
     Agent, AgentLimits, CompactionError, Compactor, HistoryEntry, JsonlThreadStore, Model,
@@ -454,34 +453,23 @@ async fn a_cancelled_turn_does_not_prevent_the_same_session_from_accepting_a_new
 }
 
 struct TemporaryCase {
-    root: PathBuf,
+    root: tempfile::TempDir,
 }
 
 impl TemporaryCase {
     fn new() -> Self {
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root =
-            std::env::temp_dir().join(format!("clew-cancellation-{}-{unique}", std::process::id()));
-        fs::create_dir_all(root.join("repository")).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("repository")).unwrap();
         Self { root }
     }
 
     fn thread_path(&self) -> PathBuf {
-        self.root.join("thread.jsonl")
+        self.root.path().join("thread.jsonl")
     }
 
     fn store(&self) -> JsonlThreadStore {
-        let repository = RepositoryBinding::new(self.root.join("repository")).unwrap();
+        let repository = RepositoryBinding::new(self.root.path().join("repository")).unwrap();
         JsonlThreadStore::create(self.thread_path(), "cancel-thread", &repository).unwrap()
-    }
-}
-
-impl Drop for TemporaryCase {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 

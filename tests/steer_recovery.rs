@@ -1,27 +1,21 @@
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use clew::{JsonlThreadStore, RepositoryBinding, ThreadDisplayEntry, ThreadStoreError};
 use serde_json::{Value, json};
 
 struct Case {
-    root: PathBuf,
+    _root: tempfile::TempDir,
     log: PathBuf,
 }
 
 impl Case {
     fn new(events: Vec<Value>) -> Self {
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root =
-            std::env::temp_dir().join(format!("steer-recovery-{}-{unique}", std::process::id()));
-        let repository = root.join("repository");
+        let root = tempfile::tempdir().unwrap();
+        let repository = root.path().join("repository");
         fs::create_dir_all(&repository).unwrap();
-        let log = root.join("thread.jsonl");
+        let log = root.path().join("thread.jsonl");
         let binding = RepositoryBinding::new(repository).unwrap();
         drop(JsonlThreadStore::create(&log, "steer-thread", &binding).unwrap());
         let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
@@ -37,13 +31,7 @@ impl Case {
             serde_json::to_writer(&mut file, &record).unwrap();
             file.write_all(b"\n").unwrap();
         }
-        Self { root, log }
-    }
-}
-
-impl Drop for Case {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
+        Self { _root: root, log }
     }
 }
 

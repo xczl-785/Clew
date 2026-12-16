@@ -2,25 +2,12 @@ use super::*;
 use crate::history::HistoryEntry;
 use crate::world_state::{WorldStateSectionId, WorldStateSnapshot};
 
-struct Case(PathBuf);
-impl Drop for Case {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-fn fixture() -> (Case, RepositoryBinding, PathBuf) {
-    let path = std::env::temp_dir().join(format!(
-        "world-state-store-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir_all(path.join("repo")).unwrap();
-    let repository = RepositoryBinding::new(path.join("repo")).unwrap();
-    let file = path.join("thread.jsonl");
-    (Case(path), repository, file)
+fn fixture() -> (tempfile::TempDir, RepositoryBinding, PathBuf) {
+    let path = tempfile::tempdir().unwrap();
+    fs::create_dir_all(path.path().join("repo")).unwrap();
+    let repository = RepositoryBinding::new(path.path().join("repo")).unwrap();
+    let file = path.path().join("thread.jsonl");
+    (path, repository, file)
 }
 fn snapshot(text: &str) -> WorldStateSnapshot {
     WorldStateSnapshot {
