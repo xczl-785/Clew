@@ -445,19 +445,22 @@ mod tests {
     fn ancestor_watch_ignores_unrelated_sibling_writes() {
         let dir = Directory::new();
         let root = dir.0.join("missing").join("skills");
-        let (watcher, rx) = watcher(vec![root]);
-        let callback = Arc::downgrade(&watcher.callback);
-        notify_event(
-            &callback,
-            Ok(
-                Event::new(EventKind::Create(notify::event::CreateKind::Any))
-                    .add_path(dir.0.join("unrelated.md")),
-            ),
-        );
-        assert!(matches!(
-            rx.recv_timeout(Duration::from_millis(300)),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        ));
+        // This tests callback filtering, not the native watcher's independent
+        // overflow and rescan events (which must still invalidate discovery).
+        use notify::event::CreateKind;
+        let (tx, rx) = mpsc::channel();
+        let callback = Arc::new(Callback {
+            active: AtomicBool::new(true),
+            pending: AtomicBool::new(false),
+            tx,
+            roots: RwLock::new(observation_paths(std::slice::from_ref(&root))),
+        });
+        let created = |path| Ok(Event::new(EventKind::Create(CreateKind::Any)).add_path(path));
+        let weak = Arc::downgrade(&callback);
+        notify_event(&weak, created(dir.0.join("unrelated.md")));
+        assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        notify_event(&weak, created(root.join("SKILL.md")));
+        assert!(matches!(rx.try_recv(), Ok(Message::Changed)));
     }
 
     #[test]
