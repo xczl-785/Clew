@@ -1735,7 +1735,23 @@ async fn catalog_effort_refresh_is_seen_by_next_stdio_turn_without_sending_obsol
                 .unwrap();
             let mut reader = BufReader::new(&socket);
             let mut first = String::new();
-            reader.read_line(&mut first).unwrap();
+            // A transport may open a spare connection without sending a request.
+            // Only empty connections can be discarded; actual request parsing and
+            // the catalog/sample request assertions below remain strict.
+            match reader.read_line(&mut first) {
+                Ok(0) => continue,
+                Ok(_) => {}
+                Err(error)
+                    if first.is_empty()
+                        && matches!(
+                            error.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) =>
+                {
+                    continue;
+                }
+                Err(error) => panic!("cannot read fixture request line: {error}"),
+            }
             let mut len = 0;
             loop {
                 let mut line = String::new();
