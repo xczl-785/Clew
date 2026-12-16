@@ -4,7 +4,7 @@ import {
   cycleFind,
   normalizeFind,
   retainFind,
-} from "./conversation-find-model.ts";
+} from "../../src/renderer/conversation-find-model.ts";
 
 test("literal folding uses the same whitespace and case semantics across scripts", () => {
   assert.equal(normalizeFind(" \t Clew  \n 对话　"), "cba 对话");

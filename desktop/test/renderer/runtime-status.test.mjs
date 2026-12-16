@@ -6,8 +6,8 @@ import {
   fromWire,
   runtimeStatusLabel,
   stopAccepted,
-} from "./session.ts";
-import { projectTurnWork } from "./activity.ts";
+} from "../../src/renderer/session.ts";
+import { projectTurnWork } from "../../src/renderer/activity.ts";
 const event = (seq, type, extra = {}) => ({
   kind: "event",
   seq,

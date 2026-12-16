@@ -1,5 +1,5 @@
 // Isolated Chromium UI: no actual project, token, model requests or clipboard.
-import { releaseState } from "../../test/e2e/thread-menu.mjs";
+import { releaseState } from "../e2e/thread-menu.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 const browser = await chromium.launch({

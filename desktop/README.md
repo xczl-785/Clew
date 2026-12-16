@@ -55,7 +55,7 @@ Windows 可双击工作区根目录的 `package-clew-desktop.cmd`，依次安装
 ```sh
 npm run typecheck
 npm run test:shell
-node --test test/model-settings.test.mjs test/workspace-review.test.mjs src/renderer/session.test.mjs src/renderer/conversation-find.test.mjs
+node --test test/model-settings.test.mjs test/workspace-review.test.mjs test/renderer/session.test.mjs test/renderer/conversation-find.test.mjs
 node scripts/test-rich.mjs
 npm run format:check
 ```

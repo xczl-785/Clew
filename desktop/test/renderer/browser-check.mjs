@@ -4,7 +4,7 @@ import {
   openThreadMenu,
   releaseSession,
   releaseState,
-} from "../../test/e2e/thread-menu.mjs";
+} from "../e2e/thread-menu.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { posix as path } from "node:path";

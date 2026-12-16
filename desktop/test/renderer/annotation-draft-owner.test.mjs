@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 // Bundle only this pure owner: no renderer, Electron bridge, or model is loaded.
 const { outputFiles } = await build({
   entryPoints: [
-    fileURLToPath(new URL("./annotation-draft-owner.ts", import.meta.url)),
+    fileURLToPath(new URL("../../src/renderer/annotation-draft-owner.ts", import.meta.url)),
   ],
   bundle: true,
   write: false,

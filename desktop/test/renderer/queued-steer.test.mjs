@@ -9,7 +9,7 @@ import {
   queueSteerAfterRestart,
   recoverDelivery,
   cancelledSteer,
-} from "./composer-delivery.ts";
+} from "../../src/renderer/composer-delivery.ts";
 
 const initial = () =>
   assignQueueIds(

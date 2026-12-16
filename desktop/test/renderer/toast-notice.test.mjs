@@ -4,7 +4,7 @@ import {
   toastNotice,
   dismissToastNotice,
   scheduleToastDismissal,
-} from "./toast-notice.ts";
+} from "../../src/renderer/toast-notice.ts";
 test("same text is a new notification; stale expiry and close cannot clear its replacement", () => {
   const first = toastNotice("saved"),
     second = toastNotice("saved");

@@ -1,5 +1,5 @@
 // Synthetic desktop UI to exercise list/state ordering, no actual local files.
-import { openThreadMenu, releaseState } from "../../test/e2e/thread-menu.mjs";
+import { openThreadMenu, releaseState } from "../e2e/thread-menu.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 const browser = await chromium.launch({

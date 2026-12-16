@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { approvalContext, scopePathDisplay } from "./approval.ts";
+import { approvalContext, scopePathDisplay } from "../../src/renderer/approval.ts";
 
 test("approval display localizes only authored prefixes and retains exact payload", () => {
   const t = (_zh, en, _hant) => en;

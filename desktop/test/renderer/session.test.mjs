@@ -6,7 +6,7 @@ import {
   historyItem,
   dispatchPolicy,
   failureHint,
-} from "./session.ts";
+} from "../../src/renderer/session.ts";
 const ev = (seq, type, props = {}) => ({
   kind: "event",
   seq,
@@ -514,7 +514,7 @@ test("policy changes remove just the invalidated approval without a failure noti
 
 test("identical steers reconcile by active session, turn and ID without changing local slots", async () => {
   const { liveTranscript, previewSteer, removePendingSteer } =
-    await import("./session.ts");
+    await import("../../src/renderer/session.ts");
   const wire = (seq, type, extras = {}) => ({
     kind: "event",
     seq,

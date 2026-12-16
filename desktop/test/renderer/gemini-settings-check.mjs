@@ -5,7 +5,7 @@ import { chromium } from "playwright-core";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs/promises";
-const here = path.dirname(fileURLToPath(import.meta.url));
+const here = fileURLToPath(new URL("../../src/renderer/", import.meta.url));
 const output = process.env.CLEW_QA_OUTPUT;
 const result = await build({
   stdin: {

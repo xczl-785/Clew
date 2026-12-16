@@ -4,7 +4,7 @@ import {
   appendThreadPages,
   Epochs,
   refreshThreadPages,
-} from "./thread-catalog.ts";
+} from "../../src/renderer/thread-catalog.ts";
 
 const items = (ids) =>
   ids.map((id) => ({ id: String(id), title: "session " + id, updatedAt: 0 }));

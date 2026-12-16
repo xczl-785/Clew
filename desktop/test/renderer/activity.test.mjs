@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { initial, fromWire, historyItem } from "./session.ts";
-import { patchView, toolStatusLabel, elapsedLabel } from "./activity.ts";
+import { initial, fromWire, historyItem } from "../../src/renderer/session.ts";
+import { patchView, toolStatusLabel, elapsedLabel } from "../../src/renderer/activity.ts";
 const event = (seq, type, extra = {}) => ({
   kind: "event",
   seq,
@@ -101,7 +101,7 @@ test("wait/retry status is observed, clears on new accepted output and terminal"
 });
 
 test("turn groups never merge a different scope or hide a delivered message", async () => {
-  const { groupActivity } = await import("./activity.ts");
+  const { groupActivity } = await import("../../src/renderer/activity.ts");
   const rows = [
     { id: "1", kind: "process", text: "p", turnKey: "s:1" },
     { id: "2", kind: "tool", text: "read", turnKey: "s:1" },
@@ -132,7 +132,7 @@ test("malformed patch output never becomes a confirmed change", () => {
 });
 
 test("transcript work folding never owns follow-ups, approval, warnings or actual patches", async () => {
-  const { groupActivity } = await import("./activity.ts");
+  const { groupActivity } = await import("../../src/renderer/activity.ts");
   const rows = [
     { id: "p", kind: "process", text: "Inspect", turnKey: "s:1" },
     {
@@ -198,7 +198,7 @@ test("transcript work folding never owns follow-ups, approval, warnings or actua
 });
 
 test("tool summaries keep searchable identity without exposing raw invocation arguments", async () => {
-  const { toolPresentation } = await import("./activity.ts");
+  const { toolPresentation } = await import("../../src/renderer/activity.ts");
   assert.deepEqual(toolPresentation({ text: "constructor" }), {
     label: "constructor",
     technical: "",
@@ -243,7 +243,7 @@ test("tool summaries keep searchable identity without exposing raw invocation ar
 });
 
 test("one turn heading counts all loaded operations across folds, failures and sources", async () => {
-  const { projectTurnWork } = await import("./activity.ts");
+  const { projectTurnWork } = await import("../../src/renderer/activity.ts");
   const turnKey = '["fixed-session",3]';
   const r = (id, kind, extra = {}) => ({ id, kind, turnKey, ...extra });
   const rows = [

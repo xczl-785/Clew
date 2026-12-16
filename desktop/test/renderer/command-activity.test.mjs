@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fromWire, initial } from "./session.ts";
+import { fromWire, initial } from "../../src/renderer/session.ts";
 import {
   toolStatusLabel,
   toolPresentation,
   activityMustStayVisible,
-} from "./activity.ts";
-import { commandHistory } from "./command-activity.ts";
+} from "../../src/renderer/activity.ts";
+import { commandHistory } from "../../src/renderer/command-activity.ts";
 const ev = (seq, type, extra = {}) => ({
   kind: "event",
   seq,

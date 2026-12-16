@@ -1,6 +1,5 @@
 // Headless Chromium checks for the real composer candidate components.
 import assert from "node:assert/strict";
-import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
@@ -9,7 +8,7 @@ const executablePath = process.env.CHROME_BIN;
 assert(executablePath, "Set CHROME_BIN to an isolated-use Chrome/Chromium");
 const { outputFiles } = await build({
   stdin: {
-    resolveDir: path.dirname(fileURLToPath(import.meta.url)),
+    resolveDir: fileURLToPath(new URL("../../src/renderer/", import.meta.url)),
     loader: "tsx",
     contents: `
       import React, { useRef, useState } from "react";
