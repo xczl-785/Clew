@@ -186,7 +186,7 @@ test("connection destinations accept HTTPS and only two HTTP loopback literals",
   }
 });
 
-test("account disconnect confirms the selected service and returns only the revocation outcome", async () => {
+test("account disconnect confirms local detach and never exposes a remote revocation or token", async () => {
   const operations = [];
   const dialogs = [];
   const account = { ...service, backend: "chatgpt_siwc", authKind: "account" };
@@ -195,13 +195,13 @@ test("account disconnect confirms the selected service and returns only the revo
       operations.push(request);
       return {
         ...state,
-        services: [account],
+        services: request.op === "modelServiceAction" ? [] : [account],
         ...(request.op === "modelServiceAction"
           ? { accountRemoteRevoked: false, token: "SYNTHETIC-PRIVATE" }
           : {}),
       };
     },
-    confirm: async (message) => dialogs.push(message),
+    confirm: async (message, detail) => dialogs.push({ message, detail }),
   });
   await assert.rejects(
     f.handlers.modelServiceAction(undefined, "v1", {
@@ -215,7 +215,9 @@ test("account disconnect confirms the selected service and returns only the revo
     serviceId: "s",
     action: "disconnect",
   });
-  assert.deepEqual(dialogs, ["断开此 ChatGPT 账号？"]);
+  assert.equal(dialogs.length, 1);
+  assert.equal(dialogs[0].message, "断开此接入？");
+  assert.match(dialogs[0].detail, /不会撤销共享账号授权/);
   assert.deepEqual(operations.at(-1), {
     op: "modelServiceAction",
     repo: undefined,
@@ -223,7 +225,8 @@ test("account disconnect confirms the selected service and returns only the revo
     serviceId: "s",
     action: "disconnect",
   });
-  assert.equal(answer.accountRemoteRevoked, false);
+  assert.deepEqual(answer.services, []);
+  assert.equal("accountRemoteRevoked" in answer, false);
   assert.equal("token" in answer, false);
 });
 
