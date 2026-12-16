@@ -71,13 +71,11 @@ impl<'a> StartupSession<'a> {
                 runtime.switch_thread_with_failure(&factory, path)
             };
             result.map_err(|error| match error {
-                    model_runtime::ThreadSwitchFailure::ThreadAlreadyActive(message) => {
-                        crate::ApplicationFailure::ResumeWriterActive(locale.text(&message))
-                    }
-                    model_runtime::ThreadSwitchFailure::Other(message) => {
-                        locale.text(&message).into()
-                    }
-                })?;
+                model_runtime::ThreadSwitchFailure::ThreadAlreadyActive(message) => {
+                    crate::ApplicationFailure::ResumeWriterActive(locale.text(&message))
+                }
+                model_runtime::ThreadSwitchFailure::Other(message) => locale.text(&message).into(),
+            })?;
             if runtime.thread_id.as_deref() != resume_id {
                 return Err(locale
                     .format(&messages::cli_thread_recovery("thread identity changed"))
@@ -182,7 +180,9 @@ impl<'a> StartupSession<'a> {
             .clone();
         let title_config = snapshot.config.clone();
         if remember {
-            prepared.agent.persist_working_model_selection(snapshot.saved_identity())
+            prepared
+                .agent
+                .persist_working_model_selection(snapshot.saved_identity())
                 .map_err(|error| format!("thread working model could not be saved: {error:?}"))?;
         }
         let agent = prepared

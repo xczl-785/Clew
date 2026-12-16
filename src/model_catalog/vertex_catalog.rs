@@ -53,6 +53,7 @@ impl Reference {
                 )
             })
     }
+    #[cfg(test)]
     fn models(
         &self,
         location: &str,

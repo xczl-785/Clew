@@ -1704,7 +1704,9 @@ impl ModelManagement {
                 });
             }
         }
-        document.models.reset_anthropic_tool_images_for_new_endpoint(&id, &edit.service);
+        document
+            .models
+            .reset_anthropic_tool_images_for_new_endpoint(&id, &edit.service);
         document
             .models
             .services
@@ -1808,7 +1810,9 @@ impl ModelManagement {
         }
         let mut profile = edit.profile.clone();
         profile.service = service_id.clone();
-        document.models.reset_anthropic_tool_images_for_new_endpoint(&service_id, &edit.service);
+        document
+            .models
+            .reset_anthropic_tool_images_for_new_endpoint(&service_id, &edit.service);
         document
             .models
             .services
@@ -1903,19 +1907,17 @@ impl ModelManagement {
             return Ok(None);
         }
         let mut advance = None;
-        let current = self
-            .accepted
-            .as_ref()
-            .and_then(|document| {
-                let service = document.models.services.get(&job.service)?;
-                let mut scope = crate::model_catalog::CatalogScope::of_at(
-                    service,
-                    credentials,
-                    crate::siwc_management::accounts_root(self.store.path()),
-                ).ok()?;
-                scope.protocol = document.models.native_catalog_protocol(&job.service);
-                Some(scope)
-            });
+        let current = self.accepted.as_ref().and_then(|document| {
+            let service = document.models.services.get(&job.service)?;
+            let mut scope = crate::model_catalog::CatalogScope::of_at(
+                service,
+                credentials,
+                crate::siwc_management::accounts_root(self.store.path()),
+            )
+            .ok()?;
+            scope.protocol = document.models.native_catalog_protocol(&job.service);
+            Some(scope)
+        });
         if job.cancellation.is_cancelled() {
             tracing::info!(event = "catalog_result_discarded", reason = "cancelled");
             if !silent {

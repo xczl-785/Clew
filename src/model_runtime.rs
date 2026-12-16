@@ -1672,10 +1672,16 @@ mod tests {
     #[test]
     fn changing_startup_default_or_switching_threads_does_not_change_the_target_model() {
         let fixture = Fixture::new();
-        let other = fixture.factory.startup_settings.resolve_model(Some("strata-responses")).unwrap();
+        let other = fixture
+            .factory
+            .startup_settings
+            .resolve_model(Some("strata-responses"))
+            .unwrap();
         let a = fixture.active().thread_path.unwrap();
         let mut second = ModelRuntime::new(Some(other.clone()));
-        second.start_question(&fixture.factory, &fixture.catalog).unwrap();
+        second
+            .start_question(&fixture.factory, &fixture.catalog)
+            .unwrap();
         let b = second.thread_path.clone().unwrap();
         drop(second.take_prepared());
 
@@ -2442,7 +2448,8 @@ impl ModelSnapshot {
         let config = model.model_config_with_credentials_text(credentials)?;
         // Desktop capability projection uses the same resolved evidence as the
         // connected model transport, not a later reference refresh.
-        let model = model.with_prepared_image_input(config.image_input(), config.supports_user_images());
+        let model =
+            model.with_prepared_image_input(config.image_input(), config.supports_user_images());
         Ok(Self { model, config })
     }
 }
@@ -3322,7 +3329,10 @@ impl ModelRuntime {
         self.thread_path = None;
         self.thread_id = None;
         self.error = None;
-        self.selection = self.startup_selection.clone().map_or(Selection::None, Selection::Unprepared);
+        self.selection = self
+            .startup_selection
+            .clone()
+            .map_or(Selection::None, Selection::Unprepared);
     }
 
     pub fn new_conversation_with_default(&mut self, default: Option<ResolvedModel>) {
@@ -3410,8 +3420,12 @@ impl ModelRuntime {
             self.thread_path = Some(store.path().to_owned());
             self.thread_id = Some(store.thread_id().to_owned());
             factory.assemble(store, &snapshot).and_then(|mut prepared| {
-                prepared.agent.persist_working_model_selection(snapshot.saved_identity())
-                    .map_err(|error| format!("thread working model could not be saved: {error:?}"))?;
+                prepared
+                    .agent
+                    .persist_working_model_selection(snapshot.saved_identity())
+                    .map_err(|error| {
+                        format!("thread working model could not be saved: {error:?}")
+                    })?;
                 Ok(prepared)
             })
         };
@@ -3668,7 +3682,10 @@ impl ModelRuntime {
                     .map(|model| crate::apply_debug_model(model, factory.debug_compact))
                     .and_then(|model| ModelSnapshot::prepare(model).ok())
             } else if store.restored_history().entries().is_empty()
-                || JsonlThreadStore::fork_origin(&path).ok().flatten().is_some()
+                || JsonlThreadStore::fork_origin(&path)
+                    .ok()
+                    .flatten()
+                    .is_some()
             {
                 self.startup_selection
                     .clone()

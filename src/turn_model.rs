@@ -336,12 +336,17 @@ mod tests {
             json!({"dialect":"glm","supported_levels":["high"]});
         document["models"]["profiles"]["strata"]["reasoning"] =
             json!({"mode":"enabled","effort":"high"});
-        let save = |document: &serde_json::Value| std::fs::write(&path, document.to_string()).unwrap();
+        let save =
+            |document: &serde_json::Value| std::fs::write(&path, document.to_string()).unwrap();
         save(&document);
         let keys = Keys(Mutex::new("synthetic-key".to_owned()));
-        let configured = read_settings(&path).unwrap().resolve_model(Some("strata")).unwrap();
+        let configured = read_settings(&path)
+            .unwrap()
+            .resolve_model(Some("strata"))
+            .unwrap();
         let initial = ModelSnapshot::prepare_with_credentials(configured, &keys).unwrap();
-        let mut source = TurnModelSource::new(path.clone(), &initial, false).with_thread_choice(&initial);
+        let mut source =
+            TurnModelSource::new(path.clone(), &initial, false).with_thread_choice(&initial);
         document["models"]["profiles"]["strata"]["reasoning"] = json!({"mode":"service_default"});
         document["models"]["profiles"]["strata"]["display_name"] = json!("Updated title");
         save(&document);

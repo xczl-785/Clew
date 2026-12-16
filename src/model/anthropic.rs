@@ -153,7 +153,10 @@ impl AnthropicModelConfig {
     ) -> Result<Self, &'static str> {
         let key = match &auth {
             super::ModelAuth::Bearer(key)
-                if !key.trim().is_empty() && HeaderValue::from_str(key).is_ok() => key,
+                if !key.trim().is_empty() && HeaderValue::from_str(key).is_ok() =>
+            {
+                key
+            }
             super::ModelAuth::None if route == "anthropic-custom" => "",
             _ => return Err("invalid Anthropic credentials"),
         };
@@ -384,7 +387,8 @@ impl Model for AnthropicModel {
                 request.header("x-api-key", key)
             }
         };
-        let response = request.send()
+        let response = request
+            .send()
             .await
             .map_err(super::chat_wire::transport_error)?;
         let (blocks, usage) = stream::read_stream(response, observer).await?;

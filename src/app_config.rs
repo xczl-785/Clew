@@ -79,11 +79,16 @@ impl ModelSettings {
         if !target.backend.is_custom() {
             return None;
         }
-        let mut profiles = self.profiles.values().filter(|profile| profile.service == service);
-        (profiles.next()?.effective_protocol(target) == Some(clew::ModelProtocol::AnthropicMessages)
-            && profiles.all(|profile| profile.effective_protocol(target)
-                == Some(clew::ModelProtocol::AnthropicMessages)))
-            .then_some(clew::ModelProtocol::AnthropicMessages)
+        let mut profiles = self
+            .profiles
+            .values()
+            .filter(|profile| profile.service == service);
+        (profiles.next()?.effective_protocol(target)
+            == Some(clew::ModelProtocol::AnthropicMessages)
+            && profiles.all(|profile| {
+                profile.effective_protocol(target) == Some(clew::ModelProtocol::AnthropicMessages)
+            }))
+        .then_some(clew::ModelProtocol::AnthropicMessages)
     }
 
     /// Presentation only: an endpoint hint is not access permission, and
@@ -95,12 +100,19 @@ impl ModelSettings {
         id: &str,
         proposed: &ServiceSettings,
     ) {
-        let Some(previous) = self.services.get(id) else { return };
+        let Some(previous) = self.services.get(id) else {
+            return;
+        };
         if !previous.backend.is_custom() || previous.effective_url() == proposed.effective_url() {
             return;
         }
-        for profile in self.profiles.values_mut().filter(|profile| profile.service == id) {
-            if profile.effective_protocol(previous) == Some(clew::ModelProtocol::AnthropicMessages) {
+        for profile in self
+            .profiles
+            .values_mut()
+            .filter(|profile| profile.service == id)
+        {
+            if profile.effective_protocol(previous) == Some(clew::ModelProtocol::AnthropicMessages)
+            {
                 profile.tool_image_input = false;
             }
         }
@@ -528,7 +540,8 @@ impl ResolvedModel {
         self
     }
     pub(crate) fn catalog_protocol(&self) -> Option<clew::ModelProtocol> {
-        self.catalog_protocol.filter(|protocol| *protocol == self.protocol)
+        self.catalog_protocol
+            .filter(|protocol| *protocol == self.protocol)
     }
     fn scoped_catalog_model(
         &self,
@@ -603,7 +616,8 @@ impl ResolvedModel {
             self.endpoint(),
             &self.model,
             input,
-        ).user()
+        )
+        .user()
     }
     fn resolved_image_input(
         &self,
@@ -841,7 +855,12 @@ impl ResolvedModel {
                 clew::AnthropicModelConfig::new(&self.model, key, max_output, connect, read)
             } else {
                 clew::AnthropicModelConfig::custom(
-                    self.model.clone(), auth, max_output, connect, read, self.endpoint(),
+                    self.model.clone(),
+                    auth,
+                    max_output,
+                    connect,
+                    read,
+                    self.endpoint(),
                 )
             };
             // User attachment overrides never authorize the output role.
@@ -853,8 +872,11 @@ impl ResolvedModel {
                 catalog_images == Some(true)
             };
             return configured
-                .and_then(|cfg| cfg.with_image_capabilities(image_input, tool_png)
-                    .with_prefix_cache(true).with_thinking(anthropic_thinking))
+                .and_then(|cfg| {
+                    cfg.with_image_capabilities(image_input, tool_png)
+                        .with_prefix_cache(true)
+                        .with_thinking(anthropic_thinking)
+                })
                 .map(clew::ProductionModelConfig::Anthropic)
                 .map_err(|error| Text::from(messages::config_model_invalid(error)));
         }
@@ -1249,10 +1271,13 @@ impl AppConfig {
             })?;
             let protocol_label = protocol.as_str();
             if protocol == clew::ModelProtocol::AnthropicMessages
-                && (!matches!(backend, ServiceBackend::AnthropicSdk | ServiceBackend::Custom)
-                    || profile.model.chars().any(char::is_control)
-                    || profile.reasoning.effort().is_some_and(|effort|
-                        !matches!(effort, "low" | "medium" | "high" | "xhigh" | "max")))
+                && (!matches!(
+                    backend,
+                    ServiceBackend::AnthropicSdk | ServiceBackend::Custom
+                ) || profile.model.chars().any(char::is_control)
+                    || profile.reasoning.effort().is_some_and(|effort| {
+                        !matches!(effort, "low" | "medium" | "high" | "xhigh" | "max")
+                    }))
             {
                 return Err(Text::from(messages::config_protocol_mismatch(name)));
             }
@@ -1314,7 +1339,10 @@ impl AppConfig {
                 {
                     return Err(Text::from(messages::config_profile_siwc(name)));
                 }
-            } else if matches!(protocol, clew::ModelProtocol::GeminiGenerateContent | clew::ModelProtocol::AnthropicMessages) {
+            } else if matches!(
+                protocol,
+                clew::ModelProtocol::GeminiGenerateContent | clew::ModelProtocol::AnthropicMessages
+            ) {
                 // Native routes validate their own reasoning wire contract.
             } else if protocol_label == "responses" {
                 options

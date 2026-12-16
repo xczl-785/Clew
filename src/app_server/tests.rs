@@ -924,10 +924,7 @@ async fn start_images_checks_fresh_turn_capability_not_connection_snapshot() {
         }
         assert_eq!(samples.load(Ordering::SeqCst), usize::from(turn_ready));
         let history = std::fs::read_to_string(root.path().join("thread.jsonl")).unwrap();
-        assert_eq!(
-            history.contains("image_user_message_submitted"),
-            turn_ready
-        );
+        assert_eq!(history.contains("image_user_message_submitted"), turn_ready);
         client.ask(Command::Close).await.unwrap();
         time(host).await.unwrap().unwrap();
     }

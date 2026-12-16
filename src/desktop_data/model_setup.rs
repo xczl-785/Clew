@@ -604,10 +604,15 @@ fn configure_profile(
     });
     profile.image_input = draft.image_input;
     profile.tool_image_input = service.backend.is_custom()
-        && matches!(draft.protocol, Protocol::Responses | Protocol::AnthropicMessages)
-        && draft.tool_image_input.unwrap_or(!changed
-            && old_service.is_some_and(|old| old.effective_url() == service.effective_url())
-            && profile.tool_image_input);
+        && matches!(
+            draft.protocol,
+            Protocol::Responses | Protocol::AnthropicMessages
+        )
+        && draft.tool_image_input.unwrap_or(
+            !changed
+                && old_service.is_some_and(|old| old.effective_url() == service.effective_url())
+                && profile.tool_image_input,
+        );
     if service.backend.is_custom() && matches!(draft.protocol, Protocol::Responses) {
         if let Some(levels) = &draft.reasoning_levels {
             profile.responses_reasoning_levels = levels.clone();
@@ -721,7 +726,9 @@ pub(super) fn save(
         return Err("shared_service_confirmation");
     }
     let profile = configure_profile(&draft, &service, &service_id, old_profile, old_service)?;
-    document.models.reset_anthropic_tool_images_for_new_endpoint(&service_id, &service);
+    document
+        .models
+        .reset_anthropic_tool_images_for_new_endpoint(&service_id, &service);
     document.models.services.insert(service_id.clone(), service);
     document.models.profiles.insert(profile_id.clone(), profile);
     if draft.make_default {
@@ -781,7 +788,9 @@ pub(super) fn save_service(
     {
         return Err("shared_service_confirmation");
     }
-    document.models.reset_anthropic_tool_images_for_new_endpoint(&service_id, &service);
+    document
+        .models
+        .reset_anthropic_tool_images_for_new_endpoint(&service_id, &service);
     document.models.services.insert(service_id.clone(), service);
     AppConfig::from_document_text(&document).map_err(|_| "invalid_model_setup")?;
     // SaveProvider initiates background discovery; Desktop saving intentionally
@@ -1164,7 +1173,7 @@ mod intake_tests {
         body["profileId"] = json!(id);
         body["auth"] = json!({"kind":"keep"});
         body["protocol"] = json!("auto");
-        state = save(
+        save(
             &root,
             None,
             state["version"].as_str().unwrap(),

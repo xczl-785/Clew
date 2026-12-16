@@ -45,10 +45,15 @@ mod model_runtime;
 mod models_dev;
 mod peer_thread_desktop;
 mod peer_thread_journal;
-mod state_files;
+// The binary shares the library’s file mechanics, but only imports atomic replacement.
 mod peer_threads;
 mod runtime_entry;
 mod siwc_management;
+#[allow(
+    dead_code,
+    reason = "binary uses a subset of shared state file helpers"
+)]
+mod state_files;
 mod subagent_tools;
 mod tui;
 mod turn_model;
@@ -610,7 +615,13 @@ async fn run_managed_tui(
             match outcome {
                 tui::TuiOutcome::Exit => return Ok(()),
                 tui::TuiOutcome::NewConversation => {
-                    let default = app.management.lock().unwrap().selection(None).ok().flatten()
+                    let default = app
+                        .management
+                        .lock()
+                        .unwrap()
+                        .selection(None)
+                        .ok()
+                        .flatten()
                         .map(|model| apply_debug_model(model, arguments.debug_compact));
                     app.runtime.new_conversation_with_default(default);
                 }

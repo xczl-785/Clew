@@ -78,7 +78,10 @@ enum Query {
         before_edit_sequence: Option<u64>,
     },
     #[serde(rename = "peer_inbox")]
-    PeerInbox { repo: PathBuf, thread: String },
+    PeerInbox {
+        repo: PathBuf,
+        thread: String,
+    },
     EditInput {
         repo: PathBuf,
         id: String,
@@ -729,15 +732,23 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             }
             entries.retain(|entry| entry["kind"] != "command_activity");
             let working_model = (!s.working_model_selection_invalid)
-                .then(|| s.working_model_selection.as_ref().or(s.last_sampled_model_identity.as_ref()))
+                .then(|| {
+                    s.working_model_selection
+                        .as_ref()
+                        .or(s.last_sampled_model_identity.as_ref())
+                })
                 .flatten()
                 .and_then(|choice| {
                     let store = config_store(root, Some(&repo)).ok()?;
                     let cfg = store.load().ok()?.document.ok()?;
                     let settings = crate::app_config::AppConfig::from_document_text(&cfg).ok()?;
-                    crate::model_runtime::resolve_thread_working_model(&settings, Some(store.path()), choice)
-                        .ok()
-                        .map(|model| crate::model_management::desktop_working_model(&model))
+                    crate::model_runtime::resolve_thread_working_model(
+                        &settings,
+                        Some(store.path()),
+                        choice,
+                    )
+                    .ok()
+                    .map(|model| crate::model_management::desktop_working_model(&model))
                 });
             Ok(
                 json!({"entries":entries, "workingModel":working_model, "before":(from>0).then_some(from), "partialTail":s.partial_tail,
@@ -1373,8 +1384,14 @@ fn settings_with_credentials(
                 let settings = &doc.models.profiles[&profile];
                 let actual = memory.as_ref().and_then(|memory| {
                     let service = &doc.models.services[&settings.service];
-                    let catalog =
-                        scoped_desktop_catalog(&store, memory, &doc, &settings.service, service, vault)?;
+                    let catalog = scoped_desktop_catalog(
+                        &store,
+                        memory,
+                        &doc,
+                        &settings.service,
+                        service,
+                        vault,
+                    )?;
                     catalog_model(catalog, &settings.model)
                 });
                 let choice = reasoning(&doc, &profile, actual, reference.as_ref())
@@ -1448,7 +1465,10 @@ fn desktop_model_memory(doc: &ConfigFile, store: &ConfigStore) -> Option<ModelMe
             let profile = &doc.models.profiles[id];
             available(doc, id)
                 && (!doc.models.services[&profile.service].backend.is_custom()
-                    || doc.models.native_catalog_protocol(&profile.service).is_some())
+                    || doc
+                        .models
+                        .native_catalog_protocol(&profile.service)
+                        .is_some())
         })
         .then(|| store.desktop_model_memory())
         .flatten()
@@ -1556,8 +1576,14 @@ fn reasoning(
         } else {
             ReasoningSource::Unknown
         };
-        return (source, capability.native_anthropic_policies(profile.max_output_tokens)
-            .into_iter().map(DesktopReasoningChoice::new).collect());
+        return (
+            source,
+            capability
+                .native_anthropic_policies(profile.max_output_tokens)
+                .into_iter()
+                .map(DesktopReasoningChoice::new)
+                .collect(),
+        );
     }
     let default_only = || {
         let choices = if (service.backend.is_google() || profile.reasoning != ServiceDefault)

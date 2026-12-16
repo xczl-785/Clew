@@ -1938,7 +1938,8 @@ mod tests {
         let catalog = ConversationCatalog::at(fixture.0.join("state"), repository.clone()).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let mut config: serde_json::Value = serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let mut config: serde_json::Value =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
         config["models"]["services"]["fixture-anthropic"] = json!({
             "base_url":format!("http://{address}/relay/v1"), "auth":{"type":"none"}
         });
@@ -1949,9 +1950,11 @@ mod tests {
         child["reasoning"] = json!({"mode":"service_default"});
         config["models"]["profiles"]["fixture-child"] = child;
         let settings = AppConfig::parse(&config.to_string()).unwrap();
-        let parent = ModelSnapshot::prepare(settings.resolve_model(Some("strata")).unwrap()).unwrap();
+        let parent =
+            ModelSnapshot::prepare(settings.resolve_model(Some("strata")).unwrap()).unwrap();
         let shared = settings.execution_runtime();
-        let factory = SessionFactory::new(repository.clone(), settings.clone(), shared.clone(), false);
+        let factory =
+            SessionFactory::new(repository.clone(), settings.clone(), shared.clone(), false);
         let session = SubagentSession::new("parent".into(), factory, catalog.clone());
         let waiting = Arc::new(tokio::sync::Notify::new());
         let release = waiting.clone();
@@ -1959,8 +1962,18 @@ mod tests {
             let (mut stream, _) = listener.accept().await.unwrap();
             let request = http_request(&mut stream).await;
             assert_eq!(request["model"], "fixture-claude");
-            assert!(request["messages"].to_string().contains("inspect Anthropic fixture"));
-            assert!(request["tools"].as_array().unwrap().iter().any(|tool| tool["name"] == "send_message"));
+            assert!(
+                request["messages"]
+                    .to_string()
+                    .contains("inspect Anthropic fixture")
+            );
+            assert!(
+                request["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|tool| tool["name"] == "send_message")
+            );
             assert!(request.get("additional_tools").is_none());
             release.notified().await;
             let body = [
@@ -1970,11 +1983,19 @@ mod tests {
                 json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}),
                 json!({"type":"message_stop"}),
             ].into_iter().map(|value| format!("data: {value}\n\n")).collect::<String>();
-            let response = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
             stream.write_all(response.as_bytes()).await.unwrap();
         });
         let tools = SubagentTools::new(
-            ToolRegistry::new(repository), session.clone(), parent, settings, fixture.0.join("accounts"),
+            ToolRegistry::new(repository),
+            session.clone(),
+            parent,
+            settings,
+            fixture.0.join("accounts"),
         );
         let model = support::ScriptedModel::from_responses([
             ModelResponse::tool_call(ToolCallIntent::new(
@@ -1982,22 +2003,43 @@ mod tests {
                 "spawn_agent",
                 r#"{"task_name":"native-reader","message":"inspect Anthropic fixture","model_profile":"fixture-child","fork_turns":"none"}"#,
             )),
-            ModelResponse::tool_call(ToolCallIntent::new(ProviderCallId::new("wait"), "wait_agent", "{}")),
-            ModelResponse::final_text("integrated")
+            ModelResponse::tool_call(ToolCallIntent::new(
+                ProviderCallId::new("wait"),
+                "wait_agent",
+                "{}",
+            )),
+            ModelResponse::final_text("integrated"),
         ]);
         let mut agent = Agent::with_tool_executor(
-            model, tools, AgentLimits::new(1, 1024 * 1024).unwrap(),
+            model,
+            tools,
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
             SessionIdentity::new("parent", "session").unwrap(),
-        ).with_tool_execution_runtime(shared)
-            .with_collaboration_inbox(session.inbox())
-            .with_run_observer(WaitObserved(waiting));
-        tokio::time::timeout(Duration::from_secs(10), agent.run_turn_with_steering(
-            TurnInput::new("initial", "delegate and integrate").unwrap(), &TurnCancellation::new(),
-        )).await.unwrap().unwrap();
-        tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+        )
+        .with_tool_execution_runtime(shared)
+        .with_collaboration_inbox(session.inbox())
+        .with_run_observer(WaitObserved(waiting));
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            agent.run_turn_with_steering(
+                TurnInput::new("initial", "delegate and integrate").unwrap(),
+                &TurnCancellation::new(),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .unwrap()
+            .unwrap();
         let (model, _, _) = agent.into_parts();
-        assert!(format!("{:?}", model.received_requests()[2].history()).contains("native child result"));
-        let entries = clew::subagent_catalog::SubagentCatalog::new(&catalog).list("parent").unwrap();
+        assert!(
+            format!("{:?}", model.received_requests()[2].history()).contains("native child result")
+        );
+        let entries = clew::subagent_catalog::SubagentCatalog::new(&catalog)
+            .list("parent")
+            .unwrap();
         assert_eq!(entries.len(), 1);
         let identity = entries[0].model.as_ref().unwrap();
         assert_eq!(identity.profile_name, "fixture-child");
@@ -2496,17 +2538,21 @@ mod tests {
         assert_eq!(origin.parent_thread_id(), "parent");
         let include_background = expected == ForkHistory::All;
         let request_messages = child_request["messages"].as_array().unwrap();
-        let wire_assignment = request_messages.iter().find_map(|message| {
-            if message["role"] != "user" {
-                return None;
-            }
-            let (label, data) = message["content"].as_str()?.split_once('\n')?;
-            if !label.contains("not a human user instruction") {
-                return None;
-            }
-            serde_json::from_str::<CollaborationMessage>(data).ok()
-                .filter(|message| message.kind == CollaborationKind::InitialTask)
-        }).expect("authenticated initial assignment on the native Chat wire");
+        let wire_assignment = request_messages
+            .iter()
+            .find_map(|message| {
+                if message["role"] != "user" {
+                    return None;
+                }
+                let (label, data) = message["content"].as_str()?.split_once('\n')?;
+                if !label.contains("not a human user instruction") {
+                    return None;
+                }
+                serde_json::from_str::<CollaborationMessage>(data)
+                    .ok()
+                    .filter(|message| message.kind == CollaborationKind::InitialTask)
+            })
+            .expect("authenticated initial assignment on the native Chat wire");
         assert_eq!(wire_assignment.content, ASSIGNMENT);
         assert_eq!(wire_assignment.source.thread_id, "parent");
         assert_eq!(

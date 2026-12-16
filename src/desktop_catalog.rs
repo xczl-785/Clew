@@ -411,8 +411,8 @@ pub fn resolve_peer_thread(
         if archive::read(&path) != Ok(false) {
             return Err(Error::InvalidConversationPath);
         }
-        let repository = RepositoryBinding::new(&repo)
-            .map_err(|_| Error::InvalidConversationPath)?;
+        let repository =
+            RepositoryBinding::new(&repo).map_err(|_| Error::InvalidConversationPath)?;
         if repository.root() != repo || found.replace((path, repository)).is_some() {
             return Err(Error::InvalidConversationPath);
         }
@@ -464,7 +464,8 @@ pub fn list_peer_threads(
             let Some((id, repo)) = root_header(&path, &part) else {
                 continue;
             };
-            if repo.starts_with(&threads) || threads.starts_with(&repo)
+            if repo.starts_with(&threads)
+                || threads.starts_with(&repo)
                 || threads.parent().is_some_and(|data| repo.starts_with(data))
                 || !registered.iter().any(|root| repo.starts_with(root))
                 || after.is_some_and(|cursor| id.as_str() <= cursor)

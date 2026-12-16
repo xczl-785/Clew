@@ -58,7 +58,9 @@ fn siwc_oidc_verifies_signature_and_bound_identity() {
         .is_err()
     );
 }
+#[cfg(windows)]
 struct Directory(std::path::PathBuf);
+#[cfg(windows)]
 impl Directory {
     fn new() -> Self {
         let p = std::env::temp_dir().join(format!(
@@ -69,6 +71,7 @@ impl Directory {
         Self(p)
     }
 }
+#[cfg(windows)]
 impl Drop for Directory {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
@@ -164,12 +167,14 @@ impl AuthHttp for FakeHttp {
         })
     }
 }
+#[cfg(windows)]
 fn response(status: u16, body: Value) -> Result<HttpResponse, SiwcAuthError> {
     Ok(HttpResponse {
         status,
         body: serde_json::to_vec(&body).unwrap(),
     })
 }
+#[cfg(windows)]
 fn discovery() -> Value {
     json!({"issuer":ISSUER,"authorization_endpoint":format!("{ISSUER}/api/accounts/authorize"),"token_endpoint":format!("{ISSUER}/api/accounts/oauth/token"),"revocation_endpoint":format!("{ISSUER}/api/accounts/oauth/revoke"),"jwks_uri":format!("{ISSUER}/.well-known/jwks.json")})
 }
@@ -445,6 +450,7 @@ fn siwc_valid_identity_without_plan_scope_is_not_inference_permission() {
         .contains("SECRET")
     );
 }
+#[cfg(windows)]
 struct LoginHttp {
     nonce: std::sync::Mutex<String>,
     challenge: std::sync::Mutex<String>,
@@ -455,6 +461,7 @@ struct LoginHttp {
     release: tokio::sync::Notify,
     requests: std::sync::Mutex<Vec<HttpRequest>>,
 }
+#[cfg(windows)]
 impl LoginHttp {
     fn new(subject: &str, scope: &str, block: bool) -> Arc<Self> {
         Arc::new(Self {
@@ -469,6 +476,7 @@ impl LoginHttp {
         })
     }
 }
+#[cfg(windows)]
 impl AuthHttp for LoginHttp {
     fn send(
         &self,
@@ -516,6 +524,7 @@ impl AuthHttp for LoginHttp {
         })
     }
 }
+#[cfg(windows)]
 async fn call_callback(uri: &str, state: &str, client: Option<&str>) -> String {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut u = url::Url::parse(uri).unwrap();
@@ -548,6 +557,7 @@ async fn call_callback(uri: &str, state: &str, client: Option<&str>) -> String {
         .unwrap();
     text
 }
+#[cfg(windows)]
 fn progress(http: Arc<LoginHttp>, include_client: bool) -> impl Fn(LoginProgress) + Send + Sync {
     move |p| {
         assert!(
@@ -732,11 +742,13 @@ async fn siwc_reauthorization_wrong_subject_does_not_replace_working_identity() 
         "offline-fixture-subject"
     );
 }
+#[cfg(windows)]
 struct RefreshDuringCancel {
     entered: tokio::sync::Notify,
     release: tokio::sync::Notify,
     refreshes: std::sync::atomic::AtomicUsize,
 }
+#[cfg(windows)]
 impl AuthHttp for RefreshDuringCancel {
     fn send(
         &self,

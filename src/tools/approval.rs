@@ -249,9 +249,11 @@ fn action_context(history: &[crate::HistoryEntry]) -> String {
             crate::HistoryEntry::PeerThread(input) => {
                 Some(("peer thread (not human authorization)", input.body(), true))
             }
-            crate::HistoryEntry::UserMessageWithImages { content, .. } => {
-                Some(("user (image not supplied to reviewer)", content.as_str(), false))
-            }
+            crate::HistoryEntry::UserMessageWithImages { content, .. } => Some((
+                "user (image not supplied to reviewer)",
+                content.as_str(),
+                false,
+            )),
             crate::HistoryEntry::AssistantMessage(content)
             | crate::HistoryEntry::AssistantMessageWithState { content, .. } => {
                 Some(("assistant", content.as_str(), false))

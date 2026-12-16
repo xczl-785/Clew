@@ -314,8 +314,11 @@ pub(crate) fn effective_reasoning(
                     || modes.enabled == Some(true)
                     || modes.disabled == Some(true);
                 if modes.adaptive == Some(true) {
-                    view.levels = record.effort.as_ref()
-                        .map(|effort| effort.levels.clone()).unwrap_or_default();
+                    view.levels = record
+                        .effort
+                        .as_ref()
+                        .map(|effort| effort.levels.clone())
+                        .unwrap_or_default();
                 }
                 if modes.disabled == Some(true) && !view.levels.is_empty() {
                     view.levels.insert(0, "none".to_owned());
@@ -431,8 +434,14 @@ impl CapabilityView {
     pub(crate) fn native_anthropic_policies(&self, max_output: u64) -> Vec<clew::ReasoningPolicy> {
         use clew::ReasoningPolicy::*;
         let mut choices = vec![ServiceDefault, Off, Enabled { effort: None }];
-        choices.extend(self.levels.iter().filter(|value| value.as_str() != "none")
-            .map(|value| Enabled { effort: Some(value.clone()) }));
+        choices.extend(
+            self.levels
+                .iter()
+                .filter(|value| value.as_str() != "none")
+                .map(|value| Enabled {
+                    effort: Some(value.clone()),
+                }),
+        );
         choices.retain(|policy| self.native_anthropic_thinking(policy, max_output).is_some());
         choices
     }
@@ -440,7 +449,7 @@ impl CapabilityView {
     pub(crate) fn native_anthropic_thinking(
         &self,
         policy: &clew::ReasoningPolicy,
-        max_output: u64
+        max_output: u64,
     ) -> Option<clew::AnthropicThinking> {
         use clew::{AnthropicEffort as Effort, AnthropicThinking as Thinking, ReasoningPolicy};
         if matches!(policy, ReasoningPolicy::ServiceDefault) {
@@ -452,22 +461,26 @@ impl CapabilityView {
             ReasoningPolicy::Enabled { effort } if modes.adaptive == Some(true) => {
                 let effort = match effort.as_deref() {
                     None => None,
-                    Some(value) if self.levels.iter().any(|level| level == value) => Some(match value {
-                        "low" => Effort::Low,
-                        "medium" => Effort::Medium,
-                        "high" => Effort::High,
-                        "xhigh" => Effort::XHigh,
-                        "max" => Effort::Max,
-                        _ => return None,
-                    }),
+                    Some(value) if self.levels.iter().any(|level| level == value) => {
+                        Some(match value {
+                            "low" => Effort::Low,
+                            "medium" => Effort::Medium,
+                            "high" => Effort::High,
+                            "xhigh" => Effort::XHigh,
+                            "max" => Effort::Max,
+                            _ => return None,
+                        })
+                    }
                     _ => return None,
                 };
                 Some(Thinking::Adaptive { effort })
             }
-            ReasoningPolicy::Enabled { effort: None } if modes.enabled == Some(true)
-                && max_output > 1024 =>
+            ReasoningPolicy::Enabled { effort: None }
+                if modes.enabled == Some(true) && max_output > 1024 =>
             {
-                Some(Thinking::Enabled { budget_tokens: 1024 })
+                Some(Thinking::Enabled {
+                    budget_tokens: 1024,
+                })
             }
             _ => None,
         }

@@ -1213,7 +1213,9 @@ where
     }
 
     pub fn owns_root_thread(&self) -> bool {
-        self.thread_store.as_ref().is_some_and(|store| store.subagent_origin().is_none())
+        self.thread_store
+            .as_ref()
+            .is_some_and(|store| store.subagent_origin().is_none())
     }
 
     /// Record an acknowledged host selection in this root thread's owned store.

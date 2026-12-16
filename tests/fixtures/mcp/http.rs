@@ -1,5 +1,10 @@
 //! Tiny HTTP/1.1 loopback peer for the black-box app-server tests. Never
 //! forwards traffic, reads real configuration, or invokes any real tool.
+#![allow(
+    dead_code,
+    reason = "each integration test compiles only the subset it exercises"
+)]
+
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
