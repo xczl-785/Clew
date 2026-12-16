@@ -89,6 +89,8 @@ try {
       readUI: async () => ({ drafts: {}, theme: "light" }),
       saveUI: async () => {},
       onBeforeClose: () => () => {},
+      onBrowserPreview: () => () => {},
+      peerInbox: async () => ({ items: [] }),
       onFrame: (listener) => {
         receiver = listener;
         return () => {};
@@ -158,11 +160,18 @@ try {
     new URL("../../dist/renderer/index.html", import.meta.url).href,
   );
   const by = (id) => page.getByTestId(id);
+  const openRuntimeDetails = async () => {
+    const details = page.locator(".cba-mcp-runtime-details");
+    if ((await details.getAttribute("open")) === null) {
+      await details.locator("summary").click();
+    }
+  };
   const openSettings = async () => {
     await by("settings").click();
     await by("settings-page")
       .locator('[aria-controls="cba-settings-panel-mcp"]')
       .click();
+    await openRuntimeDetails();
   };
   const closeSettings = async () => {
     await by("settings-back").click();
@@ -197,6 +206,10 @@ try {
     }
   };
 
+  const projectRow = by("project-workspace");
+  if ((await projectRow.getAttribute("aria-expanded")) === "false") {
+    await projectRow.click();
+  }
   await by("thread-alpha").click();
   await page.getByText("Saved alpha").waitFor();
   await openSettings();
@@ -243,6 +256,7 @@ try {
   await setState("alpha", { state: "failed", code: "McpTimeout" });
   await status("failed");
   await by("mcp-back").click();
+  await openRuntimeDetails();
   await by("mcp-enabled-fixture").click();
   await status("pending");
   await setState("alpha", { state: "ready" });

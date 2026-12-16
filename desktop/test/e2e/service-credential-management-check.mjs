@@ -230,7 +230,7 @@ try {
     true,
     async (detail) => {
       assert.match(detail, /当前启动默认会清空/);
-      assert.match(detail, /会话历史保留/);
+      assert.match(detail, /会话历史和正在运行的轮保持不变/);
     },
   );
   await sdk.waitFor({ state: "hidden" });
