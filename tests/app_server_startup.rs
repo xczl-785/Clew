@@ -47,6 +47,16 @@ impl Drop for Fixture {
     }
 }
 
+// Logging can independently report a lost diagnostic on either process shutdown.
+// Compare the full functional diagnostic after removing only the logger's health line.
+fn startup_diagnostic(stderr: &[u8]) -> String {
+    std::str::from_utf8(stderr)
+        .unwrap()
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("Diagnostic logging: dropped="))
+        .collect()
+}
+
 async fn bounded<T>(future: impl std::future::Future<Output = T>) -> T {
     timeout(Duration::from_secs(7), future)
         .await
@@ -93,8 +103,8 @@ async fn desktop_resume_lock_exit_status_is_opt_in_and_independent_of_locale() {
             assert_eq!(legacy.status.code(), Some(1));
             assert_eq!(paired.status.code(), Some(45));
             assert!(legacy.stdout.is_empty() && paired.stdout.is_empty());
-            assert_eq!(legacy.stderr, paired.stderr);
-            let detail = String::from_utf8(paired.stderr).unwrap();
+            let detail = startup_diagnostic(&paired.stderr);
+            assert_eq!(startup_diagnostic(&legacy.stderr), detail);
             assert!(detail.contains("ThreadAlreadyActive"), "{detail}");
             diagnostics.push(detail);
 
@@ -123,7 +133,10 @@ async fn desktop_resume_lock_exit_status_is_opt_in_and_independent_of_locale() {
             assert_eq!(ordinary.status.code(), Some(1));
             assert_eq!(inherited.status.code(), Some(1));
             assert_eq!(ordinary.stdout, inherited.stdout);
-            assert_eq!(ordinary.stderr, inherited.stderr);
+            assert_eq!(
+                startup_diagnostic(&ordinary.stderr),
+                startup_diagnostic(&inherited.stderr),
+            );
         }
         assert_ne!(diagnostics[0], diagnostics[1]);
         assert_ne!(diagnostics[1], diagnostics[2]);
