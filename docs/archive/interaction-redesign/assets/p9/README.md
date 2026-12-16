@@ -16,7 +16,7 @@
 
 ```powershell
 cargo test --offline --locked --bin codebase-agent export_reference_renderings -- --ignored
-python interaction-redesign/assets/p6/render_cells.py polish-wide polish-narrow polish-stacked polish-details polish-input polish-sessions polish-sessions-empty --output-dir interaction-redesign/assets/p9
+python docs/archive/interaction-redesign/assets/p6/render_cells.py polish-wide polish-narrow polish-stacked polish-details polish-input polish-sessions polish-sessions-empty --output-dir docs/archive/interaction-redesign/assets/p9
 ```
 
 原始缓冲在被忽略的 `tmp/interaction-reference/p4a/polish-*.json`。表格来源位置按原始行保留，单元格内强调/代码标记转成文本，不保留每个内联片段的独立样式；极窄列用既有可见字符替代规则处理双宽字形。未引入语法高亮、复制/打开链接或新的会话操作。进度及最终人工验收见[STATUS](../../STATUS.md)。

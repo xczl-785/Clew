@@ -10,7 +10,7 @@
 - 用户已用 Codex 参考方向替代先前自拟的 hover + 尾部 X 方案。Hover 可按实测融合，不默认保留尾部 X 或其他未经核实的规则。
 - 本机网页资源对照已完成只读调查，见[专项调查](local-page-loading.md)；实现尚未启动。
 - 用户已确认：聊天批注附件 hover 展开；附件铅笔返回网页原位编辑，与直接在网页编辑一致。状态转换和场景走查见[交互闭环草案](interaction-loop.md)，已体验通过的语义已转为[桌面批注契约](../../contracts/DESKTOP_CONTRACT.md#网页元素批注)，不再因早期草案措辞重复确认。
-- [原专项 H5](../../../desktop/prototypes/browser-annotations/README.md)保留已通过的设计历史；体验当前界面或创建新需求实验，使用[预览基线与实验入口](../../../desktop/preview/README.md)，方法见[项目策略](../../guides/ui-prototyping-strategy.md)。资源加载继续暂缓，见[调查](local-page-loading.md)。
+- [原专项 H5](https://github.com/xczl-785/Clew/blob/191fdfa4428c0b732017e57f6cc6784b75ff6fd2/desktop/prototypes/browser-annotations/README.md)已退役，固定提交保留设计历史；体验当前界面或创建新需求实验，使用[预览基线与实验入口](../../../desktop/preview/README.md)，方法见[项目策略](../../guides/ui-prototyping-strategy.md)。资源加载继续暂缓，见[调查](local-page-loading.md)。
 - H5 反馈已确认：移除“按住查看原始页面”；聊天输入工具栏直接复用正式组件；保存批注后在左侧输入框实时显示紧凑条数入口，hover 按原图展开缩略图、摘要与编辑/删除。下文 Codex tooltip 仍仅作为原始证据，不代表此按钮要在 Clew 实施。
 - 发送后截图补充确认：`codex-sent-comment.png` 的条数入口上方有网页截图，只是部分被 hover 预览卡遮挡；H5 已补此图片位置及放大预览。发送后的紧凑呈现不能省略网页截图。
 

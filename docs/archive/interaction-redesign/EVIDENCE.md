@@ -18,7 +18,7 @@
 
 ## 本地静态分析结论
 
-源码入口：[src/tui.rs](../src/tui.rs)。行号是调查时定位，后续改动以符号为准。
+源码入口：[src/tui.rs](../../../src/tui.rs)。行号是调查时定位，后续改动以符号为准。
 
 | 事实 | 证据 | 对任务的影响 |
 | --- | --- | --- |
@@ -56,14 +56,14 @@
 
 可复算最小场景：一轮问题→一个工具批次/调用→成功Output→回答。恢复后可生成7个Conversation条目：恢复说明、旧Session分隔、问题、工具活动、工具输出、回答、当前Session说明，其中4个以System开头。此数量来自确定性代码映射，不是终端截图实测。
 
-timeline初始化为空，只加入此次open的recovery_events。当前[界面契约](../docs/contracts/INTERFACE_CONTRACT.md)明确不持久Trace；正常结束后恢复没有修复动作，旧timeline为空属于既有能力边界。首次悬空调用恢复可产生未知结果/中断修复事件，二次恢复不重复修复，因此也可能为空。持久Call/Output不包含完整queued/admitted/started/finished观测序列，不能拼成原timeline并冒充重放。
+timeline初始化为空，只加入此次open的recovery_events。当前[界面契约](../../contracts/INTERFACE_CONTRACT.md)明确不持久Trace；正常结束后恢复没有修复动作，旧timeline为空属于既有能力边界。首次悬空调用恢复可产生未知结果/中断修复事件，二次恢复不重复修复，因此也可能为空。持久Call/Output不包含完整queued/admitted/started/finished观测序列，不能拼成原timeline并冒充重放。
 
 离线检查已通过：
 
 - `cargo test --offline --test m3_1_thread_recovery completed_thread_facts_are_rebuilt_for_a_fresh_session -- --exact`：1通过。
 - `cargo test --offline --test m3_2_crash_recovery dangling_call_is_repaired_once_and_projected_as_unknown_output -- --exact`：1通过。
 
-两项证明工具事实恢复和修复幂等，不是TUI文本渲染测试。源码入口：[展示投影](../src/thread_store/projection.rs)、[Agent恢复视图](../src/agent/mod.rs)、[TUI构造](../src/tui.rs)。
+两项证明工具事实恢复和修复幂等，不是TUI文本渲染测试。源码入口：[展示投影](../../../src/thread_store/projection.rs)、[Agent恢复视图](../../../src/agent/mod.rs)、[TUI构造](../../../src/tui.rs)。
 
 调查时建议单独处理恢复展示：主对话不逐条堆正常工具摘要，保留问答、checkpoint、失败/中断/未知结果等必要语义，详细工具历史另设明确标注的入口；timeline空态解释旧Trace未保存。2026-10-07用户已选择先做现有事实展示、更完整Trace持久化延期，当前决定与启动条件以STATUS为准。
 

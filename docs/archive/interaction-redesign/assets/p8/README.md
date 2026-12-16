@@ -18,7 +18,7 @@
 
 ```powershell
 cargo test --offline --locked --bin codebase-agent export_reference_renderings -- --ignored
-python interaction-redesign/assets/p6/render_cells.py shell-wide shell-narrow shell-short shell-running shell-empty shell-multiline shell-failure --output-dir interaction-redesign/assets/p8
+python docs/archive/interaction-redesign/assets/p6/render_cells.py shell-wide shell-narrow shell-short shell-running shell-empty shell-multiline shell-failure --output-dir docs/archive/interaction-redesign/assets/p8
 ```
 
 原始数据为被忽略的 `tmp/interaction-reference/p4a/shell-*.json`。状态及用户终端验收见 [STATUS](../../STATUS.md)。

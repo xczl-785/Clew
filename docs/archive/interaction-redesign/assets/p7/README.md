@@ -11,7 +11,7 @@ PNG来自真实Ratatui `draw` 的TestBackend字符与样式缓冲，使用Pillow
 
 ```powershell
 cargo test --offline --locked --bin codebase-agent export_reference_renderings -- --ignored
-python interaction-redesign/assets/p6/render_cells.py markdown-wide markdown-narrow markdown-fallback markdown-preview --output-dir interaction-redesign/assets/p7
+python docs/archive/interaction-redesign/assets/p6/render_cells.py markdown-wide markdown-narrow markdown-fallback markdown-preview --output-dir docs/archive/interaction-redesign/assets/p7
 ```
 
 原始数据在被忽略的 `tmp/interaction-reference/p4a/markdown-*.json`，Python需要Pillow与Windows字体。沿用P6的映射脚本并增加可选输出参数，默认P6复现方式保持可用。交付与用户终端验收见[STATUS](../../STATUS.md)。

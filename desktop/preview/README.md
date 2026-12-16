@@ -45,7 +45,7 @@ npm run preview:experiment -- discard composer-layout
 | 示例截图                                       | `preview/fixtures/page.png`，由本地示例网页生成的静态图片，供附件与历史消息验证            |
 | 预览控制条与服务                               | `preview/index.html`、`scripts/preview.mjs`                                                |
 
-上表是基线的源码归属；实验运行时全部对应到指定实验目录内的副本，构建不回退读取正式源码。`build/` 是可再生输出，不手工编辑、不提交。原专项 [批注 H5](../prototypes/browser-annotations/README.md) 仍保留设计历史。
+上表是基线的源码归属；实验运行时全部对应到指定实验目录内的副本，构建不回退读取正式源码。`build/` 是可再生输出，不手工编辑、不提交。原批注专项 H5 已退役；设计历史见[批注实施记录](../../docs/archive/plans/browser-annotations.md)。
 
 基线入口默认端口 4176，实验默认 4177；`--port` 可调整，服务始终只绑定本机回环地址。实验间短暂复制是为了快速探索，需求结束后退出，不承担两套界面的长期同步。
 

@@ -13,7 +13,7 @@ cjk = ImageFont.truetype(str(fonts / "msyh.ttc"), 16)
 cell_width, cell_height = 10, 24
 arguments = argparse.ArgumentParser()
 arguments.add_argument("names", nargs="*", default=["recovery-conversation", "recovery-wide", "recovery-narrow"])
-arguments.add_argument("--output-dir", default="interaction-redesign/assets/p6")
+arguments.add_argument("--output-dir", default="docs/archive/interaction-redesign/assets/p6")
 options = arguments.parse_args()
 output_dir = project / options.output_dir
 output_dir.mkdir(parents=True, exist_ok=True)

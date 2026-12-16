@@ -10,7 +10,7 @@
 
 ```powershell
 cargo test --offline --locked --bin codebase-agent export_reference_renderings -- --ignored
-python interaction-redesign/assets/p6/render_cells.py
+python docs/archive/interaction-redesign/assets/p6/render_cells.py
 ```
 
 第一条生成 `tmp/interaction-reference/p4a/recovery-*.json`，第二条需要Pillow和Windows字体。测试fixture不进入产品入口、不调用真实Provider。逻辑证据及用户验收状态见[任务状态](../../STATUS.md)。

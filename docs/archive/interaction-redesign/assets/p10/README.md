@@ -17,7 +17,7 @@
 
 ```powershell
 cargo test --locked --bin codebase-agent export_reference_renderings -- --ignored
-python interaction-redesign/assets/p6/render_cells.py p10-syntax-wide p10-syntax-narrow p10-timeline-wide p10-timeline-narrow p10-timeline-detail p10-commands-wide p10-commands-narrow p10-commands-short --output-dir interaction-redesign/assets/p10
+python docs/archive/interaction-redesign/assets/p6/render_cells.py p10-syntax-wide p10-syntax-narrow p10-timeline-wide p10-timeline-narrow p10-timeline-detail p10-commands-wide p10-commands-narrow p10-commands-short --output-dir docs/archive/interaction-redesign/assets/p10
 ```
 
 原始缓冲在被忽略的 `tmp/interaction-reference/p4a/p10-*.json`。完整事件诊断仍保留在选中记录详情；摘要不改变核心 Trace、执行事实或历史。未知/无语言的代码块使用原配色，语法高亮不应用到用户输入、状态或工具正文。

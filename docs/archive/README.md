@@ -21,6 +21,8 @@
 
 ## 如何读取历史证据
 
+- [早期交互改版 P1–P10](interaction-redesign/README.md)：为保留早期原型、实施证据和当时的验收状态而迁入。独立旧批注 H5 已退役；如果旧实施记录引用其旧路径，请从[固定提交的原稿](https://github.com/xczl-785/Clew/blob/191fdfa4428c0b732017e57f6cc6784b75ff6fd2/desktop/prototypes/browser-annotations/README.md)追溯。
+
 - [浏览器批注实施与验证记录](plans/browser-annotations.md)：保存原位连续批注、聊天附件及发送展示的实施前差异、切片和测试证据；当前体验入口见 [H5 预览](../../desktop/preview/README.md)，待验范围归 STATUS。
 
 - 目录迁移后的引用指向现在的归档位置；历史阶段与当时决定仍保留，不改写成今日已实现能力。

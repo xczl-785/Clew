@@ -39,7 +39,7 @@ P1–P7验收后，用户将后续主题限定为UI优化：布局、阅读、�
 | 节点和Markdown | 对话为`Vec<String>`，预换行纯文本Paragraph | 原型代码块与节点视觉不是现有渲染能力；若做需单独评估显示模型、宽度与锚点关系 | 延后候选 |
 | 输入增强/流式输出 | 单行可见后缀输入；完成后追加回答 | 多行输入后置P5；发送按钮取消；排队和token流不在范围内 | P5 / 范围外 |
 
-代码入口：[tui.rs](../src/tui.rs)、[main.rs](../src/main.rs)、[执行观察事件](../src/agent/mod.rs)。滑块几何缺陷及外部参考来源见 [EVIDENCE.md](EVIDENCE.md)。这是静态结论，没有将“难操作”推断为已经测得的性能延迟。
+代码入口：[tui.rs](../../../src/tui.rs)、[main.rs](../../../src/main.rs)、[执行观察事件](../../../src/agent/mod.rs)。滑块几何缺陷及外部参考来源见 [EVIDENCE.md](EVIDENCE.md)。这是静态结论，没有将“难操作”推断为已经测得的性能延迟。
 
 ## 3. 责任与现有逻辑处置
 
@@ -262,7 +262,7 @@ P9后的整行间距尝试已经由用户后续反馈替代。最终方案（5ed
 | 恢复时间线 | 当前只有本次恢复事件，未持久重放旧Trace | 展示本次恢复动作；不承诺重放旧工具过程 |
 | 工具任务卡 | 当前是一行一个Trace，H5为简化事件记录 | P1保留逐事件列表；将多个事件合成可更新卡片需另外设计，不是现成接口 |
 
-源码：[Agent事实生产](../src/agent/mod.rs)、[工具批次](../src/agent/tool_batch.rs)、[TUI投影与取消输入](../src/tui.rs)、[managed外壳](../src/main.rs)。
+源码：[Agent事实生产](../../../src/agent/mod.rs)、[工具批次](../../../src/agent/tool_batch.rs)、[TUI投影与取消输入](../../../src/tui.rs)、[managed外壳](../../../src/main.rs)。
 
 当前缺少且不应为了原型补造的事实：
 
