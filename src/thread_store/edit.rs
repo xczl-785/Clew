@@ -2,6 +2,7 @@
 //! attachments and accounting facts remain in the physical journal.
 use super::*;
 use std::borrow::Cow;
+use std::fs::TryLockError;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

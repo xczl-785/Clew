@@ -1,5 +1,6 @@
 //! Display reads never acquire a writer lock or repair the persisted conversation.
 use super::*;
+use std::fs::TryLockError;
 use std::io::{BufRead, BufReader};
 use std::sync::{
     Arc, Weak,
