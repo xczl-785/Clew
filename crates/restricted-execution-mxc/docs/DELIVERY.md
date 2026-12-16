@@ -15,7 +15,7 @@
 | 应用适配 | Clew `src/restricted_execution.rs`，经已有 Agent/Worker/History 链调用；结果与资源生命周期分别管理 |
 | 部署 | 模块 `scripts/stage.ps1`；应用 `scripts/package-tui.ps1` 打包版本化 helper 与许可材料，`-Install` 调用本地安装器，`-StageDir` 仅输出私有 staging |
 | 来源与许可 | [SOURCES](SOURCES.md)、[第三方声明](../THIRD_PARTY_NOTICES.md)、`licenses/`；分别记录独立 helper 与应用消费者的依赖闭包 |
-| 复验入口 | [模块 README](../README.md)、[应用接入说明](clew-integration.md)、[完整验证记录](validation-2026-10-28.md) |
+| 复验入口 | [模块 README](../README.md)、[应用接入说明](codebase-agent-integration.md)、[完整验证记录](validation-2026-10-28.md) |
 
 执行请求由宿主确定，模块不会自行批准权限或重跑业务。普通完成在资源确认后交付；超时等未确认结果可先反馈，但保留容量与冲突占位。启动不确定或 managed Worker panic 产生的 quarantine 不冒充清理成功。
 
@@ -39,6 +39,6 @@
 
 本次完成 Windows 原生、显式策略的独立执行模块，以及内部受控工具夹具的应用接入。默认模型工具仍只读，未开放任意 Shell、目标仓库写工具、审批 UI 或完整 0009 产品能力。
 
-已验证范围及明确未覆盖场景详见[验证记录的最终交付部分](validation-2026-10-28.md#最终独立验证与-codebaseagent-接入覆盖前述对应缺口)。特别是外部网络/DNS/所有入站组合、UNC/junction、精确创建与恢复间父死竞态及非 Windows 执行，没有被算作验证通过；完整 Codex 权限语言、PTY 和后台服务也不属于当前承诺。
+已验证范围及明确未覆盖场景详见[验证记录的最终交付部分](validation-2026-10-28.md#最终独立验证与-clew-接入覆盖前述对应缺口)。特别是外部网络/DNS/所有入站组合、UNC/junction、精确创建与恢复间父死竞态及非 Windows 执行，没有被算作验证通过；完整 Codex 权限语言、PTY 和后台服务也不属于当前承诺。
 
 Clew 普通 Clippy 检查完成但保留原有警告，严格 `-D warnings` 未通过；未以本任务为由清扫无关代码。技术交付不代表完整权限产品或整个教学实践已关闭。后续仅按用户新安排开启能力扩展，不留默认自动推进队列。

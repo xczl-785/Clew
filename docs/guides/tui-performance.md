@@ -1,9 +1,9 @@
 # 超大历史恢复与 TUI 性能基准
 
-本指南用于离线复跑实际恢复、显示投影与绘制路径，判断历史规模增长影响哪些操作。命令在 CodebaseAgent 工程目录执行，不读取真实会话、凭据或调用模型，不安装程序。
+本指南用于离线复跑实际恢复、显示投影与绘制路径，判断历史规模增长影响哪些操作。命令在 Clew 工程目录执行，不读取真实会话、凭据或调用模型，不安装程序。
 
 ```powershell
-cargo test --release --offline --bin codebase-agent tui::performance_tests::large_history_tui_benchmark -- --ignored --exact --nocapture
+cargo test --release --offline --bin clew tui::performance_tests::large_history_tui_benchmark -- --ignored --exact --nocapture
 cargo test --release --offline --test history_display_scale large_history_recovery_benchmark -- --ignored --exact --nocapture
 ```
 
@@ -36,8 +36,8 @@ TestBackend包含布局、样式和字符网格绘制，不包含真实终端传
 ## 增量缓存正确性回归
 
 ```powershell
-cargo test --release --locked --offline --bin codebase-agent tui:: -- --test-threads=1
-cargo test --release --locked --offline --bin codebase-agent tui::performance_tests::selection_large_history_benchmark -- --ignored --exact --nocapture
+cargo test --release --locked --offline --bin clew tui:: -- --test-threads=1
+cargo test --release --locked --offline --bin clew tui::performance_tests::selection_large_history_benchmark -- --ignored --exact --nocapture
 ```
 
 `layout_cache_tests`对每次增量更新与强制完整重排比较字符网格、源位置、复制全文/命中坐标、动画几何与阅读锚点，另检查未变前缀不重新分配。操作涵盖末尾预览、历史中段更新/插入/删除、不可见组、表格、空文本、宽度变化及选择快照释放；它不把速度门限写成易受机器负载影响的单元测试断言。

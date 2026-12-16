@@ -1,8 +1,8 @@
 # RestrictedExecutionMxc 模块工作入口
 
-本模块是 Clew workspace 的内置 crate，维护从 Codex 提取的 Windows MXC 请求、受管执行与 helper。遵守 [Clew Agent 规则](../../AGENTS.md)和工作区 [WORKFLOW](../../../WORKFLOW.md)。目录归属不改变 SDK 无关宿主接口与 helper 原生实现之间的边界。
+本模块是 Clew workspace 的内置 crate，维护从 Codex 提取的 Windows MXC 请求、受管执行与 helper。遵守 [Clew Agent 规则](../../AGENTS.md)和工作区 [WORKFLOW](../../WORKFLOW.md)。目录归属不改变 SDK 无关宿主接口与 helper 原生实现之间的边界。
 
-当前阶段、授权范围及下一步只看 [Clew STATUS](../../docs/STATUS.md)，实施次序见 [Clew 实践计划](../../docs/PRACTICE_PLAN.md)。[原剥离任务书](docs/codex-mxc-extraction-task.md)、[原实施计划](docs/IMPLEMENTATION_PLAN.md)和交付报告用于追溯，不能据其旧状态自动启动任务。
+当前阶段、授权范围及下一步只看 [Clew STATUS](../../docs/STATUS.md)，延期及重启条件见 [Clew Deferred](../../docs/DEFERRED.md)。[原剥离任务书](docs/codex-mxc-extraction-task.md)、[原实施计划](docs/IMPLEMENTATION_PLAN.md)和交付报告用于追溯，不能据其旧状态自动启动任务。
 
 - 调用方决定权限；模块不拥有 Agent/Turn/History 或审批产品行为。禁止 ACL 回退和静默普通执行。
 - 不安装系统设施或改变系统权限；真实验证仅使用明确的隔离夹具。调查与报告区分源码事实、推断和原生验证，不以静态检查宣称隔离有效。

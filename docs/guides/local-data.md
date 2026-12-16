@@ -4,11 +4,11 @@
 
 ## 保存位置
 
-默认应用根为`~/.cba`：Windows从`USERPROFILE`解析，macOS/Linux从`HOME`解析，不再查找旧平台根。使用`codebase-agent config path`查询所选配置；`--config <文件>`只改变配置来源及其辅助文件，不改变会话、日志等整个应用根。安装程序和MXC helper仍位于安装目录。
+默认应用根为`~/.clew`：Windows从`USERPROFILE`解析，macOS/Linux从`HOME`解析，不再查找旧平台根。使用`clew config path`查询所选配置；`--config <文件>`只改变配置来源及其辅助文件，不改变会话、日志等整个应用根。安装程序和MXC helper仍位于安装目录。
 
 | 数据 | 位置及维护含义 |
 | --- | --- |
-| 接入及其他配置 | 默认`~/.cba/config.json`；含models、权限、技能等设置，不能整份当缓存删除 |
+| 接入及其他配置 | 默认`~/.clew/config.json`；含models、权限、技能等设置，不能整份当缓存删除 |
 | 模型工作状态 | `<配置文件>.model-state.json`，保存随机盐、最后有效选择与成功思考偏好；清目录缓存应保留它 |
 | 模型目录缓存 | `<配置文件>.model-cache.json`，保存目录和作用域证据；缺失/损坏可重新发现，不丢工作状态 |
 | 配置恢复副本 | `<配置文件>.bak`与`.rejected`分别保留有效配置和修复前坏内容；不是脱敏导出，也不是完整账号/会话备份 |
@@ -22,10 +22,10 @@
 
 ## Windows一次性维护
 
-在工程根目录执行。两脚本默认只预览，增加`-Apply`才修改；实际操作前退出CBA及命令helper。不要在已搬迁的本机再次执行move。
+在工程根目录执行。两脚本默认只预览，增加`-Apply`才修改；实际操作前退出Clew及命令helper。不要在已搬迁的本机再次执行move。
 
 ```powershell
-# 应用数据搬家：默认旧 LOCALAPPDATA/CodebaseAgent → USERPROFILE/.cba
+# 应用数据搬家：默认旧 LOCALAPPDATA/CodebaseAgent → USERPROFILE/.clew
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/move-data-root.ps1
 # 核对预览后，在同一命令末尾增加 -Apply
 

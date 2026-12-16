@@ -6,7 +6,7 @@
 
 本机已准备独立样本`local/coding-008-sample/`（忽略目录，不是产品源码）。也可在其他新建目录放置`calculator.py`，其中`average(values)`直接返回`sum(values) / len(values)`，并准备只覆盖普通输入的unittest。文件开头放一条需要保留的既有注释。
 
-从样本目录启动`codebase-agent`，使用已配置模型发送：
+从样本目录启动`clew`，使用已配置模型发送：
 
 > 修复 average：空输入返回 0，非空输入行为保持不变。保留已有注释。请用 apply_patch 修改实现并增加空输入测试，尽量在一个补丁中修改两个文件；运行 python -m unittest -v，最后查看本 Turn 累计差异并说明修改和验证结果。
 

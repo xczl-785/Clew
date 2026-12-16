@@ -4,7 +4,7 @@
 
 ## 默认来源与身份
 
-默认来源包括用户 `~/.agents/skills`、绑定仓库范围内的 `.agents/skills`、应用数据根的 `~/.cba/skills/`，以及应用自带的 `~/.cba/skills/.system/`；应用根由 LocalDataRoot 解析。额外来源通过显式配置接入。系统来源与作者维护的应用来源分开，不改变用户、应用、项目和额外来源的既有范围与同名规则。
+默认来源包括用户 `~/.agents/skills`、绑定仓库范围内的 `.agents/skills`、应用数据根的 `~/.clew/skills/`，以及应用自带的 `~/.clew/skills/.system/`；应用根由 LocalDataRoot 解析。额外来源通过显式配置接入。系统来源与作者维护的应用来源分开，不改变用户、应用、项目和额外来源的既有范围与同名规则。
 
 相同规范化资源身份去重，不同资源同名保留并列；名称不能代替资源身份。失效身份不能被同名新包静默顶替。仓库工具继续受原 RepositoryBinding 限制，Skill 读取不赋予 Shell、安装、写入或任意文件读取能力。
 

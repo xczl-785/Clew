@@ -4,8 +4,8 @@
 
 - **id**: `mcp-client`
 - **name**: 通用 MCP 客户端
-- **summary**: 从受信任的 CBA 用户配置连接明确允许的 MCP 工具与资源，纳入同会话的原审批、调度和持久结果。
-- **entry_points**: `mcp.servers`、CLI `mcp`、TUI `/mcp`、桌面「设置 → MCP 服务」、`McpSession::discover`、普通根会话（含桌面使用的 `app-server --stdio`）；不是 CBA 作为 MCP 服务端。
+- **summary**: 从受信任的 Clew 用户配置连接明确允许的 MCP 工具与资源，纳入同会话的原审批、调度和持久结果。
+- **entry_points**: `mcp.servers`、CLI `mcp`、TUI `/mcp`、桌面「设置 → MCP 服务」、`McpSession::discover`、普通根会话（含桌面使用的 `app-server --stdio`）；不是 Clew 作为 MCP 服务端。
 - **shared_with**: `agent-runtime`、`restricted-commands`、`durable-thread-recovery`、`app-server-stdio`
 - **verification**: 匿名 HTTP 实证 · 受管 STDIO 与管理入口 · 真实桌面验收 · OAuth 分层验收 · 会话资源实证 · 类型化图片；合成服务不证明任意第三方兼容。
 
@@ -24,7 +24,7 @@
 
 真实根会话开始普通回合时，对已启用、符合当前权限且需要发现的服务在模型采样前握手、分页并绑定到该 Session。HTTP 需要明确网络允许。受管 STDIO 是本地传输，网络拒绝时仍可受限启动，沙箱继续拒绝其网络访问。不可用、白名单之外、取消、新权限拒绝或失效的项不声明为可调用。模型名是独立、稳定、不挤占内建名称的别名。发现不读取服务全局指令，也不把服务注释当授权。
 
-工具输入沿用 CBA 的有界关键字子集，字符串支持 `pattern`。诊断和会话发现按 Draft 7、2019-09 或 2020-12 离线编译原始定义，省略 `$schema` 时使用 2020-12。正则按 ECMAScript 语义转换到有界引擎，无法编译或超限的 schema 不发布。会话快照持有已编译规则，审批前和传输前均用同一份规则验证实际参数。
+工具输入沿用 Clew 的有界关键字子集，字符串支持 `pattern`。诊断和会话发现按 Draft 7、2019-09 或 2020-12 离线编译原始定义，省略 `$schema` 时使用 2020-12。正则按 ECMAScript 语义转换到有界引擎，无法编译或超限的 schema 不发布。会话快照持有已编译规则，审批前和传输前均用同一份规则验证实际参数。
 
 **Evidence**:
 - `src/mcp/mod.rs` — `McpSession`；`src/agent/mod.rs` — `run_turn_steps`。
@@ -47,10 +47,10 @@ CLI `mcp list` 只读已保存配置；`mcp add` 总是先停用，`set-tools` �
 本地服务的典型顺序：
 
 ```sh
-codebase-agent mcp add demo -- /absolute/path/to/your-mcp-program
-codebase-agent mcp check demo
-codebase-agent mcp set-tools demo exact_tool_name
-codebase-agent mcp enable demo
+clew mcp add demo -- /absolute/path/to/your-mcp-program
+clew mcp check demo
+clew mcp set-tools demo exact_tool_name
+clew mcp enable demo
 ```
 
 TUI 的 `/mcp` 分别列出保存状态和当前会话实际发布的模型工具；不开连接、不写配置、不把「已启用」说成「已连通」。
@@ -73,7 +73,7 @@ TUI 的 `/mcp` 分别列出保存状态和当前会话实际发布的模型工�
 
 ### MCP-006: HTTP OAuth 显式授权
 
-macOS 可对已保存的公共 HTTPS Streamable HTTP 服务主动选择 OAuth。在桌面点该行的「授权」，或在所选项目运行 `codebase-agent mcp login ID`；保存不打开浏览器，普通模型调用也不打开。可用公开动态注册，或给定预先在服务商注册的公共客户端及已知 Issuer。不提交客户端密钥；局域网/私网授权服务器、CIMD、厂商专属登录和非 macOS 凭据暂不支持。
+macOS 可对已保存的公共 HTTPS Streamable HTTP 服务主动选择 OAuth。在桌面点该行的「授权」，或在所选项目运行 `clew mcp login ID`；保存不打开浏览器，普通模型调用也不打开。可用公开动态注册，或给定预先在服务商注册的公共客户端及已知 Issuer。不提交客户端密钥；局域网/私网授权服务器、CIMD、厂商专属登录和非 macOS 凭据暂不支持。
 
 授权按回环回调、Issuer、资源、public client 与尝试版本绑定，在专门的系统钥匙串命名空间保存。UI/CLI 只显示本机授权状态，不显示令牌与授权码。诊断、授权、启用和调用准入分别处理；既有匿名配置不迁移。服务如给出明确 Bearer 挑战，显式检查可以报告需要 OAuth，不自行切换或授权。
 
@@ -85,7 +85,7 @@ macOS 可对已保存的公共 HTTPS Streamable HTTP 服务主动选择 OAuth。
 
 ### MCP-007: 使用已登记服务的文本资源
 
-在桌面服务详情启用「允许会话访问资源」，或从 CLI 执行 `codebase-agent mcp set-resources ID allow`（撤掉用 `deny`）。资源默认独立关闭，不需要配置不存在的工具；如果这是已启用服务的最后一项许可，先停止服务再撤回。已打开的根会话在下一普通回合采用绑定配置，模型声明按 [MCP-009](#mcp-009-根会话在下一轮刷新) 处理。显式检查仅显示服务是否声明 Resources，不发资源列表或读取；声明不保证可列出或可读。
+在桌面服务详情启用「允许会话访问资源」，或从 CLI 执行 `clew mcp set-resources ID allow`（撤掉用 `deny`）。资源默认独立关闭，不需要配置不存在的工具；如果这是已启用服务的最后一项许可，先停止服务再撤回。已打开的根会话在下一普通回合采用绑定配置，模型声明按 [MCP-009](#mcp-009-根会话在下一轮刷新) 处理。显式检查仅显示服务是否声明 Resources，不发资源列表或读取；声明不保证可列出或可读。
 
 会话只在实际协商到资源能力且已有显式许可时提供 `list_mcp_resources` 和 `read_mcp_resource`。列出和读取分别经原逐次人工批准，拒绝不发送。读取只接收该实际会话列出的资源编号，经同一个已登记服务和连接读取；不接受模型给任意 URI，不打开资源的 HTTP / file 地址、链接或 URI 模板。范围变化、连接结束、认证失效及旧编号不会自动重试。正文为有界文本或按 MCP-008 验证的 PNG；可保存文字按普通工具结果交给本会话模型并留于该次调用记录；不订阅或自动注入，也不把服务给出的文字当成宿主指令。
 
@@ -95,9 +95,9 @@ macOS 可对已保存的公共 HTTPS Streamable HTTP 服务主动选择 OAuth。
 
 ### MCP-008: 将 MCP 图片作为原工具结果送给已知模型
 
-已批准的 MCP 工具或资源可返回受限的静态 PNG。CBA 会真正解码、从像素重编码且不保留原 PNG 元数据；链接、其他格式、坏图片或超限图片不自动打开、转码或发送。图片数据只可在原 Call 已成功记录后，随这一轮运行向兼容模型投影；普通文字记录只含原文本和安全的图片摘要。重开会话、压缩或完成后不重发，不重新调用 MCP 下载。
+已批准的 MCP 工具或资源可返回受限的静态 PNG。Clew 会真正解码、从像素重编码且不保留原 PNG 元数据；链接、其他格式、坏图片或超限图片不自动打开、转码或发送。图片数据只可在原 Call 已成功记录后，随这一轮运行向兼容模型投影；普通文字记录只含原文本和安全的图片摘要。重开会话、压缩或完成后不重发，不重新调用 MCP 下载。
 
-首批只对 CBA 固定 OpenAI API 公共地址的 Responses 路径、明确核实支持图像和 Responses 的 `gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-5.4` 发送类型化图片。网关覆写、自定义、Chat Completions、其他模型/接入方式保留普通文本及说明，不能仅靠模型名称宣称兼容；没有新模型设置。实际含图请求不跟重定向。图片留不下时保留正常工具结果和会话。
+首批只对 Clew 固定 OpenAI API 公共地址的 Responses 路径、明确核实支持图像和 Responses 的 `gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-5.4` 发送类型化图片。网关覆写、自定义、Chat Completions、其他模型/接入方式保留普通文本及说明，不能仅靠模型名称宣称兼容；没有新模型设置。实际含图请求不跟重定向。图片留不下时保留正常工具结果和会话。
 
 **Evidence**:
 - `src/mcp/image.rs`、`src/agent/tool_batch.rs`、`src/model/history_projection.rs` — PNG 验证、当前轮关联及最终请求。

@@ -80,7 +80,7 @@ Windows 明确粘贴传输由固定版本 crossterm 补丁负责：协议启停�
 
 ## 终端标题与输入区状态
 
-`TerminalHost`持有`window_title::WindowTitle`，在会话或模型运行循环之间保留所有权，退出时恢复原标题。标题采用“项目短名 · 会话名”，无会话名时回退CodebaseAgent；只在内容变化时写终端，过滤控制字符并限制宽度，不新增标题生成请求。Windows保存并恢复原控制台标题，其他平台使用终端标题栈，后者取决于终端支持。
+`TerminalHost`持有`window_title::WindowTitle`，在会话或模型运行循环之间保留所有权，退出时恢复原标题。标题采用“项目短名 · 会话名”，无会话名时回退Clew；只在内容变化时写终端，过滤控制字符并限制宽度，不新增标题生成请求。Windows保存并恢复原控制台标题，其他平台使用终端标题栈，后者取决于终端支持。
 
 `TuiState::title_activity`从现有事实纯投影`window_title::Activity`：真实Ask审批面板优先为NeedsAction，其次`running || pending_inputs.starting()`为Working，其余Idle。不能使用包含权限选择页的`permissions_modal_open`替代真实审批，也不以正文动画可见性推断任务运行；共享broker中的子方审批在父方空闲时仍可要求操作。首条输入的启动承诺跨空白页到Agent页交接，启动失败由原输入拒绝链路清除，不新建运行事实。
 

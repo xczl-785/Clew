@@ -8,13 +8,13 @@
 
 1. 结束本轮回答或按Esc取消，等界面回到空闲；Ctrl+Q退出旧程序。关闭旧程序后再通过[README 的构建并安装主入口](../../README.md#构建并安装日常开发主入口)更新本机版本。
 2. 用`/new`新建空白会话，保留以前历史。要删除人工测试会话，先切离该会话，再在`/sessions`选择明确的测试条目，按既有二次确认删除；不批量清空真实会话目录。
-3. 要释放Strata模型缓存，使用Strata目录中的停止脚本，随后按需要重新启动。无需删除模型、分词器、GGUF或运行文件。关闭CodebaseAgent不会停止Strata服务。
+3. 要释放Strata模型缓存，使用Strata目录中的停止脚本，随后按需要重新启动。无需删除模型、分词器、GGUF或运行文件。关闭Clew不会停止Strata服务。
 
 为每次人工测试使用已知的小仓库，建议`tests/fixtures/repositories/rust-sample`。记录测试会话名称、当前profile、问题与结果，避免和真实研究历史混淆。
 
 ## 界面接入任意兼容服务
 
-1. 在工程目录运行`codebase-agent --repo tests\fixtures\repositories\rust-sample`（其他目录使用 fixture 的绝对路径）。已有模型时`/models`进入选择器，输入搜索，Enter选择模型，再选择思考模式/实际档位，Enter直接回原对话；Esc逐级返回保持旧选择。成功使用的每模型思考偏好跨重启恢复，不改启动默认或profile文件策略；取消或失败不更新记忆。
+1. 在工程目录运行`clew --repo tests\fixtures\repositories\rust-sample`（其他目录使用 fixture 的绝对路径）。已有模型时`/models`进入选择器，输入搜索，Enter选择模型，再选择思考模式/实际档位，Enter直接回原对话；Esc逐级返回保持旧选择。成功使用的每模型思考偏好跨重启恢复，不改启动默认或profile文件策略；取消或失败不更新记忆。
 2. `/configure`独立打开SDK/Custom分类的Provider列表，直接输入搜索、方向键或鼠标选择；已配置项末尾显示绿色勾选；SDK无认证绑定时没有标记，不额外显示“未连接”。SDK进入只有API key的弹窗，Enter/Ctrl+S保存成功直接回原对话，MiMo API与Token Plan密钥分别保存。新SDK在后台获取真实目录并补齐缺失模型；失败时到`/models`按F5明确重试，保存本身不切换工作模型。
 3. Custom分类的`custom`新增入口填写接入名称、API根地址、可选API key和远端模型ID；协议默认Chat，按服务支持明确选择Responses。上下文与最大输出框为空时灰色提示`默认256k`/`默认4k`，采用262144/4096 tokens；填写纯数字覆盖，拒绝带单位或符号的粘贴。编辑已有接入显示原数字；多个profile先选择明确编辑目标，其他profile与高级字段保留。默认预算不证明服务实际窗口，真实服务窗口仍须相符。
 4. Custom表单Tab选择“测试连接”，Enter或鼠标点击测试当前未保存草稿。测试最长45秒，可取消；失败保留输入，编辑草稿使旧结果失效，不落盘新key、不保存配置、不读目标仓库或写研究Thread。单次问答探针不证明工具支持或满窗口质量。选择“保存”成功后直接回原对话，随后另用`/models`选择模型；保存、测试和使用彼此独立。
@@ -22,7 +22,7 @@
 6. Provider配置按Ctrl+O到文件页，`o`打开、`r`重载、`b`恢复备份、`n`明确新建；恢复与新建须确认，取消确认仍在文件页，Esc返回原Provider页面并保留草稿。表单冲突保留草稿，用Ctrl+R明确重载并保留修改字段，未改字段采用最新值。界面和文件共用固定用户配置，`config path`看位置，`--config`选择单一独立文件。有效外部保存刷新列表，各Agent下一轮执行前自动读取新配置，不需要Enter重新应用；坏文件保留旧有效设置供管理展示，但新一轮因配置错误拒绝运行。
 7. 新对话沿用当前工作模型，恢复旧对话不自动改模型。旧历史缺思考字段或来源方言不同应通过目标请求投影继续；原生状态只在scope兼容时复用。真正历史完整性/投影失败时，选择失败页可Enter/Esc返回，或`n`明确在新对话使用；关闭不删除旧思考事实。首次缺凭据保留问题草稿；活动Turn不能配置/切换，先结束或取消并等收尾。
 
-错误反馈检查：正式请求、连接测试和目录应区分操作并保留HTTP状态/网络类别。官方SDK的余额、密钥/端点配对、访问限制和Token Plan限额有具体提示；覆盖地址与Custom保守处理。目录失败保留已配置模型，选中已有服务也能看到后台目录错误，目录404不被当成生成不可用。可运行`cargo test --bin codebase-agent access_diagnostics`及目录/草稿本地wire回归检查文案和敏感正文不透传，不需要真实账号。
+错误反馈检查：正式请求、连接测试和目录应区分操作并保留HTTP状态/网络类别。官方SDK的余额、密钥/端点配对、访问限制和Token Plan限额有具体提示；覆盖地址与Custom保守处理。目录失败保留已配置模型，选中已有服务也能看到后台目录错误，目录404不被当成生成不可用。可运行`cargo test --bin clew access_diagnostics`及目录/草稿本地wire回归检查文案和敏感正文不透传，不需要真实账号。
 
 配置反馈检查：在独立测试配置触发外部版本冲突，表单应保留输入并提示Ctrl+R；文件页冲突提示r。真正共享修改列受影响模型总数和各项，PgUp/PgDn或反馈区滚轮可滚到底，不改变字段焦点。收到影响提示后编辑字段或协议，再次保存应重新提示，未修改时再次保存才提交；导航、滚动、无变化或被拒绝输入不撤销确认。同一草稿保存失败后可重试；外部配置新增受影响模型后旧表单仍拒绝保存，Ctrl+R重载后重新提示新影响范围。保存失败优先于旧测试结果，实际修改后仍排除旧revision。缺失/损坏备份提示备份不可用；凭据写入、配置写入和清理失败通过fake存储回归验证，不故意破坏真实凭据或用户配置。SDK资料刷新检查见下文。
 
@@ -40,20 +40,20 @@
 
 账号接入采用账号登录和本地摘要。建议先用小测试仓库验证；不需要填写API key。
 
-1. 从工程目录运行 `codebase-agent --repo .\tests\fixtures\repositories\rust-sample`。日常已有配置无需复制模板；独立测试可额外传`--config <独立文件>`。
+1. 从工程目录运行 `clew --repo .\tests\fixtures\repositories\rust-sample`。日常已有配置无需复制模板；独立测试可额外传`--config <独立文件>`。
 2. 打开`/configure`，搜索ChatGPT，选择`ChatGPT账号(SIWC)`，按`Continue with ChatGPT`。在浏览器完成登录和额度共享授权，返回程序。没有自动打开浏览器时使用页面的重新打开动作。取消后可重试；不会占用或终止其他进程的回调监听。
 3. 核对状态：仅身份登录应提示尚未开放共享额度；可用时确认首次ChatGPT计划提示。登录只添加接入，保持原当前模型和默认。后台读取目录后，用`/models`选择实际提供的模型和思考档位；没有none的模型不出现关闭选项，未知档位保留服务默认。
 4. 新建测试会话，提问“请读取src/main.rs，解释程序入口并给出行号”，检查工具活动、真实文件结果和最终回答。再追问一次，退出重开后通过`/sessions`恢复该会话继续问；不应重新执行旧工具或丢掉上下文。
 5. 用同一模型切换有效思考档位继续；切换账号、模型或协议时通过目标请求投影继续同一 Thread；仅 scope 兼容时复用原生状态。历史完整性或投影失败时保留旧会话并明确报错，可由用户另选新会话，不能丢原状态强行续问。空闲后在`/configure`断开，原记录和默认仍保留，下一请求应要求登录。重新登录同一注册后可恢复；Manage usage打开ChatGPT共享额度设置。
 6. 若要验证压缩，独立启动增加`--debug-compact`，提出需要多次读取文件的任务，观察摘要后继续和重开后的上下文。摘要建立新的模型上下文；远端压缩仍延期。真实共享额度到限无需人为制造，若出现，应得到Manage usage提示。
 
-账号保护目录为`<配置文件>.siwc/`，令牌不进入配置、研究Thread或模型缓存。离线回归入口：`cargo test --offline --lib siwc`、`cargo test --offline --bin codebase-agent siwc`及`cargo test --offline --test responses_state`。这些测试采用虚构账号、真实本地HTTP/SSE、loopback和系统保护存储，不代表真实账号与网络体验已验收。
+账号保护目录为`<配置文件>.siwc/`，令牌不进入配置、研究Thread或模型缓存。离线回归入口：`cargo test --offline --lib siwc`、`cargo test --offline --bin clew siwc`及`cargo test --offline --test responses_state`。这些测试采用虚构账号、真实本地HTTP/SSE、loopback和系统保护存储，不代表真实账号与网络体验已验收。
 
 协议参照：[账号登录](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)、[模型及推理](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)。
 
 代理检查：系统代理支持HTTP/HTTPS分别指定；显式环境代理配置优先，`NO_PROXY`和系统绕过各按来源生效，本地服务仍直连。不需要填写或硬编码本机代理端口。浏览器未打开时，先看授权准备的HTTP状态提示；可显式运行`cargo run --offline --example siwc_discovery_check`，只访问公开授权服务资料，不读取账号凭据、不登录或调用模型。HTTP200/JSON只证明授权准备网络通，不代替登录和共享额度权限验收。失败登录不再显示随机空连接。
 
-流式收尾人工检查：使用`codebase-agent --repo <仓库路径>`重启，先短问题，再只读工具问题和继续追问。检查结束包后的回答、工具执行与重启恢复；自动化证据见[模型协议能力](../capabilities/model-protocols.md)，故障定位使用[统一日志入口](LOGGING.md)，不再查找历史临时文件model-diagnostics.jsonl。实际线上成功仍由操作者确认。
+流式收尾人工检查：使用`clew --repo <仓库路径>`重启，先短问题，再只读工具问题和继续追问。检查结束包后的回答、工具执行与重启恢复；自动化证据见[模型协议能力](../capabilities/model-protocols.md)，故障定位使用[统一日志入口](LOGGING.md)，不再查找历史临时文件model-diagnostics.jsonl。实际线上成功仍由操作者确认。
 
 ## OpenAI普通API接入
 
@@ -118,7 +118,7 @@ cargo build --locked --target-dir target/model-preview
 ```powershell
 New-Item -ItemType Directory -Force tmp/manual-model-test | Out-Null
 Copy-Item -LiteralPath config.example.json -Destination tmp/manual-model-test/config.json
-$manualExe = (Get-Command codebase-agent -CommandType Application).Source
+$manualExe = (Get-Command clew -CommandType Application).Source
 $manualRepo = (Resolve-Path tests/fixtures/repositories/rust-sample).Path
 $manualConfig = (Resolve-Path tmp/manual-model-test/config.json).Path
 & $manualExe --config $manualConfig --profile strata --repo $manualRepo

@@ -1,6 +1,6 @@
 # RestrictedExecutionSeatbelt maintenance
 
-Follow [Clew AGENTS](../../AGENTS.md) and [workspace workflow](../../../WORKFLOW.md).
+Follow [Clew AGENTS](../../AGENTS.md) and [workspace workflow](../../WORKFLOW.md).
 Current scope and delivery evidence belong to [Clew STATUS](../../docs/STATUS.md).
 
 - Fixed Codex origin and local differences belong to [SOURCES](SOURCES.md); never depend on a local Codex checkout or installation.

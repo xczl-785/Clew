@@ -2,7 +2,7 @@
 
 ## 项目定位
 
-Clew（Clew）是面向任意本地代码库、长期用于个人本地日常开发的通用编码 Agent。核心 Agent Harness 使用 Rust 实现；**TUI 与 Desktop 不分主副，同为本地 Rust `app-server` 控制面的表现层**，共享配置、历史、权限与工具执行域。详细目标与边界见 [docs/MISSION.md](docs/MISSION.md)。
+Clew是面向任意本地代码库、长期用于个人本地日常开发的通用编码 Agent。核心 Agent Harness 使用 Rust 实现；**TUI 与 Desktop 不分主副，同为本地 Rust `app-server` 控制面的表现层**，共享配置、历史、权限与工具执行域。详细目标与边界见 [docs/MISSION.md](docs/MISSION.md)。
 
 ## 开始工作
 

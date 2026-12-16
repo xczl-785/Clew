@@ -4,7 +4,7 @@
 
 - **id**: `cli-views`
 - **summary**: 开发构建安装、普通受管界面、按 ID 续接、会话归档与恢复及其他本机维护入口。
-- **entry_points**: `scripts/package-tui.ps1` / `.sh`、`codebase-agent [tui] [--repo <root> | --resume <thread-id>]`、`thread list/archive/restore/create/show/compact`、`config path/restore`、`logs`
+- **entry_points**: `scripts/package-tui.ps1` / `.sh`、`clew [tui] [--repo <root> | --resume <thread-id>]`、`thread list/archive/restore/create/show/compact`、`config path/restore`、`logs`
 
 早期 `ask` 与 `trace` 已退役；不再提供单次无界面执行或 CLI JSONL Trace 投影。Agent、TraceRecord、RunObserver 和持久化能力继续由界面与测试消费，未来无界面入口按实际需求重新设计。
 
@@ -24,7 +24,7 @@
 
 ### CV-007: Persistent Thread commands preserve lifecycle boundaries
 
-`thread create --state <file> --repo <root>`显式绑定仓库；`thread show --state <file>`只读检查，`thread compact --state <file>`继续接受文件目标。`codebase-agent [tui] --resume <thread-id>`从应用数据`threads`下各工作区分区的直接根日志中定位完整ID，随后沿现有打开对话路径取得独占写权、处理不完整旧Turn，并使用保存的仓库绑定。`--repo`与`--resume`严格互斥，即使目录相同也报错；同一目标参数不能重复提供。启动目录不参与ID定位或工作区选择，日志保护范围和实际启动使用同一已解析目标。
+`thread create --state <file> --repo <root>`显式绑定仓库；`thread show --state <file>`只读检查，`thread compact --state <file>`继续接受文件目标。`clew [tui] --resume <thread-id>`从应用数据`threads`下各工作区分区的直接根日志中定位完整ID，随后沿现有打开对话路径取得独占写权、处理不完整旧Turn，并使用保存的仓库绑定。`--repo`与`--resume`严格互斥，即使目录相同也报错；同一目标参数不能重复提供。启动目录不参与ID定位或工作区选择，日志保护范围和实际启动使用同一已解析目标。
 
 恢复后网页工具、协作、设置/模型管理和会话切换沿用普通受管流程，`/new`和`/sessions`使用保存工作区对应的受管目录。入口不接受路径、ID前缀、外部日志导入或路径fallback，也不递归查找子对话。非法ID、未找到、歧义、损坏、失效绑定、占用和权限元数据错误明确失败，不回退到空白会话或当前目录。具体产品边界归[接口契约](../contracts/INTERFACE_CONTRACT.md#user-and-operator-views)。
 
@@ -32,8 +32,8 @@
 
 ### CV-013: Managed-root conversations can be listed, archived and restored
 
-- `codebase-agent thread list --repo <root>` 返回该已存在工作区中的活动会话清单；加 `--archived` 则只返回已归档。清单输出固定 JSON（工作区根、筛选状态，以及有效 ID / 标题 / 可检查状态），不输出模型历史、配置或凭据。 尚未有受管会话的工作区返回空表、不新建存储分区。TUI `/sessions` 仍走活动目录，没有另造归档界面。
-- `codebase-agent thread archive --id <id>` 和 `thread restore --id <id>` 只接受受管根会话的完整 ID，自动使用该会话原有的工作区绑定；不支持交给维护入口任意路径。动作不会新建会话、移动聊天日志、改变权限或中止其他进程；有写者则拒绝，无写者时重复同一操作幂等。
+- `clew thread list --repo <root>` 返回该已存在工作区中的活动会话清单；加 `--archived` 则只返回已归档。清单输出固定 JSON（工作区根、筛选状态，以及有效 ID / 标题 / 可检查状态），不输出模型历史、配置或凭据。 尚未有受管会话的工作区返回空表、不新建存储分区。TUI `/sessions` 仍走活动目录，没有另造归档界面。
+- `clew thread archive --id <id>` 和 `thread restore --id <id>` 只接受受管根会话的完整 ID，自动使用该会话原有的工作区绑定；不支持交给维护入口任意路径。动作不会新建会话、移动聊天日志、改变权限或中止其他进程；有写者则拒绝，无写者时重复同一操作幂等。
 - 直接 `--resume <id>` 与 `app-server --stdio --resume <id>` 均拒绝已归档会话，并提示显式恢复。TUI 也不能用过期列表绕过：取得日志写锁后、打开可写句柄或修复前再次检查归档状态。恢复后原 ID、历史和权限继续使用。只读 `thread show --state <file>` 仍可检查，不将归档当作恢复。
 
 **归档证据**：`tests/app_server_stdio.rs::archived_managed_id_is_hidden_and_never_resumes_until_explicit_restore`，真实子进程、并发写锁、隔离本机假模型及原历史字节核对；[独立原生 TUI/stdio 验收](../archive/plans/session-lifecycle-plan.md#共享阶段验收记录)不需要真实凭据。

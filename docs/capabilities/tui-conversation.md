@@ -12,7 +12,7 @@ Windows/macOS 普通输入框支持 TUI 收到的 Ctrl+V / Ctrl+Shift+V 读取�
 - **name**: TUI 对话、输入交付与会话管理
 - **summary**: 展示实时及恢复对话、工作过程与工具详情，提供文件／目录路径补全，协调 Queue/Steer 和 workspace 会话切换。
 - **scope**: 对话投影、输入状态和本地管理外壳；模型接入弹窗与选择能力归 [model-services](model-services.md)。不生成运行时或持久化事实。
-- **entry_points**: 无参数启动、`codebase-agent tui`、`cargo cba <repository-path>`、Enter/Tab/Esc、会话命令、`/fork`、`/permissions`、`/compact`及`/agents`/`Ctrl+G`
+- **entry_points**: 无参数启动、`clew tui`、`cargo clew <repository-path>`、Enter/Tab/Esc、会话命令、`/fork`、`/permissions`、`/compact`及`/agents`/`Ctrl+G`
 - **shared_with**: `agent-runtime`、`durable-thread-recovery`、`cli-views`、`model-services`、`subagents`
 - **check_on_change**: 会话/渲染 CV-009；托管生命周期 CV-010；Queue/Steer CV-011；反馈归属见 Scoped UI feedback；权限弹层/工具审查状态见[权限选择与审批呈现](#权限选择与审批呈现)。
 - **evidence**: 实现与具名回归；执行和体验记录见文末历史入口。
@@ -196,9 +196,9 @@ TUI投影最近一次`ContextTokensMeasured`：输入框上方状态行右侧显
 
 ### CV-010: Managed conversations remain outside the workspace
 
-在工程目录中，日常托管 TUI 可通过 `cargo cba <repository-path>` 启动；项目内 `.cargo/config.toml` 将其直接映射到 `cargo run -- --repo <repository-path>`，不改变 CLI 语义或系统环境。
+在工程目录中，日常托管 TUI 可通过 `cargo clew <repository-path>` 启动；项目内 `.cargo/config.toml` 将其直接映射到 `cargo run -- --repo <repository-path>`，不改变 CLI 语义或系统环境。
 
-生产执行预算来自实际选中的模型 profile，不存在统一的 1M/64K/800K 默认。`--debug-compact` 是仅作用于当前进程的验收开关，将窗口、输出预留与压缩阈值分别限制到原值与 64K/4K/50K 的较小者（`main::execution_limits_for_model`）；关闭方式是省略该参数，不读取或持久化环境状态。示例：`cargo cba <repository-path> --debug-compact`。
+生产执行预算来自实际选中的模型 profile，不存在统一的 1M/64K/800K 默认。`--debug-compact` 是仅作用于当前进程的验收开关，将窗口、输出预留与压缩阈值分别限制到原值与 64K/4K/50K 的较小者（`main::execution_limits_for_model`）；关闭方式是省略该参数，不读取或持久化环境状态。示例：`cargo clew <repository-path> --debug-compact`。
 
 无参数启动规范化当前目录并显示空白 TUI；模型按显式profile→显式默认→最后有效工作选择恢复。无常驻顶部行；项目短名在输入框上方左侧，容量、模型名称与思考策略集中在右侧，不再提供F3完整身份入口。
 
