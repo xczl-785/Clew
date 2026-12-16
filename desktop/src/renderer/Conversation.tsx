@@ -1,0 +1,1979 @@
+import { peerTranscriptLinks } from "./peer-transcript";
+import { PeerDestination } from "./parts";
+import { PeerWorkspaceApproval } from "./PeerWorkspaceApproval.tsx";
+import { commandHistory } from "./command-activity";
+import { EditSentMessage, editUnknownMessage } from "./EditSentMessage";
+import { latestEditableInput } from "./edit-input-target";
+import { sameEditInput } from "../edit-input-facts";
+import { ConversationTitle } from "./ConversationTitle";
+import { MAX_DRAFT_IMAGES, type ImageDraftRow } from "./image-drafts";
+import { type AnnotationDraftRow } from "./annotation-draft-owner";
+import { BrowserAnnotationAttachment } from "./BrowserAnnotationAttachment";
+import { decodeBrowserAnnotations } from "./browser-annotation-delivery";
+import { HistoryImages, ImageDraftStrip } from "./ImageAttachments";
+import { composerCopy } from "./composer-copy";
+import { ActivityRows } from "./ActivityRows";
+import { tr, translate } from "./i18n";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import type {
+  Project,
+  Settings,
+  Decision,
+  EditInputAnchor,
+  EditInputCommit,
+  EditInputReceipt,
+  PendingSentEdit,
+  PermissionMode,
+  PermissionState,
+  WorkingModel,
+  WorkingReasoning,
+} from "../shared";
+import { Ask, IB, Icon, Message, Rich } from "./parts";
+import { ChildRecords, InlineReferences, useChildCatalog } from "./Extensions";
+import { ComposerToolbar } from "./ComposerToolbar";
+import {
+  sendKeyLabel,
+  submitsComposer,
+  type FollowUp,
+  type SendKey,
+} from "../desktop-preferences";
+import type { TurnReview } from "./TurnReview";
+import { ConversationFindBar } from "./conversation-find";
+import { useTranscriptViewport } from "./transcript-viewport";
+import { ManageSiwcUsage } from "./rich";
+import {
+  runtimeStatusLabel,
+  stopAccepted,
+  live,
+  put,
+  subscribe,
+  historyItem,
+  failureHint,
+  type Item,
+  liveTranscript,
+  mergePeerTranscript,
+} from "./session";
+import {
+  MAX_DRAFT_SKILLS,
+  type DraftRange,
+  type DraftSkill,
+} from "../draft-skills";
+import { InlineSkills } from "./InlineSkills";
+import { type DesktopQueueItem } from "./composer-delivery";
+import { localCommand, commandCandidates } from "./local-commands";
+import { SlashCandidates } from "./SlashCandidates";
+import {
+  api,
+  type DraftChange,
+  type View,
+  type ArchiveFailure,
+  apiError,
+  sessionReleaseState,
+  byThread,
+  sidebarThreadTitle,
+  conversationTitle,
+} from "./conversation-workbench";
+
+function useLive(sid?: string) {
+  const sub = useCallback((fn: () => void) => subscribe(sid || "", fn), [sid]);
+  return useSyncExternalStore(sub, () => live(sid || ""));
+}
+function removeQueuedLabel(position: number) {
+  return translate(
+    `移除第 ${position} 条待发消息`,
+    `Remove queued message ${position}`,
+    `移除第 ${position} 則待傳送訊息`,
+  );
+}
+export function Conversation({
+  v,
+  project,
+  draft,
+  draftSkills,
+  imageRows,
+  annotationRows = [],
+  annotationBusy = false,
+  annotationEditing = false,
+  editAnnotation,
+  removeAnnotation,
+  detachAnnotations,
+  pickImages,
+  addImages,
+  removeImage,
+  reattachImage,
+  change,
+  recallFailedInput,
+  recallSkillFollowUp,
+  act,
+  archiveFailure,
+  dismissArchiveFailure,
+  restoreArchive,
+  onForkOccupied,
+  onRefreshOccupied,
+  openForkSource,
+  forkSourceTitle,
+  forkAt,
+  editPending,
+  checkPendingEdit,
+  submitSentEdit,
+  checkSentEdit,
+  review,
+  reviewing,
+  workspaceOpen,
+  backgroundBrowserActivity,
+  openWorkspace,
+  openTurnReview,
+  openPeerThread,
+  decidePeerWorkspace,
+  peerTitles,
+  peerInbox = [],
+  peerInboxHasMore = false,
+  workspaceExpanded,
+  drawerOpen,
+  openUsage,
+  localAction,
+  compact,
+  agentsOpen,
+  openAgents,
+  closeAgents,
+  findBlocked,
+  prepareFind,
+  openProject,
+  openModelManagement,
+  repairModelService,
+  openComposerProject,
+  chooseComposerProject,
+  composerProjects,
+  composerSettings,
+  sendKey,
+  followUp,
+  showContext,
+  openSkills,
+  chooseWorkingModel,
+  workbenchModel,
+  workbenchPermission,
+  choosePermission,
+  projectOpening,
+  composeFocus,
+  consumeComposeFocus,
+  prev,
+  historyBusy,
+  queue,
+  queueItem,
+  unqueue,
+  restoreQueued,
+  startQueue,
+  queueBusy,
+  queueClaim,
+  canPromoteQueued,
+  promoteQueued,
+  reconcileQueued,
+  pauseQueue,
+  pendingCount,
+  recoverPending,
+}: {
+  v: View | undefined;
+  project: Project | undefined;
+  draft: string;
+  draftSkills: readonly DraftSkill[];
+  imageRows: readonly ImageDraftRow[];
+  annotationRows?: readonly AnnotationDraftRow[];
+  annotationBusy?: boolean;
+  annotationEditing?: boolean;
+  editAnnotation?: (row: AnnotationDraftRow) => void;
+  removeAnnotation?: (row: AnnotationDraftRow) => void;
+  detachAnnotations?: () => void;
+  pickImages: () => Promise<void>;
+  addImages: (files: File[]) => Promise<void>;
+  removeImage: (id: string) => void;
+  reattachImage: (id: string) => Promise<boolean>;
+  change: (s: string, operation?: DraftChange) => void;
+  recallFailedInput: (text: string) => boolean;
+  recallSkillFollowUp?: () => boolean;
+  act: (text: string) => Promise<unknown>;
+  archiveFailure?: ArchiveFailure;
+  dismissArchiveFailure: () => void;
+  restoreArchive?: () => void;
+  onForkOccupied?: () => void;
+  onRefreshOccupied?: () => void;
+  openForkSource?: () => void;
+  forkSourceTitle?: string;
+  forkAt?: (cutoff: number) => void;
+  editPending?: PendingSentEdit;
+  checkPendingEdit?: () => Promise<string>;
+  submitSentEdit?: (
+    request: EditInputCommit,
+    draftId: string,
+  ) => Promise<EditInputReceipt>;
+  checkSentEdit?: (request: EditInputCommit) => Promise<EditInputReceipt>;
+  review: () => void;
+  reviewing: boolean;
+  workspaceOpen: boolean;
+  backgroundBrowserActivity?: React.ReactNode;
+  openWorkspace: () => void;
+  openTurnReview?: (report: TurnReview) => void;
+  openPeerThread?: (thread: string, workspace: string) => void;
+  decidePeerWorkspace: (
+    sid: string,
+    requestId: string,
+    approve: boolean,
+  ) => Promise<void>;
+  peerTitles: ReadonlyMap<string, string>;
+  peerInbox?: Item[];
+  peerInboxHasMore?: boolean;
+  workspaceExpanded: boolean;
+  drawerOpen: boolean;
+  openUsage: () => void;
+  localAction: (name: string) => void;
+  compact: (queued: boolean) => Promise<void>;
+  agentsOpen: boolean;
+  openAgents: () => void;
+  closeAgents: () => void;
+  findBlocked: boolean;
+  prepareFind: () => void;
+  projectOpening: boolean;
+  composeFocus: number;
+  consumeComposeFocus: () => void;
+  openProject: () => void;
+  openModelManagement: () => void;
+  repairModelService: (serviceId: string) => void;
+  openComposerProject: () => void;
+  chooseComposerProject: (id: string) => void;
+  composerProjects: Project[];
+  composerSettings?: Settings;
+  sendKey: SendKey;
+  followUp: FollowUp;
+  showContext: boolean;
+  openSkills: (insert?: (text: string) => boolean) => void;
+  chooseWorkingModel: (
+    id: string,
+    revision: string,
+    reasoning?: WorkingReasoning,
+  ) => Promise<string | undefined>;
+  workbenchModel?: WorkingModel;
+  workbenchPermission?: PermissionMode;
+  choosePermission: (
+    mode: PermissionMode,
+    current?: PermissionState | { mode: PermissionMode },
+  ) => Promise<void>;
+  prev: () => void;
+  historyBusy: boolean;
+  queue: (DesktopQueueItem & { imagesUnavailable?: boolean })[];
+  queueItem: (s: string) => void;
+  unqueue: (id: string) => void;
+  restoreQueued: (id: string) => void;
+  queueClaim?: { id: string; uncertain?: true };
+  canPromoteQueued: boolean;
+  promoteQueued: (id: string) => void;
+  reconcileQueued: () => void;
+  startQueue: () => void;
+  queueBusy: boolean;
+  pauseQueue: (id: string) => void;
+  pendingCount: number;
+  recoverPending?: () => void;
+}) {
+  const s = useLive(v?.sid),
+    [approving, setApproving] = useState<number[]>([]),
+    [localErr, showErr] = useState(""),
+    [showAllQueued, setShowAllQueued] = useState(false),
+    [edit, setEdit] = useState<{
+      anchor: EditInputAnchor;
+      rowKey: string;
+      draftId: string;
+    }>(),
+    [editReadback, setEditReadback] = useState(""),
+    [checkingEdit, setCheckingEdit] = useState(false),
+    [setupNeeded, setSetupNeeded] = useState<"first" | "credential" | null>(
+      null,
+    );
+  const input = useRef<HTMLTextAreaElement>(null),
+    inputRange = useRef<DraftRange | undefined>(undefined),
+    composing = useRef(false);
+  useEffect(() => {
+    const editor = input.current;
+    if (!editor) return;
+    const capture = () => {
+      const start = editor.selectionStart;
+      const end = editor.selectionEnd;
+      inputRange.current = start === end ? undefined : { start, end };
+    };
+    editor.addEventListener("beforeinput", capture);
+    return () => editor.removeEventListener("beforeinput", capture);
+  }, [project?.id, v?.key]);
+  const liveRows = React.useMemo(
+    () => liveTranscript(s),
+    [s.messages, s.steerPlacements],
+  );
+  const waitingInputCount = Math.max(
+    0,
+    pendingCount -
+      s.steerPlacements.filter((entry) => !entry.recordedId).length,
+  );
+  const savedRows = React.useMemo(
+      () =>
+        commandHistory(v?.base?.entries || [], s.commandActivities)
+          .map(historyItem)
+          .filter((r): r is Item => r !== null),
+      [v?.base, s.commandActivities],
+    ),
+    hasOwner = !!v?.sid && s.status !== "closed",
+    archived = v?.archiveState === "archived",
+    archiveUnavailable = v?.archiveState === "unavailable",
+    lockedHistory = archived || archiveUnavailable,
+    readOnly = !!v?.tid && !hasOwner,
+    waiting = !!v?.busy,
+    running = s.status === "running" || s.status === "finishing",
+    empty = !v?.tid && !s.messages.length && !s.preview && !running;
+  const { history, live: currentRows } = React.useMemo(
+    () => mergePeerTranscript(savedRows, liveRows),
+    [savedRows, liveRows],
+  );
+  const count = history.length + currentRows.length;
+  const editable = latestEditableInput(history, s.messages);
+  const activityItems = React.useMemo(
+    () => [
+      ...history.map((row) => ({ ...row, id: "history:" + row.id })),
+      ...currentRows.map((row) => ({ ...row, id: "live:" + row.id })),
+    ],
+    [history, currentRows],
+  );
+  const peerLinks = React.useMemo(
+    () => peerTranscriptLinks([...activityItems, ...peerInbox]),
+    [activityItems, peerInbox],
+  );
+  const state =
+    s.asks.length || s.peerWorkspaceApprovals?.length
+      ? "approval"
+      : s.status === "closed"
+        ? "closed"
+        : running
+          ? "busy"
+          : s.outcome === "本轮失败"
+            ? "failed"
+            : "normal";
+  const activePhase = lockedHistory ? null : runtimeStatusLabel(s, translate);
+  const permissionThread = v?.tid || s.thread || undefined;
+  const permissionSession = hasOwner ? v?.sid : undefined;
+  const permissionKey = lockedHistory
+    ? undefined
+    : (permissionSession ??
+      (permissionThread && v && byThread(v.pid, permissionThread)));
+  const [permissionRead, readPermission] = useState<{
+    key: string;
+    state?: PermissionState | { mode: PermissionMode };
+  }>();
+  const [permissionRetry, retryPermission] = useState(0);
+  useEffect(() => {
+    if (!v || !permissionKey || (!permissionSession && !permissionThread))
+      return;
+    let current = true;
+    const { pid } = v;
+    void Promise.resolve()
+      .then(() =>
+        permissionSession
+          ? api.sessionPermission(permissionSession)
+          : api.threadPermission(pid, permissionThread!),
+      )
+      .then(
+        (state) => {
+          if (current) readPermission({ key: permissionKey, state });
+        },
+        () => {
+          if (current) readPermission({ key: permissionKey });
+        },
+      );
+    return () => {
+      current = false;
+    };
+  }, [
+    v?.pid,
+    v?.workingModel,
+    v?.permissionRevision,
+    permissionKey,
+    permissionSession,
+    permissionThread,
+    permissionRetry,
+  ]);
+  const permission =
+    permissionRead?.key === permissionKey ? permissionRead?.state : undefined;
+  const draftPermission = v?.draftPermission?.mode ?? workbenchPermission;
+  // An attached connection describes its previous preparation, not the
+  // capability Rust will resolve for the next turn. Only the cold selection
+  // is a useful local preflight; the host decides Start, Queue and Steer.
+  const [coldProjection, setColdProjection] = useState<{
+    projectId: string;
+    model: WorkingModel | undefined;
+  }>();
+  const coldModel =
+    !hasOwner && coldProjection?.projectId === project?.id
+      ? coldProjection?.model
+      : undefined;
+  const coldImageUnsupported =
+    !!coldModel && !coldModel.userImages && !coldModel.userImagesPending;
+  const imageBlocked =
+    imageRows.length > 0 &&
+    (imageRows.some((row) => row.status !== "ready") || coldImageUnsupported);
+  const [imageDrag, setImageDrag] = useState(false);
+  const imageInputDisabled =
+    !project || lockedHistory || waiting || historyBusy || annotationBusy;
+  const canSubmit =
+    !!project &&
+    !lockedHistory &&
+    (!!draft.trim() || imageRows.length > 0 || annotationRows.length > 0) &&
+    !annotationBusy &&
+    !annotationEditing &&
+    annotationRows.length <= 5 &&
+    !(
+      annotationRows.some((row) => !!row.draft.image) &&
+      (coldImageUnsupported || imageRows.length >= MAX_DRAFT_IMAGES)
+    ) &&
+    !imageBlocked &&
+    !waiting &&
+    !historyBusy &&
+    !editPending &&
+    s.status !== "finishing";
+  const error = v?.error || s.notice || localErr;
+  const command = localCommand(draft);
+  const usageCommand =
+    !!project && !lockedHistory && command.kind === "command";
+  const [slashDismissed, dismissSlash] = useState("");
+  const [editorFocused, setEditorFocused] = useState(false);
+  const candidates = slashDismissed === draft ? [] : commandCandidates(draft);
+  useLayoutEffect(() => {
+    if (composeFocus && input.current) {
+      input.current.focus({ preventScroll: true });
+      consumeComposeFocus();
+    }
+  }, [composeFocus]);
+  const {
+    sc,
+    content,
+    baseFirst,
+    find,
+    older,
+    loadOlder,
+    jumpLatest,
+    onTimelineScroll,
+  } = useTranscriptViewport({
+    viewKey: v?.key,
+    empty,
+    count,
+    preview: s.preview,
+    process: s.process,
+    activePhase,
+    historyBusy,
+    hasOlderPage: v?.base?.before != null,
+    prev,
+    findBlocked,
+    prepareFind,
+  });
+  useEffect(() => {
+    if (edit && !activityItems.some((item) => item.id === edit.rowKey))
+      setEdit(undefined);
+  }, [activityItems, edit]);
+  const renderItem = (m: Item, key: string, hideElapsed = false) => {
+    const searchable =
+      !m.pendingSteer &&
+      (m.kind === "tool" || m.kind === "user" || m.kind === "assistant");
+    const canEdit =
+      m.kind === "user" &&
+      editable &&
+      !lockedHistory &&
+      !waiting &&
+      !editPending &&
+      !edit &&
+      submitSentEdit &&
+      checkSentEdit &&
+      !(running && s.taskKind === "compact") &&
+      ((key === "history:" + editable.rowId &&
+        !!m.editInput &&
+        sameEditInput(m.editInput, editable.anchor)) ||
+        (key.startsWith("live:") &&
+          !!m.editInput &&
+          sameEditInput(m.editInput, editable.anchor) &&
+          s.messages.some((item) => item.id === editable.rowId)));
+    const actionLabel = translate(
+      "编辑已发送消息",
+      "Edit sent message",
+      "編輯已傳送訊息",
+    );
+    const thread = v?.tid || s.thread;
+    if (
+      edit &&
+      edit.rowKey === key &&
+      project &&
+      thread &&
+      submitSentEdit &&
+      checkSentEdit
+    ) {
+      const scope = { projectId: project.id, threadId: thread };
+      return (
+        <div key={key} data-transcript-entry="">
+          <EditSentMessage
+            key={edit.draftId}
+            scope={scope}
+            anchor={edit.anchor}
+            draftId={edit.draftId}
+            running={running}
+            currentTarget={
+              !!editable && sameEditInput(edit.anchor, editable.anchor)
+            }
+            waiting={waiting || historyBusy}
+            readDraft={() =>
+              api.editInputDraft(scope.projectId, scope.threadId, edit.anchor)
+            }
+            submit={submitSentEdit}
+            check={checkSentEdit}
+            close={() => {
+              setEdit(undefined);
+              requestAnimationFrame(() =>
+                sc.current
+                  ?.querySelector<HTMLButtonElement>(
+                    '[data-testid="edit-sent-message"]',
+                  )
+                  ?.focus({ preventScroll: true }),
+              );
+            }}
+          />
+        </div>
+      );
+    }
+    const forkCutoff =
+      m.kind === "assistant" &&
+      Number.isSafeInteger(m.forkCutoff) &&
+      m.forkCutoff! > 0
+        ? m.forkCutoff
+        : undefined;
+    const forkLabel = translate(
+      "从此回复分叉",
+      "Fork from this response",
+      "從此回覆分叉",
+    );
+    return (
+      <div
+        key={key}
+        data-transcript-entry=""
+        data-steer-row={key.startsWith("live:steer:") ? key : undefined}
+        data-conversation-find-row={searchable ? key : undefined}
+        data-find-surface={
+          searchable ? (m.kind === "tool" ? "summary" : "message") : undefined
+        }
+        data-conversation-find-active={
+          searchable && find.current === key ? "true" : undefined
+        }
+      >
+        {m.pendingSteer && !!m.attachments?.length && (
+          <p className="image-note">
+            {translate(
+              `${m.attachments.length} 张图片`,
+              `${m.attachments.length} image(s)`,
+              `${m.attachments.length} 張圖片`,
+            )}
+          </p>
+        )}
+        {!m.pendingSteer &&
+          !!m.attachments?.length &&
+          project &&
+          (v?.tid || s.thread) && (
+            <HistoryImages
+              key={JSON.stringify([project.id, v?.tid || s.thread])}
+              project={project.id}
+              thread={(v?.tid || s.thread)!}
+              images={m.attachments}
+              reattach={
+                !imageInputDisabled && imageRows.length < MAX_DRAFT_IMAGES
+                  ? reattachImage
+                  : undefined
+              }
+              focusComposer={() =>
+                input.current?.focus({ preventScroll: true })
+              }
+            />
+          )}
+        {m.peerTarget && openPeerThread && !peerLinks.moved.has(m.id) && (
+          <button
+            type="button"
+            className="link"
+            data-testid="peer-target-open"
+            onClick={() =>
+              openPeerThread(m.peerTarget!.threadId, m.peerTarget!.repo)
+            }
+          >
+            {translate("打开目标会话", "Open target thread", "開啟目標對話")}
+          </button>
+        )}
+        {(m.pendingSteer || m.text || !m.attachments?.length || canEdit) && (
+          <Message
+            item={m}
+            transcript
+            hideElapsed={hideElapsed}
+            onTurnReview={openTurnReview}
+            onPeerThreadOpen={openPeerThread}
+            peerSourceTitle={
+              m.source_thread_id
+                ? peerTitles.get(m.source_thread_id)
+                : undefined
+            }
+            actions={
+              canEdit ? (
+                <button
+                  type="button"
+                  className="copy-text message-icon"
+                  data-testid="edit-sent-message"
+                  aria-label={actionLabel}
+                  title={actionLabel}
+                  onClick={() => {
+                    setEditReadback("");
+                    setEdit({
+                      anchor: editable.anchor,
+                      rowKey: key,
+                      draftId: crypto.randomUUID(),
+                    });
+                  }}
+                >
+                  <Icon n="pencil" size={14} />
+                </button>
+              ) : forkCutoff !== undefined && forkAt && !lockedHistory ? (
+                <button
+                  type="button"
+                  className="copy-text message-icon"
+                  aria-label={forkLabel}
+                  title={forkLabel}
+                  onClick={() => forkAt(forkCutoff)}
+                >
+                  <Icon n="branch" size={14} />
+                </button>
+              ) : undefined
+            }
+          />
+        )}
+        {openPeerThread &&
+          peerLinks.links
+            .get(m.id)
+            ?.map((link) => (
+              <PeerDestination
+                key={link.target.dispatchId || link.target.threadId}
+                link={link}
+                title={
+                  sidebarThreadTitle(
+                    link.target.threadId,
+                    peerTitles.get(link.target.threadId) || "",
+                  ) || tr("协作会话")
+                }
+                open={openPeerThread}
+              />
+            ))}
+      </div>
+    );
+  };
+  const mac = /mac/i.test(navigator.platform);
+  const sendHint = tr(sendKeyLabel(sendKey, mac));
+  const primaryFollowUp =
+    followUp === "queue" ? tr("排到下一轮") : tr("插入指示");
+  const sendLabel = usageCommand
+    ? composerCopy("执行本地命令")
+    : running
+      ? primaryFollowUp
+      : tr("发送");
+  const canStop = running && !!v?.sid && s.turn !== null;
+  const showStop = running && !!v?.sid;
+  const primaryStops = showStop && !canSubmit && !usageCommand;
+  const stop = (event?: { preventDefault: () => void }) => {
+    // An immediate terminal can turn this same DOM button back into Submit
+    // before the click's default action. Stop must never submit recovered text.
+    event?.preventDefault();
+    if (drawerOpen || !canStop || !v?.sid || s.turn === null) return;
+    pauseQueue(v.sid);
+    const sid = v.sid,
+      turn = s.turn;
+    void api
+      .interrupt(sid, turn)
+      .then(() => put(sid, stopAccepted(live(sid), turn)))
+      .catch((e) => showErr(apiError(e)));
+  };
+  const send = () => {
+    if (drawerOpen || editPending) return;
+    if (command.kind !== "text" && project && !lockedHistory) {
+      if (command.kind === "unknown") {
+        showErr(
+          translate(
+            `未知命令 ${command.token}。使用命令列表，或在开头加空格作为正文发送。`,
+            `Unknown command ${command.token}. Use the command list, or add a leading space to send it as text.`,
+            `未知命令 ${command.token}。請使用命令清單，或在開頭加空格以文字傳送。`,
+          ),
+        );
+        dismissSlash(draft);
+        return;
+      }
+      if (
+        running &&
+        ![
+          "/settings",
+          "/language",
+          "/usage",
+          "/permissions",
+          "/agents",
+          "/skills",
+        ].includes(command.name) &&
+        !(command.name === "/compact" && followUp === "queue")
+      ) {
+        showErr(
+          composerCopy("当前任务仍在运行；请等待结束。压缩可按队列模式排队。"),
+        );
+        return;
+      }
+      showErr("");
+      if (command.name === "/compact") {
+        void compact(running && followUp === "queue").catch((e) =>
+          showErr(apiError(e)),
+        );
+      } else {
+        change("");
+        if (command.name === "/usage") openUsage();
+        else if (command.name === "/agents") openAgents();
+        else if (command.name === "/skills") openSkills();
+        else if (command.name === "/models")
+          requestAnimationFrame(() =>
+            document
+              .querySelector<HTMLButtonElement>(
+                '[data-testid="composer-model"]',
+              )
+              ?.click(),
+          );
+        else if (command.name === "/permissions")
+          requestAnimationFrame(() =>
+            document
+              .querySelector<HTMLButtonElement>(
+                '[data-testid="composer-permission"]',
+              )
+              ?.click(),
+          );
+        else localAction(command.name);
+      }
+      return;
+    }
+    if (!canSubmit) return;
+    if (!hasOwner && setupNeeded) {
+      openModelManagement();
+      return;
+    }
+    showErr("");
+    if (running && followUp === "queue") {
+      queueItem(draft);
+      return;
+    }
+    jumpLatest();
+    void act(draft);
+  };
+  const answer = async (id: number, d: Decision) => {
+    if (!v?.sid || approving.includes(id)) return;
+    const target = v.sid;
+    if (d !== "once") pauseQueue(target);
+    setApproving((a) => [...a, id]);
+    try {
+      await api.approve(target, id, d);
+      const l = live(target);
+      put(target, { ...l, asks: l.asks.filter((q) => q.request_id !== id) });
+    } catch (e) {
+      showErr(apiError(e));
+    } finally {
+      setApproving((a) => a.filter((x) => x !== id));
+    }
+  };
+  const beginReference = () => {
+    const editor = input.current;
+    const original = editor?.value ?? draft;
+    const a = editor?.selectionStart ?? original.length,
+      b = editor?.selectionEnd ?? a;
+    return (text: string) => {
+      // A chooser can return after switching views or editing the draft.
+      // Do not overwrite either a different editor or later input.
+      if (!editor?.isConnected || editor.disabled || editor.value !== original)
+        return false;
+      const left = original.slice(0, a),
+        right = original.slice(b),
+        addition =
+          (left && !/\s$/.test(left) ? " " : "") +
+          text +
+          (right && !/^\s/.test(right) ? " " : "");
+      change(left + addition + right, { range: { start: a, end: b } });
+      requestAnimationFrame(() => {
+        if (!editor.isConnected || editor.disabled) return;
+        editor.focus({ preventScroll: true });
+        editor.setSelectionRange(a + addition.length, a + addition.length);
+      });
+      return true;
+    };
+  };
+  const title = conversationTitle(v, s.title);
+  const parentThread =
+    project && v?.pid === project.id
+      ? v.tid || s.thread || undefined
+      : undefined;
+  const childCatalog = useChildCatalog(
+    project?.id,
+    parentThread,
+    s.childCatalogRevision,
+    hasOwner ? v?.sid : undefined,
+    agentsOpen,
+  );
+  return (
+    <main
+      className={
+        "conversation" +
+        (empty ? " fresh" : "") +
+        (!project ? " no-project" : "")
+      }
+      aria-label={tr("对话")}
+      inert={drawerOpen || workspaceExpanded}
+      hidden={workspaceExpanded}
+      data-find-open={find.open ? "true" : undefined}
+      data-session-release={sessionReleaseState(v, s.status)}
+      onKeyDown={(event) => {
+        if (
+          find.open &&
+          !findBlocked &&
+          event.key === "Escape" &&
+          !event.defaultPrevented &&
+          !event.nativeEvent.isComposing &&
+          event.nativeEvent.keyCode !== 229
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          find.close();
+        }
+      }}
+    >
+      <header className="thread-head">
+        <div className="title-block">
+          {project && (
+            <span className="thread-title-icon" aria-hidden="true">
+              <Icon n="folder" size={16} />
+            </span>
+          )}
+          {project ? (
+            <ConversationTitle title={title} />
+          ) : (
+            <h1 title={title}>{composerCopy("工作台")}</h1>
+          )}
+          {project && (
+            <span className="active-project" title={project.name}>
+              {project.name}
+            </span>
+          )}
+        </div>
+        <div
+          className="thread-actions"
+          role="group"
+          aria-label={tr("查看与工作区工具")}
+        >
+          {!empty && (
+            <button
+              type="button"
+              className="ib thread-find-toggle"
+              data-testid="thread-find-toggle"
+              ref={find.toggle}
+              aria-expanded={find.open}
+              aria-controls={find.open ? "thread-find-bar" : undefined}
+              aria-label={tr("在当前对话查找")}
+              aria-keyshortcuts={
+                /mac/i.test(navigator.platform) ? "Meta+F" : "Control+F"
+              }
+              title={
+                "在当前对话查找 (" +
+                (/mac/i.test(navigator.platform) ? "⌘ F" : "Ctrl F") +
+                ")"
+              }
+              onClick={find.open ? find.close : find.show}
+            >
+              <Icon n="search" size={16} />
+            </button>
+          )}
+          {!!childCatalog.value?.items.length && (
+            <button
+              type="button"
+              className="ib thread-agents-toggle"
+              data-testid="thread-agents"
+              aria-label={tr("查看当前会话的子代理")}
+              title={tr("查看当前会话的子代理")}
+              aria-haspopup="dialog"
+              onClick={openAgents}
+            >
+              <Icon n="branch" size={16} />
+              <span aria-hidden="true">{tr("子代理")}</span>
+            </button>
+          )}
+          {(v?.tid || s.thread) && (
+            <IB
+              n="layers"
+              test="usage-open"
+              label={tr("查看本对话用量")}
+              onClick={openUsage}
+            />
+          )}
+          <IB
+            n="diff"
+            test="review-toggle"
+            label={tr("查看差异")}
+            active={reviewing}
+            disabled={!project}
+            onClick={review}
+          />
+          {backgroundBrowserActivity}
+          {project && !workspaceOpen && (
+            <IB
+              n="right-side"
+              test="right-workspace-toggle"
+              label={translate(
+                "打开右侧工作区",
+                "Open right workspace",
+                "開啟右側工作區",
+              )}
+              onClick={openWorkspace}
+            />
+          )}
+        </div>
+      </header>
+      <div className="conversation-content">
+        {childCatalog.error && !childCatalog.value?.items.length && (
+          <div className="thread-agents-unavailable" role="status">
+            <span>无法读取子代理记录。</span>
+            <button
+              type="button"
+              className="link"
+              onClick={childCatalog.refresh}
+            >
+              {tr("重试")}
+            </button>
+          </div>
+        )}
+        {find.open && (
+          <ConversationFindBar
+            find={find}
+            older={older}
+            historyBusy={historyBusy}
+            load={loadOlder}
+            latest={jumpLatest}
+          />
+        )}
+        {empty ? (
+          <section className={project ? "welcome welcome-project" : "welcome"}>
+            {project ? (
+              <>
+                <h2>{tr("从哪里开始？")}</h2>
+                {setupNeeded && !v?.modelSetupFailure && (
+                  <>
+                    <p>
+                      {setupNeeded === "first"
+                        ? composerCopy("先配置一个模型，再发送你的第一条消息。")
+                        : composerCopy(
+                            "当前模型缺少所需凭据。你也可以在输入框切换模型。",
+                          )}
+                    </p>
+                    <button
+                      type="button"
+                      className="welcome-pick primary"
+                      data-testid="welcome-model-setup"
+                      onClick={openModelManagement}
+                    >
+                      {tr("配置模型")}
+                    </button>
+                  </>
+                )}
+              </>
+            ) : (
+              <>
+                <span className="welcome-folder">
+                  <Icon n="folder" size={23} />
+                </span>
+                <h2>{tr("打开一个项目")}</h2>
+                <p>{tr("选择本地文件夹作为工作目录，再开始对话。")}</p>
+                <div className="welcome-actions">
+                  <button
+                    type="button"
+                    className="welcome-pick primary"
+                    onClick={openProject}
+                    disabled={projectOpening}
+                  >
+                    {projectOpening ? tr("正在选择…") : tr("打开文件夹")}
+                  </button>
+                  <button
+                    type="button"
+                    className="link model-welcome-link"
+                    data-testid="global-model-setup"
+                    onClick={openModelManagement}
+                  >
+                    {tr("配置模型")}
+                  </button>
+                </div>
+              </>
+            )}
+          </section>
+        ) : (
+          <div
+            ref={sc}
+            className="timeline"
+            aria-label={tr("会话记录")}
+            onScroll={(event) => onTimelineScroll(event.currentTarget)}
+          >
+            <div className="transcript" ref={content}>
+              {v?.base?.forkOrigin && (
+                <div className="read-badge" data-testid="fork-origin">
+                  <Icon n="branch" size={14} />
+                  <span
+                    title={`${v.base.forkOrigin.threadId} · ${v.base.forkOrigin.cutoff}`}
+                  >
+                    {translate("来自", "Forked from", "來自")}{" "}
+                    {forkSourceTitle || tr("原会话")} ·{" "}
+                    {translate(
+                      "截至所选已结束轮",
+                      "through the selected completed turn",
+                      "截至所選已結束輪",
+                    )}
+                  </span>
+                  {v.forkSourceUnavailable && (
+                    <span role="status">
+                      {translate(
+                        "原会话已不可打开，分叉仍可独立使用。",
+                        "Source unavailable; this fork remains independent.",
+                        "原對話已無法開啟，分叉仍可獨立使用。",
+                      )}
+                    </span>
+                  )}
+                  {openForkSource && (
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={openForkSource}
+                    >
+                      {v.forkSourceUnavailable
+                        ? translate(
+                            "重试打开原会话",
+                            "Retry opening source",
+                            "重試開啟原對話",
+                          )
+                        : tr("打开原会话")}
+                    </button>
+                  )}
+                </div>
+              )}
+              {older && (
+                <button
+                  className="link older"
+                  disabled={historyBusy}
+                  data-testid="thread-history-more"
+                  onClick={loadOlder}
+                >
+                  {historyBusy ? "正在读取…" : "查看更早的记录"}
+                </button>
+              )}
+              {peerInboxHasMore && (
+                <p className="fact">
+                  {translate(
+                    "仅显示最近 12 条协作留言；较早留言仍保留。",
+                    "Showing the latest 12 collaboration messages; older messages remain retained.",
+                    "僅顯示最近 12 則協作留言；較早留言仍保留。",
+                  )}
+                </p>
+              )}
+              {peerInbox
+                .filter(
+                  (item) =>
+                    !history.some((existing) => existing.id === item.id) &&
+                    !currentRows.some((existing) => existing.id === item.id),
+                )
+                .map((item) => (
+                  <Message
+                    key={item.id}
+                    item={item}
+                    onPeerThreadOpen={openPeerThread}
+                    peerSourceTitle={
+                      item.source_thread_id
+                        ? peerTitles.get(item.source_thread_id)
+                        : undefined
+                    }
+                  />
+                ))}
+              <ActivityRows
+                items={activityItems}
+                first={baseFirst}
+                key={v?.key ?? "new"}
+                activeTurnKey={
+                  running && s.observedModel
+                    ? JSON.stringify([
+                        s.observedModel.session,
+                        s.observedModel.turn,
+                      ])
+                    : undefined
+                }
+                render={(m, hideElapsed) => renderItem(m, m.id, hideElapsed)}
+              />
+              {(v?.editReadbackProblem ||
+                editReadback ||
+                (editPending && !edit)) && (
+                <div className="fact turn-status" data-testid="edit-readback">
+                  <p role="status">
+                    {v?.editReadbackProblem ||
+                      editReadback ||
+                      editUnknownMessage()}
+                  </p>
+                  {editPending && checkPendingEdit && (
+                    <button
+                      type="button"
+                      className="link"
+                      disabled={checkingEdit || waiting}
+                      onClick={() => {
+                        setCheckingEdit(true);
+                        void checkPendingEdit()
+                          .then(setEditReadback, () =>
+                            setEditReadback(editUnknownMessage()),
+                          )
+                          .finally(() => setCheckingEdit(false));
+                      }}
+                    >
+                      {translate(
+                        "核对修改结果",
+                        "Check edit result",
+                        "核對修改結果",
+                      )}
+                    </button>
+                  )}
+                </div>
+              )}
+              {s.process && (
+                <article className="message process preview">
+                  <Rich text={s.process} />
+                </article>
+              )}
+              {s.preview && (
+                <div
+                  data-conversation-find-row="preview"
+                  data-find-surface="message"
+                  data-conversation-find-active={
+                    find.current === "preview" ? "true" : undefined
+                  }
+                >
+                  <article className="message assistant preview">
+                    <Rich text={s.preview} />
+                  </article>
+                </div>
+              )}
+              {activePhase && (
+                <p
+                  className="fact runtime-phase"
+                  role="status"
+                  data-testid="runtime-status"
+                >
+                  <span>{activePhase}</span>
+                </p>
+              )}
+              {state === "failed" && !error && (
+                <div className="fact turn-status" data-state="failed">
+                  <p role="status">
+                    {composerCopy(failureHint(s.failureKind))}
+                    {s.initialInput
+                      ? composerCopy("再次发送前，先核对本轮已产生的改动。")
+                      : ""}
+                  </p>
+                  {s.failureKind === "siwc_usage_limit" && <ManageSiwcUsage />}
+                  {s.failureService ? (
+                    <button
+                      className="link"
+                      type="button"
+                      onClick={() => repairModelService(s.failureService!)}
+                    >
+                      {composerCopy("检查此模型的接入")}
+                    </button>
+                  ) : null}
+                  {!draft &&
+                    !lockedHistory &&
+                    s.failureKind === "skills" &&
+                    recallSkillFollowUp && (
+                      <button
+                        className="link"
+                        type="button"
+                        disabled={waiting || historyBusy}
+                        onClick={() => {
+                          if (recallSkillFollowUp())
+                            input.current?.focus({ preventScroll: true });
+                        }}
+                      >
+                        {composerCopy("将本轮技能指示放回草稿")}
+                      </button>
+                    )}
+                  {!draft && !lockedHistory && s.initialInput && (
+                    <button
+                      className="link"
+                      type="button"
+                      disabled={waiting || historyBusy}
+                      data-testid="recall-failed-input"
+                      onClick={() => {
+                        if (s.initialInput && recallFailedInput(s.initialInput))
+                          input.current?.focus({ preventScroll: true });
+                      }}
+                    >
+                      {composerCopy("将本轮首条输入放回草稿")}
+                    </button>
+                  )}
+                </div>
+              )}
+              {s.outcome === "已停止" && (
+                <p
+                  className="fact turn-status"
+                  data-state="stopped"
+                  aria-live="polite"
+                >
+                  {tr("已停止")}
+                </p>
+              )}
+              {s.outcome === "当前没有可压缩的内容" && (
+                <p className="fact turn-status" role="status">
+                  {composerCopy(s.outcome)}
+                </p>
+              )}
+              {!count && readOnly && (
+                <p className="minor">
+                  {historyBusy ? tr("正在读取会话…") : "尚无可显示的消息。"}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+        {project && (
+          <div className="composer-wrap" data-phase={state}>
+            <div className="composer-inner">
+              <div className="composer-context">
+                {archiveFailure && (
+                  <div
+                    className="inline-error scoped-archive-feedback"
+                    role="alert"
+                    data-testid="archive-lock-conflict"
+                  >
+                    <span>{archiveFailure.text}</span>
+                    <IB
+                      n="close"
+                      label={tr("关闭归档提示")}
+                      onClick={dismissArchiveFailure}
+                    />
+                  </div>
+                )}
+                {lockedHistory && (
+                  <div
+                    className="read-badge archived-badge"
+                    data-testid="archived-readonly"
+                    role="status"
+                  >
+                    <Icon n="lock" size={14} />
+                    <span>
+                      {archived
+                        ? "已归档 · 只读。草稿仍保留，恢复会话后才能继续。"
+                        : "归档状态不可用 · 只读。草稿仍保留，请刷新或检查会话状态。"}
+                    </span>
+                    {archived && restoreArchive && (
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={restoreArchive}
+                      >
+                        {tr("恢复会话")}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {!lockedHistory && waitingInputCount > 0 && (
+                  <div className="compose-receipt" role="status">
+                    {running
+                      ? translate(
+                          `${waitingInputCount} 条输入等待记录回执`,
+                          `Awaiting a record receipt for ${waitingInputCount} input(s)`,
+                          `${waitingInputCount} 則輸入正在等候記錄回執`,
+                        )
+                      : composerCopy(
+                          "尚有未确认输入；请核对历史，取回不会自动发送。",
+                        )}
+                    {!running && (
+                      <button
+                        type="button"
+                        className="link"
+                        disabled={!recoverPending}
+                        onClick={recoverPending}
+                      >
+                        {composerCopy("取回未确认输入")}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {!lockedHistory && !!queue.length && (
+                  <section aria-label={tr("待发消息")} className="queued">
+                    <ol
+                      className={showAllQueued ? "queued-expanded" : undefined}
+                    >
+                      {queue
+                        .filter(
+                          (q, i) =>
+                            showAllQueued || i < 3 || q.id === queueClaim?.id,
+                        )
+                        .map((q) => {
+                          const i = queue.indexOf(q);
+                          const claimed = q.id === queueClaim?.id;
+                          return (
+                            <li key={q.id} data-testid="queued-item">
+                              <span className="queued-label">
+                                {claimed
+                                  ? queueClaim?.uncertain
+                                    ? translate(
+                                        "投递待核对",
+                                        "Delivery unconfirmed",
+                                        "投遞待核對",
+                                      )
+                                    : translate(
+                                        "等待插话回执",
+                                        "Awaiting steer receipt",
+                                        "等待插話回執",
+                                      )
+                                  : tr("待发")}
+                              </span>
+                              <span
+                                className="queued-text"
+                                title={
+                                  decodeBrowserAnnotations(q.text)?.text ??
+                                  q.text
+                                }
+                              >
+                                {decodeBrowserAnnotations(q.text)
+                                  ? `${decodeBrowserAnnotations(q.text)!.text} · ${decodeBrowserAnnotations(q.text)!.annotations.length} ${translate("条注释", "annotation(s)", "條註解")}`
+                                  : q.text}
+                                {!!q.images?.length && (
+                                  <small>
+                                    {translate(
+                                      ` · ${q.images.length} 张图片`,
+                                      ` · ${q.images.length} image(s)`,
+                                      ` · ${q.images.length} 張圖片`,
+                                    )}
+                                    {q.imagesUnavailable
+                                      ? translate(
+                                          " · 请取回并重新选择原图",
+                                          " · Restore and select the images again",
+                                          " · 請取回並重新選擇原圖",
+                                        )
+                                      : ""}
+                                  </small>
+                                )}
+                              </span>
+                              <div className="queued-actions">
+                                {claimed && queueClaim?.uncertain && (
+                                  <button
+                                    type="button"
+                                    className="link queued-next"
+                                    data-testid="queue-reconcile"
+                                    disabled={queueBusy || waiting}
+                                    onClick={reconcileQueued}
+                                  >
+                                    {translate(
+                                      "核对投递",
+                                      "Check delivery",
+                                      "核對投遞",
+                                    )}
+                                  </button>
+                                )}
+                                {!queueClaim &&
+                                  canPromoteQueued &&
+                                  s.status === "running" &&
+                                  s.taskKind === "regular" &&
+                                  !s.stopping &&
+                                  q.kind === "text" && (
+                                    <button
+                                      type="button"
+                                      className="link queued-next"
+                                      data-testid="queue-promote"
+                                      disabled={queueBusy || waiting}
+                                      onClick={() => promoteQueued(q.id)}
+                                    >
+                                      {translate(
+                                        "转为插话",
+                                        "Steer this turn",
+                                        "轉為插話",
+                                      )}
+                                    </button>
+                                  )}
+                                {i === 0 && !running && !queueClaim && (
+                                  <button
+                                    type="button"
+                                    className="link queued-next"
+                                    data-testid="queue-next"
+                                    disabled={
+                                      queueBusy ||
+                                      waiting ||
+                                      (!s.thread && !v?.tid)
+                                    }
+                                    onClick={startQueue}
+                                  >
+                                    {tr("发送下一条")}
+                                  </button>
+                                )}
+                                {!!q.images?.length && (
+                                  <button
+                                    type="button"
+                                    className="link"
+                                    data-testid="queue-restore"
+                                    disabled={queueBusy || claimed || waiting}
+                                    onClick={() => restoreQueued(q.id)}
+                                    title={translate(
+                                      "取回到输入框",
+                                      "Restore to composer",
+                                      "取回到輸入框",
+                                    )}
+                                    aria-label={translate(
+                                      "取回到输入框",
+                                      "Restore to composer",
+                                      "取回到輸入框",
+                                    )}
+                                  >
+                                    <Icon n="pencil" size={14} />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={queueBusy || claimed}
+                                  aria-label={removeQueuedLabel(i + 1)}
+                                  title={removeQueuedLabel(i + 1)}
+                                  onClick={() => unqueue(q.id)}
+                                >
+                                  <Icon n="close" size={14} />
+                                </button>
+                              </div>
+                            </li>
+                          );
+                        })}
+                    </ol>
+                    {queue.length > 3 && (
+                      <button
+                        type="button"
+                        className="link queued-preview-toggle"
+                        aria-expanded={showAllQueued}
+                        onClick={() => setShowAllQueued((old) => !old)}
+                      >
+                        {showAllQueued
+                          ? translate(
+                              "收起待发消息",
+                              "Show fewer queued messages",
+                              "收起待傳送訊息",
+                            )
+                          : translate(
+                              "显示全部待发消息",
+                              "Show all queued messages",
+                              "顯示所有待傳送訊息",
+                            )}
+                      </button>
+                    )}
+                  </section>
+                )}
+                {error && (
+                  <div className="inline-error workbench-error" role="alert">
+                    <b>
+                      {state === "closed"
+                        ? composerCopy("连接已断开")
+                        : composerCopy("未能完成操作")}
+                    </b>
+                    <span>{error}</span>
+                    {v?.modelSetupFailure && (
+                      <button
+                        type="button"
+                        className="link"
+                        data-testid="model-setup-error-action"
+                        onClick={openModelManagement}
+                      >
+                        {tr("管理模型与接入")}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {s.peerWorkspaceApprovals?.map((request) => (
+                  <PeerWorkspaceApproval
+                    key={request.requestId}
+                    request={request}
+                    decide={async (id, approve) => {
+                      if (!v?.sid) throw Error("session_not_active");
+                      await decidePeerWorkspace(v.sid, id, approve);
+                    }}
+                  />
+                ))}
+                {s.asks.map((a) => (
+                  <Ask
+                    key={a.request_id}
+                    a={a}
+                    disabled={approving.includes(a.request_id)}
+                    answer={(d) => void answer(a.request_id, d)}
+                  />
+                ))}
+              </div>
+              <div
+                className={`composer-lock-wrap${
+                  readOnly && !lockedHistory && v?.writerConflict
+                    ? " is-occupied"
+                    : ""
+                }`}
+              >
+                <form
+                  className="composer composer-surface"
+                  aria-hidden={
+                    readOnly && !lockedHistory && v?.writerConflict
+                      ? true
+                      : undefined
+                  }
+                  data-image-drag={imageDrag || undefined}
+                  onDragOver={(event) => {
+                    if (!event.dataTransfer.types.includes("Files")) return;
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = imageInputDisabled
+                      ? "none"
+                      : "copy";
+                    setImageDrag(!imageInputDisabled);
+                  }}
+                  onDragLeave={(event) => {
+                    if (
+                      !event.currentTarget.contains(event.relatedTarget as Node)
+                    )
+                      setImageDrag(false);
+                  }}
+                  onDrop={(event) => {
+                    if (!event.dataTransfer.types.includes("Files")) return;
+                    event.preventDefault();
+                    setImageDrag(false);
+                    if (!imageInputDisabled)
+                      void addImages(Array.from(event.dataTransfer.files));
+                  }}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    send();
+                  }}
+                >
+                  <BrowserAnnotationAttachment
+                    rows={annotationRows}
+                    disabled={waiting || annotationBusy || annotationEditing}
+                    edit={(row) => editAnnotation?.(row)}
+                    remove={(row) => removeAnnotation?.(row)}
+                    detach={() => detachAnnotations?.()}
+                  />
+                  {annotationRows.length > 5 && (
+                    <p className="image-note" role="alert">
+                      {translate(
+                        "每次最多发送 5 条批注，请移除部分批注后重试。",
+                        "Send up to 5 annotations at a time. Remove some annotations first.",
+                        "每次最多傳送 5 條批註，請移除部分批註後重試。",
+                      )}
+                    </p>
+                  )}
+                  {annotationRows.some((row) => !!row.draft.image) &&
+                    (coldImageUnsupported ||
+                      imageRows.length >= MAX_DRAFT_IMAGES) && (
+                      <p className="image-note" role="alert">
+                        {translate(
+                          "批注截图需要一个图片附件名额及支持图片的模型。请调整图片或模型后发送。",
+                          "Annotation screenshots need one image attachment slot and a model that supports images.",
+                          "批註截圖需要一個圖片附件名額及支援圖片的模型。請調整圖片或模型後傳送。",
+                        )}
+                      </p>
+                    )}
+                  <ImageDraftStrip
+                    rows={imageRows}
+                    remove={(id) => {
+                      removeImage(id);
+                      input.current?.focus({ preventScroll: true });
+                    }}
+                    disabled={waiting}
+                  />
+                  {imageRows.length > 0 && coldImageUnsupported && (
+                    <p className="image-note" role="status">
+                      {translate(
+                        "此模型尚未支持用户图片。请选择支持图片的模型，或移除图片后发送文字。",
+                        "User images are not supported by this model. Choose a supported model, or remove images to send text.",
+                        "此模型尚未支援使用者圖片。請選擇支援圖片的模型，或移除圖片後傳送文字。",
+                      )}
+                    </p>
+                  )}
+                  <span className="desktop-sr-only" id="compose-hint">
+                    {sendHint}
+                  </span>
+                  <textarea
+                    aria-label={tr("消息")}
+                    data-testid="composer-input"
+                    ref={input}
+                    rows={1}
+                    aria-describedby="compose-hint"
+                    title={sendHint}
+                    disabled={!project || lockedHistory}
+                    placeholder={
+                      project
+                        ? lockedHistory
+                          ? tr("当前会话仅可阅读")
+                          : running
+                            ? followUp === "queue"
+                              ? tr("添加待发消息…")
+                              : tr("添加本轮指示…")
+                            : tr("向 Clew 描述任务…")
+                        : tr("先打开一个本地项目…")
+                    }
+                    value={draft}
+                    onPaste={(event) => {
+                      const files = Array.from(
+                        event.clipboardData.items,
+                      ).flatMap((item) =>
+                        item.kind === "file" && item.type.startsWith("image/")
+                          ? [item.getAsFile()].filter(
+                              (file): file is File => !!file,
+                            )
+                          : [],
+                      );
+                      if (!files.length) return; // Preserve native pure-text paste and IME behavior.
+                      const text = event.clipboardData.getData("text/plain");
+                      if (!text) event.preventDefault();
+                      if (!imageInputDisabled) void addImages(files);
+                    }}
+                    onInput={(e) => {
+                      const range = inputRange.current;
+                      inputRange.current = undefined;
+                      change(e.currentTarget.value, {
+                        range,
+                        caret: e.currentTarget.selectionStart,
+                      });
+                    }}
+                    onCompositionStart={() => {
+                      composing.current = true;
+                    }}
+                    onCompositionEnd={() => {
+                      composing.current = false;
+                    }}
+                    onFocus={() => setEditorFocused(true)}
+                    onBlur={() => {
+                      setEditorFocused(false);
+                      composing.current = false;
+                    }}
+                    onKeyDown={(e) => {
+                      const editor = e.currentTarget;
+                      if (
+                        !e.defaultPrevented &&
+                        !composing.current &&
+                        !e.nativeEvent.isComposing &&
+                        !e.altKey &&
+                        !e.ctrlKey &&
+                        !e.metaKey &&
+                        !e.shiftKey &&
+                        editor.selectionStart === editor.selectionEnd
+                      ) {
+                        const caret = editor.selectionStart;
+                        const selected = draftSkills.find((binding) =>
+                          e.key === "Backspace"
+                            ? binding.start < caret && caret <= binding.end
+                            : e.key === "Delete" &&
+                              binding.start <= caret &&
+                              caret < binding.end,
+                        );
+                        if (selected) {
+                          e.preventDefault();
+                          change(
+                            draft.slice(0, selected.start) +
+                              draft.slice(selected.end),
+                            { range: selected },
+                          );
+                          requestAnimationFrame(() =>
+                            editor.setSelectionRange(
+                              selected.start,
+                              selected.start,
+                            ),
+                          );
+                          return;
+                        }
+                      }
+                      if (
+                        !e.defaultPrevented &&
+                        !composing.current &&
+                        submitsComposer(
+                          e.nativeEvent,
+                          sendKey,
+                          mac,
+                          e.currentTarget.value,
+                        )
+                      ) {
+                        e.preventDefault();
+                        send();
+                      }
+                    }}
+                  />
+                  {project &&
+                    !lockedHistory &&
+                    editorFocused &&
+                    !drawerOpen &&
+                    !workspaceExpanded &&
+                    !!candidates.length && (
+                      <SlashCandidates
+                        commands={candidates}
+                        inputRef={input}
+                        composing={composing}
+                        onPick={(name) => {
+                          change(name);
+                          dismissSlash(name);
+                          input.current?.focus();
+                        }}
+                        onDismiss={() => dismissSlash(draft)}
+                      />
+                    )}
+                  {project && !lockedHistory && (
+                    <InlineReferences
+                      key={"files:" + (v?.key || project.id)}
+                      projectId={project.id}
+                      sessionId={hasOwner ? v?.sid : undefined}
+                      inputRef={input}
+                      draft={draft}
+                      onChange={(text, range) => change(text, { range })}
+                    />
+                  )}
+                  {project && !lockedHistory && (
+                    <InlineSkills
+                      key={"skills:" + (v?.key || project.id)}
+                      projectId={project.id}
+                      inputRef={input}
+                      draft={draft}
+                      bindings={draftSkills}
+                      onPick={(range, skill) => {
+                        if (draftSkills.length >= MAX_DRAFT_SKILLS) {
+                          showErr(composerCopy("此草稿已达到技能引用上限。"));
+                          return false;
+                        }
+                        const token = "$" + skill.name;
+                        const tail = draft.slice(range.end);
+                        const separator = /^\s/u.test(tail) ? "" : " ";
+                        change(
+                          draft.slice(0, range.start) +
+                            token +
+                            separator +
+                            tail,
+                          {
+                            range,
+                            skill: {
+                              ...skill,
+                              start: range.start,
+                              end: range.start + token.length,
+                            },
+                          },
+                        );
+                        return true;
+                      }}
+                    />
+                  )}
+                  <ComposerToolbar
+                    key={project.id}
+                    project={project}
+                    projects={composerProjects}
+                    sharedSettings={composerSettings}
+                    staleReasoningRequest={
+                      hasOwner && s.failureKind === "reasoning_selection_stale"
+                        ? `${s.thread}:${s.initialInput ?? "local"}`
+                        : undefined
+                    }
+                    showContext={showContext}
+                    onManageModels={openModelManagement}
+                    onModelSetupState={setSetupNeeded}
+                    onColdModel={setColdProjection}
+                    contextMeasurement={
+                      hasOwner &&
+                      s.contextMeasurement &&
+                      s.contextMeasurement.thread === s.thread &&
+                      (!v?.tid || v.tid === s.contextMeasurement.thread)
+                        ? s.contextMeasurement
+                        : undefined
+                    }
+                    fresh={!v?.tid && !s.thread && empty}
+                    locked={lockedHistory}
+                    connected={hasOwner}
+                    activeModel={
+                      hasOwner &&
+                      s.observedModel?.thread === s.thread &&
+                      (!v?.tid || v.tid === s.observedModel?.thread)
+                        ? (s.observedModel?.value ?? undefined)
+                        : undefined
+                    }
+                    waiting={waiting || historyBusy}
+                    opening={projectOpening}
+                    workingModel={
+                      hasOwner
+                        ? v?.workingModel
+                        : v?.tid
+                          ? (v?.base?.workingModel ?? undefined)
+                          : workbenchModel
+                    }
+                    running={running}
+                    selectModel={chooseWorkingModel}
+                    permissionMode={
+                      (permissionThread ? undefined : draftPermission) ??
+                      permission?.mode
+                    }
+                    permissionThread={!!permissionThread}
+                    permissionLive={!!permissionSession}
+                    permissionAutoAvailable={
+                      (permission as PermissionState | undefined)?.autoAvailable
+                    }
+                    permissionPending={s.asks.length > 0}
+                    permissionReadFailed={
+                      !!permissionKey &&
+                      permissionRead?.key === permissionKey &&
+                      !permission
+                    }
+                    retryPermission={() => retryPermission((n) => n + 1)}
+                    choosePermission={(mode) =>
+                      choosePermission(mode, permission)
+                    }
+                    onProject={chooseComposerProject}
+                    onOpenProject={openComposerProject}
+                    onSkills={() =>
+                      openSkills(
+                        !running && !waiting && !historyBusy && !lockedHistory
+                          ? beginReference()
+                          : undefined,
+                      )
+                    }
+                    onImages={() => {
+                      const editor = input.current;
+                      void pickImages().finally(() => {
+                        if (
+                          editor?.isConnected &&
+                          document.activeElement === document.body
+                        )
+                          editor.focus({ preventScroll: true });
+                      });
+                    }}
+                    imagesDisabled={imageInputDisabled || imageRows.length >= 4}
+                    beginReference={beginReference}
+                    onReferenceError={showErr}
+                    resumeTyping={() =>
+                      input.current?.focus({ preventScroll: true })
+                    }
+                    phase={
+                      waiting && !hasOwner && !running ? (
+                        <span className="compose-phase" role="status">
+                          {tr("正在准备会话")}
+                        </span>
+                      ) : null
+                    }
+                    actions={
+                      <>
+                        {showStop && !primaryStops && (
+                          <button
+                            data-testid="stop"
+                            className="round stop"
+                            title={tr("停止")}
+                            aria-label={tr("停止")}
+                            type="button"
+                            disabled={!canStop}
+                            onClick={stop}
+                          >
+                            <Icon n="stop" size={14} />
+                          </button>
+                        )}
+                        <button
+                          className={
+                            primaryStops ? "round send stop" : "round send"
+                          }
+                          type={primaryStops ? "button" : "submit"}
+                          data-testid={primaryStops ? "stop" : "send"}
+                          aria-label={primaryStops ? tr("停止") : sendLabel}
+                          title={primaryStops ? tr("停止") : sendLabel}
+                          disabled={
+                            primaryStops
+                              ? !canStop
+                              : !canSubmit && !usageCommand
+                          }
+                          onClick={primaryStops ? stop : undefined}
+                        >
+                          <Icon
+                            n={primaryStops ? "stop" : "send"}
+                            size={primaryStops ? 14 : 18}
+                          />
+                        </button>
+                      </>
+                    }
+                  />
+                </form>
+                {readOnly && !lockedHistory && v?.writerConflict && (
+                  <div
+                    className="composer-occupied-mask"
+                    role="alert"
+                    data-testid="writer-conflict"
+                  >
+                    <div className="composer-occupied-body">
+                      <div className="composer-occupied-title">
+                        <Icon n="lock" size={15} />
+                        <strong>
+                          {translate(
+                            "当前会话正由另一个客户端占用",
+                            "This conversation is currently in use by another client",
+                            "目前對話正由另一個用戶端佔用",
+                          )}
+                        </strong>
+                        {!!draft.trim() && (
+                          <span className="composer-occupied-draft">
+                            · {composerCopy("未发草稿仍在。")}
+                          </span>
+                        )}
+                      </div>
+                      <div className="composer-occupied-actions">
+                        {onRefreshOccupied && (
+                          <button
+                            type="button"
+                            className="ghost"
+                            data-testid="occupied-refresh"
+                            onClick={onRefreshOccupied}
+                          >
+                            {translate(
+                              "刷新状态",
+                              "Refresh status",
+                              "重新整理狀態",
+                            )}
+                          </button>
+                        )}
+                        {onForkOccupied && (
+                          <button
+                            type="button"
+                            className="primary"
+                            data-testid="occupied-fork"
+                            onClick={onForkOccupied}
+                          >
+                            <Icon n="branch" size={14} />
+                            <span>
+                              {translate(
+                                "从此聊天分叉对话",
+                                "Fork from this conversation",
+                                "從此聊天分叉對話",
+                              )}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+      {agentsOpen && project && parentThread && (
+        <ChildRecords
+          key={JSON.stringify([project.id, parentThread])}
+          pid={project.id}
+          parent={parentThread}
+          catalog={childCatalog}
+          sessionId={hasOwner ? v?.sid : undefined}
+          close={closeAgents}
+        />
+      )}
+    </main>
+  );
+}
