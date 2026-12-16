@@ -168,10 +168,14 @@ fn unknown_profile_is_rejected_after_resolving_a_valid_target() {
             .output()
             .unwrap();
         assert!(!output.status.success());
-        assert_eq!(
-            String::from_utf8(output.stderr).unwrap().trim(),
-            "Unknown model profile: missing"
-        );
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        // A contended diagnostic sink can report its health before the CLI error.
+        let errors: Vec<_> = stderr
+            .trim()
+            .lines()
+            .filter(|line| !line.starts_with("Diagnostic logging: dropped="))
+            .collect();
+        assert_eq!(errors, ["Unknown model profile: missing"], "{stderr}");
     }
     assert_eq!(fs::read(state).unwrap(), before);
     fs::remove_dir_all(root).unwrap();
@@ -241,20 +245,23 @@ fn siwc_cli_refuses_account_storage_inside_bound_repository_before_creating_auxi
     assert_eq!(fs::read_to_string(&config).unwrap(), document.to_string());
     let log = create_managed_thread(&data, &repository, "fixture-thread");
     let before = fs::read(&log).unwrap();
+    // An implicit invalid global default is ignored on resume so the saved
+    // thread can restore its own model. Explicitly request this account model
+    // to exercise the restriction using the repository bound to the thread.
     let resumed = with_application_data(application_command(), &data)
         .args(["tui", "--config"])
         .arg(&config)
-        .arg("--resume")
-        .arg("fixture-thread")
+        .args(["--profile", "account-model", "--resume", "fixture-thread"])
         .output()
         .unwrap();
     assert!(!resumed.status.success());
+    let error = String::from_utf8(resumed.stderr).unwrap();
     assert!(
-        String::from_utf8(resumed.stderr)
-            .unwrap()
-            .contains("Configuration path is restricted")
+        error.contains("Configuration path is restricted"),
+        "{error}"
     );
     assert!(!repository.join("fixture-config.json.siwc").exists());
+    assert_eq!(fs::read_to_string(&config).unwrap(), document.to_string());
     assert_eq!(fs::read(&log).unwrap(), before);
     assert!(
         fs::canonicalize(&root)
