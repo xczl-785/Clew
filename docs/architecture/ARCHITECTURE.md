@@ -10,7 +10,7 @@ Clew 的本地 Rust Harness 是执行与持久事实的所有者。Desktop 与 T
 | --- | --- | --- |
 | 组合入口与客户端 | `src/main.rs`、`src/application_host.rs` 装配服务与管理宿主资源寿命；`src/app_server/` 适配本机协议；`src/tui.rs`、Electron/React 持有客户端交互与可重建展示 | 不绕过会话、权限和持久边界；不直接改写模型 History |
 | 运行编排 | `src/agent/` 持有 Turn/Step、输入接纳、模型请求与重试、工具批次、压缩的接纳及终态提交 | 不负责 HTTP、直接文件访问、客户端渲染或第二份 History |
-| 模型配置与访问 | `src/model_management.rs` 的诊断、配置与目录操作；`src/model_runtime.rs` 的当前服务、目标与路由；`src/model/` 的传输、协议投影、用量与错误归类 | 不决定 Turn 何时停止、是否重试或提交事实 |
+| 模型配置与访问 | `src/model_management.rs` 协调模型管理命令，`src/model_management/` 分担视图、配置、凭据与目录；`src/model_runtime.rs` 持有当前选择及切换，`src/model_runtime/` 分离冻结模型快照、Skills 发现和会话装配；`src/model/` 的传输、协议投影、用量与错误归类 | 不决定 Turn 何时停止、是否重试或提交事实 |
 | History 与持久化 | `src/history/` 拥有有序对话、Call/Output 与 Provider 调用关联；`src/thread_store.rs` 拥有日志、独占写者、关联验证、读回与恢复投影 | Store 不决定何时接纳输入或结束执行；展示投影不回写事实 |
 | 仓库与权限 | `src/repository/` 管理绑定和单次读写视图；`src/permissions.rs` 做可执行权限判定，宿主组合当前有效权限 | 仓库身份、旧 History 和 World State 描述都不授予权限 |
 | 工具与受限命令 | `src/tools/` 拥有工具身份、输入输出契约、分发与 handler；执行域监督命令生命周期和回收；应用显式装配写入和命令能力 | 工具不拥有 Turn 或 History，不在各 handler 重建同一权限规则 |
@@ -21,11 +21,11 @@ Rust workspace 的主包为 `clew`。独立 crate 负责 [Responses 协议校验
 
 ### Subagent 运行时与应用适配
 
-子 Agent 的执行席位、驻留驱动与消息输入归运行时。关系发现与永久关闭元数据归目录；持久遗留事实与独占写权仍归 Thread Store。卸载会话不等于永久关闭身份；普通消息不隐式恢复。视图使用只读协作 facade，不消费邮箱、派工或启停执行。见[子 Agent 能力](../capabilities/subagents.md)、[交互展示架构](interaction.md#read-only-collaboration-routes)。
+子 Agent 的执行席位、驻留驱动与消息输入归运行时。关系发现与永久关闭元数据归目录；持久遗留事实与独占写权仍归 Thread Store。卸载会话不等于永久关闭身份；普通消息不隐式恢复。视图使用只读协作 facade，不消费邮箱、派工或启停执行。应用工具的参数解析、分派与模型选择在 `src/subagent_tools/`，运行席位和会话生命周期仍由同一协调所有者管理。见[子 Agent 能力](../capabilities/subagents.md)、[交互展示架构](interaction.md#read-only-collaboration-routes)。
 
 ### 持久化、执行与凭据的落点
 
-- `JsonlThreadStore` 拥有持久日志、排序、锁及修复；`thread_store::projection` 只重建投影，不读写文件。只读句柄只看已提交水位，不获得 writer 权限，展示不把虚拟修复当作已提交事实。恢复重新校验绑定，不尝试恢复旧连接、工具进程或 Session；见[持久恢复契约](../contracts/PERSISTENCE_CONTRACT.md)。
+- `JsonlThreadStore` 拥有持久日志、排序、锁及修复；`thread_store::projection` 只重建投影，不读写文件。内部 `record`、`recovery`、`file_io` 分别拥有记录表示、修复判定与文件进入边界；记录与修复仍由同一 Store 以原顺序接纳和提交。只读句柄只看已提交水位，不获得 writer 权限，展示不把虚拟修复当作已提交事实。恢复重新校验绑定，不尝试恢复旧连接、工具进程或 Session；见[持久恢复契约](../contracts/PERSISTENCE_CONTRACT.md)。
 - `ToolExecutionRuntime` 拥有未退场的工作及资源许可；掉线、取消或界面切会话不等于底层已经退出，迟到结果不能改写已提交 Output。审批 broker 决定准入，客户端只呈现请求，不从历史重放授权。执行后端按平台报告回收范围，不能以同一布尔值抹平平台区别；见[命令能力](../capabilities/restricted-commands.md)。
 - `LocalDataRoot` 只解析 `~/.clew` 并派生存储位置，不授予读写或迁移数据。会话目录服务拥有工作区分区与命名，不自行构造持久事件；显式配置位置与默认根互不替代，模型凭据独立于对话日志。见[本地数据指南](../guides/local-data.md)。
 - `SessionPort` 拥有单个 Agent 与观察、审批生命周期。客户端不持有原始执行对象；切换会话不在旧 Agent 中改写 History，运行投影不作为恢复输入。i18n 与设置由 `src/i18n/` 和 `src/application_settings/` 持有，只改变展示与应用偏好，不参与模型事实。
