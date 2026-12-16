@@ -69,8 +69,8 @@ try {
   });
   await by("model-setup-service-name").fill(addService);
   await by("model-setup-endpoint").fill(endpoint);
-  await by("model-setup-protocol").selectOption("chat_completions");
   await by("model-setup-model-id").fill("first-synthetic-model");
+  await by("model-setup-protocol").selectOption("chat_completions");
   await modal.getByRole("button", { name: "添加服务", exact: true }).click();
   await modal.waitFor({ state: "hidden" });
   const first = await config();
@@ -125,7 +125,9 @@ try {
   await editor
     .getByLabel("模型 ID", { exact: true })
     .fill("explicit-synthetic-model");
-  await editor.getByRole("combobox").selectOption("chat_completions");
+  await editor
+    .getByRole("combobox", { name: "协议", exact: true })
+    .selectOption("chat_completions");
   const explicit = editor.getByRole("checkbox", {
     name: "设为共享默认模型",
     exact: true,

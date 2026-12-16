@@ -60,4 +60,12 @@ node scripts/test-rich.mjs
 npm run format:check
 ```
 
+定向 renderer 检查统一放在 `test/renderer/`；原生或隔离集成检查在 `test/e2e/`。模型设置按责任复验，不再运行旧的全页 `model-management-check.mjs` 与内联表单 `model-management-parity-check.mjs`。旧脚本的完整历史可从 Git 查看；它们各自假定首次自动选默认模型、行内配置与断开后仍保留关联模型，这些不是现行契约。
+
+- `test/e2e/desktop-explicit-startup-model-check.mjs`：原生首次配置保留草稿，显式选择后才发送，选定后保存工作选择，以及显式设为共享默认。
+- `test/e2e/service-credential-management-check.mjs`：原生取消、并发版本冲突、按服务断开、保留历史和其他服务；ChatGPT 解绑不撤销共享授权。
+- `test/e2e/model-intake-renderer-headless-check.mjs`：现行服务弹窗、未保存端点保护、目录错误 401/403/404/超时及隐藏供应方原文、重试、取消时焦点恢复、显式添模不改变默认、精准 IPC。
+- `test/renderer/gemini-settings-check.mjs`：Vertex ADC/Key 与 Developer 独立接入和断开、目录失败保留模型、搜索、密钥替换、中英繁与窄窗。新版按服务弹窗与独立模型页交互。
+- 协议与能力单项继续由 `test/e2e/model-protocol-choice-headless-check.mjs`、`model-tool-image-renderer-headless-check.mjs`、`model-custom-tools-renderer-headless-check.mjs` 复验；旧大脚本里的历史 UI 细节不视为新版逐断言回归。
+
 Rust 部分从上一级 `Clew` 执行 `cargo test --offline --workspace -- --test-threads=1`；首次运行前须已取得 Cargo 依赖。

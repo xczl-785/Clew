@@ -1,6 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
+import { build } from "esbuild";
+import { fileURLToPath } from "node:url";
+
+const { outputFiles } = await build({
+  entryPoints: [
+    fileURLToPath(
+      new URL("../../src/renderer/composer-delivery.ts", import.meta.url),
+    ),
+  ],
+  bundle: true,
+  write: false,
+  platform: "node",
+  format: "cjs",
+  target: "node22",
+});
+const module = { exports: {} };
+new Function("module", "exports", outputFiles[0].text)(module, module.exports);
+const {
   assignQueueIds,
   claimQueueSteer,
   queueItems,
@@ -9,7 +26,7 @@ import {
   queueSteerAfterRestart,
   recoverDelivery,
   cancelledSteer,
-} from "../../src/renderer/composer-delivery.ts";
+} = module.exports;
 
 const initial = () =>
   assignQueueIds(

@@ -45,6 +45,12 @@ let state = {
 };
 const calls = [];
 let refreshCount = 0;
+const catalogFailures = [
+  ["model_access_http_401", /HTTP 401.*认证失败/],
+  ["model_access_http_403", /HTTP 403.*访问被拒绝/],
+  ["model_access_http_404", /HTTP 404.*不代表模型调用不可用/],
+  ["model_access_timeout", /请求超时.*检查网络和服务状态/],
+];
 assert.equal(outputFiles.length, 2);
 const browser = await chromium.launch({
   headless: true,
@@ -94,13 +100,14 @@ try {
     assert.equal(version, state.version);
     assert.equal(params.serviceId, saved.id);
     if (params.action === "refresh") {
-      if (++refreshCount === 1)
+      const failure = catalogFailures[refreshCount++];
+      if (failure)
         return {
           ...state,
           services: [
             {
               ...saved,
-              catalogErrorCode: "model_access_http_404",
+              catalogErrorCode: failure[0],
               catalogError: "fixture-upstream-text-must-not-be-rendered",
             },
           ],
@@ -163,32 +170,37 @@ try {
   }
   const service = page.getByTestId("model-service-row");
   await service.getByRole("button", { name: "编辑", exact: true }).click();
-  const editor = service.getByTestId("model-service-form");
-  await editor.getByText(saved.displayName, { exact: true }).waitFor();
+  const editor = page.getByTestId("model-service-dialog");
+  await editor
+    .getByRole("heading", { name: new RegExp(saved.displayName) })
+    .waitFor();
   assert.equal(await editor.getByLabel("接入名称", { exact: true }).count(), 0);
-  const query = service.getByRole("button", { name: "查询模型", exact: true });
-  const endpoint = service.getByTestId("model-setup-endpoint");
+  const query = editor.getByRole("button", { name: "查询模型", exact: true });
+  const endpoint = editor.getByTestId("model-setup-endpoint");
   await endpoint.fill("http://127.0.0.1:9080/v1");
   assert(await query.isDisabled());
-  await service.getByRole("button", { name: "取消", exact: true }).click();
+  await editor.getByRole("button", { name: "取消", exact: true }).click();
   assert.deepEqual(calls, []);
   await service.getByRole("button", { name: "编辑", exact: true }).click();
   assert.equal(await endpoint.inputValue(), saved.baseUrl);
+  for (const [index, [, message]] of catalogFailures.entries()) {
+    await query.click();
+    await service.getByText(message).waitFor({ state: "attached" });
+    assert.equal(await page.getByText(/fixture-upstream-text/).count(), 0);
+    assert.equal(
+      await editor.getByText("Catalog member", { exact: true }).count(),
+      0,
+    );
+    assert.equal(calls.length, index + 1);
+    assert.equal(state.profiles.length, 0);
+  }
   await query.click();
-  await service.getByText(/HTTP 404.*不代表模型调用不可用/).waitFor();
-  assert.equal(await service.getByText(/fixture-upstream-text/).count(), 0);
-  assert.equal(
-    await service.getByText("Catalog member", { exact: true }).count(),
-    0,
-  );
-  assert.equal(calls.length, 1);
+  await editor.getByText("Catalog member", { exact: true }).waitFor();
+  assert.equal(await service.getByText(catalogFailures.at(-1)[1]).count(), 0);
+  const catalogCalls = catalogFailures.length + 1;
+  assert.equal(calls.length, catalogCalls);
   assert.equal(state.profiles.length, 0);
-  await query.click();
-  await service.getByText("Catalog member", { exact: true }).waitFor();
-  assert.equal(await service.getByText(/HTTP 404/).count(), 0);
-  assert.equal(calls.length, 2);
-  assert.equal(state.profiles.length, 0);
-  const add = service.getByRole("button", { name: "添加", exact: true });
+  const add = editor.getByRole("button", { name: "添加", exact: true });
   const dialog = page.getByRole("dialog", { name: "添加模型", exact: true });
   await add.click();
   assert.equal(
@@ -203,7 +215,7 @@ try {
   );
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, catalogCalls);
   await page.waitForFunction(
     () => document.activeElement?.textContent?.trim() === "添加",
   );
@@ -211,6 +223,8 @@ try {
   await dialog.locator("button[type=submit]").click();
   await dialog.waitFor({ state: "hidden" });
   assert.equal(state.defaultProfile, null);
+  await editor.getByRole("button", { name: "取消", exact: true }).click();
+  await editor.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "模型", exact: true }).click();
   await page.getByText("Catalog member", { exact: true }).waitFor();
   await page.getByRole("button", { name: "服务", exact: true }).click();
@@ -218,7 +232,7 @@ try {
   await service.waitFor({ state: "hidden" });
   assert.equal(state.profiles.length, 0);
   assert.deepEqual(errors, []);
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, catalogCalls + 2);
   console.log(
     "PASS Custom edit, safe directory failure/retry, candidate cancel/focus, explicit add without default and exact disconnect IPC",
   );

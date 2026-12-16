@@ -193,14 +193,15 @@ try {
   });
   await page.addScriptTag({ content: js });
   await page.evaluate(() => window.renderFixture());
+  const serviceDialog = page.getByTestId("model-service-dialog");
   const section = page.locator(".model-section-switcher");
   await section.getByRole("button", { name: "服务", exact: true }).click();
   const developer = page.locator(
     '[data-testid="model-provider-row"][data-backend="gemini_developer"]',
   );
   await developer.getByRole("button", { name: "连接", exact: true }).click();
-  await developer.getByLabel("接入名称").fill("Developer fixture");
-  await developer.getByTestId("model-service-save").click();
+  await serviceDialog.getByLabel("接入名称").fill("Developer fixture");
+  await serviceDialog.getByTestId("model-service-save").click();
   assert.equal(
     (await page.evaluate(() => window.fixture.calls)).length,
     1,
@@ -216,7 +217,7 @@ try {
       serviceId,
     );
     assert.deepEqual(zero, [], "connection save does not synthesize profiles");
-    await card.getByRole("button", { name: "查看模型", exact: true }).click();
+    await section.getByRole("button", { name: "模型", exact: true }).click();
     const group = page.locator(".model-visibility-group").filter({
       has: page.getByRole("button", { name, exact: true }),
     });
@@ -240,7 +241,7 @@ try {
     );
     assert.equal(
       await group.getByRole("button", { name: /编辑模型/ }).count(),
-      0,
+      5,
     );
     assert.equal(
       await group.getByRole("button", { name: /使用自动预算/ }).count(),
@@ -277,6 +278,18 @@ try {
     "Developer fixture",
   );
   assert.equal(await group.getByText(/不代表|无法验证/).count(), 0);
+  const searchModels = page.getByLabel("搜索模型", { exact: true });
+  const beforeSearch = (await calls()).length;
+  await searchModels.fill("Directory choice 3");
+  await group.getByText("Directory choice 3", { exact: true }).waitFor();
+  assert.equal(await group.getByTestId("model-setup-row").count(), 1);
+  await searchModels.fill("no matching fixture");
+  assert.equal(await group.getByTestId("model-setup-row").count(), 0);
+  await searchModels.clear();
+  await group.getByText("Directory choice 5", { exact: true }).waitFor();
+  assert.equal(await group.getByTestId("model-setup-row").count(), 5);
+  assert.equal((await calls()).length, beforeSearch);
+
   await group
     .getByRole("button", { name: "刷新模型：Developer fixture" })
     .click();
@@ -291,28 +304,31 @@ try {
     '[data-testid="model-provider-row"][data-backend="google_vertex"]',
   );
   await vertex.getByRole("button", { name: "连接", exact: true }).click();
-  assert.equal(await vertex.getByLabel("认证方式").inputValue(), "google_adc");
   assert.equal(
-    await vertex.getByLabel("位置", { exact: true }).inputValue(),
+    await serviceDialog.getByLabel("认证方式").inputValue(),
+    "google_adc",
+  );
+  assert.equal(
+    await serviceDialog.getByLabel("位置", { exact: true }).inputValue(),
     "global",
   );
   assert.equal(
-    await vertex.locator('[data-testid="protected-key-field"]').count(),
+    await serviceDialog.locator('[data-testid="protected-key-field"]').count(),
     0,
   );
   assert.equal(
-    await vertex
+    await serviceDialog
       .getByText("gcloud auth application-default login", { exact: true })
       .count(),
     1,
   );
   assert.equal(
-    await vertex.getByRole("textbox").count(),
+    await serviceDialog.getByRole("textbox").count(),
     3,
     "name, resource project, and location only",
   );
   const beforeVertex = await page.evaluate(() => window.fixture.calls.length);
-  await vertex.getByTestId("model-service-save").click();
+  await serviceDialog.getByTestId("model-service-save").click();
   assert.equal(
     await page.evaluate(() => window.fixture.calls.length),
     beforeVertex,
@@ -325,9 +341,9 @@ try {
       fullPage: true,
     });
   }
-  await vertex.getByLabel("接入名称").fill("Vertex fixture");
-  await vertex.getByLabel("资源项目 ID").fill("fixture-project");
-  await vertex.getByTestId("model-service-save").click();
+  await serviceDialog.getByLabel("接入名称").fill("Vertex fixture");
+  await serviceDialog.getByLabel("资源项目 ID").fill("fixture-project");
+  await serviceDialog.getByTestId("model-service-save").click();
   const vs = (await page.evaluate(() => window.fixture.calls))
     .filter((c) => c.op === "save")
     .at(-1);
@@ -369,9 +385,9 @@ try {
     });
   }
   await page.evaluate(() => window.renderFixture("service-1"));
-  await savedVertex.getByLabel("资源项目 ID").waitFor();
+  await serviceDialog.getByLabel("资源项目 ID").waitFor();
   assert.equal(
-    await savedVertex.getByLabel("位置", { exact: true }).inputValue(),
+    await serviceDialog.getByLabel("位置", { exact: true }).inputValue(),
     "global",
   );
   assert.equal(
@@ -380,35 +396,42 @@ try {
       .count(),
     0,
   );
-  await savedVertex.getByLabel("位置", { exact: true }).fill("us-central1");
-  await savedVertex.getByTestId("model-service-save").click();
+  await serviceDialog.getByLabel("位置", { exact: true }).fill("us-central1");
+  await serviceDialog.getByTestId("model-service-save").click();
   await savedVertex
     .getByText("资源项目 ID: fixture-project · 位置: us-central1")
     .waitFor();
   // ADC mode is fixed on saved connections. Create Key in the same Vertex entry.
   await savedVertex.getByRole("button", { name: "编辑", exact: true }).click();
-  assert.equal(await savedVertex.getByLabel("认证方式").count(), 0);
+  assert.equal(await serviceDialog.getByLabel("认证方式").count(), 0);
   assert.equal(
-    await savedVertex.locator("[data-protected-key-field]").count(),
+    await serviceDialog.locator("[data-protected-key-field]").count(),
     0,
   );
-  await savedVertex.getByRole("button", { name: "取消", exact: true }).click();
+  await serviceDialog
+    .getByRole("button", { name: "取消", exact: true })
+    .click();
   await vertex.getByRole("button", { name: "连接", exact: true }).click();
-  await vertex.getByLabel("认证方式").selectOption("protected");
-  await vertex.getByLabel("接入名称").fill("Vertex Key fixture");
-  assert.equal(await vertex.getByLabel("资源项目 ID").count(), 0);
-  assert.equal(await vertex.getByLabel("位置", { exact: true }).count(), 0);
+  await serviceDialog.getByLabel("认证方式").selectOption("protected");
+  await serviceDialog.getByLabel("接入名称").fill("Vertex Key fixture");
+  assert.equal(await serviceDialog.getByLabel("资源项目 ID").count(), 0);
   assert.equal(
-    await vertex.getByText("gcloud auth application-default login").count(),
+    await serviceDialog.getByLabel("位置", { exact: true }).count(),
     0,
   );
-  await vertex
+  assert.equal(
+    await serviceDialog
+      .getByText("gcloud auth application-default login")
+      .count(),
+    0,
+  );
+  await serviceDialog
     .locator("[data-protected-key-field]")
     .evaluate((el) => el.scrollIntoView({ block: "center" }));
   await page.waitForFunction(
     () =>
       !document.querySelector(
-        '[data-testid="model-provider-row"][data-backend="google_vertex"] [data-testid="model-service-save"]',
+        '[data-testid="model-service-dialog"] [data-testid="model-service-save"]',
       ).disabled,
   );
   if (output)
@@ -417,7 +440,7 @@ try {
       fullPage: true,
     });
   const beforeKey = await page.evaluate(() => window.fixture.calls.length);
-  await vertex.getByTestId("model-service-save").click();
+  await serviceDialog.getByTestId("model-service-save").click();
   const keyCreate = (await page.evaluate(() => window.fixture.calls)).at(-1);
   assert.deepEqual(keyCreate, {
     op: "save",
@@ -440,20 +463,21 @@ try {
     "Vertex Key fixture",
   );
   await page.evaluate(() => window.renderFixture("service-2"));
-  await savedKey.getByLabel("接入名称").waitFor();
+  await serviceDialog.getByLabel("接入名称").waitFor();
   assert.equal(
-    await savedKey.getByLabel("认证方式").count(),
+    await serviceDialog.getByLabel("认证方式").count(),
     0,
     "saved Key cannot switch to ADC",
   );
-  assert.equal(await savedKey.getByLabel("资源项目 ID").count(), 0);
+  assert.equal(await serviceDialog.getByLabel("资源项目 ID").count(), 0);
   assert.equal(
-    await savedKey.locator("[data-protected-key-field]").count(),
+    await serviceDialog.locator("[data-protected-key-field]").count(),
     0,
     "saved secret is never loaded into renderer",
   );
-  await savedKey.getByTestId("model-service-save").click();
-  const kept = (await page.evaluate(() => window.fixture.calls)).at(-1);
+  await serviceDialog.getByTestId("model-service-save").click();
+  await serviceDialog.waitFor({ state: "hidden" });
+  const kept = (await calls()).filter((call) => call.op === "save").at(-1);
   assert.deepEqual(kept.d, {
     serviceId: "service-2",
     serviceName: "Vertex Key fixture",
@@ -463,12 +487,14 @@ try {
   await page.evaluate(() => {
     window.fixture.keyPresent = false;
   });
-  await savedKey.getByRole("button", { name: "更换密钥", exact: true }).click();
-  await savedKey
+  await serviceDialog
+    .getByRole("button", { name: "更换密钥", exact: true })
+    .click();
+  await serviceDialog
     .locator("[data-protected-key-field]")
     .evaluate((el) => el.scrollIntoView({ block: "center" }));
   assert.equal(
-    await savedKey.getByTestId("model-service-save").isDisabled(),
+    await serviceDialog.getByTestId("model-service-save").isDisabled(),
     true,
     "cleared replacement cannot discard saved credential",
   );
@@ -478,7 +504,7 @@ try {
   await page.waitForFunction(
     () =>
       !document.querySelector(
-        '[data-service="service-2"] [data-testid="model-service-save"]',
+        '[data-testid="model-service-dialog"] [data-testid="model-service-save"]',
       ).disabled,
   );
   for (const [locale, help] of [
@@ -488,7 +514,7 @@ try {
   ]) {
     await page.evaluate((l) => window.setLanguage(l), locale);
     await page.setViewportSize({ width: 680, height: 850 });
-    await savedKey.getByText(help, { exact: false }).waitFor();
+    await serviceDialog.getByText(help, { exact: false }).waitFor();
     assert.equal(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -501,8 +527,9 @@ try {
       path: path.join(output, "vertex-key-replace-narrow.png"),
       fullPage: true,
     });
-  await savedKey.getByTestId("model-service-save").click();
-  const replaced = (await page.evaluate(() => window.fixture.calls)).at(-1);
+  await serviceDialog.getByTestId("model-service-save").click();
+  await serviceDialog.waitFor({ state: "hidden" });
+  const replaced = (await calls()).filter((call) => call.op === "save").at(-1);
   assert.deepEqual(replaced.d, {
     serviceId: "service-2",
     serviceName: "Vertex Key fixture",
@@ -530,9 +557,9 @@ try {
     '[data-testid="model-provider-row"][data-backend="openai_sdk"]',
   );
   await openai.getByRole("button", { name: "连接", exact: true }).click();
-  await openai.getByLabel("接入名称").fill("OpenAI fixture");
+  await serviceDialog.getByLabel("接入名称").fill("OpenAI fixture");
   const beforeOpenai = (await calls()).length;
-  await openai.getByTestId("model-service-save").click();
+  await serviceDialog.getByTestId("model-service-save").click();
   assert.equal((await calls()).length, beforeOpenai + 1);
   await openEmptyDirectoryAndRefresh(
     page.locator('[data-service="service-3"]'),
@@ -540,10 +567,7 @@ try {
     "OpenAI fixture",
   );
   await page.evaluate(() => window.renderFixture("service-0"));
-  await page
-    .locator('[data-service="service-0"]')
-    .getByLabel("接入名称")
-    .waitFor();
+  await serviceDialog.getByLabel("接入名称").waitFor();
   assert.equal(
     await page
       .locator('[data-service="service-1"] [data-testid="model-service-form"]')
@@ -552,8 +576,7 @@ try {
     "repair targets only its exact service",
   );
   const beforeCancel = await page.evaluate(() => window.fixture.calls.length);
-  await page
-    .locator('[data-service="service-0"]')
+  await serviceDialog
     .getByRole("button", { name: "取消", exact: true })
     .click();
   assert.equal(
