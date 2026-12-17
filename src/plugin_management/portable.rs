@@ -1,22 +1,25 @@
 //! Transactional merge of the portable desired state, not an install/credential shortcut.
 use super::{
-    Reply, document, external, install_package, lifecycle_lock, load, owned, project,
-    remove_package, save, view,
+    Reply, bearer, document, external, guided_receipt, install_package, lifecycle_lock, load,
+    owned, owned_mcp, project, remove_package, save, valid_projection, view,
 };
 use crate::{
     app_config::ConfigFile,
     config_store::ConfigStore,
-    mcp_auth::McpAuthVault,
+    mcp_auth::{AuthorizationStatus, McpAuthVault},
     plugin_portable::{
-        ImportDisposition, ImportPlan, PortableFile, PortablePlugin, PortableSource,
+        ImportDisposition, ImportPlan, ImportRow, PortableFile, PortablePlugin, PortableSource,
         PortableToolSelection,
     },
 };
 use clew::{
     local_data_root::LocalDataRoot,
-    mcp::{McpOwner, McpTransport},
-    plugins::{self, ExternalInstall, ExternalOrigin, PluginInstall},
+    mcp::{McpOwner, McpTransport, oauth::OAuthBinding},
+    plugins::{
+        self, AuthKind, Builtin, ExternalInstall, ExternalOrigin, PluginInstall, PluginOptions,
+    },
 };
+use serde::Serialize;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -142,16 +145,391 @@ pub(crate) fn export(store: &ConfigStore, version: &str) -> Reply {
     Ok(json!({"version":version,"content":content}))
 }
 
-pub(crate) fn preview(store: &ConfigStore, version: &str, content: &str) -> Reply {
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Field {
+    Enabled,
+    Drive,
+    Gmail,
+    DriveWrite,
+    GmailWrite,
+    Readonly,
+    Toolsets,
+    WantedTools,
+    LocalTools,
+    BuiltinTools,
+}
+
+#[derive(PartialEq, Serialize)]
+#[serde(untagged)]
+enum DetailValue {
+    Bool(bool),
+    Names(Vec<String>),
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Detail {
+    field: Field,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    server_id: Option<String>,
+    before: Option<DetailValue>,
+    after: Option<DetailValue>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Prerequisite {
+    PackageRequired,
+    LocalToolConfirmation,
+    WorkspaceCheckRequired,
+    DriveWriteScopeRequired,
+    GmailWriteScopeRequired,
+    CredentialsRequired,
+    OauthRequired,
+}
+
+fn add_detail(
+    details: &mut Vec<Detail>,
+    field: Field,
+    server_id: Option<&str>,
+    mut before: Option<DetailValue>,
+    mut after: Option<DetailValue>,
+) {
+    if matches!(
+        field,
+        Field::WantedTools | Field::LocalTools | Field::BuiltinTools
+    ) {
+        for value in [&mut before, &mut after] {
+            if let Some(DetailValue::Names(names)) = value {
+                names.sort_unstable();
+            }
+        }
+    }
+    if before != after {
+        details.push(Detail {
+            field,
+            server_id: server_id.map(str::to_owned),
+            before,
+            after,
+        });
+    }
+}
+
+fn project_builtin(doc: &mut ConfigFile, plugin: &Builtin, enabled: bool, options: PluginOptions) {
+    let services_changed = doc
+        .plugins
+        .installed
+        .get(plugin.id)
+        .is_none_or(|p| p.options.workspace_services() != options.workspace_services());
+    if services_changed && owned_mcp(doc, plugin).is_some_and(|r| guided_receipt(r).is_some()) {
+        doc.mcp.servers.remove(plugin.server);
+    }
+    doc.plugins
+        .installed
+        .insert(plugin.id.into(), PluginInstall { enabled, options });
+    project(doc, plugin, None);
+}
+
+fn current_receipt<'a>(
+    doc: &'a ConfigFile,
+    plugin: &Builtin,
+    root: &LocalDataRoot,
+) -> Option<&'a clew::mcp::McpGuidedCliReceipt> {
+    owned_mcp(doc, plugin)
+        .filter(|row| valid_projection(doc, plugin, row) && plugin.mcp_present(root))
+        .and_then(guided_receipt)
+        .filter(|receipt| receipt.auth_current())
+}
+
+fn builtin_details(
+    original: &ConfigFile,
+    projected: &ConfigFile,
+    root: &LocalDataRoot,
+    vault: &McpAuthVault,
+    plugin: &Builtin,
+    enabled: bool,
+    options: &PluginOptions,
+    details: &mut Vec<Detail>,
+) -> Vec<Prerequisite> {
+    let old = original
+        .plugins
+        .installed
+        .get(plugin.id)
+        .map(|p| &p.options);
+    for (field, read) in [
+        (
+            Field::Drive,
+            (|o: &PluginOptions| o.drive) as fn(&PluginOptions) -> Option<bool>,
+        ),
+        (Field::Gmail, |o: &PluginOptions| o.gmail),
+        (Field::DriveWrite, |o: &PluginOptions| o.drive_write),
+        (Field::GmailWrite, |o: &PluginOptions| o.gmail_write),
+        (Field::Readonly, |o: &PluginOptions| o.readonly),
+    ] {
+        // Older persisted configuration need not explicitly store defaults.
+        let new = read(options);
+        if new.is_none() {
+            continue;
+        }
+        let default = matches!(field, Field::Drive | Field::Gmail | Field::Readonly);
+        add_detail(
+            details,
+            field,
+            None,
+            old.map(|o| DetailValue::Bool(read(o).unwrap_or(default))),
+            new.map(DetailValue::Bool),
+        );
+    }
+    if options.toolsets.is_some() {
+        let toolsets = |o: &PluginOptions| {
+            DetailValue::Names(
+                plugin
+                    .toolsets(o)
+                    .iter()
+                    .filter_map(|set| serde_json::to_value(set).ok()?.as_str().map(str::to_owned))
+                    .collect(),
+            )
+        };
+        add_detail(
+            details,
+            Field::Toolsets,
+            None,
+            old.map(toolsets),
+            Some(toolsets(options)),
+        );
+    }
+    let next_receipt = current_receipt(projected, plugin, root);
+    let tools = |o: &PluginOptions, receipt: Option<&clew::mcp::McpGuidedCliReceipt>| {
+        DetailValue::Names(plugin.tools_with_workspace_write(
+            o,
+            receipt.is_some_and(|r| r.can_drive_write == Some(true)),
+            receipt.is_some_and(|r| r.can_gmail_write == Some(true)),
+        ))
+    };
+    add_detail(
+        details,
+        Field::BuiltinTools,
+        Some(plugin.server),
+        old.map(|o| tools(o, current_receipt(original, plugin, root))),
+        Some(tools(options, next_receipt)),
+    );
+    let mut prerequisites = Vec::new();
+    if enabled {
+        match plugin.auth {
+            AuthKind::GuidedCli => match next_receipt {
+                None => prerequisites.push(Prerequisite::WorkspaceCheckRequired),
+                Some(receipt) => {
+                    if options.drive_enabled() && options.drive_write_requested() {
+                        match receipt.can_drive_write {
+                            Some(true) => {}
+                            Some(false) => {
+                                prerequisites.push(Prerequisite::DriveWriteScopeRequired)
+                            }
+                            None => prerequisites.push(Prerequisite::WorkspaceCheckRequired),
+                        }
+                    }
+                    if options.gmail_enabled() && options.gmail_write_requested() {
+                        match receipt.can_gmail_write {
+                            Some(true) => {}
+                            Some(false) => {
+                                prerequisites.push(Prerequisite::GmailWriteScopeRequired)
+                            }
+                            None if !prerequisites
+                                .iter()
+                                .any(|p| matches!(p, Prerequisite::WorkspaceCheckRequired)) =>
+                            {
+                                prerequisites.push(Prerequisite::WorkspaceCheckRequired)
+                            }
+                            None => {}
+                        }
+                    }
+                }
+            },
+            AuthKind::Oauth => {
+                let authorized = owned_mcp(projected, plugin)
+                    .and_then(|row| OAuthBinding::for_server(plugin.server, row).ok().flatten())
+                    .is_some_and(|binding| {
+                        vault.status(&binding) == AuthorizationStatus::Authorized
+                    });
+                if !authorized {
+                    prerequisites.push(Prerequisite::OauthRequired);
+                }
+            }
+            AuthKind::RequiredKey | AuthKind::OptionalKey => {
+                let saved = owned_mcp(projected, plugin).and_then(bearer);
+                if saved.is_some_and(|reference| {
+                    vault.bearer_rejected(plugin.server, plugin.endpoint, reference)
+                }) || (plugin.auth == AuthKind::RequiredKey && saved.is_none())
+                {
+                    prerequisites.push(Prerequisite::CredentialsRequired);
+                }
+            }
+        }
+    }
+    prerequisites
+}
+
+fn is_applicable(row: &ImportRow) -> bool {
+    matches!(
+        row.disposition,
+        ImportDisposition::Add | ImportDisposition::Update
+    )
+}
+
+fn preview_row(
+    row: &ImportRow,
+    original: &ConfigFile,
+    projected: &mut ConfigFile,
+    root: &LocalDataRoot,
+    vault: &McpAuthVault,
+) -> serde_json::Value {
+    let mut details = Vec::new();
+    let mut prerequisites = Vec::new();
+    if is_applicable(row) {
+        let enabled = |p: &PortablePlugin| {
+            DetailValue::Bool(match p {
+                PortablePlugin::Builtin { enabled, .. }
+                | PortablePlugin::External { enabled, .. } => *enabled,
+            })
+        };
+        add_detail(
+            &mut details,
+            Field::Enabled,
+            None,
+            row.previous.as_ref().map(enabled),
+            Some(enabled(&row.desired)),
+        );
+        match &row.desired {
+            PortablePlugin::Builtin {
+                id,
+                enabled,
+                options,
+            } => {
+                let plugin = plugins::by_id(id).expect("portable validated builtin");
+                project_builtin(projected, plugin, *enabled, options.clone());
+                prerequisites = builtin_details(
+                    original,
+                    projected,
+                    root,
+                    vault,
+                    plugin,
+                    *enabled,
+                    options,
+                    &mut details,
+                );
+            }
+            PortablePlugin::External {
+                id,
+                enabled,
+                source,
+                tools,
+            } => {
+                merge_external(
+                    projected,
+                    root,
+                    id.clone(),
+                    *enabled,
+                    source.clone(),
+                    tools.clone(),
+                );
+                let old = original.plugins.external.get(id);
+                let next = &projected.plugins.external[id];
+                let package = next.package(root, id);
+                if *enabled && package.is_none() {
+                    prerequisites.push(Prerequisite::PackageRequired);
+                }
+                let servers = old
+                    .into_iter()
+                    .flat_map(|p| p.wanted_tools.keys().chain(p.granted_tools.keys()))
+                    .chain(next.wanted_tools.keys())
+                    .collect::<BTreeSet<_>>();
+                let mut requires_confirmation = false;
+                for server in servers {
+                    let old_wanted = old
+                        .and_then(|p| p.wanted_tools.get(server))
+                        .cloned()
+                        .unwrap_or_default();
+                    let new_wanted = next.wanted_tools.get(server).cloned().unwrap_or_default();
+                    let local = |doc: &ConfigFile| {
+                        doc.mcp
+                            .servers
+                            .get(server)
+                            .filter(|r| r.enabled)
+                            .and_then(|_| external::authority(doc, root, id, server))
+                            .map(|r| r.enabled_tools.clone())
+                            .unwrap_or_default()
+                    };
+                    let old_local = local(original);
+                    let new_local = local(projected);
+                    requires_confirmation |=
+                        new_wanted.iter().any(|tool| !new_local.contains(tool));
+                    if !new_local.is_empty() {
+                        let mcp = &projected.mcp.servers[server];
+                        let missing = match &mcp.transport {
+                            McpTransport::OAuthHttp(_)
+                                if OAuthBinding::for_server(server, mcp)
+                                    .ok()
+                                    .flatten()
+                                    .is_none_or(|binding| {
+                                        vault.status(&binding) != AuthorizationStatus::Authorized
+                                    }) =>
+                            {
+                                Some(Prerequisite::OauthRequired)
+                            }
+                            McpTransport::BearerHttp(reference)
+                                if vault.bearer_rejected(server, &mcp.url, reference) =>
+                            {
+                                Some(Prerequisite::CredentialsRequired)
+                            }
+                            _ => None,
+                        };
+                        if let Some(missing) =
+                            missing.filter(|missing| !prerequisites.contains(missing))
+                        {
+                            prerequisites.push(missing);
+                        }
+                    }
+                    add_detail(
+                        &mut details,
+                        Field::WantedTools,
+                        Some(server),
+                        Some(DetailValue::Names(old_wanted)),
+                        Some(DetailValue::Names(new_wanted)),
+                    );
+                    add_detail(
+                        &mut details,
+                        Field::LocalTools,
+                        Some(server),
+                        Some(DetailValue::Names(old_local)),
+                        Some(DetailValue::Names(new_local)),
+                    );
+                }
+                if *enabled && requires_confirmation {
+                    prerequisites.push(Prerequisite::LocalToolConfirmation);
+                }
+            }
+        }
+    }
+    json!({"id":row.id,"kind":row.disposition,"reason":row.reason,"details":details,"prerequisites":prerequisites,
+        "desired":row.desired,"previous":row.previous})
+}
+
+pub(crate) fn preview(
+    store: &ConfigStore,
+    root: &LocalDataRoot,
+    version: &str,
+    content: &str,
+) -> Reply {
     let base = load(store, Some(version))?;
-    let p = plan(document(&base)?, content)?;
+    let original = document(&base)?;
+    let p = plan(original, content)?;
+    let vault = McpAuthVault::system(root, store);
+    let mut projected = original.clone();
     let changes = p
         .rows
-        .into_iter()
-        .map(|row| {
-            json!({"id":row.id,"kind":row.disposition,"reason":row.reason,
-        "desired":row.desired,"previous":row.previous})
-        })
+        .iter()
+        .map(|row| preview_row(row, original, &mut projected, root, &vault))
         .collect::<Vec<_>>();
     Ok(json!({"version":version,"changes":changes}))
 }
@@ -235,24 +613,14 @@ pub(crate) fn apply(
     let original = document(&base)?;
     let p = plan(original, content)?;
     let vault = McpAuthVault::system(root, store);
-    if !p.rows.iter().any(|r| {
-        matches!(
-            r.disposition,
-            ImportDisposition::Add | ImportDisposition::Update
-        )
-    }) {
+    if !p.rows.iter().any(is_applicable) {
         return view(&base, root, None, &vault);
     }
     let mut next = original.clone();
     let mut created = Vec::new();
     let mut external_ids = Vec::new();
     let result = (|| {
-        for row in p.rows.into_iter().filter(|r| {
-            matches!(
-                r.disposition,
-                ImportDisposition::Add | ImportDisposition::Update
-            )
-        }) {
+        for row in p.rows.into_iter().filter(is_applicable) {
             match row.desired {
                 PortablePlugin::Builtin {
                     id,
@@ -263,21 +631,7 @@ pub(crate) fn apply(
                     if install_package(builtin, root)? {
                         created.push(builtin);
                     }
-                    let changed = next.plugins.installed.get(&id).is_none_or(|p| {
-                        p.options.workspace_services() != options.workspace_services()
-                    });
-                    if changed
-                        && next.mcp.servers.get(builtin.server).is_some_and(|r| {
-                            owned(builtin, r)
-                                && matches!(&r.transport, McpTransport::GuidedLocalCli(_))
-                        })
-                    {
-                        next.mcp.servers.remove(builtin.server);
-                    }
-                    next.plugins
-                        .installed
-                        .insert(id, PluginInstall { enabled, options });
-                    project(&mut next, builtin, None);
+                    project_builtin(&mut next, builtin, enabled, options);
                 }
                 PortablePlugin::External {
                     id,

@@ -15,7 +15,6 @@ use clew::{
         McpOwner, McpProbeStatus, McpServerConfig, McpTransport,
         oauth::{OAuthBinding, OAuthConfig},
     },
-    permissions::NetworkPermission,
     plugins::{self, ExternalCredential, ExternalInstall, ExternalOrigin, external_directory},
 };
 use serde::Deserialize;
@@ -27,19 +26,16 @@ use std::{
     path::Path,
 };
 
-pub(super) fn network_allowed(
+fn require_network(
     store: &ConfigStore,
     doc: &ConfigFile,
     repo: Option<&RepositoryBinding>,
     root: &LocalDataRoot,
-) -> Result<bool, &'static str> {
-    let Some(repo) = repo else { return Ok(false) };
-    Ok(
-        mcp_management::restricted_scope(store, doc, repo, Some(root))
-            .map_err(mcp_management::EditError::code)?
-            .network()
-            == NetworkPermission::Allow,
-    )
+) -> Result<(), &'static str> {
+    let repo = repo.ok_or("plugin_project_required")?;
+    let permissions = mcp_management::restricted_scope(store, doc, repo, Some(root))
+        .map_err(mcp_management::EditError::code)?;
+    mcp_management::require_plugin_network(&permissions).map_err(mcp_management::EditError::code)
 }
 
 fn gate_current(
@@ -49,8 +45,17 @@ fn gate_current(
     version: &str,
 ) -> bool {
     load(store, Some(version))
-        .and_then(|snapshot| network_allowed(store, document(&snapshot)?, repo, root))
-        == Ok(true)
+        .and_then(|snapshot| require_network(store, document(&snapshot)?, repo, root))
+        .is_ok()
+}
+
+fn intake_failure(store: &ConfigStore, version: &str, error: intake::IntakeError) -> &'static str {
+    if error == intake::IntakeError::NetworkDenied {
+        return load(store, Some(version))
+            .err()
+            .unwrap_or("plugin_network_denied");
+    }
+    error.code()
 }
 
 fn supports(server: &DeclaredServer) -> bool {
@@ -248,13 +253,12 @@ pub(crate) async fn registry(
     url: &str,
 ) -> Reply {
     let base = load(store, None)?;
-    let allowed = network_allowed(store, document(&base)?, repo, root)?;
+    require_network(store, document(&base)?, repo, root)?;
     let version = base.desktop_revision();
-    let entries = intake::registry_with_network_gate(url, || {
-        allowed && gate_current(store, root, repo, &version)
-    })
-    .await
-    .map_err(intake::IntakeError::code)?;
+    let entries =
+        intake::registry_with_network_gate(url, || gate_current(store, root, repo, &version))
+            .await
+            .map_err(|err| intake_failure(store, &version, err))?;
     load(store, Some(&version))?;
     Ok(json!({"entries":entries}))
 }
@@ -267,15 +271,13 @@ pub(crate) async fn preview(
     source: &PackageSource,
 ) -> Reply {
     let base = load(store, Some(version))?;
-    let allowed = match source {
-        PackageSource::Local { .. } => false,
-        _ => network_allowed(store, document(&base)?, repo, root)?,
-    };
-    let package = intake::inspect_with_network_gate(source, || {
-        allowed && gate_current(store, root, repo, version)
-    })
-    .await
-    .map_err(intake::IntakeError::code)?;
+    if !matches!(source, PackageSource::Local { .. }) {
+        require_network(store, document(&base)?, repo, root)?;
+    }
+    let package =
+        intake::inspect_with_network_gate(source, || gate_current(store, root, repo, version))
+            .await
+            .map_err(|err| intake_failure(store, version, err))?;
     conflict_for(document(&load(store, Some(version))?)?, &package)?;
     Ok(json!({"version":version,"package":preview_document(&package)}))
 }
@@ -487,15 +489,13 @@ pub(crate) async fn install(
         }
     }
     let base = load(store, Some(version))?;
-    let allowed = match source {
-        PackageSource::Local { .. } => false,
-        _ => network_allowed(store, document(&base)?, repo, root)?,
-    };
-    let package = intake::inspect_with_network_gate(source, || {
-        allowed && gate_current(store, root, repo, version)
-    })
-    .await
-    .map_err(intake::IntakeError::code)?;
+    if !matches!(source, PackageSource::Local { .. }) {
+        require_network(store, document(&base)?, repo, root)?;
+    }
+    let package =
+        intake::inspect_with_network_gate(source, || gate_current(store, root, repo, version))
+            .await
+            .map_err(|err| intake_failure(store, version, err))?;
     if package.id != expected_id || package.digest != expected_digest {
         return Err("plugin_source_changed");
     }
@@ -773,6 +773,7 @@ fn clear_runtime_grant(doc: &mut ConfigFile, id: &str, server_id: &str) -> bool 
 pub(crate) fn edit_auth(
     store: &ConfigStore,
     root: &LocalDataRoot,
+    repo: Option<&RepositoryBinding>,
     version: &str,
     id: &str,
     server_id: &str,
@@ -789,6 +790,11 @@ pub(crate) fn edit_auth(
     let old = authority(&next, root, id, server_id)
         .ok_or("plugin_mcp_owner_conflict")?
         .clone();
+    // Preparing OAuth may change the saved transport and remove old grants.
+    // Do not do either for an authorization that policy will not admit.
+    if action == AuthAction::OAuthPrepare {
+        require_network(store, &next, repo, root)?;
+    }
     let vault = McpAuthVault::system(root, store);
     let scoped = McpAuthVault::system(root, store).for_external_probe(server_id, version);
     if matches!(

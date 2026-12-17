@@ -232,6 +232,7 @@ enum Check {
     Connected,
     Guided(GuidedState),
     AuthExpired,
+    NetworkDenied,
     Error(&'static str),
 }
 
@@ -287,8 +288,13 @@ fn view(
             else if !valid {("error",Some(if mcp.is_none() {"plugin_mcp_owner_conflict"} else {"plugin_mcp_package_invalid"}))}
             else if auth==Some(AuthorizationStatus::Unavailable) {("error",Some(if McpAuthVault::supported() {"plugin_credential_unavailable"} else {"plugin_oauth_platform_unsupported"}))}
             else if auth_expired {("auth_expired",Some("plugin_auth_expired"))}
-            else if no_setup {("needs_setup",None)}
-            else {match check {Some(Check::Connected)=>("connected",None),Some(Check::Error(code))=>("error",Some(code)),_=>("not_checked",None)}};
+            else if no_setup {("needs_setup",(plugin.auth==AuthKind::RequiredKey).then_some("plugin_credential_required"))}
+            else {match check {
+                Some(Check::Connected)=>("connected",None),
+                Some(Check::NetworkDenied)=>("not_checked",Some("plugin_network_denied")),
+                Some(Check::Error(code))=>("error",Some(code)),
+                _=>("not_checked",None),
+            }};
         let status=if cleanup.is_some() || mcp_status=="error" {"error"}
             else if installed.is_none() {"not_installed"} else if !enabled {"disabled"}
             else if matches!(mcp_status,"connected"|"ready"|"needs_setup"|"auth_expired") {mcp_status}
@@ -820,6 +826,9 @@ pub(crate) async fn check(
             Check::Connected
         }
         McpProbeStatus::NeedsAuthorization => Check::AuthExpired,
+        McpProbeStatus::PolicyDenied if report.code == Some("plugin_network_denied") => {
+            Check::NetworkDenied
+        }
         _ => Check::Error(report.code.unwrap_or("plugin_tools_unavailable")),
     };
     view(
@@ -1034,6 +1043,63 @@ mod tests {
                 .iter()
                 .any(|e| e.source == clew::skills::SkillSource::Plugin)
         }
+    }
+
+    #[tokio::test]
+    async fn ux_policy_preflight_keeps_diagnostics_local_without_claiming_a_connection_failure() {
+        let f = Fixture::new();
+        f.edit_plugin("context7", Action::Install, None, None)
+            .unwrap();
+        f.edit_plugin("github", Action::Install, None, None)
+            .unwrap();
+        let version = f.version();
+        let context = check(&f.store, &f.root, &f.repo, &version, "context7")
+            .await
+            .unwrap();
+        let row = item(&context, "context7");
+        assert_eq!(row["mcpStatus"], "not_checked");
+        assert_eq!(row["diagnostic"], "plugin_network_denied");
+        let github = check(&f.store, &f.root, &f.repo, &version, "github")
+            .await
+            .unwrap();
+        let row = item(&github, "github");
+        assert_eq!(row["mcpStatus"], "needs_setup");
+        assert_eq!(row["diagnostic"], "plugin_credential_required");
+        let registry = external_registry(
+            &f.store,
+            &f.root,
+            Some(&f.repo),
+            "https://raw.githubusercontent.com/clew-test/never-read/HEAD/registry.json",
+        )
+        .await;
+        assert_eq!(registry, Err("plugin_network_denied"));
+        assert_eq!(f.version(), version);
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    #[tokio::test]
+    async fn ux_policy_preflight_managed_oauth_does_not_prepare_or_open_browser() {
+        let f = Fixture::new();
+        f.edit_plugin("notion", Action::Install, None, None)
+            .unwrap();
+        let version = f.version();
+        let opened = Cell::new(false);
+        let result = crate::mcp_management::login(
+            &f.store,
+            &version,
+            "clew_notion",
+            &f.repo,
+            &f.root,
+            &TurnCancellation::new(),
+            |_| {
+                opened.set(true);
+                async { Ok(()) }
+            },
+        )
+        .await;
+        assert!(!opened.get(), "policy denial must precede browser handoff");
+        assert_eq!(result.unwrap_err().code(), "plugin_network_denied");
+        assert_eq!(f.version(), version);
     }
 
     #[test]

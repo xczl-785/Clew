@@ -29,6 +29,14 @@ platforms supported in [MCP-006](mcp-client.md#mcp-006-http-oauth-显式授权).
 - Check Connection negotiates with the currently saved service and reads its
   available tool schemas; it does not execute any tool. The result is temporary,
   separate from intent and credential state. Installing cannot turn networking on.
+  If policy forbids networking for the bound project, the operation stops before
+  contacting the provider or opening an OAuth browser. The action shows the
+  policy reason in its card instead of claiming a connection failed. A required
+  PAT must be added through the protected field before testing its service.
+  Ask / Auto does not switch networking on; the configured policy is controlled
+  by `permissions.network` in the local Clew configuration (normally
+  `~/.clew/config.json`). Changing it is a separate decision, not a side effect
+  of clicking Test Connection.
 - Disable unmounts the Skill and the service at their existing safe refresh
   boundaries; retained options and credentials are available when re-enabled.
   Removing write options denies stale tools from earlier runtime catalogs.
@@ -60,8 +68,11 @@ own write switch. An existing read-only CLI login continues to work for reads.
 If a current check already proved usable write scopes, enabling a service's
 write switch makes those tools available without rerunning terminal login.
 An older check may need **Recheck** to establish scope evidence. If the
-selected service lacks write scopes, the app keeps reads available and shows
-the exact login command to update the CLI's authorization. Claimed authorization
+selected service lacks write scopes, the app shows that reads are ready and
+which write access is still awaiting authorization. The service control offers
+the exact login command, then a local recheck. The companion Skill remains
+read-focused; access to write tools comes from the relevant toggle, scopes and
+session policy, not from invoking the Skill. Claimed authorization
 is still subject to Google and organization policy.
 
 | Service | Read tools | Opt-in write tools |
@@ -136,11 +147,15 @@ digest. Local packages preserve only their content digest, not the source
 path. API keys, PATs, OAuth tokens, credential references, file paths and CLI
 check receipts do not travel with it.
 
-**Import desired state** previews additions, updates, unchanged entries and
-conflicts. Confirm to merge the same preview against the configuration
-revision. It neither removes missing entries nor overwrites a manual MCP service.
-A new device may need package restoration, protected credential setup, or
-explicit local CLI checks. Imported external tool selections are a proposed
+**Import desired state** uses the same merge plan for preview and confirmation.
+The preview lists additions, updates, unchanged entries and conflicts, with
+before/after values for service selection, read/write controls, toolsets and
+tool allowlists. It distinguishes requested settings from missing local packages,
+credentials, scope evidence and tool approval. Confirm against the same
+configuration revision. Import neither removes absent entries nor overwrites
+a manual MCP service. An external plugin whose package is not on this device
+shows a restore action rather than claiming that no MCP services or Skills
+were declared. Imported external tool selections are a proposed
 allowlist: they do not become locally authorized tools without discovery and
 confirmation. For a local package, select the copied directory with the matching
 digest; for a GitHub package, restore the locked commit explicitly. Import

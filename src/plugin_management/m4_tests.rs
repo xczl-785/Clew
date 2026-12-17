@@ -155,7 +155,28 @@ async fn exact_preview_confirm_keeps_tools_off_then_revokes_mount_and_owned_row(
     .await
     .unwrap();
     assert_eq!(denied["status"], "policy_denied");
+    assert_eq!(denied["diagnostic"], "plugin_network_denied");
     assert_eq!(denied["tools"], json!([]));
+    let version_before_auth = f.version();
+    assert_eq!(
+        external_edit_auth(
+            &f.store,
+            &f.root,
+            Some(&f.repository),
+            &version_before_auth,
+            "m4-fixture",
+            "m4_reader",
+            ExternalAuthAction::OAuthPrepare,
+            None
+        ),
+        Err("plugin_network_denied")
+    );
+    assert_eq!(f.version(), version_before_auth);
+    assert_eq!(
+        f.config().mcp.servers["m4_reader"].transport,
+        McpTransport::StreamableHttp
+    );
+
     let digest = config.plugins.external["m4-fixture"].digest.as_str();
     let path = plugins::external_directory(&f.root, "m4-fixture", digest);
     edit(
@@ -230,7 +251,7 @@ async fn portable_merge_has_no_network_credentials_or_manual_overwrite() {
     let target = Fixture::new();
     target.add_manual("user_server");
     let start = target.version();
-    let expected = portable_preview(&target.store, &start, &content).unwrap();
+    let expected = portable_preview(&target.store, &target.root, &start, &content).unwrap();
     let changes = expected["changes"].as_array().unwrap();
     assert_eq!(changes.len(), 4);
     assert!(changes.iter().all(|row| row["kind"] == "add"));
@@ -283,7 +304,7 @@ async fn external_probe_and_import_reject_collision_and_stale_review() {
       "tools":[{"serverId":"m4_reader","enabledTools":["lookup"]}]}
     ]})
     .to_string();
-    let preview = portable_preview(&f.store, &f.version(), &input).unwrap();
+    let preview = portable_preview(&f.store, &f.root, &f.version(), &input).unwrap();
     assert_eq!(preview["changes"][0]["kind"], "conflict");
     portable_apply(&f.store, &f.root, &f.version(), &input).unwrap();
     assert!(
@@ -484,6 +505,132 @@ async fn external_explicit_public_probe_and_named_grant_live() {
     .unwrap();
     assert!(
         !effective_mcp(&source.config(), Some(&source.root))
+            .servers
+            .contains_key("m4_reader")
+    );
+}
+
+#[test]
+fn portable_preview_explains_changed_builtin_settings_and_local_setup() {
+    let f = Fixture::new();
+    for id in ["github", "notion", "google-workspace"] {
+        edit(
+            &f.store,
+            &f.root,
+            &f.version(),
+            id,
+            Action::Install,
+            None,
+            None,
+        )
+        .unwrap();
+    }
+    let revision = f.version();
+    let content = json!({"format":"clew-plugin-desired-state","formatVersion":1,"plugins":[
+        {"kind":"builtin","id":"github","enabled":true,"options":{"readonly":false,"toolsets":["issues"]}},
+        {"kind":"builtin","id":"notion","enabled":true,"options":{"readonly":false}},
+        {"kind":"builtin","id":"google-workspace","enabled":true,"options":{"drive":false,"gmail":true,"drive_write":true,"gmail_write":true}}
+    ]}).to_string();
+    let preview = portable_preview(&f.store, &f.root, &revision, &content).unwrap();
+    let changes = preview["changes"].as_array().unwrap();
+    let row = |id| changes.iter().find(|row| row["id"] == id).unwrap();
+    let detail = |id, field| {
+        row(id)["details"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["field"] == field)
+            .unwrap()
+    };
+    for (field, before, after) in [
+        ("drive", true, false),
+        ("drive_write", false, true),
+        ("gmail_write", false, true),
+    ] {
+        let d = detail("google-workspace", field);
+        assert_eq!(d["before"], before);
+        assert_eq!(d["after"], after);
+    }
+    assert_eq!(
+        row("google-workspace")["prerequisites"],
+        json!(["workspace_check_required"])
+    );
+    assert_eq!(detail("github", "readonly")["after"], false);
+    assert_eq!(detail("github", "toolsets")["after"], json!(["issues"]));
+    assert!(detail("github", "builtin_tools")["after"].is_array());
+    assert_eq!(
+        row("github")["prerequisites"],
+        json!(["credentials_required"])
+    );
+    assert_eq!(detail("notion", "readonly")["before"], true);
+    assert_eq!(row("notion")["prerequisites"], json!(["oauth_required"]));
+    assert_eq!(f.version(), revision);
+    portable_apply(&f.store, &f.root, &revision, &content).unwrap();
+    let applied = f.config();
+    assert!(
+        applied.plugins.installed["google-workspace"]
+            .options
+            .gmail_write_requested()
+    );
+    assert!(!applied.mcp.servers.contains_key("clew_google_workspace"));
+    assert_eq!(
+        applied.plugins.installed["github"].options.readonly,
+        Some(false)
+    );
+}
+
+#[tokio::test]
+async fn portable_preview_keeps_external_requested_tools_distinct_from_local_authority() {
+    use clew::mcp::{McpProbeCleanup, McpProbeReport, McpProbeStatus, McpProbeTool};
+    let f = Fixture::new();
+    let staged = f.preview(&f.version()).await.unwrap();
+    f.install(&staged).await.unwrap();
+    let prove = McpProbeReport {
+        status: McpProbeStatus::Available,
+        resources: None,
+        code: None,
+        cleanup: McpProbeCleanup::TransportClosed,
+        tools: vec![McpProbeTool {
+            name: "approved_read".into(),
+            schema_supported: true,
+        }],
+    };
+    external::set_probed_tools(
+        &f.store,
+        &f.root,
+        &f.version(),
+        "m4-fixture",
+        "m4_reader",
+        vec!["approved_read".into()],
+        Some(&prove),
+    )
+    .unwrap();
+    let revision = f.version();
+    let exported = portable_export(&f.store, &revision).unwrap();
+    let mut input: Value = serde_json::from_str(exported["content"].as_str().unwrap()).unwrap();
+    input["plugins"][0]["tools"][0]["enabledTools"] = json!(["new_tool"]);
+    let content = input.to_string();
+    let preview = portable_preview(&f.store, &f.root, &revision, &content).unwrap();
+    let row = &preview["changes"][0];
+    assert_eq!(
+        row["details"],
+        json!([
+            {"field":"wanted_tools","serverId":"m4_reader","before":["approved_read"],"after":["new_tool"]},
+            {"field":"local_tools","serverId":"m4_reader","before":["approved_read"],"after":[]}
+        ])
+    );
+    assert_eq!(row["prerequisites"], json!(["local_tool_confirmation"]));
+    assert!(!preview.to_string().contains("external-source"));
+    assert_eq!(f.version(), revision);
+    portable_apply(&f.store, &f.root, &revision, &content).unwrap();
+    let cfg = f.config();
+    assert_eq!(
+        cfg.plugins.external["m4-fixture"].wanted_tools["m4_reader"],
+        ["new_tool"]
+    );
+    assert!(cfg.plugins.external["m4-fixture"].granted_tools.is_empty());
+    assert!(
+        !effective_mcp(&cfg, Some(&f.root))
             .servers
             .contains_key("m4_reader")
     );

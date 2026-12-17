@@ -6,7 +6,8 @@ use crate::mcp_auth::{AuthorizationStatus, McpAuthVault, ReserveError};
 use clew::approvals::ApprovalMode;
 use clew::local_data_root::LocalDataRoot;
 use clew::mcp::{
-    McpOwner, McpProbeReport, McpServerConfig, McpSession, McpStdioConfig, McpTransport,
+    McpOwner, McpProbeCleanup, McpProbeReport, McpProbeStatus, McpServerConfig, McpSession,
+    McpStdioConfig, McpTransport,
     oauth::{OAuthBinding, OAuthClient, OAuthConfig, OAuthError},
 };
 use clew::{RepositoryBinding, TurnCancellation};
@@ -142,6 +143,7 @@ pub(crate) enum EditError {
     ToolsRequired,
     StopBeforeRevoking,
     PolicyUnavailable,
+    PluginNetworkDenied,
     Authorization(OAuthError),
     AuthorizationUnsupported,
     AlreadyAuthorized,
@@ -163,6 +165,7 @@ impl EditError {
             Self::ToolsRequired => "mcp_tools_required",
             Self::StopBeforeRevoking => "mcp_stop_before_revoking",
             Self::PolicyUnavailable => "mcp_policy_unavailable",
+            Self::PluginNetworkDenied => "plugin_network_denied",
             Self::AuthorizationUnsupported => "oauth_unsupported",
             Self::AlreadyAuthorized => "oauth_already_authorized",
             Self::Authorization(error) => match error {
@@ -433,6 +436,38 @@ pub(crate) fn apply_with_auth(
     view(&saved, vault)
 }
 
+pub(crate) fn require_plugin_network(
+    permissions: &clew::permissions::EffectivePermissions,
+) -> Result<(), EditError> {
+    if permissions.network() == clew::permissions::NetworkPermission::Allow {
+        Ok(())
+    } else {
+        Err(EditError::PluginNetworkDenied)
+    }
+}
+
+fn plugin_probe_blocked(
+    saved: &McpServerConfig,
+    permissions: &clew::permissions::EffectivePermissions,
+) -> Option<McpProbeReport> {
+    if saved.owner.is_manual()
+        || !matches!(
+            saved.transport,
+            McpTransport::StreamableHttp | McpTransport::BearerHttp(_) | McpTransport::OAuthHttp(_)
+        )
+    {
+        return None;
+    }
+    let reason = require_plugin_network(permissions).err()?;
+    Some(McpProbeReport {
+        status: McpProbeStatus::PolicyDenied,
+        tools: Vec::new(),
+        resources: None,
+        code: Some(reason.code()),
+        cleanup: McpProbeCleanup::NotStarted,
+    })
+}
+
 /// Explicit user diagnostics for a saved definition, never for a draft. The
 /// kernel owns bounded discovery and transport cleanup. No tool is invoked.
 pub(crate) async fn check(
@@ -454,6 +489,9 @@ pub(crate) async fn check(
         effective.servers.get(id).ok_or(EditError::PluginManaged)?
     };
     let permissions = restricted_scope(store, document, repository, data_root)?;
+    if let Some(blocked) = plugin_probe_blocked(saved, &permissions) {
+        return Ok(blocked);
+    }
     let vault = data_root.map(|root| {
         Arc::new(McpAuthVault::system(root, store)) as Arc<dyn clew::mcp::oauth::OAuthAuthContext>
     });
@@ -485,6 +523,9 @@ pub(crate) async fn check_external(
     let saved = crate::plugin_management::external_mcp_authority(doc, root, plugin_id, id)
         .ok_or(EditError::PluginManaged)?;
     let permissions = restricted_scope(store, doc, repository, Some(root))?;
+    if let Some(blocked) = plugin_probe_blocked(saved, &permissions) {
+        return Ok(blocked);
+    }
     let vault = Arc::new(McpAuthVault::system(root, store).for_external_probe(id, expected));
     let report =
         McpSession::probe_saved_with_auth(id, saved, &permissions, vault, cancellation).await;
@@ -588,8 +629,12 @@ where
         }
     };
     let permissions = restricted_scope(store, doc, repository, Some(root))?;
-    if permissions.network() != clew::permissions::NetworkPermission::Allow {
-        return Err(EditError::Authorization(OAuthError::PolicyDenied));
+    if let Err(blocked) = require_plugin_network(&permissions) {
+        return Err(if doc.mcp.servers[id].owner.is_manual() {
+            EditError::Authorization(OAuthError::PolicyDenied)
+        } else {
+            blocked
+        });
     }
     let vault = McpAuthVault::system(root, store);
     let vault = if external_owner.is_some() {

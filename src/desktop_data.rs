@@ -1222,10 +1222,12 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             action,
             secret,
         } => {
-            let store = config_store(root, repo.as_deref())?;
+            let repository = repo.as_deref().map(exact_binding).transpose()?;
+            let store = config_store(root, repository.as_ref().map(RepositoryBinding::root))?;
             crate::plugin_management::external_edit_auth(
                 &store,
                 root,
+                repository.as_ref(),
                 &version,
                 &plugin_id,
                 &server_id,
@@ -1243,7 +1245,7 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             content,
         } => {
             let store = config_store(root, repo.as_deref())?;
-            crate::plugin_management::portable_preview(&store, &version, &content)
+            crate::plugin_management::portable_preview(&store, root, &version, &content)
         }
         Query::PluginsPortableImport {
             repo,
