@@ -214,6 +214,13 @@ enum Query {
         plugin_id: String,
         action: crate::plugin_management::Action,
         secret: Option<String>,
+        options: Option<clew::plugins::PluginOptions>,
+    },
+    PluginsGhStatus {
+        repo: Option<PathBuf>,
+        version: String,
+        #[serde(rename = "pluginId")]
+        plugin_id: String,
     },
     PluginsCheck {
         repo: PathBuf,
@@ -299,6 +306,8 @@ enum LoginQuery {
         repo: PathBuf,
         version: String,
         id: String,
+        #[serde(rename = "pluginId")]
+        plugin_id: Option<String>,
     },
 }
 
@@ -375,11 +384,21 @@ pub(crate) async fn run_mcp_probe(root: Option<&LocalDataRoot>) -> ExitCode {
 
 pub(crate) async fn run_mcp_login(root: Option<&LocalDataRoot>) -> ExitCode {
     let result = async {
-        let (LoginQuery::McpLogin { repo, version, id }, cancellation) =
-            read_managed_request().await?;
+        let (
+            LoginQuery::McpLogin {
+                repo,
+                version,
+                id,
+                plugin_id,
+            },
+            cancellation,
+        ) = read_managed_request().await?;
         let root = root.ok_or("data_root_unavailable")?;
         let repository = exact_binding(&repo)?;
         let store = config_store(root, Some(repository.root()))?;
+        if let Some(plugin_id) = plugin_id.as_deref() {
+            crate::plugin_management::verify_oauth_claim(&store, root, &version, plugin_id, &id)?;
+        }
         let outcome = mcp_management::login(
             &store,
             &version,
@@ -1027,6 +1046,7 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             plugin_id,
             action,
             secret,
+            options,
         } => {
             let store = config_store(root, repo.as_deref())?;
             crate::plugin_management::edit(
@@ -1036,7 +1056,18 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                 &plugin_id,
                 action,
                 secret.as_deref(),
+                options,
             )
+        }
+        Query::PluginsGhStatus {
+            repo,
+            version,
+            plugin_id,
+        } => {
+            let repo = repo.as_deref().map(exact_binding).transpose()?;
+            let store = config_store(root, repo.as_ref().map(|r| r.root()))?;
+            crate::plugin_management::gh_status(&store, &version, &plugin_id, root, repo.as_ref())
+                .await
         }
         Query::PluginsCheck {
             repo,

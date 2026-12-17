@@ -8,6 +8,7 @@ fn validates_only_explicit_anonymous_endpoints() {
     config.servers.insert(
         "fixture".into(),
         McpServerConfig {
+            plugin_headers: None,
             owner: crate::mcp::McpOwner::Manual,
             enabled: true,
             transport: McpTransport::StreamableHttp,
@@ -210,6 +211,7 @@ async fn fixture(
         servers: BTreeMap::from([(
             "fixture".into(),
             McpServerConfig {
+                plugin_headers: None,
                 owner: crate::mcp::McpOwner::Manual,
                 enabled: true,
                 transport: McpTransport::StreamableHttp,
@@ -1933,6 +1935,429 @@ async fn protected_http_bearer_uses_the_saved_reference_and_only_exposes_the_all
     assert_eq!(owner.specifications().len(), 1);
     for _ in 0..3 {
         recv(&mut wire).await;
+    }
+    server.abort();
+}
+
+fn github_header_row(readonly: bool) -> McpServerConfig {
+    McpServerConfig {
+        owner: McpOwner::Plugin("github".into()),
+        enabled: true,
+        transport: McpTransport::StreamableHttp,
+        url: "https://api.githubcopilot.com/mcp/".into(),
+        enabled_tools: vec!["lookup".into()],
+        plugin_headers: Some(McpPluginHeaders {
+            readonly,
+            toolsets: vec![McpGitHubToolset::Repos, McpGitHubToolset::PullRequests],
+        }),
+        allow_resources: false,
+    }
+}
+
+#[test]
+fn github_plugin_headers_are_typed_and_bound_to_the_exact_managed_endpoint() {
+    let row = github_header_row(true);
+    let wire = serde_json::to_value(&row).unwrap();
+    assert_eq!(
+        wire["plugin_headers"],
+        json!({"readonly":true,"toolsets":["repos","pull_requests"]})
+    );
+    let restored: McpServerConfig = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(restored, row);
+    let old = restored.endpoint("clew_github").unwrap();
+    assert!(restored.endpoint("some_other_id").is_err());
+    assert!(
+        old.target
+            != github_header_row(false)
+                .endpoint("clew_github")
+                .unwrap()
+                .target
+    );
+    for (key, value) in [
+        ("owner", json!("manual")),
+        ("owner", json!("plugin:notion")),
+        ("url", json!("https://api.githubcopilot.com/mcp/?changed=1")),
+        ("url", json!("https://other.example/mcp/")),
+        ("url", json!("http://api.githubcopilot.com/mcp/")),
+        ("plugin_headers", json!({"readonly":true,"toolsets":[]})),
+        (
+            "plugin_headers",
+            json!({"readonly":true,"toolsets":["repos","repos"]}),
+        ),
+    ] {
+        let mut invalid = wire.clone();
+        invalid[key] = value;
+        let invalid: McpServerConfig = serde_json::from_value(invalid).unwrap();
+        assert!(invalid.endpoint("clew_github").is_err(), "accepted {key}");
+    }
+    for non_schema in [
+        json!({"readonly":true,"toolsets":["all"]}),
+        json!({"readonly":true,"toolsets":["repos"],"authorization":"synthetic"}),
+        json!({"readonly":"synthetic","toolsets":["repos"]}),
+    ] {
+        let mut invalid = wire.clone();
+        invalid["plugin_headers"] = non_schema;
+        assert!(serde_json::from_value::<McpServerConfig>(invalid).is_err());
+    }
+}
+
+#[test]
+fn mcp_manual_and_managed_slots_remain_independent() {
+    let row = github_header_row(true);
+    let mut servers = BTreeMap::from([("clew_github".into(), row.clone())]);
+    let mut extra = row;
+    extra.plugin_headers = None;
+    for id in ["clew_notion", "clew_context7"] {
+        extra.owner = McpOwner::Plugin(id.trim_start_matches("clew_").into());
+        servers.insert(id.into(), extra.clone());
+    }
+    extra.owner = McpOwner::Manual;
+    for id in 0..8 {
+        servers.insert(format!("manual{id}"), extra.clone());
+    }
+    let config = McpConfig { servers };
+    assert!(config.validate().is_ok());
+    let stored = serde_json::to_value(&config).unwrap();
+    assert!(serde_json::from_value::<McpConfig>(stored.clone()).is_ok());
+    for owner in ["manual", "plugin:extra"] {
+        let mut over = stored.clone();
+        let mut added = over["servers"]["manual0"].clone();
+        added["owner"] = json!(owner);
+        over["servers"]["extra"] = added;
+        assert!(serde_json::from_value::<McpConfig>(over).is_err());
+    }
+}
+
+#[tokio::test]
+async fn github_plugin_headers_are_sent_only_by_the_selected_http_transport() {
+    struct Host;
+    impl oauth::OAuthAuthContext for Host {
+        fn access<'a>(
+            &'a self,
+            _: &'a oauth::OAuthBinding,
+            _: &'a TurnCancellation,
+        ) -> futures::future::BoxFuture<'a, Result<Option<oauth::OAuthAccess>, oauth::OAuthError>>
+        {
+            unreachable!("not OAuth")
+        }
+        fn current<'a>(
+            &'a self,
+            _: &'a oauth::OAuthBinding,
+            _: u64,
+        ) -> futures::future::BoxFuture<'a, Result<bool, oauth::OAuthError>> {
+            unreachable!("not OAuth")
+        }
+        fn protected_bearer<'a>(
+            &'a self,
+            id: &'a str,
+            _: &'a url::Url,
+            reference: &'a str,
+        ) -> futures::future::BoxFuture<'a, Result<Option<oauth::OAuthAccess>, oauth::OAuthError>>
+        {
+            assert_eq!(id, "clew_github");
+            assert_eq!(reference, "mcp-bearer-fixture");
+            Box::pin(async { oauth::OAuthAccess::new("synthetic-fixture-only", 0).map(Some) })
+        }
+    }
+    for (readonly, bearer) in [(false, false), (true, false), (true, true)] {
+        let handler = |request: &Request| {
+            if request.method == "DELETE" {
+                return Some(response("204 No Content", "", ""));
+            }
+            Some(match request.body["method"].as_str().unwrap() {
+                "initialize" => init_response(request),
+                "notifications/initialized" => response("202 Accepted", "", ""),
+                "tools/list" => json_response(request, json!({"tools":[definition("lookup")]})),
+                unexpected => panic!("unexpected MCP request {unexpected}"),
+            })
+        };
+        let (config, mut wire, server) = fixture(handler).await;
+        let row = &config.servers["fixture"];
+        // The fixture replaces the socket after validation; it does not add a
+        // localhost exception to the production allowlist.
+        let client = transport::build_client().unwrap();
+        let url = url::Url::parse(&row.url).unwrap();
+        let handle = Handle::current();
+        let transport = if bearer {
+            transport::Connection::new_bearer(
+                client,
+                url,
+                handle,
+                "clew_github".into(),
+                "mcp-bearer-fixture".into(),
+                Arc::new(Host),
+                false,
+            )
+        } else {
+            transport::Connection::new(client, url, handle, false)
+        }
+        .with_plugin_headers(github_header_row(readonly).plugin_headers);
+        transport.initialize().await.unwrap();
+        transport.list(None, 10000).await.unwrap();
+        transport.close(false, true);
+        transport.wait_closed().await;
+        for (idx, method) in ["POST", "POST", "POST", "DELETE"].into_iter().enumerate() {
+            let request = recv(&mut wire).await;
+            assert_eq!(request.method, method, "{idx}");
+            assert!(
+                request
+                    .headers
+                    .contains("x-mcp-toolsets: repos,pull_requests")
+            );
+            assert_eq!(request.headers.contains("x-mcp-readonly: true"), readonly);
+            assert_eq!(
+                request
+                    .headers
+                    .contains("authorization: bearer synthetic-fixture-only"),
+                bearer
+            );
+        }
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn managed_unauthorized_reports_only_the_credential_actually_sent() {
+    #[derive(Default)]
+    struct Host(Mutex<Vec<String>>);
+    impl oauth::OAuthAuthContext for Host {
+        fn access<'a>(
+            &'a self,
+            _: &'a oauth::OAuthBinding,
+            _: &'a TurnCancellation,
+        ) -> futures::future::BoxFuture<'a, Result<Option<oauth::OAuthAccess>, oauth::OAuthError>>
+        {
+            Box::pin(async { oauth::OAuthAccess::new("oauth-synthetic-only", 42).map(Some) })
+        }
+
+        fn current<'a>(
+            &'a self,
+            _: &'a oauth::OAuthBinding,
+            _: u64,
+        ) -> futures::future::BoxFuture<'a, Result<bool, oauth::OAuthError>> {
+            Box::pin(async { Ok(true) })
+        }
+
+        fn protected_bearer<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a url::Url,
+            _: &'a str,
+        ) -> futures::future::BoxFuture<'a, Result<Option<oauth::OAuthAccess>, oauth::OAuthError>>
+        {
+            Box::pin(async { oauth::OAuthAccess::new("bearer-synthetic-only", 0).map(Some) })
+        }
+
+        fn mark_rejected<'a>(
+            &'a self,
+            rejection: oauth::OAuthRejection<'a>,
+        ) -> futures::future::BoxFuture<'a, ()> {
+            Box::pin(async move {
+                let identity = match rejection {
+                    oauth::OAuthRejection::Grant { binding, access } => {
+                        assert_eq!(access.header, "Bearer oauth-synthetic-only");
+                        format!("{}:{}", binding.server_id(), access.grant_epoch())
+                    }
+                    oauth::OAuthRejection::Bearer { id, url, reference } => {
+                        assert_eq!(url.path(), "/mcp");
+                        format!("{id}:{reference}")
+                    }
+                };
+                self.0.lock().unwrap().push(identity);
+            })
+        }
+    }
+
+    for (status, auth, managed, expected, marks) in [
+        (
+            "401 Unauthorized",
+            "bearer",
+            true,
+            McpError::AuthRequired,
+            &["clew_github:mcp-bearer-current"][..],
+        ),
+        (
+            "401 Unauthorized",
+            "oauth",
+            true,
+            McpError::AuthRequired,
+            &["clew_notion:42"][..],
+        ),
+        (
+            "401 Unauthorized",
+            "bearer",
+            false,
+            McpError::AuthRequired,
+            &[][..],
+        ),
+        (
+            "403 Forbidden",
+            "bearer",
+            true,
+            McpError::AccessDenied,
+            &[][..],
+        ),
+        (
+            "401 Unauthorized",
+            "anonymous",
+            true,
+            McpError::AuthRequired,
+            &[][..],
+        ),
+    ] {
+        let (config, mut wire, server) =
+            fixture(move |_| Some(response(status, "WWW-Authenticate: Bearer\r\n", ""))).await;
+        let host = Arc::new(Host::default());
+        let row = &config.servers["fixture"];
+        let client = transport::build_client().unwrap();
+        let url = url::Url::parse(&row.url).unwrap();
+        let handle = Handle::current();
+        let mut conn = match auth {
+            "bearer" => transport::Connection::new_bearer(
+                client,
+                url,
+                handle,
+                "clew_github".into(),
+                "mcp-bearer-current".into(),
+                host.clone(),
+                false,
+            ),
+            "oauth" => {
+                let binding = oauth::OAuthBinding::new(
+                    "clew_notion",
+                    &url::Url::parse("https://mcp.notion.com/mcp").unwrap(),
+                    &serde_json::from_value(json!({})).unwrap(),
+                )
+                .unwrap();
+                transport::Connection::new_authorized(
+                    client,
+                    url,
+                    handle,
+                    binding,
+                    host.clone(),
+                    false,
+                )
+            }
+            _ => transport::Connection::new(client, url, handle, false),
+        }
+        .with_managed(managed);
+        conn.observe_probe_challenge();
+        assert_eq!(conn.initialize().await.err(), Some(expected));
+        let actual = recv(&mut wire).await;
+        assert_eq!(
+            actual.headers.contains("authorization:"),
+            auth != "anonymous"
+        );
+        assert_eq!(*host.0.lock().unwrap(), marks);
+        assert!(wire.try_recv().is_err(), "no credential retry is permitted");
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn managed_dispatch_rechecks_policy_after_waiting_for_protected_access() {
+    #[derive(Default)]
+    struct PausedVault {
+        pause_next: std::sync::atomic::AtomicBool,
+        entered: tokio::sync::Notify,
+        proceed: tokio::sync::Notify,
+    }
+    impl oauth::OAuthAuthContext for PausedVault {
+        fn access<'a>(
+            &'a self,
+            _: &'a oauth::OAuthBinding,
+            _: &'a TurnCancellation,
+        ) -> futures::future::BoxFuture<'a, Result<Option<oauth::OAuthAccess>, oauth::OAuthError>>
+        {
+            unreachable!("bearer fixture")
+        }
+        fn current<'a>(
+            &'a self,
+            _: &'a oauth::OAuthBinding,
+            _: u64,
+        ) -> futures::future::BoxFuture<'a, Result<bool, oauth::OAuthError>> {
+            unreachable!("bearer fixture")
+        }
+        fn protected_bearer<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a url::Url,
+            _: &'a str,
+        ) -> futures::future::BoxFuture<'a, Result<Option<oauth::OAuthAccess>, oauth::OAuthError>>
+        {
+            Box::pin(async {
+                if self
+                    .pause_next
+                    .swap(false, std::sync::atomic::Ordering::SeqCst)
+                {
+                    self.entered.notify_one();
+                    self.proceed.notified().await;
+                }
+                oauth::OAuthAccess::new("synthetic-fixture-only", 0).map(Some)
+            })
+        }
+    }
+
+    let (mut config, mut wire, server) = fixture(|request| {
+        if request.method == "DELETE" {
+            return Some(response("204 No Content", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_response(request),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "tools/list" => json_response(
+                request,
+                json!({"tools":[definition("lookup"),definition("mutate")]}),
+            ),
+            "tools/call" => json_response(
+                request,
+                json!({"content":[{"type":"text","text":"test only"}]}),
+            ),
+            other => panic!("unexpected fixture call: {other}"),
+        })
+    })
+    .await;
+    let row = config.servers.get_mut("fixture").unwrap();
+    row.transport = McpTransport::BearerHttp("mcp-bearer-fixture".into());
+    row.owner = McpOwner::Plugin("fixture".into());
+    row.enabled_tools.push("mutate".into());
+    let desired = Arc::new(Mutex::new(config.clone()));
+    let source: McpConfigSource = {
+        let desired = desired.clone();
+        Arc::new(move || Ok(desired.lock().unwrap().clone()))
+    };
+    let vault = Arc::new(PausedVault::default());
+    let permissions = EffectivePermissions::repository_read_only(std::env::current_dir().unwrap())
+        .with_action_grants(&[], true)
+        .unwrap();
+    let owner = McpSession::new_with_auth(config, permissions, vault.clone()).unwrap();
+    let cancellation = TurnCancellation::new();
+    owner.discover(&cancellation).await.unwrap();
+    let offered = owner.resolve("mcp__fixture__mutate").unwrap();
+
+    vault
+        .pause_next
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let narrow = async {
+        vault.entered.notified().await;
+        let mut desired = desired.lock().unwrap();
+        let row = desired.servers.get_mut("fixture").unwrap();
+        assert_eq!(row.enabled_tools.pop().as_deref(), Some("mutate"));
+        vault.proceed.notify_one();
+    };
+    let (rejected, ()) = tokio::join!(
+        owner.call_with_saved_binding(
+            &offered,
+            r#"{"query":"must not dispatch"}"#,
+            &cancellation,
+            Some(&source),
+        ),
+        narrow,
+    );
+    assert_mcp_failure(&rejected, "McpStaleTool", false, false);
+    owner.shutdown().await;
+    while let Ok(request) = wire.try_recv() {
+        assert_ne!(request.body["method"], "tools/call", "old tool escaped");
     }
     server.abort();
 }

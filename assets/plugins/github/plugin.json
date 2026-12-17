@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "github",
+  "version": "1.0.0",
+  "description": "Work with GitHub repositories, issues and pull requests.",
+  "author": {
+    "name": "Clew contributors"
+  },
+  "homepage": "https://github.com",
+  "license": "Apache-2.0"
+}

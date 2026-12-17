@@ -2,6 +2,7 @@
 //! message logging. This transport only performs the bounded, client-initiated
 //! Streamable HTTP exchange (JSON or a POST response SSE stream).
 
+use super::config::McpPluginHeaders;
 use super::{
     McpError,
     connection::{
@@ -9,7 +10,7 @@ use super::{
         list_request, list_resources_request, read_resource_request,
     },
     image::VerifiedMcpImage,
-    oauth::{self, OAuthAccess, OAuthAuthContext, OAuthBinding, OAuthError},
+    oauth::{self, OAuthAccess, OAuthAuthContext, OAuthBinding, OAuthError, OAuthRejection},
     resource::{ListPage, ReadPage},
 };
 use crate::{ToolResult, TurnCancellation};
@@ -36,6 +37,8 @@ use std::{
 use tokio::{runtime::Handle, sync::watch};
 use tracing::instrument::WithSubscriber;
 use url::Url;
+
+pub(super) type DispatchAdmission<'a> = Option<&'a (dyn Fn() -> Result<(), McpError> + Sync)>;
 
 pub(super) const MAX_WIRE_BYTES: usize = 512 * 1024;
 pub(super) const MAX_OUTPUT_BYTES: usize = 32 * 1024;
@@ -70,6 +73,8 @@ struct BearerTransport {
 pub(super) struct Connection {
     auth: Option<AuthTransport>,
     bearer: Option<BearerTransport>,
+    plugin_headers: Option<McpPluginHeaders>,
+    managed: bool,
     observe_probe_challenge: bool,
     observe_resource_changes: bool,
     client: Client,
@@ -114,6 +119,8 @@ impl Connection {
         Self {
             auth: None,
             bearer: None,
+            plugin_headers: None,
+            managed: false,
             observe_probe_challenge: false,
             observe_resource_changes,
             client,
@@ -124,6 +131,16 @@ impl Connection {
             closed: watch::channel(false).0,
             revoked: TurnCancellation::new(),
         }
+    }
+
+    pub(super) fn with_plugin_headers(mut self, headers: Option<McpPluginHeaders>) -> Self {
+        self.plugin_headers = headers;
+        self
+    }
+
+    pub(super) fn with_managed(mut self, enabled: bool) -> Self {
+        self.managed = enabled;
+        self
     }
 
     pub(super) fn new_authorized(
@@ -287,7 +304,7 @@ impl Connection {
     pub(super) async fn initialize(&self) -> Result<Negotiated, McpError> {
         let id = self.next_id();
         let (response, bytes) = self
-            .exchange::<InitializeResult>(initialize_request(), id, true, MAX_WIRE_BYTES)
+            .exchange::<InitializeResult>(initialize_request(), id, true, MAX_WIRE_BYTES, None)
             .await?;
         let negotiated = initialized(&response, bytes)?;
         {
@@ -298,7 +315,7 @@ impl Connection {
             state.version = Some(HeaderValue::from_static(negotiated.version));
         }
         let initialized = initialized_notification();
-        let response = self.post(&initialized).await?;
+        let response = self.post(&initialized, None).await?;
         if response.status() != StatusCode::ACCEPTED && response.status() != StatusCode::NO_CONTENT
         {
             return Err(self.response_error(&response));
@@ -311,7 +328,7 @@ impl Connection {
         cursor: Option<String>,
         limit: usize,
     ) -> Result<(ListToolsResult, usize), McpError> {
-        self.exchange(list_request(cursor), self.next_id(), false, limit)
+        self.exchange(list_request(cursor), self.next_id(), false, limit, None)
             .await
     }
 
@@ -321,7 +338,7 @@ impl Connection {
         cursor: Option<String>,
         limit: usize,
     ) -> Result<(ListPage, usize), McpError> {
-        self.exchange(list_resources_request(cursor), id, false, limit)
+        self.exchange(list_resources_request(cursor), id, false, limit, None)
             .await
     }
 
@@ -331,7 +348,7 @@ impl Connection {
         uri: String,
         limit: usize,
     ) -> Result<(ReadPage, usize), McpError> {
-        self.exchange(read_resource_request(uri), id, false, limit)
+        self.exchange(read_resource_request(uri), id, false, limit, None)
             .await
     }
 
@@ -340,21 +357,39 @@ impl Connection {
         id: RequestId,
         name: String,
         arguments: Map<String, Value>,
+        admission: DispatchAdmission<'_>,
     ) -> Result<CallToolResult, McpError> {
         let (result, _) = self
-            .exchange(call_request(name, arguments), id, false, MAX_WIRE_BYTES)
+            .exchange(
+                call_request(name, arguments),
+                id,
+                false,
+                MAX_WIRE_BYTES,
+                admission,
+            )
             .await?;
         Ok(result)
     }
 
-    async fn post(&self, message: &ClientJsonRpcMessage) -> Result<Response, McpError> {
+    async fn post(
+        &self,
+        message: &ClientJsonRpcMessage,
+        admission: DispatchAdmission<'_>,
+    ) -> Result<Response, McpError> {
         let access = self.authorized_access().await?;
+        // Credential reads/refresh can pause after the owner admitted the tool.
+        // Check the same saved identity/allowlist again before marking any send.
+        if self.managed
+            && let Some(admit) = admission
+        {
+            admit()?;
+        }
         let request = {
             let mut state = self.wire.lock().unwrap();
             if state.closed {
                 return Err(McpError::Stopped);
             }
-            if let Some(access) = access {
+            if let Some(access) = &access {
                 if state
                     .access
                     .as_ref()
@@ -362,22 +397,51 @@ impl Connection {
                 {
                     return Err(McpError::AuthRequired);
                 }
-                state.access = Some(access);
+                state.access = Some(access.clone());
             }
             if let ClientJsonRpcMessage::Request(request) = message
                 && state.current_call.as_ref() == Some(&request.id)
             {
                 state.call_dispatched = true;
             }
-            with_session(self.client.post(self.url.clone()), &state)
+            request_with_session(
+                self.client.post(self.url.clone()),
+                &state,
+                self.plugin_headers.as_ref(),
+            )
         };
-        request
+        let response = request
             .header(ACCEPT, MEDIA)
             .json(message)
             .send()
             .with_subscriber(quiet())
             .await
-            .map_err(|_| McpError::Unavailable)
+            .map_err(|_| McpError::Unavailable)?;
+        if response.status() == StatusCode::UNAUTHORIZED
+            && self.managed
+            && let Some(access) = &access
+        {
+            // A credential was actually attached to this request. Report its
+            // sent identity, never whatever credential is current on response.
+            if let Some(auth) = &self.auth {
+                auth.context
+                    .mark_rejected(OAuthRejection::Grant {
+                        binding: &auth.binding,
+                        access,
+                    })
+                    .await;
+            } else if let Some(bearer) = &self.bearer {
+                bearer
+                    .context
+                    .mark_rejected(OAuthRejection::Bearer {
+                        id: &bearer.id,
+                        url: &self.url,
+                        reference: &bearer.reference,
+                    })
+                    .await;
+            }
+        }
+        Ok(response)
     }
 
     async fn exchange<T: DeserializeOwned>(
@@ -386,9 +450,13 @@ impl Connection {
         id: RequestId,
         initial: bool,
         limit: usize,
+        admission: DispatchAdmission<'_>,
     ) -> Result<(T, usize), McpError> {
         let response = self
-            .post(&ClientJsonRpcMessage::request(request, id.clone()))
+            .post(
+                &ClientJsonRpcMessage::request(request, id.clone()),
+                admission,
+            )
             .await?;
         if response.status() != StatusCode::OK {
             return Err(self.response_error(&response));
@@ -448,6 +516,7 @@ impl Connection {
         let revoked = self.revoked.clone();
         let auth = self.auth.clone();
         let bearer = self.bearer.clone();
+        let plugin_headers = self.plugin_headers.clone();
         let completed = Closed(self.closed.clone());
         self.handle.spawn(
             async move {
@@ -479,10 +548,14 @@ impl Connection {
                         // leaving a chance to end the session when the peer ignores that notice.
                         let _ = tokio::time::timeout(
                             CLOSE_TIMEOUT / 2,
-                            with_session(client.post(url.clone()), &state)
-                                .header(ACCEPT, MEDIA)
-                                .json(&message)
-                                .send(),
+                            request_with_session(
+                                client.post(url.clone()),
+                                &state,
+                                plugin_headers.as_ref(),
+                            )
+                            .header(ACCEPT, MEDIA)
+                            .json(&message)
+                            .send(),
                         )
                         .await;
                     }
@@ -503,7 +576,13 @@ impl Connection {
                         {
                             return;
                         }
-                        let _ = with_session(client.delete(url), &state).send().await;
+                        let _ = request_with_session(
+                            client.delete(url),
+                            &state,
+                            plugin_headers.as_ref(),
+                        )
+                        .send()
+                        .await;
                     }
                 };
                 tokio::select! {
@@ -554,9 +633,10 @@ fn auth_error(error: OAuthError) -> McpError {
     }
 }
 
-fn with_session(
+fn request_with_session(
     mut request: reqwest::RequestBuilder,
     state: &WireState,
+    plugin_headers: Option<&McpPluginHeaders>,
 ) -> reqwest::RequestBuilder {
     if let Some(access) = &state.access {
         request = request.header(AUTHORIZATION, access.header.clone());
@@ -566,6 +646,20 @@ fn with_session(
     }
     if let Some(version) = &state.version {
         request = request.header(PROTOCOL, version.clone());
+    }
+    if let Some(headers) = plugin_headers {
+        if headers.readonly {
+            request = request.header("x-mcp-readonly", "true");
+        }
+        request = request.header(
+            "x-mcp-toolsets",
+            headers
+                .toolsets
+                .iter()
+                .map(|toolset| toolset.name())
+                .collect::<Vec<_>>()
+                .join(","),
+        );
     }
     request
 }

@@ -1,19 +1,17 @@
-//! One owner for built-in plugin intent and its MCP projection. ConfigStore's
-//! byte version arbitrates against concurrent manual MCP, Skills, and model edits.
+//! Catalog-owned desired state, local package lifecycle, and runtime MCP projection.
 use crate::{
     app_config::ConfigFile,
     config_store::{ConfigSnapshot, ConfigStore, ConfigStoreErrorKind},
-    mcp_auth::McpAuthVault,
+    mcp_auth::{AuthorizationStatus, McpAuthVault},
 };
 use clew::{
     RepositoryBinding, TurnCancellation,
     local_data_root::LocalDataRoot,
-    mcp::{McpConfig, McpOwner, McpProbeStatus, McpServerConfig, McpTransport},
-    plugins::{
-        self, CONTEXT7 as ID, CONTEXT7_ENDPOINT as ENDPOINT, CONTEXT7_FILES as FILES,
-        CONTEXT7_SERVER as SERVER, CONTEXT7_SKILL as SKILL, CONTEXT7_SKILL_DESCRIPTION,
-        CONTEXT7_TOOLS as TOOLS, PluginInstall,
+    mcp::{
+        McpConfig, McpOwner, McpProbeStatus, McpServerConfig, McpTransport,
+        oauth::{OAuthBinding, OAuthConfig},
     },
+    plugins::{self, AuthKind, Builtin, PluginInstall, PluginOptions, SettingsKind},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -21,6 +19,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::ErrorKind,
     path::Path,
+    time::Duration,
 };
 
 type Reply = Result<Value, &'static str>;
@@ -34,6 +33,8 @@ pub(crate) enum Action {
     Uninstall,
     CredentialSave,
     CredentialClear,
+    SetOptions,
+    OAuthDisconnect,
 }
 
 fn load(store: &ConfigStore, expected: Option<&str>) -> Result<ConfigSnapshot, &'static str> {
@@ -61,11 +62,14 @@ fn save(
         _ => "write_failed",
     })
 }
-fn owned(row: &McpServerConfig) -> bool {
-    matches!(&row.owner,McpOwner::Plugin(id) if id==ID)
+fn owned(plugin: &Builtin, row: &McpServerConfig) -> bool {
+    matches!(&row.owner,McpOwner::Plugin(id) if id==plugin.id)
 }
-fn owned_mcp(doc: &ConfigFile) -> Option<&McpServerConfig> {
-    doc.mcp.servers.get(SERVER).filter(|row| owned(row))
+fn owned_mcp<'a>(doc: &'a ConfigFile, plugin: &Builtin) -> Option<&'a McpServerConfig> {
+    doc.mcp
+        .servers
+        .get(plugin.server)
+        .filter(|row| owned(plugin, row))
 }
 fn bearer(row: &McpServerConfig) -> Option<&str> {
     match &row.transport {
@@ -73,122 +77,169 @@ fn bearer(row: &McpServerConfig) -> Option<&str> {
         _ => None,
     }
 }
-fn server(enabled: bool, transport: McpTransport) -> McpServerConfig {
-    McpServerConfig {
-        owner: McpOwner::Plugin(ID.into()),
-        enabled,
-        transport,
-        url: ENDPOINT.into(),
-        enabled_tools: TOOLS.iter().map(|tool| (*tool).into()).collect(),
-        allow_resources: false,
+fn default_transport(plugin: &Builtin) -> McpTransport {
+    match plugin.auth {
+        AuthKind::Oauth => McpTransport::OAuthHttp(OAuthConfig::default()),
+        _ => McpTransport::StreamableHttp,
     }
 }
-fn project(doc: &mut ConfigFile, enabled: bool) {
-    let row = match doc.mcp.servers.get(SERVER) {
-        Some(saved) if owned(saved) => Some(server(enabled, saved.transport.clone())),
-        Some(_) => None, // a manual or foreign owner wins; Skills remain independently mounted
-        None if doc
-            .mcp
-            .servers
-            .values()
-            .any(|row| matches!(&row.owner, McpOwner::Plugin(_))) =>
-        {
-            None
-        }
-        None => Some(server(enabled, McpTransport::StreamableHttp)),
-    };
-    if let Some(row) = row {
-        doc.mcp.servers.insert(SERVER.into(), row);
+fn server(plugin: &Builtin, wanted: &PluginInstall, transport: McpTransport) -> McpServerConfig {
+    McpServerConfig {
+        owner: McpOwner::Plugin(plugin.id.into()),
+        enabled: wanted.enabled
+            && (plugin.auth != AuthKind::RequiredKey
+                || matches!(transport, McpTransport::BearerHttp(_))),
+        transport,
+        url: plugin.endpoint.into(),
+        enabled_tools: plugin.tools(&wanted.options),
+        allow_resources: false,
+        plugin_headers: plugin.headers(&wanted.options),
     }
+}
+fn valid_transport(plugin: &Builtin, transport: &McpTransport) -> bool {
+    match plugin.auth {
+        AuthKind::Oauth => *transport == default_transport(plugin),
+        _ => matches!(
+            transport,
+            McpTransport::BearerHttp(_) | McpTransport::StreamableHttp
+        ),
+    }
+}
+fn project(doc: &mut ConfigFile, plugin: &Builtin, transport: Option<McpTransport>) {
+    let Some(wanted) = doc.plugins.installed.get(plugin.id) else {
+        return;
+    };
+    let current = doc.mcp.servers.get(plugin.server);
+    if current.is_some_and(|row| !owned(plugin, row)) {
+        return;
+    }
+    let transport = transport
+        .or_else(|| {
+            current
+                .filter(|r| valid_transport(plugin, &r.transport))
+                .map(|r| r.transport.clone())
+        })
+        .unwrap_or_else(|| default_transport(plugin));
+    doc.mcp
+        .servers
+        .insert(plugin.server.into(), server(plugin, wanted, transport));
+}
+fn valid_projection(doc: &ConfigFile, plugin: &Builtin, row: &McpServerConfig) -> bool {
+    doc.plugins.installed.get(plugin.id).is_some_and(|wanted| {
+        owned(plugin, row)
+            && plugin.options_valid(&wanted.options)
+            && valid_transport(plugin, &row.transport)
+            && *row == server(plugin, wanted, row.transport.clone())
+    })
 }
 pub(crate) fn effective_mcp(doc: &ConfigFile, root: Option<&LocalDataRoot>) -> McpConfig {
     let mut out = doc.mcp.clone();
     out.servers.retain(|id, row| {
         row.owner == McpOwner::Manual
-            || (id == SERVER
-                && owned(row)
-                && doc.plugins.enabled(ID)
-                && root.is_none_or(plugins::mcp_present)
-                && matches!(
-                    row.transport,
-                    McpTransport::StreamableHttp | McpTransport::BearerHttp(_)
-                )
-                && *row == server(true, row.transport.clone()))
+            || plugins::by_server(id).is_some_and(|plugin| {
+                row.enabled
+                    && valid_projection(doc, plugin, row)
+                    && root.is_none_or(|root| plugin.mcp_present(root))
+            })
     });
     out
 }
+fn options_view(plugin: &Builtin, options: &PluginOptions) -> Vec<Value> {
+    let mut out = Vec::new();
+    if !matches!(plugin.settings, SettingsKind::None) {
+        out.push(
+            json!({"id":"readonly","label":"Read-only","labelZh":"仅允许读取",
+            "description":"Editing tools are excluded unless you turn this off.",
+            "descriptionZh":"关闭后才会开放允许的编辑工具。",
+            "kind":"toggle","value":options.readonly.unwrap_or(true)}),
+        );
+    }
+    if matches!(plugin.settings, SettingsKind::GitHub) {
+        out.push(
+            json!({"id":"toolsets","label":"Toolsets","labelZh":"工具集",
+            "kind":"multiSelect","value":plugin.toolsets(options),"choices":[
+                {"id":"repos","label":"Repositories","labelZh":"仓库"},
+                {"id":"issues","label":"Issues","labelZh":"议题"},
+                {"id":"pull_requests","label":"Pull requests","labelZh":"拉取请求"}
+            ]}),
+        );
+    }
+    out
+}
+#[derive(Clone, Copy)]
+enum Check {
+    Connected,
+    AuthExpired,
+    Error(&'static str),
+}
+
 fn view(
     base: &ConfigSnapshot,
     root: &LocalDataRoot,
-    checked: Option<Result<(), &'static str>>,
+    checked: Option<(&str, Check)>,
+    vault: &impl PluginCredentials,
 ) -> Reply {
     let doc = document(base)?;
-    let pending = doc.plugins.cleanup_pending || !doc.plugins.retired_credentials.is_empty();
-    let installed = doc.plugins.installed.contains_key(ID);
-    let enabled = doc.plugins.enabled(ID);
-    let mcp = owned_mcp(doc);
-    let credential = mcp.and_then(bearer).is_some();
-    let skill_ready = installed && plugins::skill_present(root);
-    let skill_enabled = skill_ready
-        && !doc
-            .skills
-            .disabled
-            .iter()
-            .any(|path| path == &plugins::skill_root(root).join("SKILL.md"));
-    let skill_status = if !installed {
-        "not_installed"
-    } else if !enabled || !skill_enabled && skill_ready {
-        "disabled"
-    } else if skill_ready {
-        "mounted"
-    } else {
-        "error"
-    };
-    let mcp_ready = enabled
-        && effective_mcp(doc, Some(root))
-            .servers
-            .get(SERVER)
-            .is_some_and(owned);
-    let (mcp_status, diagnostic) = match (installed, enabled, mcp_ready, checked) {
-        (false, _, _, _) => ("unavailable", None),
-        (_, false, _, _) => ("disabled", None),
-        (_, _, false, _) => (
-            "error",
-            Some(if mcp.is_none() {
-                "plugin_mcp_owner_conflict"
-            } else {
-                "plugin_mcp_package_invalid"
-            }),
-        ),
-        (_, _, _, Some(Ok(()))) => ("connected", None),
-        (_, _, _, Some(Err(code))) => ("error", Some(code)),
-        _ => ("not_checked", None),
-    };
-    let status = if pending || mcp_status == "error" {
-        "error"
-    } else if !installed {
-        "not_installed"
-    } else if !enabled {
-        "disabled"
-    } else if mcp_status == "connected" {
-        "connected"
-    } else {
-        "enabled"
-    };
-    Ok(json!({"version":base.desktop_revision(),"items":[{
-        "id":ID,"name":"Context7","description":"Up-to-date documentation and code examples for libraries and frameworks.",
-        "version":"1.0.0","homepage":"https://context7.com","status":status,
-        "installed":installed || doc.plugins.cleanup_pending,"enabled":enabled,"hasCredential":credential,
-        "mcpStatus":mcp_status,"skillStatus":skill_status,
-        "diagnostic":if pending {Some("plugin_cleanup_pending")} else {diagnostic},
-        "mcp":{"id":SERVER,"transport":"streamable_http","endpoint":ENDPOINT,"enabledTools":TOOLS},
-        "skill":{"name":SKILL,"description":CONTEXT7_SKILL_DESCRIPTION}
-    }]}))
+    let items:Vec<_>=plugins::CATALOG.iter().map(|plugin| {
+        let cleanup=doc.plugins.cleanup.get(plugin.id).filter(|item|!item.is_empty());
+        let installed=doc.plugins.installed.get(plugin.id);
+        let enabled=installed.is_some_and(|item|item.enabled);
+        let defaults=PluginOptions::default();
+        let options=installed.map(|x|&x.options).unwrap_or(&defaults);
+        let mcp=owned_mcp(doc,plugin);
+        let valid=mcp.is_some_and(|row|valid_projection(doc,plugin,row)) && plugin.mcp_present(root);
+        let check=checked.filter(|(id,_)|*id==plugin.id).map(|(_,check)|check);
+        let auth=if plugin.auth==AuthKind::Oauth && valid {
+            mcp.and_then(|mcp|OAuthBinding::for_server(plugin.server,mcp).ok().flatten())
+                .map(|binding|vault.status(&binding))
+        } else {None};
+        let has_bearer=mcp.and_then(bearer).is_some();
+        let auth_expired=mcp.and_then(bearer).is_some_and(|reference|vault.bearer_rejected(plugin, reference))
+            || matches!(check,Some(Check::AuthExpired)) || auth==Some(AuthorizationStatus::ReauthorizationRequired);
+        let no_setup=match plugin.auth {
+            AuthKind::RequiredKey=>!has_bearer,
+            AuthKind::Oauth=>auth==Some(AuthorizationStatus::SignedOut),
+            AuthKind::OptionalKey=>false,
+        };
+        let skill_ready=installed.is_some() && plugin.skill_present(root);
+        let skill_disabled=doc.skills.disabled.contains(&plugin.skill_root(root).join("SKILL.md"));
+        let skill_status=if installed.is_none() {"not_installed"} else if !enabled || skill_disabled {"disabled"} else if skill_ready {"mounted"} else {"error"};
+        let (mcp_status,diagnostic)=if installed.is_none() {("unavailable",None)}
+            else if !enabled {("disabled",None)}
+            else if !valid {("error",Some(if mcp.is_none() {"plugin_mcp_owner_conflict"} else {"plugin_mcp_package_invalid"}))}
+            else if auth==Some(AuthorizationStatus::Unavailable) {("error",Some(if McpAuthVault::supported() {"plugin_credential_unavailable"} else {"plugin_oauth_platform_unsupported"}))}
+            else if auth_expired {("auth_expired",Some("plugin_auth_expired"))}
+            else if no_setup {("needs_setup",None)}
+            else {match check {Some(Check::Connected)=>("connected",None),Some(Check::Error(code))=>("error",Some(code)),_=>("not_checked",None)}};
+        let status=if cleanup.is_some() || mcp_status=="error" {"error"}
+            else if installed.is_none() {"not_installed"} else if !enabled {"disabled"}
+            else if matches!(mcp_status,"connected"|"needs_setup"|"auth_expired") {mcp_status}
+            else {"enabled"};
+        let authorization=auth.map(|auth|if auth_expired {"expired"} else {match auth {
+            AuthorizationStatus::SignedOut=>"signedOut",AuthorizationStatus::Authorized=>"authorized",
+            AuthorizationStatus::ReauthorizationRequired=>"expired",AuthorizationStatus::Unavailable=>"unavailable",
+        }});
+        json!({"id":plugin.id,"name":plugin.name,"icon":plugin.icon,"description":plugin.description,
+            "descriptionZh":plugin.description_zh,"version":plugin.version,"homepage":plugin.homepage,
+            "authKind":plugin.auth,"options":options_view(plugin,options),"localCli":plugin.local_cli,
+            "status":status,"installed":installed.is_some(),"enabled":enabled,"hasCredential":has_bearer
+                || matches!(auth,Some(AuthorizationStatus::Authorized|AuthorizationStatus::ReauthorizationRequired)),
+            "authorization":authorization,"cleanupPending":cleanup.is_some(),
+            "mcpStatus":mcp_status,"skillStatus":skill_status,
+            "diagnostic":if cleanup.is_some() {Some("plugin_cleanup_pending")} else {diagnostic},
+            "mcp":{"id":plugin.server,"transport":"streamable_http","endpoint":plugin.endpoint,"enabledTools":plugin.tools(options)},
+            "skill":{"name":plugin.skill,"description":plugin.skill_description}})
+    }).collect();
+    Ok(json!({"version":base.desktop_revision(),"items":items}))
 }
 pub(crate) fn list(store: &ConfigStore, root: &LocalDataRoot) -> Reply {
-    view(&load(store, None)?, root, None)
+    view(
+        &load(store, None)?,
+        root,
+        None,
+        &McpAuthVault::system(root, store),
+    )
 }
-
 fn direct_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) && plugins::is_direct(path)
 }
@@ -210,39 +261,44 @@ fn lifecycle_lock(root: &LocalDataRoot) -> Result<File, &'static str> {
     if fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file()) {
         return Err("protected_path");
     }
-    let f = OpenOptions::new()
+    let file = OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .open(path)
         .map_err(|_| "plugin_write_failed")?;
-    f.try_lock().map_err(|_| "busy")?;
-    Ok(f)
+    file.try_lock().map_err(|_| "busy")?;
+    Ok(file)
 }
-fn install_package(root: &LocalDataRoot) -> Result<(), &'static str> {
-    if plugins::context7_endpoint(FILES[1].1).is_none() {
+fn install_package(plugin: &Builtin, root: &LocalDataRoot) -> Result<bool, &'static str> {
+    if !plugin.valid_package() {
         return Err("plugin_mcp_package_invalid");
     }
-    let target = plugins::directory(root);
+    let target = plugin.directory(root);
     if fs::symlink_metadata(&target).is_ok() {
+        // Finish the intent after interruption between atomic package placement and the config CAS.
+        if plugin.skill_present(root) && plugin.mcp_present(root) {
+            return Ok(false);
+        }
         return Err("plugin_directory_exists");
     }
     let parent = target.parent().ok_or("protected_path")?;
     let stage = tempfile::Builder::new()
-        .prefix(".context7-install-")
+        .prefix(".plugin-install-")
         .tempdir_in(parent)
         .map_err(|_| "plugin_write_failed")?;
-    for (name, data) in FILES {
+    for (name, data) in plugin.package() {
         let file = stage.path().join(name);
         fs::create_dir_all(file.parent().ok_or("protected_path")?)
             .map_err(|_| "plugin_write_failed")?;
         fs::write(file, data).map_err(|_| "plugin_write_failed")?;
     }
-    fs::rename(stage.path(), target).map_err(|_| "plugin_write_failed")
+    fs::rename(stage.path(), target).map_err(|_| "plugin_write_failed")?;
+    Ok(true)
 }
-fn remove_package(root: &LocalDataRoot) -> Result<(), &'static str> {
-    let target = plugins::directory(root);
+fn remove_package(plugin: &Builtin, root: &LocalDataRoot) -> Result<(), &'static str> {
+    let target = plugin.directory(root);
     match fs::symlink_metadata(&target) {
         Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
         Ok(_) if direct_dir(&target) => {
@@ -251,25 +307,47 @@ fn remove_package(root: &LocalDataRoot) -> Result<(), &'static str> {
         _ => Err("plugin_cleanup_pending"),
     }
 }
-
 trait PluginCredentials {
-    fn create(&self, secret: &str) -> Result<String, &'static str>;
-    fn clear(&self, reference: &str) -> Result<(), &'static str>;
+    fn create(&self, plugin: &Builtin, secret: &str) -> Result<String, &'static str>;
+    fn clear(&self, plugin: &Builtin, reference: &str) -> Result<(), &'static str>;
+    fn status(&self, _binding: &OAuthBinding) -> AuthorizationStatus {
+        AuthorizationStatus::SignedOut
+    }
+    fn bearer_rejected(&self, _plugin: &Builtin, _reference: &str) -> bool {
+        false
+    }
+    fn purge_oauth(&self, _plugin: &Builtin) -> Result<(), &'static str> {
+        Ok(())
+    }
 }
 impl PluginCredentials for McpAuthVault {
-    fn create(&self, secret: &str) -> Result<String, &'static str> {
-        self.create_bearer(SERVER, ENDPOINT, secret)
+    fn create(&self, plugin: &Builtin, secret: &str) -> Result<String, &'static str> {
+        self.create_bearer(plugin.server, plugin.endpoint, secret)
             .map_err(|error| match error {
                 clew::mcp::oauth::OAuthError::InvalidToken => "plugin_invalid_credential",
                 _ => "plugin_credential_unavailable",
             })
     }
-    fn clear(&self, reference: &str) -> Result<(), &'static str> {
-        self.clear_bearer(SERVER, ENDPOINT, reference)
+    fn clear(&self, plugin: &Builtin, reference: &str) -> Result<(), &'static str> {
+        self.clear_bearer(plugin.server, plugin.endpoint, reference)
+            .map_err(|_| "plugin_cleanup_pending")
+    }
+    fn status(&self, binding: &OAuthBinding) -> AuthorizationStatus {
+        McpAuthVault::status(self, binding)
+    }
+    fn bearer_rejected(&self, plugin: &Builtin, reference: &str) -> bool {
+        McpAuthVault::bearer_rejected(self, plugin.server, plugin.endpoint, reference)
+    }
+    fn purge_oauth(&self, plugin: &Builtin) -> Result<(), &'static str> {
+        self.purge_retired_plugin_oauth(plugin.server)
             .map_err(|_| "plugin_cleanup_pending")
     }
 }
-
+struct Edit<'a> {
+    action: Action,
+    secret: Option<&'a str>,
+    options: Option<PluginOptions>,
+}
 pub(crate) fn edit(
     store: &ConfigStore,
     root: &LocalDataRoot,
@@ -277,15 +355,43 @@ pub(crate) fn edit(
     id: &str,
     action: Action,
     secret: Option<&str>,
+    options: Option<PluginOptions>,
 ) -> Reply {
+    let vault = McpAuthVault::system(root, store);
+    if matches!(action, Action::OAuthDisconnect) {
+        if secret.is_some() || options.is_some() {
+            return Err("invalid_plugin_edit");
+        }
+        let plugin = plugins::by_id(id)
+            .filter(|plugin| plugin.auth == AuthKind::Oauth)
+            .ok_or("invalid_plugin_edit")?;
+        let _lock = lifecycle_lock(root)?;
+        let snap = load(store, Some(version))?;
+        let doc = document(&snap)?;
+        let row = owned_mcp(doc, plugin)
+            .filter(|row| valid_projection(doc, plugin, row))
+            .ok_or("plugin_mcp_owner_conflict")?;
+        let binding = OAuthBinding::for_server(plugin.server, row)
+            .ok()
+            .flatten()
+            .ok_or("plugin_mcp_package_invalid")?;
+        store.ensure_writable().map_err(|_| "protected_path")?;
+        vault
+            .logout(&binding, version)
+            .map_err(|_| "plugin_credential_unavailable")?;
+        return view(&load(store, Some(version))?, root, None, &vault);
+    }
     edit_with(
         store,
         root,
         version,
         id,
-        action,
-        secret,
-        &McpAuthVault::system(root, store),
+        Edit {
+            action,
+            secret,
+            options,
+        },
+        &vault,
     )
 }
 fn edit_with(
@@ -293,11 +399,21 @@ fn edit_with(
     root: &LocalDataRoot,
     version: &str,
     id: &str,
-    action: Action,
-    secret: Option<&str>,
+    edit: Edit<'_>,
     vault: &impl PluginCredentials,
 ) -> Reply {
-    if id != ID || (matches!(action, Action::CredentialSave) != secret.is_some()) {
+    let plugin = plugins::by_id(id).ok_or("invalid_plugin_edit")?;
+    let Edit {
+        action,
+        secret,
+        options,
+    } = edit;
+    if matches!(action, Action::CredentialSave) != secret.is_some()
+        || matches!(action, Action::SetOptions) != options.is_some()
+        || options.as_ref().is_some_and(|o| !plugin.options_valid(o))
+        || (matches!(action, Action::CredentialSave | Action::CredentialClear)
+            && plugin.auth == AuthKind::Oauth)
+    {
         return Err("invalid_plugin_edit");
     }
     store.ensure_writable().map_err(|_| "protected_path")?;
@@ -305,105 +421,174 @@ fn edit_with(
     let base = load(store, Some(version))?;
     let old = document(&base)?;
     let mut next = old.clone();
-    let installed = old.plugins.installed.contains_key(ID);
+    let installed = old.plugins.installed.contains_key(id);
     let mut created_ref = None;
     let mut created_files = false;
     match action {
         Action::Install => {
             if installed {
-                return view(&base, root, None);
+                return view(&base, root, None, vault);
             }
-            if old.plugins.cleanup_pending {
+            if old
+                .plugins
+                .cleanup
+                .get(id)
+                .is_some_and(|p| p.remove_package || p.retire_oauth)
+            {
                 return Err("plugin_cleanup_pending");
             }
-            install_package(root)?;
-            created_files = true;
-            next.plugins
-                .installed
-                .insert(ID.into(), PluginInstall { enabled: true });
-            project(&mut next, true);
+            created_files = install_package(plugin, root)?;
+            next.plugins.installed.insert(
+                id.into(),
+                PluginInstall {
+                    enabled: true,
+                    ..Default::default()
+                },
+            );
+            project(&mut next, plugin, None);
         }
-        Action::Enable | Action::Disable => {
+        Action::Enable | Action::Disable | Action::SetOptions => {
             let wanted = next
                 .plugins
                 .installed
-                .get_mut(ID)
+                .get_mut(id)
                 .ok_or("plugin_not_installed")?;
-            let enabled = matches!(action, Action::Enable);
-            wanted.enabled = enabled;
-            project(&mut next, enabled);
+            if let Some(options) = options {
+                if options.readonly.is_some() {
+                    wanted.options.readonly = options.readonly;
+                }
+                if options.toolsets.is_some() {
+                    wanted.options.toolsets = options.toolsets;
+                }
+            } else {
+                wanted.enabled = matches!(action, Action::Enable);
+            }
+            project(&mut next, plugin, None);
         }
         Action::CredentialSave | Action::CredentialClear => {
             if !installed {
                 return Err("plugin_not_installed");
             }
-            let entry = next
-                .mcp
-                .servers
-                .get_mut(SERVER)
-                .filter(|row| owned(row))
-                .ok_or("plugin_mcp_owner_conflict")?;
-            if let Some(old) = bearer(entry) {
-                next.plugins.retired_credentials.push(old.into());
-            }
-            if let Some(secret) = secret {
-                let reference = vault.create(secret)?;
+            let row = owned_mcp(&next, plugin).ok_or("plugin_mcp_owner_conflict")?;
+            let retired = bearer(row).map(str::to_owned);
+            let transport = if let Some(secret) = secret {
+                let reference = vault.create(plugin, secret)?;
                 created_ref = Some(reference.clone());
-                entry.transport = McpTransport::BearerHttp(reference);
+                McpTransport::BearerHttp(reference)
             } else {
-                entry.transport = McpTransport::StreamableHttp;
+                default_transport(plugin)
+            };
+            if let Some(retired) = retired {
+                next.plugins
+                    .cleanup
+                    .entry(id.into())
+                    .or_default()
+                    .retired_bearers
+                    .push(retired);
             }
+            project(&mut next, plugin, Some(transport));
         }
         Action::Uninstall => {
-            if !installed && !old.plugins.cleanup_pending {
-                return view(&base, root, None);
+            if !installed && !old.plugins.cleanup.contains_key(id) {
+                return view(&base, root, None, vault);
             }
-            next.plugins.installed.remove(ID);
-            next.plugins.cleanup_pending = true;
-            if let Some(row) = owned_mcp(&next) {
-                if let Some(old) = bearer(row) {
-                    next.plugins.retired_credentials.push(old.into());
-                }
-                next.mcp.servers.remove(SERVER);
+            next.plugins.installed.remove(id);
+            let own = owned_mcp(&next, plugin).map(|row| {
+                (
+                    bearer(row).map(str::to_owned),
+                    matches!(row.transport, McpTransport::OAuthHttp(_)),
+                )
+            });
+            let pending = next.plugins.cleanup.entry(id.into()).or_default();
+            pending.remove_package = true;
+            if let Some((prior, oauth)) = own {
+                pending.retired_bearers.extend(prior);
+                pending.retire_oauth |= oauth;
+                next.mcp.servers.remove(plugin.server);
             }
-            let owned_path = plugins::directory(root);
             next.skills
                 .disabled
-                .retain(|path| !path.starts_with(&owned_path));
+                .retain(|path| !path.starts_with(plugin.directory(root)));
         }
+        Action::OAuthDisconnect => return Err("invalid_plugin_edit"),
     }
     let saved = match save(store, &base, &next) {
         Ok(saved) => saved,
-        Err(err) => {
+        Err(error) => {
             if created_files {
-                let _ = remove_package(root);
+                let _ = remove_package(plugin, root);
             }
             if let Some(reference) = created_ref.as_deref() {
-                let _ = vault.clear(reference);
+                if vault.clear(plugin, reference).is_err() {
+                    // A losing config writer cannot bind this new key; record its exact cleanup separately.
+                    if let Ok(current) = load(store, None)
+                        && let Ok(doc) = document(&current)
+                    {
+                        let mut next = doc.clone();
+                        next.plugins
+                            .cleanup
+                            .entry(id.into())
+                            .or_default()
+                            .retired_bearers
+                            .push(reference.into());
+                        let _ = save(store, &current, &next);
+                    }
+                }
             }
-            return Err(err);
+            return Err(error);
         }
     };
-    // Roll-forward cleanup remains explicitly retryable after loss of access or crash.
-    // No result asserts full uninstall until files and retired protected entries are gone.
     let mut settled = document(&saved)?.clone();
-    let before = settled.plugins.retired_credentials.len();
-    settled
-        .plugins
-        .retired_credentials
-        .retain(|reference| vault.clear(reference).is_err());
-    let mut changed = settled.plugins.retired_credentials.len() != before;
-    if settled.plugins.cleanup_pending
-        && settled.plugins.retired_credentials.is_empty()
-        && remove_package(root).is_ok()
-    {
-        settled.plugins.cleanup_pending = false;
-        changed = true;
+    if let Some(pending) = settled.plugins.cleanup.get_mut(id) {
+        let before = (
+            pending.retired_bearers.len(),
+            pending.remove_package,
+            pending.retire_oauth,
+        );
+        pending
+            .retired_bearers
+            .retain(|reference| vault.clear(plugin, reference).is_err());
+        if pending.retire_oauth && vault.purge_oauth(plugin).is_ok() {
+            pending.retire_oauth = false;
+        }
+        if pending.remove_package
+            && pending.retired_bearers.is_empty()
+            && !pending.retire_oauth
+            && remove_package(plugin, root).is_ok()
+        {
+            pending.remove_package = false;
+        }
+        let after = (
+            pending.retired_bearers.len(),
+            pending.remove_package,
+            pending.retire_oauth,
+        );
+        if pending.is_empty() {
+            settled.plugins.cleanup.remove(id);
+        }
+        if before != after {
+            return view(&save(store, &saved, &settled)?, root, None, vault);
+        }
     }
-    if changed {
-        return view(&save(store, &saved, &settled)?, root, None);
+    view(&saved, root, None, vault)
+}
+pub(crate) fn verify_oauth_claim(
+    store: &ConfigStore,
+    root: &LocalDataRoot,
+    version: &str,
+    plugin_id: &str,
+    server_id: &str,
+) -> Result<(), &'static str> {
+    let plugin = plugins::by_id(plugin_id)
+        .filter(|p| p.auth == AuthKind::Oauth && p.server == server_id)
+        .ok_or("invalid_plugin_edit")?;
+    let snapshot = load(store, Some(version))?;
+    let doc = document(&snapshot)?;
+    let mcp = effective_mcp(doc, Some(root));
+    if !mcp.servers.get(server_id).is_some_and(|r| owned(plugin, r)) {
+        return Err("plugin_mcp_owner_conflict");
     }
-    view(&saved, root, None)
+    Ok(())
 }
 
 pub(crate) async fn check(
@@ -413,46 +598,158 @@ pub(crate) async fn check(
     version: &str,
     id: &str,
 ) -> Reply {
-    if id != ID {
-        return Err("invalid_plugin_edit");
-    }
+    let plugin = plugins::by_id(id).ok_or("invalid_plugin_edit")?;
     let base = load(store, Some(version))?;
     let doc = document(&base)?;
-    if !doc.plugins.enabled(ID)
-        || !effective_mcp(doc, Some(root))
-            .servers
-            .get(SERVER)
-            .is_some_and(owned)
+    let vault = McpAuthVault::system(root, store);
+    let live = effective_mcp(doc, Some(root));
+    let Some(row) = live.servers.get(plugin.server).filter(|r| owned(plugin, r)) else {
+        return view(&base, root, None, &vault);
+    };
+    if bearer(row)
+        .is_some_and(|reference| vault.bearer_rejected(plugin.server, plugin.endpoint, reference))
     {
-        return view(&base, root, None);
+        return view(&base, root, None, &vault);
+    }
+    if plugin.auth == AuthKind::Oauth
+        && OAuthBinding::for_server(plugin.server, row)
+            .ok()
+            .flatten()
+            .is_none_or(|binding| vault.status(&binding) != AuthorizationStatus::Authorized)
+    {
+        return view(&base, root, None, &vault);
     }
     let report = crate::mcp_management::check(
         store,
         version,
-        SERVER,
+        plugin.server,
         repo,
         Some(root),
         &TurnCancellation::new(),
     )
     .await
     .map_err(crate::mcp_management::EditError::code)?;
-    let check = if report.status == McpProbeStatus::Available
-        && TOOLS.iter().all(|wanted| {
-            report
-                .tools
-                .iter()
-                .any(|tool| tool.name == *wanted && tool.schema_supported)
-        }) {
-        Ok(())
-    } else {
-        Err(report.code.unwrap_or("plugin_tools_unavailable"))
+    let matching = |name: &str| {
+        report
+            .tools
+            .iter()
+            .any(|tool| tool.name == name && tool.schema_supported)
     };
-    view(&load(store, Some(version))?, root, Some(check))
+    let check = match report.status {
+        McpProbeStatus::Available
+            if match plugin.auth {
+                AuthKind::OptionalKey => row.enabled_tools.iter().all(|name| matching(name)),
+                _ => row.enabled_tools.iter().any(|name| matching(name)),
+            } =>
+        {
+            Check::Connected
+        }
+        McpProbeStatus::NeedsAuthorization => Check::AuthExpired,
+        _ => Check::Error(report.code.unwrap_or("plugin_tools_unavailable")),
+    };
+    view(
+        &load(store, Some(version))?,
+        root,
+        Some((id, check)),
+        &vault,
+    )
+}
+pub(crate) async fn gh_status(
+    store: &ConfigStore,
+    version: &str,
+    id: &str,
+    root: &LocalDataRoot,
+    repo: Option<&RepositoryBinding>,
+) -> Reply {
+    let plugin = plugins::by_id(id)
+        .filter(|p| p.local_cli)
+        .ok_or("invalid_plugin_edit")?;
+    let base = load(store, Some(version))?;
+    let doc = document(&base)?;
+    if !doc.plugins.installed.contains_key(plugin.id) {
+        return Err("plugin_not_installed");
+    }
+    let names = if cfg!(windows) { "gh.exe" } else { "gh" };
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let candidates = std::env::split_paths(&path)
+        .filter(|entry| entry.is_absolute())
+        .chain(if cfg!(target_os = "macos") {
+            vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()]
+        } else {
+            Vec::new()
+        });
+    let Some(gh) = candidates
+        .map(|parent| parent.join(names))
+        .find(|candidate| candidate.is_file())
+    else {
+        return Ok(json!({"status":"notInstalled"}));
+    };
+    let Some(repo) = repo else {
+        return Ok(json!({"status":"unavailable"}));
+    };
+    let home = fs::canonicalize(&gh).map_err(|_| "plugin_gh_unavailable")?;
+    if home.starts_with(repo.root()) {
+        return Ok(json!({"status":"unavailable"}));
+    }
+    // gh auth status may contact GitHub to verify its own local account.
+    let policy = crate::mcp_management::restricted_scope(store, doc, repo, Some(root))
+        .map_err(crate::mcp_management::EditError::code)?;
+    if policy.network() != clew::permissions::NetworkPermission::Allow {
+        return Ok(json!({"status":"networkDenied"}));
+    }
+    // No shell, no interactive input, no environment override tokens and no output leakage.
+    let mut command = tokio::process::Command::new(home);
+    command
+        .args(["auth", "status", "--hostname", "github.com", "--active"])
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env_remove("GH_TOKEN")
+        .env_remove("GITHUB_TOKEN")
+        .env_remove("GH_ENTERPRISE_TOKEN")
+        .env_remove("GITHUB_ENTERPRISE_TOKEN")
+        .current_dir(root.path())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let state = match tokio::time::timeout(Duration::from_secs(6), command.status()).await {
+        Ok(Ok(status)) if status.success() => "authenticated",
+        Ok(Ok(status)) if status.code() == Some(1) => "notAuthenticated",
+        _ => "unavailable",
+    };
+    Ok(json!({"status":state}))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    const ID: &str = "context7";
+    const SERVER: &str = "clew_context7";
+    fn context7() -> &'static Builtin {
+        plugins::by_id(ID).unwrap()
+    }
+    fn edit_context7(
+        store: &ConfigStore,
+        root: &LocalDataRoot,
+        version: &str,
+        id: &str,
+        action: Action,
+        secret: Option<&str>,
+        vault: &impl PluginCredentials,
+    ) -> Reply {
+        edit_with(
+            store,
+            root,
+            version,
+            id,
+            Edit {
+                action,
+                secret,
+                options: None,
+            },
+            vault,
+        )
+    }
     use std::{
         cell::{Cell, RefCell},
         collections::BTreeMap,
@@ -463,9 +760,10 @@ mod tests {
         records: RefCell<BTreeMap<String, String>>,
         count: Cell<usize>,
         failed_purge: Cell<bool>,
+        oauth_status: Cell<Option<AuthorizationStatus>>,
     }
     impl PluginCredentials for Vault {
-        fn create(&self, secret: &str) -> Result<String, &'static str> {
+        fn create(&self, _plugin: &Builtin, secret: &str) -> Result<String, &'static str> {
             self.count.set(self.count.get() + 1);
             let reference = format!("mcp-bearer-fixture-{}", self.count.get());
             self.records
@@ -473,12 +771,17 @@ mod tests {
                 .insert(reference.clone(), secret.into());
             Ok(reference)
         }
-        fn clear(&self, reference: &str) -> Result<(), &'static str> {
+        fn clear(&self, _plugin: &Builtin, reference: &str) -> Result<(), &'static str> {
             if self.failed_purge.get() {
                 return Err("storage unavailable");
             }
             self.records.borrow_mut().remove(reference);
             Ok(())
+        }
+        fn status(&self, _: &OAuthBinding) -> AuthorizationStatus {
+            self.oauth_status
+                .get()
+                .unwrap_or(AuthorizationStatus::SignedOut)
         }
     }
     struct Fixture {
@@ -508,7 +811,7 @@ mod tests {
         }
         fn run(&self, action: Action, secret: Option<&str>) -> Value {
             let version = self.version();
-            edit_with(
+            edit_context7(
                 &self.store,
                 &self.root,
                 &version,
@@ -518,6 +821,32 @@ mod tests {
                 &self.vault,
             )
             .unwrap()
+        }
+        fn edit_plugin(
+            &self,
+            id: &str,
+            action: Action,
+            secret: Option<&str>,
+            options: Option<PluginOptions>,
+        ) -> Reply {
+            edit_with(
+                &self.store,
+                &self.root,
+                &self.version(),
+                id,
+                Edit {
+                    action,
+                    secret,
+                    options,
+                },
+                &self.vault,
+            )
+        }
+        fn current(&self) -> ConfigFile {
+            load(&self.store, None)
+                .unwrap()
+                .document
+                .unwrap_or_else(|_| panic!("valid fixture config"))
         }
         fn version(&self) -> String {
             load(&self.store, None).unwrap().desktop_revision()
@@ -537,7 +866,14 @@ mod tests {
         let f = Fixture::new();
         let base = load(&f.store, None).unwrap();
         let mut doc = document(&base).unwrap().clone();
-        let mut manual = server(true, McpTransport::StreamableHttp);
+        let mut manual = server(
+            context7(),
+            &PluginInstall {
+                enabled: true,
+                ..Default::default()
+            },
+            McpTransport::StreamableHttp,
+        );
         manual.owner = McpOwner::Manual;
         doc.mcp.servers.insert(ID.into(), manual.clone()); // user can keep a manual Context7
         save(&f.store, &base, &doc).unwrap();
@@ -552,7 +888,7 @@ mod tests {
         assert_eq!(installed["items"][0]["skillStatus"], "mounted");
         assert!(f.mounted_skill(&skills)); // same runtime roots created before installation
         assert_eq!(
-            edit_with(&f.store, &f.root, &old, ID, Action::Disable, None, &f.vault),
+            edit_context7(&f.store, &f.root, &old, ID, Action::Disable, None, &f.vault),
             Err("version_conflict")
         );
         assert_eq!(
@@ -591,14 +927,14 @@ mod tests {
         assert_eq!(f.vault.records.borrow().len(), 1);
 
         // Runtime MCP failure must not prevent skill catalog discovery, either.
-        fs::write(plugins::directory(&f.root).join("mcp.json"), "broken").unwrap();
+        fs::write(context7().directory(&f.root).join("mcp.json"), "broken").unwrap();
         let state = list(&f.store, &f.root).unwrap();
         assert_eq!(state["items"][0]["mcpStatus"], "error");
         assert!(f.mounted_skill(&skills));
 
         let unloaded = f.run(Action::Uninstall, None);
         assert_eq!(unloaded["items"][0]["status"], "not_installed");
-        assert!(!plugins::directory(&f.root).exists());
+        assert!(!context7().directory(&f.root).exists());
         assert!(f.vault.records.borrow().is_empty());
         assert!(!f.mounted_skill(&skills));
         let after = load(&f.store, None)
@@ -615,10 +951,10 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     impl PluginCredentials for PrivateMcpTestVault {
-        fn create(&self, secret: &str) -> Result<String, &'static str> {
+        fn create(&self, _plugin: &Builtin, secret: &str) -> Result<String, &'static str> {
             self.create(secret).map_err(|_| "private_keychain_write")
         }
-        fn clear(&self, reference: &str) -> Result<(), &'static str> {
+        fn clear(&self, _plugin: &Builtin, reference: &str) -> Result<(), &'static str> {
             self.delete(reference)
                 .map_err(|_| "private_keychain_delete")
         }
@@ -630,7 +966,7 @@ mod tests {
         let f = Fixture::new();
         let vault = PrivateMcpTestVault::new().expect("isolated native keychain");
         let apply = |action, secret| {
-            edit_with(&f.store, &f.root, &f.version(), ID, action, secret, &vault).unwrap()
+            edit_context7(&f.store, &f.root, &f.version(), ID, action, secret, &vault).unwrap()
         };
         let secret = "ctx7sk-isolated-native-test";
         apply(Action::Install, None);
@@ -639,7 +975,7 @@ mod tests {
             .unwrap()
             .document
             .unwrap_or_else(|_| panic!("valid document"));
-        let reference = bearer(owned_mcp(&doc).unwrap()).unwrap();
+        let reference = bearer(owned_mcp(&doc, context7()).unwrap()).unwrap();
         assert_eq!(vault.read(reference).unwrap().as_deref(), Some(secret));
         assert!(!crate::credentials::valid_reference(reference));
         assert!(!saved.to_string().contains(secret));
@@ -666,7 +1002,14 @@ mod tests {
         let f = Fixture::new();
         let base = load(&f.store, None).unwrap();
         let mut doc = document(&base).unwrap().clone();
-        let mut manual = server(true, McpTransport::StreamableHttp);
+        let mut manual = server(
+            context7(),
+            &PluginInstall {
+                enabled: true,
+                ..Default::default()
+            },
+            McpTransport::StreamableHttp,
+        );
         manual.owner = McpOwner::Manual;
         doc.mcp.servers.insert(SERVER.into(), manual.clone());
         save(&f.store, &base, &doc).unwrap();
@@ -694,5 +1037,334 @@ mod tests {
             "not_installed"
         );
         assert!(f.vault.records.borrow().is_empty());
+    }
+
+    fn item<'a>(reply: &'a Value, id: &str) -> &'a Value {
+        reply["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == id)
+            .unwrap()
+    }
+
+    #[test]
+    fn catalog_hot_mounts_multiple_real_skills_and_projects_three_plugins_without_consuming_manual_slots()
+     {
+        let f = Fixture::new();
+        let roots =
+            clew::skills::discover_roots(&f.repo, f.repo.root(), f._tmp.path(), &f.root, &[])
+                .unwrap();
+        let session = clew::skills::SkillsSession::new(roots, vec![], Default::default()).unwrap();
+        let mounted = || {
+            session
+                .discover(&TurnCancellation::new())
+                .unwrap()
+                .entries()
+                .iter()
+                .filter_map(|entry| {
+                    plugins::skill_identity(entry.package.root()).map(|(spec, _)| spec.id)
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert!(mounted().is_empty());
+        let base = load(&f.store, None).unwrap();
+        let mut doc = document(&base).unwrap().clone();
+        for i in 0..8 {
+            let mut manual = server(
+                context7(),
+                &PluginInstall::default(),
+                McpTransport::StreamableHttp,
+            );
+            manual.owner = McpOwner::Manual;
+            doc.mcp.servers.insert(format!("manual_{i}"), manual);
+        }
+        save(&f.store, &base, &doc).unwrap();
+        for plugin in plugins::CATALOG {
+            assert!(plugin.valid_package());
+            f.edit_plugin(plugin.id, Action::Install, None, None)
+                .unwrap();
+        }
+        assert_eq!(
+            mounted(),
+            std::collections::BTreeSet::from(["context7", "github", "notion"])
+        );
+        let view = view(&load(&f.store, None).unwrap(), &f.root, None, &f.vault).unwrap();
+        assert_eq!(item(&view, "github")["status"], "needs_setup");
+        assert_eq!(item(&view, "notion")["status"], "needs_setup");
+        assert_eq!(item(&view, "notion")["skillStatus"], "mounted");
+        let doc = f.current();
+        assert_eq!(doc.mcp.servers.len(), 11);
+        assert_eq!(effective_mcp(&doc, Some(&f.root)).servers.len(), 10);
+        assert!(
+            !effective_mcp(&doc, Some(&f.root))
+                .servers
+                .contains_key("clew_github")
+        );
+        f.edit_plugin(
+            "github",
+            Action::CredentialSave,
+            Some("fixture-github-pat"),
+            None,
+        )
+        .unwrap();
+        let doc = f.current();
+        let config = effective_mcp(&doc, Some(&f.root));
+        assert_eq!(config.servers.len(), 11);
+        let selected = &config.servers["clew_github"];
+        assert!(selected.plugin_headers.as_ref().unwrap().readonly);
+        assert!(selected.enabled_tools.contains(&"issue_read".to_owned()));
+        assert!(!selected.enabled_tools.contains(&"issue_write".to_owned()));
+        assert!(
+            !config.servers["clew_notion"]
+                .enabled_tools
+                .contains(&"notion-update-page".to_owned())
+        );
+        assert_eq!(
+            serde_json::to_string(&doc)
+                .unwrap()
+                .contains("fixture-github-pat"),
+            false
+        );
+        f.edit_plugin("notion", Action::Disable, None, None)
+            .unwrap();
+        assert_eq!(
+            mounted(),
+            std::collections::BTreeSet::from(["context7", "github"])
+        );
+    }
+
+    #[test]
+    fn cleanup_retries_only_its_plugin_and_migrates_old_context7_records() {
+        let f = Fixture::new();
+        f.edit_plugin("context7", Action::Install, None, None)
+            .unwrap();
+        f.edit_plugin(
+            "context7",
+            Action::CredentialSave,
+            Some("fixture-context-key"),
+            None,
+        )
+        .unwrap();
+        f.vault.failed_purge.set(true);
+        let removed = f
+            .edit_plugin("context7", Action::Uninstall, None, None)
+            .unwrap();
+        assert_eq!(item(&removed, "context7")["cleanupPending"], true);
+        assert_eq!(item(&removed, "context7")["installed"], false);
+        let other = f
+            .edit_plugin("github", Action::Install, None, None)
+            .unwrap();
+        assert_eq!(item(&other, "github")["status"], "needs_setup");
+        f.edit_plugin(
+            "github",
+            Action::CredentialSave,
+            Some("fixture-github-pat"),
+            None,
+        )
+        .unwrap();
+        f.vault.failed_purge.set(false);
+        f.edit_plugin("github", Action::Disable, None, None)
+            .unwrap();
+        assert_eq!(f.vault.records.borrow().len(), 2); // GitHub edit did not clear Context7.
+        f.edit_plugin("context7", Action::Uninstall, None, None)
+            .unwrap();
+        assert_eq!(
+            f.vault.records.borrow().values().collect::<Vec<_>>(),
+            vec!["fixture-github-pat"]
+        );
+        assert!(plugins::by_id("github").unwrap().skill_present(&f.root));
+        let legacy = serde_json::from_value::<plugins::PluginSettings>(json!({
+            "installed":{},"cleanup_pending":true,"retired_credentials":["mcp-bearer-legacy"]
+        }))
+        .unwrap();
+        assert!(legacy.cleanup["context7"].remove_package);
+        assert_eq!(
+            legacy.cleanup["context7"].retired_bearers,
+            ["mcp-bearer-legacy"]
+        );
+        assert!(
+            serde_json::to_value(legacy)
+                .unwrap()
+                .get("cleanup_pending")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn option_projection_toggles_only_named_tools_rejects_sensitive_values_and_keeps_credentials() {
+        use clew::mcp::McpGitHubToolset;
+        let f = Fixture::new();
+        f.edit_plugin("github", Action::Install, None, None)
+            .unwrap();
+        f.edit_plugin("github", Action::CredentialSave, Some("fixture-pat"), None)
+            .unwrap();
+        let previous = f.current();
+        let reference = bearer(&previous.mcp.servers["clew_github"]).unwrap();
+        let changes = PluginOptions {
+            readonly: Some(false),
+            toolsets: Some(vec![McpGitHubToolset::Issues]),
+        };
+        f.edit_plugin("github", Action::SetOptions, None, Some(changes))
+            .unwrap();
+        let doc = f.current();
+        let row = &doc.mcp.servers["clew_github"];
+        assert_eq!(bearer(row), Some(reference));
+        assert!(row.enabled_tools.contains(&"issue_write".to_owned()));
+        assert!(
+            !row.enabled_tools
+                .contains(&"create_pull_request".to_owned())
+        );
+        let changes = PluginOptions {
+            readonly: Some(true),
+            ..Default::default()
+        };
+        f.edit_plugin("github", Action::SetOptions, None, Some(changes))
+            .unwrap();
+        let doc = f.current();
+        let row = &doc.mcp.servers["clew_github"];
+        assert_eq!(
+            row.plugin_headers.as_ref().unwrap().toolsets,
+            vec![McpGitHubToolset::Issues]
+        );
+        assert!(!row.enabled_tools.contains(&"issue_write".to_owned()));
+        for bad in [
+            json!({"Authorization":"Bearer forbidden"}),
+            json!({"toolsets":["empty-header"]}),
+        ] {
+            assert!(serde_json::from_value::<PluginOptions>(bad).is_err());
+        }
+        let duplicate = PluginOptions {
+            toolsets: Some(vec![McpGitHubToolset::Repos, McpGitHubToolset::Repos]),
+            ..Default::default()
+        };
+        assert_eq!(
+            f.edit_plugin("github", Action::SetOptions, None, Some(duplicate)),
+            Err("invalid_plugin_edit")
+        );
+        f.edit_plugin("notion", Action::Install, None, None)
+            .unwrap();
+        let stale = PluginOptions {
+            readonly: Some(false),
+            ..Default::default()
+        };
+        let update = f
+            .edit_plugin("notion", Action::SetOptions, None, Some(stale))
+            .unwrap();
+        assert!(
+            item(&update, "notion")["mcp"]["enabledTools"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("notion-update-page"))
+        );
+    }
+
+    #[test]
+    fn mock_oauth_and_confirmed_401_report_expired_while_skills_stay_mounted() {
+        let f = Fixture::new();
+        f.edit_plugin("notion", Action::Install, None, None)
+            .unwrap();
+        let base = load(&f.store, None).unwrap();
+        assert_eq!(
+            item(&view(&base, &f.root, None, &f.vault).unwrap(), "notion")["authorization"],
+            "signedOut"
+        );
+        f.vault
+            .oauth_status
+            .set(Some(AuthorizationStatus::Authorized));
+        let response = view(
+            &base,
+            &f.root,
+            Some(("notion", Check::AuthExpired)),
+            &f.vault,
+        )
+        .unwrap();
+        assert_eq!(item(&response, "notion")["status"], "auth_expired");
+        assert_eq!(item(&response, "notion")["authorization"], "expired");
+        assert_eq!(item(&response, "notion")["skillStatus"], "mounted");
+        let other = view(
+            &base,
+            &f.root,
+            Some(("notion", Check::Error("mcp_policy_denied"))),
+            &f.vault,
+        )
+        .unwrap();
+        assert_eq!(item(&other, "notion")["authorization"], "authorized");
+        f.vault
+            .oauth_status
+            .set(Some(AuthorizationStatus::ReauthorizationRequired));
+        assert_eq!(
+            item(&view(&base, &f.root, None, &f.vault).unwrap(), "notion")["status"],
+            "auth_expired"
+        );
+    }
+    #[test]
+    fn a_plugin_oauth_claim_cannot_acquire_a_manual_same_id() {
+        let f = Fixture::new();
+        let notion = plugins::by_id("notion").unwrap();
+        let base = load(&f.store, None).unwrap();
+        let mut doc = document(&base).unwrap().clone();
+        let mut row = server(
+            notion,
+            &PluginInstall::default(),
+            McpTransport::OAuthHttp(OAuthConfig::default()),
+        );
+        row.owner = McpOwner::Manual;
+        row.url = "https://elsewhere.example/mcp".into();
+        doc.mcp.servers.insert(notion.server.into(), row);
+        save(&f.store, &base, &doc).unwrap();
+        let response = f
+            .edit_plugin(notion.id, Action::Install, None, None)
+            .unwrap();
+        assert_eq!(
+            item(&response, notion.id)["diagnostic"],
+            "plugin_mcp_owner_conflict"
+        );
+        assert_eq!(
+            verify_oauth_claim(&f.store, &f.root, &f.version(), notion.id, notion.server),
+            Err("plugin_mcp_owner_conflict")
+        );
+        assert_eq!(
+            verify_oauth_claim(&f.store, &f.root, &f.version(), notion.id, "unknown"),
+            Err("invalid_plugin_edit")
+        );
+        f.edit_plugin(notion.id, Action::Uninstall, None, None)
+            .unwrap();
+        let doc = f.current();
+        assert!(doc.mcp.servers[notion.server].owner.is_manual());
+        assert_eq!(
+            doc.mcp.servers[notion.server].url,
+            "https://elsewhere.example/mcp"
+        );
+    }
+    #[test]
+    fn oauth_cleanup_keeps_its_exact_lane_reserved_until_native_purge_finishes() {
+        let f = Fixture::new();
+        let base = load(&f.store, None).unwrap();
+        let mut doc = document(&base).unwrap().clone();
+        doc.plugins.cleanup.insert(
+            "notion".into(),
+            clew::plugins::Cleanup {
+                retire_oauth: true,
+                ..Default::default()
+            },
+        );
+        save(&f.store, &base, &doc).unwrap();
+        let add = || crate::mcp_management::Edit::Add {
+            id: "clew_notion".into(),
+            destination: crate::mcp_management::Destination::StreamableHttp {
+                url: "https://elsewhere.example/mcp".into(),
+                oauth: None,
+            },
+        };
+        assert_eq!(
+            crate::mcp_management::apply(&f.store, &f.version(), add())
+                .unwrap_err()
+                .code(),
+            "mcp_plugin_managed"
+        );
+        f.edit_plugin("notion", Action::Uninstall, None, None)
+            .unwrap();
+        crate::mcp_management::apply(&f.store, &f.version(), add()).unwrap();
     }
 }

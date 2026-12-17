@@ -284,6 +284,19 @@ pub(crate) fn apply_with_auth(
     {
         return Err(EditError::PluginManaged);
     }
+    if matches!(edit, Edit::Add { .. })
+        && clew::plugins::by_server(&target_id).is_some_and(|plugin| {
+            original
+                .plugins
+                .cleanup
+                .get(plugin.id)
+                .is_some_and(|pending| pending.retire_oauth)
+        })
+    {
+        // The old plugin owns an exact protected record until the persisted cleanup is settled.
+        // A new manual binding may not occupy that lane while the purge is in progress.
+        return Err(EditError::PluginManaged);
+    }
     let mut next = original.clone();
     let servers = &mut next.mcp.servers;
     match edit {
@@ -295,6 +308,7 @@ pub(crate) fn apply_with_auth(
             servers.insert(
                 id,
                 McpServerConfig {
+                    plugin_headers: None,
                     owner: clew::mcp::McpOwner::Manual,
                     enabled: false,
                     transport,
@@ -411,6 +425,13 @@ pub(crate) async fn check(
     let base = load_expected(store, expected_version)?;
     let document = document(&base)?;
     let saved = document.mcp.servers.get(id).ok_or(EditError::NotFound)?;
+    let effective;
+    let saved = if saved.owner.is_manual() {
+        saved
+    } else {
+        effective = crate::plugin_management::effective_mcp(document, data_root);
+        effective.servers.get(id).ok_or(EditError::PluginManaged)?
+    };
     let permissions = restricted_scope(store, document, repository, data_root)?;
     let vault = data_root.map(|root| {
         Arc::new(McpAuthVault::system(root, store)) as Arc<dyn clew::mcp::oauth::OAuthAuthContext>
@@ -426,7 +447,7 @@ pub(crate) async fn check(
     Ok(report)
 }
 
-fn restricted_scope(
+pub(crate) fn restricted_scope(
     store: &ConfigStore,
     document: &ConfigFile,
     repository: &RepositoryBinding,
@@ -482,6 +503,13 @@ where
     let snapshot = load_expected(store, expected)?;
     let doc = document(&snapshot)?;
     let binding = saved_oauth(doc, id)?;
+    if !doc.mcp.servers[id].owner.is_manual()
+        && !crate::plugin_management::effective_mcp(doc, Some(root))
+            .servers
+            .contains_key(id)
+    {
+        return Err(EditError::PluginManaged);
+    }
     let permissions = restricted_scope(store, doc, repository, Some(root))?;
     if permissions.network() != clew::permissions::NetworkPermission::Allow {
         return Err(EditError::Authorization(OAuthError::PolicyDenied));

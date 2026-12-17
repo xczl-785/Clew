@@ -1,49 +1,58 @@
 # Local extensions and plugins
 
-Desktop → Settings → Extensions & Plugins owns built-in plugin configuration.
-The setting has three sections: Plugins, Skills, and MCP services. Plugin
-details open in the settings content, not a separate workspace or drawer.
-M0+M1 supports only the bundled Context7 package and does not install arbitrary
-repositories. No account or Clew-hosted service is required.
+Desktop → Settings → Extensions & Plugins contains Plugins, Skills and MCP
+services. Plugin details open in the same full-page settings view. Desktop owns
+installation and configuration; enabled plugin Skills and approved MCP tools
+are exposed to Desktop and TUI through the same local runtime.
 
-## Context7
+| Built-in package | Service | Default access |
+| --- | --- | --- |
+| Context7 | Optional API Key; anonymous access when no key is saved | The two named documentation tools only |
+| GitHub | Required PAT stored through the protected credential input | Read-only; repositories, issues and pull requests toolsets |
+| Notion | Browser OAuth with PKCE; no manually entered key | Read-only Notion tools |
 
-- Install enables the package. The bundled documentation Skill is available
-  independently of the remote MCP server.
-- Context7 MCP uses the fixed `https://mcp.context7.com/mcp` endpoint with the
-  explicit `resolve-library-id` and `query-docs` allowlist. Without a key it
-  connects anonymously. Optionally add an API key through the protected input.
-  The existing MCP network permission still applies; installation does not
-  turn networking on or extend the permission of unrelated tools.
-- Check Connection discovers the currently saved endpoint and its actual tool
-  schemas; it does not execute a tool. A check result is temporary and is
-  invalidated by a newer settings revision. Saved intent is not proof of
-  connectivity.
-- Disable unmounts the Skill and server at the existing safe refresh boundaries,
-  but retains configuration and the credential. Re-enable restores both
-  components where available.
-- Uninstall removes the plugin package, its managed MCP row and its protected
-  credential, without rewriting a manual server of the same ID. A failed native
-  cleanup does not claim full uninstall; the details allow retrying the cleanup.
+The GitHub toolset picker and read-only switch update a named local tool allowlist
+as well as [GitHub's documented optional request headers](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md#optional-headers). The GitHub CLI status
+button explicitly runs the installed CLI's read-only auth check for GitHub.com;
+it can contact GitHub under the project's existing network policy. It does not
+show, export, or import a CLI token. A PAT's actual permissions still apply. The
+[Notion writing toggle limits access to specific documented editing tools](https://developers.notion.com/guides/mcp/tools-faqs), not all server tools or
+silent approval. Use Notion's own connection settings to revoke access remotely;
+Clew's disconnect ends the saved local authorization. Notion OAuth uses the
+platforms supported in [MCP-006](mcp-client.md#mcp-006-http-oauth-显式授权).
+
+- Install enables the packaged Skill independently of setup, authorization expiry,
+  and remote connectivity. An installed plugin that still needs a credential
+  clearly says so. Confirmed HTTP 401 rejects the exact previously sent credential;
+  denied network, missing scopes, and 403 are not represented as expired keys.
+- Check Connection negotiates with the currently saved service and reads its
+  available tool schemas; it does not execute any tool. The result is temporary,
+  separate from intent and credential state. Installing cannot turn networking on.
+- Disable unmounts the Skill and the service at their existing safe refresh
+  boundaries; retained options and credentials are available when re-enabled.
+  Removing write options denies stale tools from earlier runtime catalogs.
+- Uninstall removes the plugin's managed row, package and protected credentials.
+  A failed cleanup is shown against only that plugin and can be retried. A manual
+  server with the same ID is not overwritten or removed.
 
 ## Ownership and storage
 
-The compiled catalog admits the packaged Agent Plugins 1.0.0 manifest,
-Streamable HTTP definition, and one Skill. Local package contents are stored at
-`~/.clew/plugins/context7/`. The existing config revision owns the desired
-state and the MCP projection together; existing manual settings and Skills
-writes retain their compare-and-swap behavior. Previous MCP rows without an
-owner read as `manual`. Plugin rows cannot be edited by manual MCP controls.
-Eight manual MCP slots remain; Context7 has its own single managed slot.
+The compiled [catalog](../../src/plugins.rs) declares the package identities,
+capabilities and closed option types. Agent Plugins 1.0.0 manifest, HTTP
+definition and Skill bytes are packaged under the corresponding built-in
+identity in the local application root's `plugins/` directory. The shared
+config CAS commits desired state and managed MCP projection together. Manual
+MCP/Skill writes keep their existing path; earlier ownerless MCP records read
+as manual. The eight manual MCP slots are independent of the built-in catalog.
 
-No secret appears in the plugin files, config, desktop snapshots, or managed
-settings DTOs returned to the renderer. The config can contain an opaque
-credential reference only. The system store keeps the native bearer record
-bound to this application root and exact MCP destination. A stale or changed
-destination cannot send it. Runtime errors and connection diagnostics are not
-part of the desired state. The existing session policy, permission checks,
-tool schema validation and tool approval paths remain in force.
+Secrets never enter plugin files, options, config, renderer snapshots, or
+non-sensitive header options. The native vault owns credential material and
+binds it to the exact service/endpoint. The trusted renderer bridge opens the
+protected credential input or the existing OAuth handoff, which keeps
+authorization URLs/callbacks and tokens out of normal renderer access.
+Availability changes don't grant approval, bypass the underlying policy, or
+automatically retry a tool.
 
-See the [MCP contract](../contracts/MCP_CONTRACT.md) for protocol limits,
-the [Skills contract](../contracts/SKILLS_CONTRACT.md) for refresh semantics,
-and [Deferred](../DEFERRED.md#插件体系后续阶段) for M2–M4.
+See the [MCP contract](../contracts/MCP_CONTRACT.md), the
+[Skills contract](../contracts/SKILLS_CONTRACT.md), and
+[future plugin work](../DEFERRED.md#插件体系后续阶段).

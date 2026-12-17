@@ -13,6 +13,7 @@ use tokio::{
 
 const MAX_HEADERS: usize = 8192;
 const PEER_TIMEOUT: Duration = Duration::from_millis(800);
+pub(super) const CLIENT_METADATA_CALLBACK_PATH: &str = "/mcp/oauth/callback";
 
 pub(super) struct Listener {
     socket: TcpListener,
@@ -23,6 +24,21 @@ pub(super) struct Listener {
 
 impl Listener {
     pub(super) async fn bind(issuer: &str) -> Result<Self, OAuthError> {
+        // Keep distinct paths for registrations that may not use RFC 9207.
+        let issuer_key = digest(&SHA256, issuer.as_bytes());
+        Self::bind_path(format!(
+            "{CLIENT_METADATA_CALLBACK_PATH}/{}",
+            URL_SAFE_NO_PAD.encode(&issuer_key.as_ref()[..16])
+        ))
+        .await
+    }
+
+    pub(super) async fn bind_client_metadata() -> Result<Self, OAuthError> {
+        Self::bind_path(CLIENT_METADATA_CALLBACK_PATH.to_owned()).await
+    }
+
+    async fn bind_path(path: String) -> Result<Self, OAuthError> {
+        // All native redirects use a kernel-assigned IPv4 loopback port.
         let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
             .map_err(|_| OAuthError::CallbackUnavailable)?;
@@ -30,13 +46,6 @@ impl Listener {
             .local_addr()
             .map_err(|_| OAuthError::CallbackUnavailable)?
             .to_string();
-        // Distinct paths protect against issuer mix-up at providers that don't
-        // advertise RFC 9207. Port is actual and per attempt (RFC 8252).
-        let issuer_key = digest(&SHA256, issuer.as_bytes());
-        let path = format!(
-            "/mcp/oauth/callback/{}",
-            URL_SAFE_NO_PAD.encode(&issuer_key.as_ref()[..16])
-        );
         let redirect_uri = format!("http://{authority}{path}");
         Ok(Self {
             socket,

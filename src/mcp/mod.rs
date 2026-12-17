@@ -13,7 +13,10 @@ mod schema;
 mod stdio;
 mod transport;
 
-pub use config::{McpConfig, McpOwner, McpServerConfig, McpStdioConfig, McpTransport};
+pub use config::{
+    McpConfig, McpGitHubToolset, McpOwner, McpPluginHeaders, McpServerConfig, McpStdioConfig,
+    McpTransport,
+};
 pub use probe::{
     McpProbeCleanup, McpProbeReport, McpProbeStatus, McpProbeTool, McpResourceCapability,
 };
@@ -382,7 +385,12 @@ impl McpSession {
             .0
             .endpoints
             .iter()
-            .any(|endpoint| matches!(endpoint.target, Target::Http(_) | Target::BearerHttp { .. }))
+            .any(|endpoint| {
+                matches!(
+                    endpoint.target,
+                    Target::Http(..) | Target::BearerHttp { .. }
+                )
+            })
             .then(transport::build_client)
             .and_then(Result::ok);
         let oauth_client = self
@@ -629,12 +637,18 @@ impl McpSession {
             connection,
             finished: false,
         };
+        let saved_admission = source.map(|source| {
+            move || self.check_saved_binding(source, tool.server_id(), Some(tool.tool_name()))
+        });
+        let admission: transport::DispatchAdmission<'_> = saved_admission
+            .as_ref()
+            .map(|admit| admit as &(dyn Fn() -> Result<(), McpError> + Sync));
         let result = tokio::select! {
             biased;
             _ = self.0.stopped.cancelled() => Err(McpError::Stopped),
             _ = cancellation.cancelled() => Err(McpError::Cancelled),
             _ = tokio::time::sleep_until(deadline) => Err(McpError::Timeout),
-            result = flight.connection.call(id, tool.tool_name().into(), args) => result,
+            result = flight.connection.call(id, tool.tool_name().into(), args, admission) => result,
         };
         match result {
             Ok(result) => {

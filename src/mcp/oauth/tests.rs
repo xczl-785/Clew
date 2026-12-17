@@ -123,6 +123,10 @@ fn fake_client() -> OAuthClient {
 }
 
 async fn issuer(s256: bool, require_iss: bool) -> Peer {
+    issuer_with_registration(s256, require_iss, false, true).await
+}
+
+async fn issuer_with_registration(s256: bool, require_iss: bool, cimd: bool, dcr: bool) -> Peer {
     peer(
         move |origin, request| match (request.method.as_str(), request.path.as_str()) {
             ("GET", "/.well-known/oauth-authorization-server/tenant") => {
@@ -133,17 +137,22 @@ async fn issuer(s256: bool, require_iss: bool) -> Peer {
                     "issuer": format!("{origin}/tenant"),
                     "authorization_endpoint": format!("{origin}/authorize"),
                     "token_endpoint": format!("{origin}/token"),
-                    "registration_endpoint": format!("{origin}/register"),
                     "authorization_response_iss_parameter_supported": require_iss,
                     "token_endpoint_auth_methods_supported": ["none"],
                     "response_types_supported": ["code"]
                 });
+                if dcr {
+                    value["registration_endpoint"] = json!(format!("{origin}/register"));
+                }
+                if cimd {
+                    value["client_id_metadata_document_supported"] = json!(true);
+                }
                 if s256 {
                     value["code_challenge_methods_supported"] = json!(["S256"]);
                 }
                 json_reply("200 OK", &value)
             }
-            ("POST", "/register") => {
+            ("POST", "/register") if dcr => {
                 let body: Value = serde_json::from_str(&request.body).unwrap();
                 assert_eq!(body["token_endpoint_auth_method"], "none");
                 assert_eq!(body["application_type"], "native");
@@ -316,6 +325,171 @@ async fn oauth_dcr_discovery_actual_callback_pkce_resource_and_refresh_are_bound
     );
 }
 
+const PUBLISHED_FIXTURE: &str = "https://clew.example.test/mcp/client-metadata.json";
+
+#[tokio::test]
+async fn oauth_cimd_uses_exact_document_id_and_validated_issuer_without_registration() {
+    let idp = issuer_with_registration(true, true, true, true).await;
+    let expected_issuer = format!("{}/tenant", idp.url);
+    let resource = resource(&expected_issuer, false, true).await;
+    let mut client = fake_client();
+    client.client_metadata_url = Some(PUBLISHED_FIXTURE);
+    let attempt = client
+        .begin_login(
+            binding(&resource, OAuthConfig::default()),
+            &TurnCancellation::new(),
+        )
+        .await
+        .unwrap();
+    let url = Url::parse(attempt.authorization_url()).unwrap();
+    let query = fields(url.query().unwrap());
+    assert_eq!(query["client_id"], PUBLISHED_FIXTURE);
+
+    let mut redirect = Url::parse(&query["redirect_uri"]).unwrap();
+    let template: Value = serde_json::from_str(include_str!(
+        "../../../assets/mcp-oauth/client-metadata.template.json"
+    ))
+    .unwrap();
+    checked_client_metadata_url(template["client_id"].as_str().unwrap()).unwrap();
+    assert_eq!(template["token_endpoint_auth_method"], "none");
+    assert_eq!(
+        template["grant_types"],
+        json!(["authorization_code", "refresh_token"])
+    );
+    assert_eq!(redirect.host_str(), Some("127.0.0.1"));
+    let original_redirect = redirect.clone();
+    assert!(redirect.port().is_some());
+    redirect.set_port(None).unwrap();
+    assert_eq!(template["redirect_uris"], json!([redirect.as_str()]));
+
+    let complete = tokio::spawn(async move { attempt.complete(&TurnCancellation::new()).await });
+    assert!(!browser_callback(&original_redirect, &query["state"], None).await);
+    assert!(browser_callback(&original_redirect, &query["state"], Some(&expected_issuer)).await);
+    let grant = complete.await.unwrap().unwrap();
+    assert_eq!(grant.client_id(), PUBLISHED_FIXTURE);
+    assert_eq!(grant.issuer(), expected_issuer);
+    let refreshed = client
+        .refresh(&grant, &TurnCancellation::new())
+        .await
+        .unwrap();
+    assert_eq!(refreshed.refresh_token(), Some("refresh-next"));
+
+    let recorded = idp.requests.lock().unwrap();
+    assert!(recorded.iter().all(|req| req.path != "/register"));
+    let token_calls: Vec<_> = recorded.iter().filter(|req| req.path == "/token").collect();
+    assert_eq!(token_calls.len(), 2);
+    assert!(token_calls.iter().all(|req| {
+        let params = fields(&req.body);
+        params["client_id"] == PUBLISHED_FIXTURE && !params.contains_key("client_secret")
+    }));
+}
+
+#[tokio::test]
+async fn oauth_automatic_registration_falls_back_when_cimd_is_unavailable() {
+    for (advertised, issuer_check, published) in [
+        (true, true, None),
+        (false, true, Some(PUBLISHED_FIXTURE)),
+        (true, false, Some(PUBLISHED_FIXTURE)),
+    ] {
+        let idp = issuer_with_registration(true, issuer_check, advertised, true).await;
+        let resource = resource(&format!("{}/tenant", idp.url), false, false).await;
+        let mut client = fake_client();
+        client.client_metadata_url = published;
+        let attempt = client
+            .begin_login(
+                binding(&resource, OAuthConfig::default()),
+                &TurnCancellation::new(),
+            )
+            .await
+            .unwrap();
+        let url = Url::parse(attempt.authorization_url()).unwrap();
+        let query = fields(url.query().unwrap());
+        assert_eq!(query["client_id"], "dcr-only");
+        assert_ne!(
+            Url::parse(&query["redirect_uri"]).unwrap().path(),
+            callback::CLIENT_METADATA_CALLBACK_PATH
+        );
+        assert_eq!(
+            idp.requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|r| r.path == "/register")
+                .count(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn oauth_requires_configured_client_when_no_automatic_registration_is_available() {
+    let idp = issuer_with_registration(true, true, true, false).await;
+    let expected_issuer = format!("{}/tenant", idp.url);
+    let resource = resource(&expected_issuer, false, false).await;
+    let client = fake_client();
+    assert!(matches!(
+        client
+            .begin_login(
+                binding(&resource, OAuthConfig::default()),
+                &TurnCancellation::new()
+            )
+            .await,
+        Err(OAuthError::ClientRegistrationUnsupported)
+    ));
+
+    let mut client = client;
+    client.client_metadata_url = Some(PUBLISHED_FIXTURE);
+    let attempt = client
+        .begin_login(
+            binding(
+                &resource,
+                OAuthConfig {
+                    issuer: Some(expected_issuer),
+                    client_id: Some("server-preregistered".into()),
+                },
+            ),
+            &TurnCancellation::new(),
+        )
+        .await
+        .unwrap();
+    let url = Url::parse(attempt.authorization_url()).unwrap();
+    let query = fields(url.query().unwrap());
+    assert_eq!(query["client_id"], "server-preregistered");
+    assert_ne!(
+        Url::parse(&query["redirect_uri"]).unwrap().path(),
+        callback::CLIENT_METADATA_CALLBACK_PATH
+    );
+    assert!(
+        idp.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|req| req.method == "GET")
+    );
+}
+
+#[test]
+fn oauth_cimd_release_url_must_be_exact_https_document() {
+    assert_eq!(
+        checked_client_metadata_url(PUBLISHED_FIXTURE),
+        Ok(PUBLISHED_FIXTURE)
+    );
+    for value in [
+        "https://clew.example.test",
+        "https://clew.example.test/",
+        "http://clew.example.test/client.json",
+        "https://127.0.0.1/client.json",
+        "https://clew.example.test/a/../client.json",
+        "https://clew.example.test/client.json?x=1",
+        "https://clew.example.test/client.json#fragment",
+    ] {
+        assert_eq!(
+            checked_client_metadata_url(value),
+            Err(OAuthError::InvalidConfiguration)
+        );
+    }
+}
+
 #[tokio::test]
 async fn oauth_preregistered_callback_cancel_skips_dcr_and_closes_actual_listener() {
     let idp = issuer(true, false).await;
@@ -429,6 +603,7 @@ async fn saved_anonymous_check_classifies_actual_bearer_only_without_login_or_to
         ("/absent", McpProbeStatus::Unavailable),
     ] {
         let config = McpServerConfig {
+            plugin_headers: None,
             owner: crate::mcp::McpOwner::Manual,
             enabled: false,
             transport: McpTransport::StreamableHttp,

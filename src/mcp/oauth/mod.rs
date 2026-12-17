@@ -21,6 +21,10 @@ use url::Url;
 const NETWORK_DEADLINE: Duration = Duration::from_secs(15);
 const CALLBACK_DEADLINE: Duration = Duration::from_secs(300);
 
+// Set by the release build only after publishing the matching CIMD document.
+// A default/development build has no published identity and uses DCR instead.
+const PUBLISHED_CLIENT_METADATA_URL: Option<&str> = option_env!("CLEW_MCP_CIMD_URL");
+
 /// HTTP-only public-client registration. No secret or arbitrary auth endpoint.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -168,6 +172,23 @@ impl OAuthAccess {
     pub fn grant_epoch(&self) -> u64 {
         self.epoch
     }
+
+    /// Check the exact sent access token without exposing the bearer header.
+    pub fn matches_token(&self, token: &str) -> bool {
+        self.header.as_bytes().strip_prefix(b"Bearer ") == Some(token.as_bytes())
+    }
+}
+
+pub enum OAuthRejection<'a> {
+    Grant {
+        binding: &'a OAuthBinding,
+        access: &'a OAuthAccess,
+    },
+    Bearer {
+        id: &'a str,
+        url: &'a Url,
+        reference: &'a str,
+    },
 }
 
 pub trait OAuthAuthContext: Send + Sync {
@@ -186,6 +207,12 @@ pub trait OAuthAuthContext: Send + Sync {
         binding: &'a OAuthBinding,
         cancel: &'a TurnCancellation,
     ) -> BoxFuture<'a, Result<Option<OAuthAccess>, OAuthError>>;
+
+    /// Record an observed rejection in the owning protected-credential context.
+    /// Stateless contexts leave their credentials untouched.
+    fn mark_rejected<'a>(&'a self, _rejection: OAuthRejection<'a>) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
 
     /// Recheck the durable binding/epoch at the actual send boundary. No remote
     /// operation or refresh is allowed from this method.
@@ -257,12 +284,14 @@ impl std::error::Error for OAuthError {}
 #[derive(Clone)]
 pub struct OAuthClient {
     http: http::Http,
+    client_metadata_url: Option<&'static str>,
 }
 
 impl OAuthClient {
     pub fn new() -> Result<Self, OAuthError> {
         Ok(Self {
             http: http::Http::new()?,
+            client_metadata_url: PUBLISHED_CLIENT_METADATA_URL.filter(|url| !url.is_empty()),
         })
     }
 
@@ -278,11 +307,28 @@ impl OAuthClient {
             self.http
                 .check_browser_endpoint(&discovered.authorize)
                 .await?;
-            let listener = callback::Listener::bind(&discovered.issuer).await?;
-            let client_id = if let Some(id) = binding.config.client_id.as_ref() {
-                id.clone()
+            // A saved, issuer-pinned registration is not replaced implicitly.
+            // The portable CIMD uses a fixed redirect path, so require a
+            // validated issuer in the response instead of a per-issuer path.
+            let cimd = if binding.config.client_id.is_none()
+                && discovered.client_metadata_document_supported
+                && discovered.require_iss
+            {
+                self.client_metadata_url
+                    .map(checked_client_metadata_url)
+                    .transpose()?
             } else {
-                discovery::register(&self.http, &discovered, listener.redirect_uri()).await?
+                None
+            };
+            let listener = match cimd {
+                Some(_) => callback::Listener::bind_client_metadata().await?,
+                None => callback::Listener::bind(&discovered.issuer).await?,
+            };
+            let client_id = match (binding.config.client_id.as_deref(), cimd) {
+                (Some(id), _) | (None, Some(id)) => id.to_owned(),
+                (None, None) => {
+                    discovery::register(&self.http, &discovered, listener.redirect_uri()).await?
+                }
             };
             let (url, state, verifier) =
                 tokens::authorize(&binding, &discovered, &client_id, listener.redirect_uri())?;
@@ -341,8 +387,18 @@ impl OAuthClient {
     fn for_tests(client: reqwest::Client) -> Self {
         Self {
             http: http::Http::for_tests(client),
+            client_metadata_url: None,
         }
     }
+}
+
+fn checked_client_metadata_url(value: &str) -> Result<&str, OAuthError> {
+    let url = http::strict_issuer(value).map_err(|_| OAuthError::InvalidConfiguration)?;
+    if !tokens::valid_client(value) || url.path() == "/" || url.as_str() != value {
+        return Err(OAuthError::InvalidConfiguration);
+    }
+    // Preserve the exact URL that the published document declares as client_id.
+    Ok(value)
 }
 
 /// Unique in-memory attempt; dropping it closes the owned callback listener.

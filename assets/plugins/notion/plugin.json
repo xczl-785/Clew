@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "notion",
+  "version": "1.0.0",
+  "description": "Search and read Notion workspace content with optional user-approved updates.",
+  "author": {
+    "name": "Clew contributors"
+  },
+  "homepage": "https://www.notion.com",
+  "license": "Apache-2.0"
+}

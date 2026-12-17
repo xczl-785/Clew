@@ -1,5 +1,8 @@
-//! Built-in Agent Plugins 1.0 package and application-owned local skill projection.
-use crate::local_data_root::LocalDataRoot;
+//! Trusted, compiled-in Agent Plugins 1.0 catalog and package/skill identities.
+use crate::{
+    local_data_root::LocalDataRoot,
+    mcp::{McpGitHubToolset, McpPluginHeaders},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -7,65 +10,346 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const CONTEXT7: &str = "context7";
-pub const CONTEXT7_SERVER: &str = "clew_context7";
-pub const CONTEXT7_ENDPOINT: &str = "https://mcp.context7.com/mcp";
-pub const CONTEXT7_TOOLS: &[&str] = &["resolve-library-id", "query-docs"];
-pub const CONTEXT7_SKILL: &str = "context7-documentation";
-pub const CONTEXT7_SKILL_DESCRIPTION: &str = "Verify current library APIs, framework behavior and code examples against versioned documentation before making changes.";
+const MANIFEST: &str = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
+const MCP_SCHEMA: &str = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
 
-pub const CONTEXT7_FILES: &[(&str, &str)] = &[
-    (
-        "plugin.json",
-        include_str!("../assets/plugins/context7/plugin.json"),
-    ),
-    (
-        "mcp.json",
-        include_str!("../assets/plugins/context7/mcp.json"),
-    ),
-    (
-        "skills/context7-documentation/SKILL.md",
-        include_str!("../assets/plugins/context7/skills/context7-documentation/SKILL.md"),
-    ),
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AuthKind {
+    OptionalKey,
+    RequiredKey,
+    Oauth,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum SettingsKind {
+    None,
+    ReadOnly,
+    GitHub,
+}
+
+pub struct Builtin {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub icon: &'static str,
+    pub description: &'static str,
+    pub description_zh: &'static str,
+    pub homepage: &'static str,
+    pub version: &'static str,
+    pub server: &'static str,
+    pub endpoint: &'static str,
+    pub auth: AuthKind,
+    pub settings: SettingsKind,
+    pub local_cli: bool,
+    pub skill: &'static str,
+    pub skill_description: &'static str,
+    files: [&'static str; 3],
+    pub tools: &'static [ToolGroup],
+}
+pub struct ToolGroup {
+    pub toolset: Option<McpGitHubToolset>,
+    pub read: &'static [&'static str],
+    pub write: &'static [&'static str],
+}
+macro_rules! package {
+    ($id:literal, $skill:literal) => {
+        [
+            include_str!(concat!("../assets/plugins/", $id, "/plugin.json")),
+            include_str!(concat!("../assets/plugins/", $id, "/mcp.json")),
+            include_str!(concat!(
+                "../assets/plugins/",
+                $id,
+                "/skills/",
+                $skill,
+                "/SKILL.md"
+            )),
+        ]
+    };
+}
+pub static CATALOG: &[Builtin] = &[
+    Builtin {
+        id: "context7",
+        name: "Context7",
+        icon: "context7",
+        version: "1.0.0",
+        description: "Up-to-date documentation and code examples for libraries and frameworks.",
+        description_zh: "查阅当前版本的库和框架文档、代码示例。",
+        homepage: "https://context7.com",
+        server: "clew_context7",
+        endpoint: "https://mcp.context7.com/mcp",
+        auth: AuthKind::OptionalKey,
+        settings: SettingsKind::None,
+        local_cli: false,
+        skill: "context7-documentation",
+        skill_description: "Verify current library APIs, framework behavior and code examples against versioned documentation before making changes.",
+        files: package!("context7", "context7-documentation"),
+        tools: &[ToolGroup {
+            toolset: None,
+            read: &["resolve-library-id", "query-docs"],
+            write: &[],
+        }],
+    },
+    Builtin {
+        id: "github",
+        name: "GitHub",
+        icon: "github",
+        version: "1.0.0",
+        description: "Read repositories, issues and pull requests. Write access is opt-in.",
+        description_zh: "查看仓库、议题和拉取请求；需要时可显式启用写入。",
+        homepage: "https://github.com",
+        server: "clew_github",
+        endpoint: "https://api.githubcopilot.com/mcp/",
+        auth: AuthKind::RequiredKey,
+        settings: SettingsKind::GitHub,
+        local_cli: true,
+        skill: "github-workflow",
+        skill_description: "Work with GitHub repositories, issues and pull requests while keeping user approvals and access boundaries clear.",
+        files: package!("github", "github-workflow"),
+        tools: &[
+            ToolGroup {
+                toolset: Some(McpGitHubToolset::Repos),
+                read: &[
+                    "get_file_contents",
+                    "get_commit",
+                    "list_commits",
+                    "list_branches",
+                    "search_repositories",
+                ],
+                write: &[],
+            },
+            ToolGroup {
+                toolset: Some(McpGitHubToolset::Issues),
+                read: &["issue_read", "list_issues", "search_issues"],
+                write: &["issue_write", "add_issue_comment"],
+            },
+            ToolGroup {
+                toolset: Some(McpGitHubToolset::PullRequests),
+                read: &[
+                    "pull_request_read",
+                    "list_pull_requests",
+                    "search_pull_requests",
+                ],
+                write: &["create_pull_request", "update_pull_request"],
+            },
+        ],
+    },
+    Builtin {
+        id: "notion",
+        name: "Notion",
+        icon: "notion",
+        version: "1.0.0",
+        description: "Search and read your Notion workspace. Editing is opt-in.",
+        description_zh: "搜索并读取 Notion 工作区；需要时可显式启用编辑。",
+        homepage: "https://www.notion.com",
+        server: "clew_notion",
+        endpoint: "https://mcp.notion.com/mcp",
+        auth: AuthKind::Oauth,
+        settings: SettingsKind::ReadOnly,
+        local_cli: false,
+        skill: "notion-workspace",
+        skill_description: "Use Notion for workspace research, page reading, and explicit user-approved updates.",
+        files: package!("notion", "notion-workspace"),
+        tools: &[ToolGroup {
+            toolset: None,
+            read: &[
+                "notion-search",
+                "notion-fetch",
+                "notion-get-self",
+                "notion-get-users",
+                "notion-get-comments",
+            ],
+            write: &[
+                "notion-create-pages",
+                "notion-update-page",
+                "notion-create-comment",
+            ],
+        }],
+    },
 ];
+pub fn by_id(id: &str) -> Option<&'static Builtin> {
+    CATALOG.iter().find(|d| d.id == id)
+}
+pub fn by_server(id: &str) -> Option<&'static Builtin> {
+    CATALOG.iter().find(|d| d.server == id)
+}
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
+pub struct Cleanup {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub remove_package: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub retired_bearers: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub retire_oauth: bool,
+}
+impl Cleanup {
+    pub fn is_empty(&self) -> bool {
+        !self.remove_package && self.retired_bearers.is_empty() && !self.retire_oauth
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct PluginSettings {
     pub installed: BTreeMap<String, PluginInstall>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub retired_credentials: Vec<String>,
-    #[serde(skip_serializing_if = "is_false")]
-    pub cleanup_pending: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub cleanup: BTreeMap<String, Cleanup>,
 }
-
-fn is_false(value: &bool) -> bool {
-    !*value
+impl<'de> Deserialize<'de> for PluginSettings {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Default, Deserialize)]
+        #[serde(default, deny_unknown_fields)]
+        struct Stored {
+            installed: BTreeMap<String, PluginInstall>,
+            cleanup: BTreeMap<String, Cleanup>,
+            // Read the shipped M1 single-plugin shape once; never write it again.
+            retired_credentials: Vec<String>,
+            cleanup_pending: bool,
+        }
+        let Stored {
+            installed,
+            mut cleanup,
+            retired_credentials,
+            cleanup_pending,
+        } = Stored::deserialize(deserializer)?;
+        if cleanup_pending || !retired_credentials.is_empty() {
+            let old = cleanup.entry("context7".into()).or_default();
+            old.remove_package |= cleanup_pending;
+            old.retired_bearers.extend(retired_credentials);
+            old.retired_bearers.sort();
+            old.retired_bearers.dedup();
+        }
+        Ok(Self { installed, cleanup })
+    }
 }
-
 impl PluginSettings {
     pub fn is_empty(&self) -> bool {
-        self.installed.is_empty() && self.retired_credentials.is_empty() && !self.cleanup_pending
+        self.installed.is_empty() && self.cleanup.is_empty()
     }
     pub fn enabled(&self, id: &str) -> bool {
-        self.installed.get(id).is_some_and(|item| item.enabled)
+        self.installed.get(id).is_some_and(|x| x.enabled)
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct PluginInstall {
     pub enabled: bool,
+    #[serde(skip_serializing_if = "PluginOptions::is_empty")]
+    pub options: PluginOptions,
 }
 
-pub fn directory(root: &LocalDataRoot) -> PathBuf {
-    root.path().join("plugins").join(CONTEXT7)
+// Closed vocabulary: no arbitrary header, free-text option or secret-bearing field.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PluginOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub readonly: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub toolsets: Option<Vec<McpGitHubToolset>>,
 }
-
-pub fn skill_root(root: &LocalDataRoot) -> PathBuf {
-    directory(root).join("skills").join(CONTEXT7_SKILL)
+impl PluginOptions {
+    pub fn is_empty(&self) -> bool {
+        self.readonly.is_none() && self.toolsets.is_none()
+    }
 }
+const DEFAULT_SETS: &[McpGitHubToolset] = &[
+    McpGitHubToolset::Repos,
+    McpGitHubToolset::Issues,
+    McpGitHubToolset::PullRequests,
+];
 
+impl Builtin {
+    pub fn options_valid(&self, options: &PluginOptions) -> bool {
+        match self.settings {
+            SettingsKind::None => options.is_empty(),
+            SettingsKind::ReadOnly => options.toolsets.is_none(),
+            SettingsKind::GitHub => options.toolsets.as_ref().is_none_or(|sets| {
+                !sets.is_empty()
+                    && sets.len() <= DEFAULT_SETS.len()
+                    && sets
+                        .iter()
+                        .enumerate()
+                        .all(|(i, set)| !sets[..i].contains(set))
+            }),
+        }
+    }
+    pub fn toolsets(&self, options: &PluginOptions) -> Vec<McpGitHubToolset> {
+        let selected = options.toolsets.as_deref().unwrap_or(DEFAULT_SETS);
+        DEFAULT_SETS
+            .iter()
+            .filter(|set| selected.contains(set))
+            .cloned()
+            .collect()
+    }
+    pub fn tools(&self, options: &PluginOptions) -> Vec<String> {
+        let toolsets = self.toolsets(options);
+        let write = options.readonly == Some(false);
+        self.tools
+            .iter()
+            .filter(|group| {
+                group
+                    .toolset
+                    .as_ref()
+                    .is_none_or(|set| toolsets.contains(set))
+            })
+            .flat_map(|group| {
+                group
+                    .read
+                    .iter()
+                    .chain(if write { group.write } else { &[] })
+            })
+            .map(|tool| (*tool).into())
+            .collect()
+    }
+    pub fn headers(&self, options: &PluginOptions) -> Option<McpPluginHeaders> {
+        matches!(self.settings, SettingsKind::GitHub).then(|| McpPluginHeaders {
+            readonly: options.readonly.unwrap_or(true),
+            toolsets: self.toolsets(options),
+        })
+    }
+    pub fn directory(&self, root: &LocalDataRoot) -> PathBuf {
+        root.path().join("plugins").join(self.id)
+    }
+    pub fn skill_root(&self, root: &LocalDataRoot) -> PathBuf {
+        self.directory(root).join("skills").join(self.skill)
+    }
+    pub fn package(&self) -> [(PathBuf, &'static str); 3] {
+        [
+            ("plugin.json".into(), self.files[0]),
+            ("mcp.json".into(), self.files[1]),
+            (
+                Path::new("skills").join(self.skill).join("SKILL.md"),
+                self.files[2],
+            ),
+        ]
+    }
+    pub fn valid_package(&self) -> bool {
+        let (Ok(manifest), Ok(mcp)) = (
+            serde_json::from_str::<serde_json::Value>(self.files[0]),
+            serde_json::from_str::<serde_json::Value>(self.files[1]),
+        ) else {
+            return false;
+        };
+        let Some(servers) = mcp["mcpServers"].as_object() else {
+            return false;
+        };
+        manifest["$schema"] == MANIFEST
+            && manifest["name"] == self.id
+            && manifest["version"] == self.version
+            && mcp["$schema"] == MCP_SCHEMA
+            && servers.len() == 1
+            && mcp["mcpServers"][self.server]["type"] == "streamable-http"
+            && mcp["mcpServers"][self.server]["url"] == self.endpoint
+    }
+    pub fn skill_present(&self, root: &LocalDataRoot) -> bool {
+        matches_file(&self.skill_root(root).join("SKILL.md"), self.files[2])
+            && matches_file(&self.directory(root).join("plugin.json"), self.files[0])
+    }
+    pub fn mcp_present(&self, root: &LocalDataRoot) -> bool {
+        matches_file(&self.directory(root).join("mcp.json"), self.files[1])
+    }
+}
 pub fn is_direct(path: &Path) -> bool {
     #[cfg(windows)]
     {
@@ -76,81 +360,36 @@ pub fn is_direct(path: &Path) -> bool {
         fs::canonicalize(path).is_ok_and(|canonical| canonical == path)
     }
 }
-
-pub fn direct_file(path: &Path, max_bytes: u64) -> bool {
+fn direct_file(path: &Path, max_bytes: u64) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() <= max_bytes) && is_direct(path)
 }
-
-pub fn skill_present(root: &LocalDataRoot) -> bool {
-    let file = skill_root(root).join("SKILL.md");
-    direct_file(&file, 64 * 1024)
-        && fs::read_to_string(file).is_ok_and(|content| content == CONTEXT7_FILES[2].1)
-        && direct_file(&directory(root).join("plugin.json"), 64 * 1024)
-        && fs::read_to_string(directory(root).join("plugin.json"))
-            .is_ok_and(|manifest| manifest == CONTEXT7_FILES[0].1)
+fn matches_file(path: &Path, expected: &str) -> bool {
+    direct_file(path, 64 * 1024) && fs::read_to_string(path).is_ok_and(|data| data == expected)
 }
-
-pub(crate) fn skill_config(root: &Path) -> Option<PathBuf> {
-    (root.file_name()?.to_str()? == CONTEXT7_SKILL)
-        .then(|| root.ancestors().nth(4).map(|app| app.join("config.json")))
-        .flatten()
+pub fn skill_identity(path: &Path) -> Option<(&'static Builtin, &Path)> {
+    let builtin = by_id(path.ancestors().nth(2)?.file_name()?.to_str()?)?;
+    (path.file_name()?.to_str()? == builtin.skill
+        && path.parent()?.file_name()?.to_str()? == "skills"
+        && path.ancestors().nth(3)?.file_name()?.to_str()? == "plugins")
+        .then_some((builtin, path.ancestors().nth(4)?))
 }
-
-// The catalog reads the one durable desired-state document at each existing refresh boundary.
-// No separate mount marker can become stale after a crash or a version conflict.
+pub(crate) fn skill_config(path: &Path) -> Option<PathBuf> {
+    skill_identity(path).map(|(_, root)| root.join("config.json"))
+}
 pub(crate) fn skill_enabled(path: &Path) -> bool {
     #[derive(Deserialize)]
     struct Config {
         #[serde(default)]
         plugins: PluginSettings,
     }
-    let Some(config) = skill_config(path) else {
+    let Some((builtin, root)) = skill_identity(path) else {
         return false;
     };
-    let Some(root) = config.parent() else {
-        return false;
-    };
+    let config = root.join("config.json");
     direct_file(&config, 4 * 1024 * 1024)
         && fs::read(&config)
             .ok()
             .and_then(|data| serde_json::from_slice::<Config>(&data).ok())
-            .is_some_and(|doc| doc.plugins.enabled(CONTEXT7))
-        && skill_present(&LocalDataRoot::new(root))
-}
-
-/// The only server component supported by the embedded M1 package. No OAuth,
-/// header templates, executables, or remote registry data are interpreted.
-pub fn context7_endpoint(package: &str) -> Option<String> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    struct Package {
-        #[serde(rename = "$schema")]
-        schema: String,
-        mcp_servers: BTreeMap<String, Server>,
-    }
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Server {
-        #[serde(rename = "type")]
-        transport: String,
-        url: String,
-    }
-    let package: Package = serde_json::from_str(package).ok()?;
-    if package.schema != "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
-        || package.mcp_servers.len() != 1
-    {
-        return None;
-    }
-    let server = package.mcp_servers.get(CONTEXT7_SERVER)?;
-    (server.transport == "streamable-http" && server.url == CONTEXT7_ENDPOINT)
-        .then(|| server.url.clone())
-}
-
-pub fn mcp_present(root: &LocalDataRoot) -> bool {
-    let path = directory(root).join("mcp.json");
-    direct_file(&path, 64 * 1024)
-        && fs::read_to_string(&path)
-            .ok()
-            .and_then(|text| context7_endpoint(&text))
-            .is_some()
+            .is_some_and(|doc| doc.plugins.enabled(builtin.id))
+        && builtin.skill_present(&LocalDataRoot::new(root))
 }

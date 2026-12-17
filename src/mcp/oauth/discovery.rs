@@ -1,4 +1,4 @@
-//! Strict discovery for MCP authorization 2025-11-25. No legacy endpoint
+//! Strict discovery for MCP authorization (including 2026-07-28 registration metadata). No legacy endpoint
 //! synthesis and no OAuth authorization from a model/tool payload.
 
 use super::{
@@ -24,6 +24,7 @@ pub(super) struct Discovered {
     pub authorize: Url,
     pub token: Url,
     pub registration: Option<Url>,
+    pub client_metadata_document_supported: bool,
     pub require_iss: bool,
     pub scopes: Vec<String>,
 }
@@ -47,6 +48,8 @@ struct AuthorizationMetadata {
     token_endpoint_auth_methods_supported: Option<Vec<String>>,
     #[serde(default)]
     authorization_response_iss_parameter_supported: bool,
+    #[serde(default)]
+    client_id_metadata_document_supported: bool,
 }
 
 #[derive(Default)]
@@ -309,6 +312,7 @@ async fn discover_issuer(
         authorize,
         token,
         registration,
+        client_metadata_document_supported: found.client_id_metadata_document_supported,
         require_iss,
         scopes: scopes.to_vec(),
     })

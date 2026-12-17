@@ -6,7 +6,7 @@ use std::{
     collections::BTreeMap,
     sync::{
         Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -15,6 +15,7 @@ struct Memory {
     records: Mutex<BTreeMap<String, Vec<u8>>>,
     reads: AtomicUsize,
     clears: AtomicUsize,
+    clear_fails: AtomicBool,
 }
 impl ProtectedRecords for Memory {
     fn get(&self, name: &str) -> Result<Option<Vec<u8>>, OAuthError> {
@@ -30,6 +31,9 @@ impl ProtectedRecords for Memory {
     }
     fn clear(&self, name: &str) -> Result<(), OAuthError> {
         self.clears.fetch_add(1, Ordering::Relaxed);
+        if self.clear_fails.load(Ordering::Relaxed) {
+            return Err(OAuthError::Storage);
+        }
         self.records.lock().unwrap().remove(name);
         Ok(())
     }
@@ -82,10 +86,18 @@ impl Fixture {
     }
 
     fn grant(&self, expires_at: Option<u64>, access: &str) -> OAuthGrant {
+        self.grant_with_refresh(expires_at, access, "SYNTHETIC_ROTATION_SECRET")
+    }
+    fn grant_with_refresh(
+        &self,
+        expires_at: Option<u64>,
+        access: &str,
+        refresh: &str,
+    ) -> OAuthGrant {
         serde_json::from_value(json!({
             "binding": self.binding, "issuer":"https://issuer.example.test/tenant",
             "client_id":"fixture-public", "token_endpoint":"https://issuer.example.test/token",
-            "access":access, "refresh":"SYNTHETIC_ROTATION_SECRET", "expires_at":expires_at,
+            "access":access, "refresh":refresh, "expires_at":expires_at,
             "scopes":["tools:read"]
         }))
         .unwrap()
@@ -205,6 +217,11 @@ async fn mcp_oauth_refresh_rotates_same_epoch_and_abandoned_rotation_is_not_retr
     assert_eq!(old.refresh_token(), Some("SYNTHETIC_ROTATION_SECRET"));
     assert_eq!(epoch, pinned);
     assert!(f.vault.current(&f.binding, pinned).await.unwrap());
+    assert_eq!(f.vault.status(&f.binding), AuthorizationStatus::Authorized);
+    assert!(matches!(
+        f.vault.clone().reserve(f.binding.clone(), &f.version),
+        Err(ReserveError::AlreadyAuthorized)
+    ));
     assert!(matches!(
         f.vault.clone().access_step(&f.binding),
         Ok(Access::Wait)
@@ -255,6 +272,294 @@ async fn mcp_oauth_refresh_rotates_same_epoch_and_abandoned_rotation_is_not_retr
         AuthorizationStatus::ReauthorizationRequired
     );
     assert!(!f.vault.current(&f.binding, epoch).await.unwrap());
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn mcp_oauth_abandoned_refresh_can_explicitly_reauthorize_without_replaying() {
+    let f = Fixture::new();
+    f.install(Some(time_now().saturating_sub(1)));
+    let Access::Refresh { epoch, _flight, .. } = f.vault.access_step(&f.binding).unwrap() else {
+        panic!("must start refresh");
+    };
+    let other = f.vault.clone();
+    drop(_flight); // Persistent state was saved, but no worker remains.
+    let lock_path = f
+        .vault
+        .root
+        .join("mcp-oauth-locks")
+        .join(f.vault.label("refresh-lock-v1", "fixture"));
+    let bytes = f
+        .memory
+        .get(&f.vault.record_name("fixture"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        other.status(&f.binding),
+        AuthorizationStatus::ReauthorizationRequired
+    );
+    assert_eq!(
+        f.memory
+            .get(&f.vault.record_name("fixture"))
+            .unwrap()
+            .unwrap(),
+        bytes,
+        "status does not rewrite protected records"
+    );
+    assert!(!String::from_utf8_lossy(&bytes).contains("SYNTHETIC_ROTATION_SECRET"));
+    // A missing flight file also indicates no owner. Reading status must not
+    // create one, and direct reauthorization must still work.
+    fs::remove_file(&lock_path).unwrap();
+    assert_eq!(
+        other.status(&f.binding),
+        AuthorizationStatus::ReauthorizationRequired
+    );
+    assert!(!lock_path.exists());
+    let ticket = other.reserve(f.binding.clone(), &f.version).ok().unwrap();
+    assert!(ticket.epoch > epoch);
+    assert!(!lock_path.exists());
+    assert!(matches!(other.access_step(&f.binding), Ok(Access::Missing)));
+    let cancel = TurnCancellation::new();
+    assert!(matches!(
+        f.vault
+            .settle_refresh(&f.binding, epoch, Ok(f.grant(None, "OLD_FLIGHT")), &cancel),
+        Err(OAuthError::BindingChanged)
+    ));
+    other
+        .install(&ticket, f.grant(None, "NEW_TICKET"), &cancel)
+        .unwrap();
+    assert_eq!(other.status(&f.binding), AuthorizationStatus::Authorized);
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn mcp_oauth_confirmed_rotation_is_persisted_even_when_caller_cancels() {
+    let f = Fixture::new();
+    f.install(Some(time_now().saturating_sub(1)));
+    let Access::Refresh {
+        old,
+        epoch,
+        _flight: guard,
+    } = f.vault.access_step(&f.binding).unwrap()
+    else {
+        panic!("must enter refresh");
+    };
+    assert_eq!(old.refresh_token(), Some("SYNTHETIC_ROTATION_SECRET"));
+
+    let cancel = TurnCancellation::new();
+    cancel.cancel();
+    assert!(matches!(
+        f.vault.settle_refresh(
+            &f.binding,
+            epoch,
+            Ok(f.grant_with_refresh(
+                Some(time_now().saturating_sub(1)),
+                "SYNTHETIC_NEW_ACCESS",
+                "SYNTHETIC_NEW_REFRESH",
+            )),
+            &cancel
+        ),
+        Err(OAuthError::Cancelled)
+    ));
+    drop(guard);
+    // A subsequent refresh reads back its input through the protected store,
+    // rather than reusing the request-local candidate or the consumed secret.
+    let Access::Refresh {
+        old,
+        epoch: next_epoch,
+        ..
+    } = f.vault.clone().access_step(&f.binding).unwrap()
+    else {
+        panic!("confirmed rotation must survive cancellation");
+    };
+    assert_eq!(old.access_token(), "SYNTHETIC_NEW_ACCESS");
+    assert_eq!(old.refresh_token(), Some("SYNTHETIC_NEW_REFRESH"));
+    assert_eq!(next_epoch, epoch);
+    f.assert_no_private_projection();
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn retired_plugin_oauth_purge_refuses_live_id_and_retries_only_exact_record() {
+    use clew::mcp::oauth::OAuthConfig;
+    let f = Fixture::new();
+    let id = "clew_notion";
+    let (row, revision) =
+        managed_fixture_server(&f, id, McpTransport::OAuthHttp(OAuthConfig::default()));
+    let binding = OAuthBinding::for_server(id, &row).unwrap().unwrap();
+    // Reserve a protected record; purge is exact even before a grant arrives.
+    f.vault.reserve(binding, &revision).ok().unwrap();
+    let original_fence = f.vault.fence(id).unwrap();
+    let exact = f.vault.record_name(id);
+    let other = f.vault.record_name("other");
+    f.memory.put(&other, b"fixture-unrelated").unwrap();
+
+    assert_eq!(
+        f.vault.purge_retired_plugin_oauth("fixture"),
+        Err(OAuthError::InvalidConfiguration)
+    );
+    assert_eq!(
+        f.vault.purge_retired_plugin_oauth(id),
+        Err(OAuthError::BindingChanged)
+    );
+    let base = f.store.load_unobserved().unwrap();
+    let mut document = base.document.as_ref().unwrap().clone();
+    document.mcp.servers.get_mut(id).unwrap().owner = McpOwner::Manual;
+    let manual = f.store.save(&base, &document).unwrap();
+    assert_eq!(
+        f.vault.purge_retired_plugin_oauth(id),
+        Err(OAuthError::BindingChanged)
+    );
+    assert_eq!(f.memory.clears.load(Ordering::Relaxed), 0);
+
+    document.mcp.servers.remove(id).unwrap();
+    f.store.save(&manual, &document).unwrap();
+
+    f.memory.clear_fails.store(true, Ordering::Relaxed);
+    assert_eq!(
+        f.vault.purge_retired_plugin_oauth(id),
+        Err(OAuthError::Storage)
+    );
+    assert!(f.memory.get(&exact).unwrap().is_some());
+    let retired = f.vault.fence(id).unwrap();
+    assert_eq!(retired.registration, original_fence.registration + 1);
+    assert!(!retired.protected_present);
+
+    f.memory.clear_fails.store(false, Ordering::Relaxed);
+    f.vault.purge_retired_plugin_oauth(id).unwrap();
+    assert!(f.memory.get(&exact).unwrap().is_none());
+    assert_eq!(
+        f.memory.get(&other).unwrap().as_deref(),
+        Some(b"fixture-unrelated".as_slice())
+    );
+    assert_eq!(
+        f.vault.fence(id).unwrap().registration,
+        retired.registration,
+        "retry must not advance the fence again"
+    );
+}
+
+#[cfg(target_os = "macos")]
+fn managed_fixture_server(
+    f: &Fixture,
+    id: &str,
+    transport: McpTransport,
+) -> (McpServerConfig, String) {
+    let plugin = plugins::by_server(id).unwrap();
+    let installed = plugins::PluginInstall {
+        enabled: true,
+        ..Default::default()
+    };
+    let row = McpServerConfig {
+        owner: McpOwner::Plugin(plugin.id.into()),
+        enabled: true,
+        transport,
+        url: plugin.endpoint.into(),
+        enabled_tools: plugin.tools(&installed.options),
+        allow_resources: false,
+        plugin_headers: plugin.headers(&installed.options),
+    };
+    let base = f.store.load_unobserved().unwrap();
+    let mut doc = base.document.as_ref().unwrap().clone();
+    doc.plugins.installed.insert(plugin.id.into(), installed);
+    doc.mcp.servers.insert(id.into(), row.clone());
+    let accepted = f.store.save(&base, &doc).unwrap();
+    (row, accepted.desktop_revision())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn managed_oauth_late_401_never_expires_same_epoch_rotated_access() {
+    use clew::mcp::oauth::OAuthConfig;
+    let f = Fixture::new();
+    let id = "clew_notion";
+    let (row, revision) =
+        managed_fixture_server(&f, id, McpTransport::OAuthHttp(OAuthConfig::default()));
+    let binding = OAuthBinding::for_server(id, &row).unwrap().unwrap();
+    let ticket = f.vault.reserve(binding.clone(), &revision).ok().unwrap();
+    let make_grant = |access: &str, refresh: &str, expires_at| {
+        serde_json::from_value(json!({
+            "binding": binding, "issuer": "https://mcp.notion.com",
+            "client_id": "fixture-client", "token_endpoint": "https://mcp.notion.com/token",
+            "access": access, "refresh": refresh, "expires_at": expires_at,
+            "scopes": ["default"]
+        }))
+        .unwrap()
+    };
+    let cancel = TurnCancellation::new();
+    f.vault
+        .install(
+            &ticket,
+            make_grant(
+                "fixture-old",
+                "fixture-old-refresh",
+                time_now().saturating_sub(1),
+            ),
+            &cancel,
+        )
+        .unwrap();
+    let Access::Refresh { epoch, _flight, .. } = f.vault.access_step(&binding).unwrap() else {
+        panic!("must enter refresh");
+    };
+    let old = OAuthAccess::new("fixture-old", epoch).unwrap();
+    let new = f
+        .vault
+        .settle_refresh(
+            &binding,
+            epoch,
+            Ok(make_grant(
+                "fixture-new",
+                "fixture-new-refresh",
+                time_now() + 120,
+            )),
+            &cancel,
+        )
+        .unwrap()
+        .unwrap();
+    drop(_flight);
+
+    f.vault.mark_grant_rejected(&binding, &old).unwrap();
+    assert_eq!(f.vault.status(&binding), AuthorizationStatus::Authorized);
+    f.vault.mark_grant_rejected(&binding, &new).unwrap();
+    assert_eq!(
+        f.vault.status(&binding),
+        AuthorizationStatus::ReauthorizationRequired
+    );
+    assert!(matches!(f.vault.access_step(&binding), Ok(Access::Missing)));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn managed_bearer_401_marks_only_exact_reference_without_reading_native_secret() {
+    for id in ["clew_github", "clew_context7"] {
+        let f = Fixture::new();
+        let old = "mcp-bearer-old-fixture";
+        let new = "mcp-bearer-new-fixture";
+        let (row, _) = managed_fixture_server(&f, id, McpTransport::BearerHttp(old.into()));
+        let url = url::Url::parse(&row.url).unwrap();
+        f.vault.mark_bearer_rejected(id, &url, old).unwrap();
+        assert!(f.vault.bearer_rejected(id, &row.url, old));
+        assert!(!f.vault.bearer_rejected(id, &row.url, new));
+        assert!(
+            !f.vault
+                .bearer_rejected(id, "https://other.example.test/mcp/", old)
+        );
+        assert!(matches!(
+            f.vault.resolve_bearer(id, &url, old),
+            Err(OAuthError::Required)
+        ));
+
+        managed_fixture_server(&f, id, McpTransport::BearerHttp(new.into()));
+        assert_eq!(
+            f.vault.mark_bearer_rejected(id, &url, old),
+            Err(OAuthError::BindingChanged)
+        );
+        assert!(!f.vault.bearer_rejected(id, &row.url, new));
+        assert_eq!(f.memory.reads.load(Ordering::Relaxed), 0);
+
+        let marker = fs::read_to_string(f.vault.fence_path(id)).unwrap();
+        assert!(!marker.contains(old) && !marker.contains(&row.url));
+    }
 }
 
 #[cfg(target_os = "macos")]

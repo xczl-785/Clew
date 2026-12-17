@@ -2,6 +2,7 @@ use super::{
     McpError,
     oauth::{OAuthBinding, OAuthConfig},
 };
+use crate::plugins::{self, SettingsKind};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -11,7 +12,7 @@ use std::{
 use url::{Host, Url};
 
 pub(super) const MAX_MANUAL_SERVERS: usize = 8;
-const MAX_MANAGED_SERVERS: usize = 1;
+const MAX_MANAGED_SERVERS: usize = plugins::CATALOG.len();
 const MAX_SERVERS: usize = MAX_MANUAL_SERVERS + MAX_MANAGED_SERVERS;
 pub(super) const MAX_ALLOWLIST: usize = 32;
 
@@ -59,6 +60,40 @@ impl From<McpOwner> for String {
     }
 }
 
+/// Non-secret options translated into a fixed pair of GitHub MCP headers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpPluginHeaders {
+    pub readonly: bool,
+    pub toolsets: Vec<McpGitHubToolset>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpGitHubToolset {
+    Repos,
+    Issues,
+    PullRequests,
+}
+
+impl McpGitHubToolset {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Repos => "repos",
+            Self::Issues => "issues",
+            Self::PullRequests => "pull_requests",
+        }
+    }
+}
+
+impl McpPluginHeaders {
+    fn valid(&self) -> bool {
+        !self.toolsets.is_empty()
+            && self.toolsets.len() <= 3
+            && self.toolsets.iter().collect::<BTreeSet<_>>().len() == self.toolsets.len()
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct McpServerConfig {
     pub owner: McpOwner,
@@ -67,6 +102,7 @@ pub struct McpServerConfig {
     /// W1 endpoint field. Empty for the STDIO variant; never sent in its YAML.
     pub url: String,
     pub enabled_tools: Vec<String>,
+    pub plugin_headers: Option<McpPluginHeaders>,
     /// Independent opt-in. A server declaration alone never grants resource access.
     pub allow_resources: bool,
 }
@@ -127,6 +163,7 @@ enum ServerInput {
         url: String,
         oauth: Option<OAuthConfig>,
         bearer_ref: Option<String>,
+        plugin_headers: Option<McpPluginHeaders>,
         #[serde(default)]
         owner: McpOwner,
         #[serde(default)]
@@ -160,6 +197,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 url,
                 oauth,
                 bearer_ref,
+                plugin_headers,
                 owner,
                 enabled_tools,
                 allow_resources,
@@ -174,6 +212,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 },
                 url,
                 enabled_tools,
+                plugin_headers,
                 allow_resources,
             },
             ServerInput::Stdio {
@@ -196,6 +235,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 }),
                 url: String::new(),
                 enabled_tools,
+                plugin_headers: None,
                 allow_resources,
             },
         })
@@ -239,6 +279,9 @@ impl Serialize for McpServerConfig {
                 }
             }
         }
+        if let Some(headers) = &self.plugin_headers {
+            map.serialize_entry("plugin_headers", headers)?;
+        }
         map.serialize_entry("enabled_tools", &self.enabled_tools)?;
         if self.allow_resources {
             map.serialize_entry("allow_resources", &self.allow_resources)?;
@@ -249,15 +292,18 @@ impl Serialize for McpServerConfig {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Target {
-    Http(Url),
+    Http(Url, Option<McpPluginHeaders>),
     OAuthHttp {
         url: Url,
         binding: OAuthBinding,
+        managed: bool,
     },
     BearerHttp {
         url: Url,
         id: String,
         reference: String,
+        headers: Option<McpPluginHeaders>,
+        managed: bool,
     },
     Stdio(McpStdioConfig),
 }
@@ -266,7 +312,7 @@ impl Target {
     pub(super) fn is_http(&self) -> bool {
         matches!(
             self,
-            Self::Http(_) | Self::OAuthHttp { .. } | Self::BearerHttp { .. }
+            Self::Http(..) | Self::OAuthHttp { .. } | Self::BearerHttp { .. }
         )
     }
 
@@ -504,8 +550,24 @@ impl McpServerConfig {
         if allowed.len() != self.enabled_tools.len() {
             return Err(McpError::InvalidConfig);
         }
+        if let Some(headers) = &self.plugin_headers {
+            if !headers.valid() || !plugins::by_server(id).is_some_and(|builtin| {
+                matches!(builtin.settings, SettingsKind::GitHub)
+                    && matches!(&self.owner, McpOwner::Plugin(plugin_id) if plugin_id == builtin.id)
+                    && self.url == builtin.endpoint
+            })
+                || !matches!(
+                    self.transport,
+                    McpTransport::StreamableHttp | McpTransport::BearerHttp(_)
+                )
+            {
+                return Err(McpError::InvalidConfig);
+            }
+        }
         let target = match &self.transport {
-            McpTransport::StreamableHttp => Target::Http(endpoint(&self.url)?),
+            McpTransport::StreamableHttp => {
+                Target::Http(endpoint(&self.url)?, self.plugin_headers.clone())
+            }
             McpTransport::BearerHttp(reference) => {
                 let url = endpoint(&self.url)?;
                 if !reference.starts_with("mcp-bearer-")
@@ -518,13 +580,19 @@ impl McpServerConfig {
                     url,
                     id: id.into(),
                     reference: reference.clone(),
+                    headers: self.plugin_headers.clone(),
+                    managed: !self.owner.is_manual(),
                 }
             }
             McpTransport::OAuthHttp(config) => {
                 let url = endpoint(&self.url)?;
                 let binding =
                     OAuthBinding::new(id, &url, config).map_err(|_| McpError::InvalidConfig)?;
-                Target::OAuthHttp { url, binding }
+                Target::OAuthHttp {
+                    url,
+                    binding,
+                    managed: !self.owner.is_manual(),
+                }
             }
             McpTransport::Stdio(config) => {
                 if !self.url.is_empty() {

@@ -8,9 +8,14 @@ use crate::{
 use clew::{
     TurnCancellation,
     local_data_root::LocalDataRoot,
-    mcp::oauth::{
-        OAuthAccess, OAuthAuthContext, OAuthBinding, OAuthClient, OAuthError, OAuthGrant,
+    mcp::{
+        McpOwner, McpServerConfig, McpTransport,
+        oauth::{
+            OAuthAccess, OAuthAuthContext, OAuthBinding, OAuthClient, OAuthError, OAuthGrant,
+            OAuthRejection,
+        },
     },
+    plugins::{self, AuthKind},
 };
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
@@ -73,6 +78,9 @@ struct Fence {
     /// credential address). Persisted only during the config commit fence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pending: Option<[u8; 32]>,
+    /// Non-secret digest of exactly one observed rejected managed credential.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rejected_bearer: Option<[u8; 32]>,
 }
 impl Fence {
     fn blank(self) -> Record {
@@ -132,6 +140,11 @@ pub(crate) enum AuthorizationStatus {
     ReauthorizationRequired,
     Unavailable,
 }
+enum RefreshFlight {
+    Active,
+    Idle { _guard: Option<File> },
+}
+
 pub(crate) enum ReserveError {
     AlreadyAuthorized,
     OAuth(OAuthError),
@@ -282,20 +295,28 @@ impl McpAuthVault {
         url: &url::Url,
         reference: &str,
     ) -> Result<Option<OAuthAccess>, OAuthError> {
-        use clew::mcp::McpTransport;
         if !reference.starts_with("mcp-bearer-") {
             return Err(OAuthError::InvalidConfiguration);
         }
         let store = ConfigStore::new(self.config.clone(), None).map_err(|_| OAuthError::Storage)?;
         let snap = store.load_unobserved().map_err(|_| OAuthError::Storage)?;
         let doc = snap.document.map_err(|_| OAuthError::Storage)?;
-        let current = doc.mcp.servers.get(id).is_some_and(|server| {
-            server.enabled
-                && matches!(&server.transport,McpTransport::BearerHttp(saved) if saved == reference)
-                && url::Url::parse(&server.url).is_ok_and(|saved| &saved == url)
-        });
-        if !current {
-            return Err(OAuthError::BindingChanged);
+        let current = doc
+            .mcp
+            .servers
+            .get(id)
+            .filter(|server| {
+                server.enabled
+                    && matches!(&server.transport,McpTransport::BearerHttp(saved) if saved == reference)
+                    && url::Url::parse(&server.url).is_ok_and(|saved| &saved == url)
+            })
+            .ok_or(OAuthError::BindingChanged)?;
+        if plugins::by_server(id).is_some_and(|plugin| {
+            matches!(plugin.auth, AuthKind::OptionalKey | AuthKind::RequiredKey)
+                && matches!(&current.owner, McpOwner::Plugin(owner) if owner == plugin.id)
+        }) && self.is_bearer_rejected(id, url.as_str(), reference)?
+        {
+            return Err(OAuthError::Required);
         }
         let Some(secret) = SystemCredentials
             .read(reference)
@@ -312,48 +333,166 @@ impl McpAuthVault {
         OAuthAccess::new(token, 0).map(Some)
     }
 
+    fn rejected_bearer_digest(&self, id: &str, endpoint: &str, reference: &str) -> [u8; 32] {
+        revision_fingerprint(&format!(
+            "{}:{reference}",
+            self.bearer_binding(id, endpoint)
+        ))
+    }
+
+    fn is_bearer_rejected(
+        &self,
+        id: &str,
+        endpoint: &str,
+        reference: &str,
+    ) -> Result<bool, OAuthError> {
+        Ok(self.fence(id)?.rejected_bearer
+            == Some(self.rejected_bearer_digest(id, endpoint, reference)))
+    }
+
+    pub(crate) fn bearer_rejected(&self, id: &str, endpoint: &str, reference: &str) -> bool {
+        self.is_bearer_rejected(id, endpoint, reference)
+            .unwrap_or(false)
+    }
+
+    fn managed_server(&self, id: &str, kind: AuthKind) -> Result<McpServerConfig, OAuthError> {
+        let plugin = plugins::by_server(id)
+            .filter(|plugin| plugin.auth == kind)
+            .ok_or(OAuthError::BindingChanged)?;
+        let store = ConfigStore::new(&self.config, None).map_err(|_| OAuthError::Storage)?;
+        let snapshot = store.load_unobserved().map_err(|_| OAuthError::Storage)?;
+        let doc = snapshot.document.map_err(|_| OAuthError::Storage)?;
+        let row = doc
+            .mcp
+            .servers
+            .get(id)
+            .filter(|row| {
+                doc.plugins.enabled(plugin.id)
+                    && row.enabled
+                    && matches!(&row.owner, McpOwner::Plugin(owner) if owner == plugin.id)
+                    && row.url == plugin.endpoint
+            })
+            .ok_or(OAuthError::BindingChanged)?;
+        Ok(row.clone())
+    }
+
+    fn mark_bearer_rejected(
+        &self,
+        id: &str,
+        url: &url::Url,
+        reference: &str,
+    ) -> Result<(), OAuthError> {
+        let auth = plugins::by_server(id)
+            .map(|plugin| plugin.auth)
+            .filter(|auth| matches!(auth, AuthKind::OptionalKey | AuthKind::RequiredKey))
+            .ok_or(OAuthError::BindingChanged)?;
+        let _state = self.lock(id, "state-lock-v1")?.ok_or(OAuthError::Storage)?;
+        let row = self.managed_server(id, auth)?;
+        if row.url != url.as_str()
+            || !matches!(&row.transport, McpTransport::BearerHttp(current) if current == reference)
+            || !reference.starts_with("mcp-bearer-")
+        {
+            return Err(OAuthError::BindingChanged);
+        }
+        let mut fence = self.fence(id)?;
+        if fence.pending.is_some() {
+            return Err(OAuthError::BindingChanged);
+        }
+        let rejected = Some(self.rejected_bearer_digest(id, &row.url, reference));
+        if fence.rejected_bearer == rejected {
+            return Ok(());
+        }
+        fence.rejected_bearer = rejected;
+        self.set_fence(id, fence)
+    }
+
+    fn mark_grant_rejected(
+        &self,
+        binding: &OAuthBinding,
+        access: &OAuthAccess,
+    ) -> Result<(), OAuthError> {
+        let id = binding.server_id();
+        let _state = self.lock(id, "state-lock-v1")?.ok_or(OAuthError::Storage)?;
+        let row = self.managed_server(id, AuthKind::Oauth)?;
+        if OAuthBinding::for_server(id, &row)?.as_ref() != Some(binding) {
+            return Err(OAuthError::BindingChanged);
+        }
+        let base = self.read(id)?;
+        if base.epoch != access.grant_epoch()
+            || !matches!(&base.phase, Phase::Ready { grant }
+                if grant.binding() == binding && access.matches_token(grant.access_token()))
+        {
+            return Ok(()); // A late rejection cannot expire a newer rotated token.
+        }
+        self.write(
+            id,
+            &base.advance(Phase::Reauthorization {
+                binding: binding.clone(),
+            })?,
+        )
+    }
+
     fn record_name(&self, id: &str) -> String {
         self.label("protected-record-v1", id)
     }
 
-    fn lock(&self, id: &str, purpose: &str) -> Result<Option<File>, OAuthError> {
+    fn open_lock_file(
+        &self,
+        id: &str,
+        purpose: &str,
+        create: bool,
+    ) -> Result<Option<File>, OAuthError> {
         if !self.root.is_absolute() || fs::symlink_metadata(&self.root).is_ok_and(|m| !m.is_dir()) {
             return Err(OAuthError::Storage);
         }
-        // Create only on actual mutating authorization/refresh, never a summary read.
         let dir = self.root.join("mcp-oauth-locks");
-        fs::create_dir_all(&self.root).map_err(|_| OAuthError::Storage)?;
-        match fs::create_dir(&dir) {
-            Ok(()) => {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
-                        .map_err(|_| OAuthError::Storage)?;
+        // Create only on actual mutating authorization/refresh, never a summary read.
+        if create {
+            fs::create_dir_all(&self.root).map_err(|_| OAuthError::Storage)?;
+            match fs::create_dir(&dir) {
+                Ok(()) => {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
+                            .map_err(|_| OAuthError::Storage)?;
+                    }
                 }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(_) => return Err(OAuthError::Storage),
             }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(_) => return Err(OAuthError::Storage),
         }
-        if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir())
-            || fs::canonicalize(&dir).map_err(|_| OAuthError::Storage)? != dir
-        {
-            return Err(OAuthError::Storage);
+        match fs::symlink_metadata(&dir) {
+            Ok(meta)
+                if meta.is_dir()
+                    && fs::canonicalize(&dir).map_err(|_| OAuthError::Storage)? == dir => {}
+            Err(error) if !create && error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(None);
+            }
+            _ => return Err(OAuthError::Storage),
         }
         let path = dir.join(self.label(purpose, id));
         if fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file()) {
             return Err(OAuthError::Storage);
         }
         let mut options = OpenOptions::new();
-        options.read(true).write(true).create(true).truncate(false);
+        options
+            .read(true)
+            .write(create)
+            .create(create)
+            .truncate(false);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let file = options
-            .open(path.as_path())
-            .map_err(|_| OAuthError::Storage)?;
+        let file = match options.open(&path) {
+            Ok(file) => file,
+            Err(error) if !create && error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(None);
+            }
+            Err(_) => return Err(OAuthError::Storage),
+        };
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
@@ -367,9 +506,29 @@ impl McpAuthVault {
                 return Err(OAuthError::Storage);
             }
         }
+        Ok(Some(file))
+    }
+
+    fn lock(&self, id: &str, purpose: &str) -> Result<Option<File>, OAuthError> {
+        let file = self
+            .open_lock_file(id, purpose, true)?
+            .ok_or(OAuthError::Storage)?;
         match file.try_lock() {
             Ok(()) => Ok(Some(file)),
             Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(_) => Err(OAuthError::Storage),
+        }
+    }
+
+    fn refresh_flight(&self, id: &str) -> Result<RefreshFlight, OAuthError> {
+        let Some(file) = self.open_lock_file(id, "refresh-lock-v1", false)? else {
+            return Ok(RefreshFlight::Idle { _guard: None });
+        };
+        // Multiple status reads must not mistake one another for the exclusive
+        // worker. Keep the shared guard to close the observation/write race.
+        match file.try_lock_shared() {
+            Ok(()) => Ok(RefreshFlight::Idle { _guard: Some(file) }),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(RefreshFlight::Active),
             Err(_) => Err(OAuthError::Storage),
         }
     }
@@ -498,6 +657,7 @@ impl McpAuthVault {
                 registration: old.registration.checked_add(1).ok_or(OAuthError::Storage)?,
                 protected_present: false,
                 pending: None,
+                rejected_bearer: None,
             },
         )?;
         // Logical authorization is already retired even if the private store
@@ -579,20 +739,41 @@ impl McpAuthVault {
         if !Self::supported() {
             return AuthorizationStatus::Unavailable;
         }
-        match self.read(binding.server_id()).map(|r| r.phase) {
-            Err(_) => AuthorizationStatus::Unavailable,
-            Ok(Phase::Ready { grant }) if grant.binding() == binding => {
+        self.read_status(binding)
+            .unwrap_or(AuthorizationStatus::Unavailable)
+    }
+
+    fn read_status(&self, binding: &OAuthBinding) -> Result<AuthorizationStatus, OAuthError> {
+        let id = binding.server_id();
+        let first = self.read(id)?.phase;
+        let (phase, refresh) = if matches!(&first, Phase::Refreshing { binding: prior } if prior == binding)
+        {
+            let refresh = self.refresh_flight(id)?;
+            // A refresh may have committed or been retired since the first read.
+            (self.read(id)?.phase, Some(refresh))
+        } else {
+            (first, None)
+        };
+        Ok(match phase {
+            Phase::Ready { grant } if grant.binding() == binding => {
                 if usable(&grant, 0) || grant.refresh_token().is_some() {
                     AuthorizationStatus::Authorized
                 } else {
                     AuthorizationStatus::ReauthorizationRequired
                 }
             }
-            Ok(
-                Phase::Refreshing { binding: prior } | Phase::Reauthorization { binding: prior },
-            ) if &prior == binding => AuthorizationStatus::ReauthorizationRequired,
+            Phase::Refreshing { binding: prior } if &prior == binding => {
+                if matches!(refresh, Some(RefreshFlight::Active)) {
+                    AuthorizationStatus::Authorized
+                } else {
+                    AuthorizationStatus::ReauthorizationRequired
+                }
+            }
+            Phase::Reauthorization { binding: prior } if &prior == binding => {
+                AuthorizationStatus::ReauthorizationRequired
+            }
             _ => AuthorizationStatus::SignedOut,
-        }
+        })
     }
 
     pub(crate) fn reserve(
@@ -601,19 +782,42 @@ impl McpAuthVault {
         revision: &str,
     ) -> Result<LoginTicket, ReserveError> {
         let id = binding.server_id();
+        // Do not grab the state lock just to reject an actively running
+        // refresh; that lock is needed by the worker to persist its new grant.
+        let refresh = self.refresh_flight(id)?;
+        if matches!(refresh, RefreshFlight::Active) {
+            self.validate(&binding, Some(revision))?;
+            if matches!(&self.read(id)?.phase, Phase::Refreshing { binding: prior } if prior == &binding)
+            {
+                return Err(ReserveError::AlreadyAuthorized);
+            }
+        }
         let _state = self.state_lock(id)?;
         self.validate(&binding, Some(revision))?;
         let base = self.read(id)?;
-        let still_authorized = match &base.phase {
-            Phase::Ready { grant } => {
-                grant.binding() == &binding && (usable(grant, 0) || grant.refresh_token().is_some())
+        // Reprobe if no file existed initially or an earlier flight was just
+        // settling, keeping the shared guard until the pending login is saved.
+        let _flight_guard = match &base.phase {
+            Phase::Ready { grant }
+                if grant.binding() == &binding
+                    && (usable(grant, 0) || grant.refresh_token().is_some()) =>
+            {
+                return Err(ReserveError::AlreadyAuthorized);
             }
-            Phase::Refreshing { binding: prior } => prior == &binding,
-            _ => false,
+            Phase::Refreshing { binding: prior } if prior == &binding => {
+                let refresh = match refresh {
+                    held @ RefreshFlight::Idle { _guard: Some(_) } => held,
+                    _ => self.refresh_flight(id)?,
+                };
+                if matches!(refresh, RefreshFlight::Active) {
+                    return Err(ReserveError::AlreadyAuthorized);
+                }
+                Some(refresh)
+            }
+            _ => None,
         };
-        if still_authorized {
-            return Err(ReserveError::AlreadyAuthorized);
-        }
+        // An abandoned Refreshing record contains only its binding, not the
+        // possibly consumed refresh token. Start fresh authorization.
         let pending = base.advance(Phase::PendingLogin)?;
         self.write(id, &pending)?;
         Ok(LoginTicket {
@@ -661,6 +865,44 @@ impl McpAuthVault {
             return Ok(());
         }
         self.retire_binding(id, fence)
+    }
+
+    /// Finish local cleanup only after the owning plugin has removed its
+    /// saved MCP row. Never clear a new/manual row using the same ID.
+    pub(crate) fn purge_retired_plugin_oauth(&self, id: &str) -> Result<(), OAuthError> {
+        if !plugins::by_server(id).is_some_and(|plugin| plugin.auth == AuthKind::Oauth) {
+            return Err(OAuthError::InvalidConfiguration);
+        }
+        // Check the current row before the pending-fence recovery in
+        // state_lock: that recovery can itself retire an authorization.
+        let _state = self.lock(id, "state-lock-v1")?.ok_or(OAuthError::Storage)?;
+        let store = ConfigStore::new(&self.config, None).map_err(|_| OAuthError::Storage)?;
+        let snapshot = store.load_unobserved().map_err(|_| OAuthError::Storage)?;
+        let doc = snapshot.document.map_err(|_| OAuthError::Storage)?;
+        if doc.mcp.servers.contains_key(id) {
+            return Err(OAuthError::BindingChanged);
+        }
+        let prior = self.fence(id)?;
+        if prior.protected_present || prior.pending.is_some() {
+            self.set_fence(
+                id,
+                Fence {
+                    registration: prior
+                        .registration
+                        .checked_add(1)
+                        .ok_or(OAuthError::Storage)?,
+                    protected_present: false,
+                    pending: None,
+                    rejected_bearer: None,
+                },
+            )?;
+        }
+        // Retry exact deletion even if an earlier attempt already advanced the
+        // fence. Uninstallation must not confuse logical retirement with erase.
+        if Self::supported() {
+            self.storage.clear(&self.record_name(id))?;
+        }
+        Ok(())
     }
 
     fn access_step(&self, binding: &OAuthBinding) -> Result<Access, OAuthError> {
@@ -739,17 +981,22 @@ impl McpAuthVault {
             return Err(OAuthError::BindingChanged);
         }
         match candidate {
-            Ok(grant) if grant.binding() == binding && !cancel.is_cancelled() => {
-                let saved = Record {
-                    epoch: base.epoch,
-                    phase: Phase::Ready { grant },
-                };
-                if let Phase::Ready { grant } = &saved.phase {
-                    let access = OAuthAccess::new(grant.access_token(), saved.epoch)?;
-                    self.write(id, &saved)?;
-                    return Ok(Some(access));
+            Ok(grant) if grant.binding() == binding => {
+                let access = OAuthAccess::new(grant.access_token(), base.epoch)?;
+                // The issuer already confirmed rotation. A canceled operation
+                // does not roll that back, and must not discard the new token.
+                // Persist both tokens as one record before returning any access.
+                self.write(
+                    id,
+                    &Record {
+                        epoch: base.epoch,
+                        phase: Phase::Ready { grant },
+                    },
+                )?;
+                if cancel.is_cancelled() {
+                    return Err(OAuthError::Cancelled);
                 }
-                unreachable!()
+                Ok(Some(access))
             }
             rejected => {
                 self.write(
@@ -822,6 +1069,24 @@ impl OAuthAuthContext for McpAuthVault {
             }
         })
     }
+    fn mark_rejected<'a>(&'a self, rejection: OAuthRejection<'a>) -> BoxFuture<'a, ()> {
+        let db = self.clone();
+        match rejection {
+            OAuthRejection::Grant { binding, access } => {
+                let (binding, access) = (binding.clone(), access.clone());
+                Box::pin(async move {
+                    let _ = blocking(move || db.mark_grant_rejected(&binding, &access)).await;
+                })
+            }
+            OAuthRejection::Bearer { id, url, reference } => {
+                let (id, url, reference) = (id.to_owned(), url.clone(), reference.to_owned());
+                Box::pin(async move {
+                    let _ = blocking(move || db.mark_bearer_rejected(&id, &url, &reference)).await;
+                })
+            }
+        }
+    }
+
     fn current<'a>(
         &'a self,
         binding: &'a OAuthBinding,

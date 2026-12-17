@@ -5,7 +5,7 @@ use super::{
     config::Target,
     oauth::OAuthAuthContext,
     resource::{ListPage, ReadPage},
-    transport::{self, MAX_WIRE_BYTES},
+    transport::{self, DispatchAdmission, MAX_WIRE_BYTES},
 };
 use crate::{
     TurnCancellation,
@@ -58,44 +58,64 @@ impl Connection {
             return Err(McpError::LaunchDenied);
         }
         match target {
-            Target::Http(url) => {
+            Target::Http(url, headers) => {
                 if permissions.is_some_and(|p| p.network() != NetworkPermission::Allow) {
                     return Err(McpError::AccessDenied);
                 }
-                Ok(Self::Http(transport::Connection::new(
-                    http.ok_or(McpError::Unavailable)?.clone(),
-                    url.clone(),
-                    handle.clone(),
-                    observe_resource_changes,
-                )))
+                Ok(Self::Http(
+                    transport::Connection::new(
+                        http.ok_or(McpError::Unavailable)?.clone(),
+                        url.clone(),
+                        handle.clone(),
+                        observe_resource_changes,
+                    )
+                    .with_plugin_headers(headers.clone()),
+                ))
             }
-            Target::BearerHttp { url, id, reference } => {
+            Target::BearerHttp {
+                url,
+                id,
+                reference,
+                headers,
+                managed,
+            } => {
                 if permissions.is_none_or(|p| p.network() != NetworkPermission::Allow) {
                     return Err(McpError::AccessDenied);
                 }
-                Ok(Self::Http(transport::Connection::new_bearer(
-                    http.ok_or(McpError::Unavailable)?.clone(),
-                    url.clone(),
-                    handle.clone(),
-                    id.clone(),
-                    reference.clone(),
-                    auth.ok_or(McpError::AuthRequired)?.clone(),
-                    observe_resource_changes,
-                )))
+                Ok(Self::Http(
+                    transport::Connection::new_bearer(
+                        http.ok_or(McpError::Unavailable)?.clone(),
+                        url.clone(),
+                        handle.clone(),
+                        id.clone(),
+                        reference.clone(),
+                        auth.ok_or(McpError::AuthRequired)?.clone(),
+                        observe_resource_changes,
+                    )
+                    .with_plugin_headers(headers.clone())
+                    .with_managed(*managed),
+                ))
             }
-            Target::OAuthHttp { url, binding } => {
+            Target::OAuthHttp {
+                url,
+                binding,
+                managed,
+            } => {
                 if permissions.is_none_or(|p| p.network() != NetworkPermission::Allow) {
                     return Err(McpError::AccessDenied);
                 }
                 let auth = auth.ok_or(McpError::AuthRequired)?;
-                Ok(Self::Http(transport::Connection::new_authorized(
-                    http.ok_or(McpError::Unavailable)?.clone(),
-                    url.clone(),
-                    handle.clone(),
-                    binding.clone(),
-                    auth.clone(),
-                    observe_resource_changes,
-                )))
+                Ok(Self::Http(
+                    transport::Connection::new_authorized(
+                        http.ok_or(McpError::Unavailable)?.clone(),
+                        url.clone(),
+                        handle.clone(),
+                        binding.clone(),
+                        auth.clone(),
+                        observe_resource_changes,
+                    )
+                    .with_managed(*managed),
+                ))
             }
             Target::Stdio(config) => {
                 let permissions = permissions.ok_or(McpError::LaunchDenied)?;
@@ -250,9 +270,10 @@ impl Connection {
         id: RequestId,
         name: String,
         arguments: Map<String, Value>,
+        admission: DispatchAdmission<'_>,
     ) -> Result<CallToolResult, McpError> {
         match self {
-            Self::Http(http) => http.call(id, name, arguments).await,
+            Self::Http(http) => http.call(id, name, arguments, admission).await,
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => {
                 Ok(

@@ -64,10 +64,10 @@ pub fn discover_roots(
             break;
         }
     }
-    roots.push(SkillRoot {
-        path: crate::plugins::skill_root(application),
+    roots.extend(crate::plugins::CATALOG.iter().map(|plugin| SkillRoot {
+        path: plugin.skill_root(application),
         source: SkillSource::Plugin,
-    });
+    }));
     roots.extend(extra.iter().cloned().map(|path| SkillRoot {
         path,
         source: SkillSource::Extra,
