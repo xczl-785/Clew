@@ -2,6 +2,7 @@
 use crate::{
     app_config::ConfigFile,
     config_store::{ConfigSnapshot, ConfigStore, ConfigStoreErrorKind},
+    guided_workspace::{self, State as GuidedState},
     mcp_auth::{AuthorizationStatus, McpAuthVault},
 };
 use clew::{
@@ -77,10 +78,11 @@ fn bearer(row: &McpServerConfig) -> Option<&str> {
         _ => None,
     }
 }
-fn default_transport(plugin: &Builtin) -> McpTransport {
+fn default_transport(plugin: &Builtin) -> Option<McpTransport> {
     match plugin.auth {
-        AuthKind::Oauth => McpTransport::OAuthHttp(OAuthConfig::default()),
-        _ => McpTransport::StreamableHttp,
+        AuthKind::Oauth => Some(McpTransport::OAuthHttp(OAuthConfig::default())),
+        AuthKind::GuidedCli => None, // The managed row is created only after explicit readiness checks.
+        _ => Some(McpTransport::StreamableHttp),
     }
 }
 fn server(plugin: &Builtin, wanted: &PluginInstall, transport: McpTransport) -> McpServerConfig {
@@ -98,7 +100,8 @@ fn server(plugin: &Builtin, wanted: &PluginInstall, transport: McpTransport) -> 
 }
 fn valid_transport(plugin: &Builtin, transport: &McpTransport) -> bool {
     match plugin.auth {
-        AuthKind::Oauth => *transport == default_transport(plugin),
+        AuthKind::Oauth => default_transport(plugin).as_ref() == Some(transport),
+        AuthKind::GuidedCli => matches!(transport, McpTransport::GuidedLocalCli(_)),
         _ => matches!(
             transport,
             McpTransport::BearerHttp(_) | McpTransport::StreamableHttp
@@ -119,10 +122,12 @@ fn project(doc: &mut ConfigFile, plugin: &Builtin, transport: Option<McpTranspor
                 .filter(|r| valid_transport(plugin, &r.transport))
                 .map(|r| r.transport.clone())
         })
-        .unwrap_or_else(|| default_transport(plugin));
-    doc.mcp
-        .servers
-        .insert(plugin.server.into(), server(plugin, wanted, transport));
+        .or_else(|| default_transport(plugin));
+    if let Some(transport) = transport {
+        doc.mcp
+            .servers
+            .insert(plugin.server.into(), server(plugin, wanted, transport));
+    }
 }
 fn valid_projection(doc: &ConfigFile, plugin: &Builtin, row: &McpServerConfig) -> bool {
     doc.plugins.installed.get(plugin.id).is_some_and(|wanted| {
@@ -132,6 +137,12 @@ fn valid_projection(doc: &ConfigFile, plugin: &Builtin, row: &McpServerConfig) -
             && *row == server(plugin, wanted, row.transport.clone())
     })
 }
+fn guided_receipt(row: &McpServerConfig) -> Option<&clew::mcp::McpGuidedCliReceipt> {
+    match &row.transport {
+        McpTransport::GuidedLocalCli(receipt) => Some(receipt),
+        _ => None,
+    }
+}
 pub(crate) fn effective_mcp(doc: &ConfigFile, root: Option<&LocalDataRoot>) -> McpConfig {
     let mut out = doc.mcp.clone();
     out.servers.retain(|id, row| {
@@ -139,6 +150,7 @@ pub(crate) fn effective_mcp(doc: &ConfigFile, root: Option<&LocalDataRoot>) -> M
             || plugins::by_server(id).is_some_and(|plugin| {
                 row.enabled
                     && valid_projection(doc, plugin, row)
+                    && guided_receipt(row).is_none_or(|r| r.auth_current())
                     && root.is_none_or(|root| plugin.mcp_present(root))
             })
     });
@@ -146,7 +158,10 @@ pub(crate) fn effective_mcp(doc: &ConfigFile, root: Option<&LocalDataRoot>) -> M
 }
 fn options_view(plugin: &Builtin, options: &PluginOptions) -> Vec<Value> {
     let mut out = Vec::new();
-    if !matches!(plugin.settings, SettingsKind::None) {
+    if matches!(
+        plugin.settings,
+        SettingsKind::ReadOnly | SettingsKind::GitHub
+    ) {
         out.push(
             json!({"id":"readonly","label":"Read-only","labelZh":"仅允许读取",
             "description":"Editing tools are excluded unless you turn this off.",
@@ -164,11 +179,24 @@ fn options_view(plugin: &Builtin, options: &PluginOptions) -> Vec<Value> {
             ]}),
         );
     }
+    if matches!(plugin.settings, SettingsKind::WorkspaceServices) {
+        out.push(
+            json!({"id":"drive","label":"Google Drive","labelZh":"Google Drive",
+            "description":"Search files and read content. Changes and uploads are unavailable.",
+            "descriptionZh":"搜索文件和读取内容，不允许修改或上传。",
+            "kind":"toggle","value":options.drive_enabled()}),
+        );
+        out.push(json!({"id":"gmail","label":"Gmail","labelZh":"Gmail",
+            "description":"Search threads and read messages. Sending or editing mail is unavailable.",
+            "descriptionZh":"搜索会话和读取邮件，不允许发送或编辑。",
+            "kind":"toggle","value":options.gmail_enabled()}));
+    }
     out
 }
 #[derive(Clone, Copy)]
 enum Check {
     Connected,
+    Guided(GuidedState),
     AuthExpired,
     Error(&'static str),
 }
@@ -187,25 +215,41 @@ fn view(
         let defaults=PluginOptions::default();
         let options=installed.map(|x|&x.options).unwrap_or(&defaults);
         let mcp=owned_mcp(doc,plugin);
-        let valid=mcp.is_some_and(|row|valid_projection(doc,plugin,row)) && plugin.mcp_present(root);
+        let package_ready=installed.is_some() && plugin.mcp_present(root);
+        let valid=mcp.is_some_and(|row|valid_projection(doc,plugin,row)) && package_ready;
+        let collision=doc.mcp.servers.get(plugin.server).is_some_and(|row|!owned(plugin,row));
         let check=checked.filter(|(id,_)|*id==plugin.id).map(|(_,check)|check);
         let auth=if plugin.auth==AuthKind::Oauth && valid {
             mcp.and_then(|mcp|OAuthBinding::for_server(plugin.server,mcp).ok().flatten())
                 .map(|binding|vault.status(&binding))
         } else {None};
         let has_bearer=mcp.and_then(bearer).is_some();
+        let guided_stale=mcp.and_then(guided_receipt).is_some_and(|receipt|!receipt.auth_current());
+        let guided=(plugin.auth==AuthKind::GuidedCli).then(||match check {
+            Some(Check::Guided(GuidedState::Ready)) if guided_stale=>GuidedState::NeedsAuthorization,
+            Some(Check::Guided(state))=>state,
+            _ if guided_stale=>GuidedState::NeedsAuthorization,
+            _ if valid=>GuidedState::Ready,
+            _=>GuidedState::NotChecked,
+        });
         let auth_expired=mcp.and_then(bearer).is_some_and(|reference|vault.bearer_rejected(plugin, reference))
             || matches!(check,Some(Check::AuthExpired)) || auth==Some(AuthorizationStatus::ReauthorizationRequired);
         let no_setup=match plugin.auth {
             AuthKind::RequiredKey=>!has_bearer,
             AuthKind::Oauth=>auth==Some(AuthorizationStatus::SignedOut),
-            AuthKind::OptionalKey=>false,
+            AuthKind::OptionalKey | AuthKind::GuidedCli=>false,
         };
         let skill_ready=installed.is_some() && plugin.skill_present(root);
         let skill_disabled=doc.skills.disabled.contains(&plugin.skill_root(root).join("SKILL.md"));
         let skill_status=if installed.is_none() {"not_installed"} else if !enabled || skill_disabled {"disabled"} else if skill_ready {"mounted"} else {"error"};
         let (mcp_status,diagnostic)=if installed.is_none() {("unavailable",None)}
             else if !enabled {("disabled",None)}
+            else if collision {("error",Some("plugin_mcp_owner_conflict"))}
+            else if !package_ready {("error",Some("plugin_mcp_package_invalid"))}
+            else if let Some(state)=guided {
+                if state==GuidedState::Ready && valid {("ready",None)}
+                else {("needs_setup",None)}
+            }
             else if !valid {("error",Some(if mcp.is_none() {"plugin_mcp_owner_conflict"} else {"plugin_mcp_package_invalid"}))}
             else if auth==Some(AuthorizationStatus::Unavailable) {("error",Some(if McpAuthVault::supported() {"plugin_credential_unavailable"} else {"plugin_oauth_platform_unsupported"}))}
             else if auth_expired {("auth_expired",Some("plugin_auth_expired"))}
@@ -213,12 +257,20 @@ fn view(
             else {match check {Some(Check::Connected)=>("connected",None),Some(Check::Error(code))=>("error",Some(code)),_=>("not_checked",None)}};
         let status=if cleanup.is_some() || mcp_status=="error" {"error"}
             else if installed.is_none() {"not_installed"} else if !enabled {"disabled"}
-            else if matches!(mcp_status,"connected"|"needs_setup"|"auth_expired") {mcp_status}
+            else if matches!(mcp_status,"connected"|"ready"|"needs_setup"|"auth_expired") {mcp_status}
             else {"enabled"};
         let authorization=auth.map(|auth|if auth_expired {"expired"} else {match auth {
             AuthorizationStatus::SignedOut=>"signedOut",AuthorizationStatus::Authorized=>"authorized",
             AuthorizationStatus::ReauthorizationRequired=>"expired",AuthorizationStatus::Unavailable=>"unavailable",
         }});
+        let mcp_view=if guided.is_some() {
+            json!({"id":plugin.server,"transport":"guided_cli","enabledTools":plugin.tools(options)})
+        } else {
+            json!({"id":plugin.server,"transport":"streamable_http","endpoint":plugin.endpoint,"enabledTools":plugin.tools(options)})
+        };
+        let guide=guided.map(|state|json!({"cli":"gwscli","state":state,"installUrl":guided_workspace::INSTALL_URL,
+            "setupUrl":guided_workspace::SETUP_URL,"loginCommand":guided_workspace::login_command(options),
+            "diagnostic":guided_stale.then_some("guided_auth_changed")}));
         json!({"id":plugin.id,"name":plugin.name,"icon":plugin.icon,"description":plugin.description,
             "descriptionZh":plugin.description_zh,"version":plugin.version,"homepage":plugin.homepage,
             "authKind":plugin.auth,"options":options_view(plugin,options),"localCli":plugin.local_cli,
@@ -227,7 +279,7 @@ fn view(
             "authorization":authorization,"cleanupPending":cleanup.is_some(),
             "mcpStatus":mcp_status,"skillStatus":skill_status,
             "diagnostic":if cleanup.is_some() {Some("plugin_cleanup_pending")} else {diagnostic},
-            "mcp":{"id":plugin.server,"transport":"streamable_http","endpoint":plugin.endpoint,"enabledTools":plugin.tools(options)},
+            "mcp":mcp_view,"guided":guide,
             "skill":{"name":plugin.skill,"description":plugin.skill_description}})
     }).collect();
     Ok(json!({"version":base.desktop_revision(),"items":items}))
@@ -412,7 +464,7 @@ fn edit_with(
         || matches!(action, Action::SetOptions) != options.is_some()
         || options.as_ref().is_some_and(|o| !plugin.options_valid(o))
         || (matches!(action, Action::CredentialSave | Action::CredentialClear)
-            && plugin.auth == AuthKind::Oauth)
+            && !matches!(plugin.auth, AuthKind::OptionalKey | AuthKind::RequiredKey))
     {
         return Err("invalid_plugin_edit");
     }
@@ -454,11 +506,20 @@ fn edit_with(
                 .get_mut(id)
                 .ok_or("plugin_not_installed")?;
             if let Some(options) = options {
-                if options.readonly.is_some() {
-                    wanted.options.readonly = options.readonly;
+                let mut updated = wanted.options.clone();
+                updated.patch(options);
+                if !plugin.options_valid(&updated) {
+                    return Err("invalid_plugin_edit");
                 }
-                if options.toolsets.is_some() {
-                    wanted.options.toolsets = options.toolsets;
+                let changed = updated != wanted.options;
+                wanted.options = updated;
+                // A changed set of services must be explicitly checked. Other
+                // plugin lifecycles and the user's own CLI config are untouched.
+                if changed
+                    && plugin.auth == AuthKind::GuidedCli
+                    && owned_mcp(&next, plugin).is_some()
+                {
+                    next.mcp.servers.remove(plugin.server);
                 }
             } else {
                 wanted.enabled = matches!(action, Action::Enable);
@@ -476,7 +537,7 @@ fn edit_with(
                 created_ref = Some(reference.clone());
                 McpTransport::BearerHttp(reference)
             } else {
-                default_transport(plugin)
+                default_transport(plugin).ok_or("invalid_plugin_edit")?
             };
             if let Some(retired) = retired {
                 next.plugins
@@ -602,6 +663,51 @@ pub(crate) async fn check(
     let base = load(store, Some(version))?;
     let doc = document(&base)?;
     let vault = McpAuthVault::system(root, store);
+    if plugin.auth == AuthKind::GuidedCli {
+        let Some(wanted) = doc.plugins.installed.get(id).filter(|x| x.enabled) else {
+            return view(&base, root, None, &vault);
+        };
+        if !plugin.options_valid(&wanted.options)
+            || !plugin.mcp_present(root)
+            || doc
+                .mcp
+                .servers
+                .get(plugin.server)
+                .is_some_and(|row| !owned(plugin, row))
+        {
+            return view(&base, root, None, &vault);
+        }
+        let permissions = crate::mcp_management::restricted_scope(store, doc, repo, Some(root))
+            .map_err(crate::mcp_management::EditError::code)?;
+        let (mut state, receipt) =
+            guided_workspace::inspect(repo, &wanted.options, &permissions).await;
+        let _lock = lifecycle_lock(root)?;
+        // Do not commit a result for an enabled selection that changed during the probe.
+        let current = load(store, Some(version))?;
+        let original = document(&current)?;
+        let mut next = original.clone();
+        let receipt = receipt.filter(|receipt| receipt.auth_current());
+        if state == GuidedState::Ready && receipt.is_none() {
+            state = GuidedState::NeedsAuthorization;
+        }
+        if let Some(receipt) = receipt {
+            project(
+                &mut next,
+                plugin,
+                Some(McpTransport::GuidedLocalCli(receipt)),
+            );
+        } else if owned_mcp(&next, plugin).is_some() {
+            // Rechecking and failing withdraws stale capability. No plugin subprocess can
+            // survive this by using the previous admission receipt.
+            next.mcp.servers.remove(plugin.server);
+        }
+        let final_doc = if next.mcp == original.mcp {
+            current
+        } else {
+            save(store, &current, &next)?
+        };
+        return view(&final_doc, root, Some((id, Check::Guided(state))), &vault);
+    }
     let live = effective_mcp(doc, Some(root));
     let Some(row) = live.servers.get(plugin.server).filter(|r| owned(plugin, r)) else {
         return view(&base, root, None, &vault);
@@ -1087,7 +1193,7 @@ mod tests {
         }
         assert_eq!(
             mounted(),
-            std::collections::BTreeSet::from(["context7", "github", "notion"])
+            std::collections::BTreeSet::from(["context7", "github", "notion", "google-workspace"])
         );
         let view = view(&load(&f.store, None).unwrap(), &f.root, None, &f.vault).unwrap();
         assert_eq!(item(&view, "github")["status"], "needs_setup");
@@ -1130,7 +1236,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             mounted(),
-            std::collections::BTreeSet::from(["context7", "github"])
+            std::collections::BTreeSet::from(["context7", "github", "google-workspace"])
         );
     }
 
@@ -1204,6 +1310,7 @@ mod tests {
         let changes = PluginOptions {
             readonly: Some(false),
             toolsets: Some(vec![McpGitHubToolset::Issues]),
+            ..Default::default()
         };
         f.edit_plugin("github", Action::SetOptions, None, Some(changes))
             .unwrap();
@@ -1366,5 +1473,118 @@ mod tests {
         f.edit_plugin("notion", Action::Uninstall, None, None)
             .unwrap();
         crate::mcp_management::apply(&f.store, &f.version(), add()).unwrap();
+    }
+    #[test]
+    fn guided_install_mounts_skill_without_process_and_narrows_tools_via_explicit_enrollment() {
+        use clew::mcp::McpGuidedCliReceipt;
+        let f = Fixture::new();
+        let plugin = plugins::by_id("google-workspace").unwrap();
+        let ready = || plugin.skill_present(&f.root);
+        let app = || load(&f.store, None).unwrap();
+        let state = f
+            .edit_plugin(plugin.id, Action::Install, None, None)
+            .unwrap();
+        let visible = item(&state, plugin.id);
+        assert_eq!(visible["status"], "needs_setup");
+        assert_eq!(visible["guided"]["state"], "notChecked");
+        assert_eq!(visible["skillStatus"], "mounted");
+        assert!(ready());
+        assert!(owned_mcp(&f.current(), plugin).is_none());
+        assert!(
+            !effective_mcp(&f.current(), Some(&f.root))
+                .servers
+                .contains_key(plugin.server)
+        );
+        assert_eq!(
+            f.edit_plugin(
+                plugin.id,
+                Action::CredentialSave,
+                Some("not-a-plugin-credential"),
+                None
+            ),
+            Err("invalid_plugin_edit")
+        );
+
+        // Take the same pure projection as a successful explicit readiness probe.
+        let base = app();
+        let mut next = document(&base).unwrap().clone();
+        let receipt = McpGuidedCliReceipt {
+            executable: f._tmp.path().join(if cfg!(windows) {
+                "gwscli.exe"
+            } else {
+                "gwscli"
+            }),
+            sha256: "a".repeat(64),
+            auth_fingerprint: Some("0".repeat(64)),
+        };
+        project(
+            &mut next,
+            plugin,
+            Some(McpTransport::GuidedLocalCli(receipt)),
+        );
+        let saved = save(&f.store, &base, &next).unwrap();
+        let state = view(&saved, &f.root, None, &f.vault).unwrap();
+        let visible = item(&state, plugin.id);
+        assert_eq!(visible["status"], "needs_setup");
+        assert_eq!(visible["guided"]["diagnostic"], "guided_auth_changed");
+        assert_eq!(visible["mcp"]["transport"], "guided_cli");
+        assert!(visible["mcp"].get("endpoint").is_none());
+        assert!(!visible.to_string().contains("sha256"));
+        let configured = f.current();
+        assert!(
+            !effective_mcp(&configured, Some(&f.root))
+                .servers
+                .contains_key(plugin.server)
+        );
+        assert_eq!(
+            configured.mcp.servers[plugin.server].enabled_tools,
+            vec![
+                "search_files",
+                "read_file_content",
+                "search_threads",
+                "get_thread"
+            ]
+        );
+        f.edit_plugin(plugin.id, Action::Disable, None, None)
+            .unwrap();
+        assert!(
+            !effective_mcp(&f.current(), Some(&f.root))
+                .servers
+                .contains_key(plugin.server)
+        );
+        f.edit_plugin(plugin.id, Action::Enable, None, None)
+            .unwrap();
+        assert!(
+            !effective_mcp(&f.current(), Some(&f.root))
+                .servers
+                .contains_key(plugin.server)
+        );
+        let only_drive = PluginOptions {
+            gmail: Some(false),
+            ..Default::default()
+        };
+        let changed = f
+            .edit_plugin(plugin.id, Action::SetOptions, None, Some(only_drive))
+            .unwrap();
+        let visible = item(&changed, plugin.id);
+        assert_eq!(visible["status"], "needs_setup");
+        assert_eq!(
+            visible["guided"]["loginCommand"],
+            "gwscli auth login drive --bundle=readonly"
+        );
+        assert_eq!(
+            visible["mcp"]["enabledTools"],
+            json!(["search_files", "read_file_content"])
+        );
+        assert!(owned_mcp(&f.current(), plugin).is_none());
+        assert!(ready());
+        let all_off = PluginOptions {
+            drive: Some(false),
+            ..Default::default()
+        };
+        assert_eq!(
+            f.edit_plugin(plugin.id, Action::SetOptions, None, Some(all_off)),
+            Err("invalid_plugin_edit")
+        );
     }
 }

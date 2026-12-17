@@ -204,12 +204,16 @@ fn view(base: &ConfigSnapshot, vault: Option<&McpAuthVault>) -> Result<Snapshot,
                         .origin()
                         .ascii_serialization(),
                 ),
-                McpTransport::Stdio(_) => None,
+                McpTransport::Stdio(_) | McpTransport::GuidedLocalCli(_) => None,
             };
             Ok(ServerSummary {
                 id: id.clone(),
                 owner: entry.owner.clone(),
-                transport: entry.transport.name(),
+                transport: if matches!(entry.transport, McpTransport::GuidedLocalCli(_)) {
+                    "guided_cli"
+                } else {
+                    entry.transport.name()
+                },
                 enabled: entry.enabled,
                 enabled_tools: entry.enabled_tools.clone(),
                 allow_resources: entry.allow_resources,

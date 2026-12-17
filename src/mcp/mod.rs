@@ -3,6 +3,7 @@
 
 mod config;
 mod connection;
+mod guided_cli;
 pub(crate) mod image;
 pub mod oauth;
 mod probe;
@@ -17,6 +18,7 @@ pub use config::{
     McpConfig, McpGitHubToolset, McpOwner, McpPluginHeaders, McpServerConfig, McpStdioConfig,
     McpTransport,
 };
+pub use guided_cli::{McpGuidedCliProbe, McpGuidedCliReceipt, guided_cli_probe};
 pub use probe::{
     McpProbeCleanup, McpProbeReport, McpProbeStatus, McpProbeTool, McpResourceCapability,
 };
@@ -233,10 +235,12 @@ impl McpSession {
     /// For existing HTTP-only embedders. This entry cannot authorize local launches.
     pub fn new(config: McpConfig) -> Result<Self, McpError> {
         let endpoints = config.endpoints()?;
-        if endpoints
-            .iter()
-            .any(|endpoint| matches!(endpoint.target, Target::Stdio(_)))
-        {
+        if endpoints.iter().any(|endpoint| {
+            matches!(
+                endpoint.target,
+                Target::Stdio(_) | Target::GuidedLocalCli(_)
+            )
+        }) {
             return Err(McpError::LaunchDenied);
         }
         Ok(Self::with_endpoints(endpoints, None, None))
@@ -637,12 +641,14 @@ impl McpSession {
             connection,
             finished: false,
         };
-        let saved_admission = source.map(|source| {
-            move || self.check_saved_binding(source, tool.server_id(), Some(tool.tool_name()))
+        let admission: transport::DispatchAdmission = source.map(|source| {
+            let session = self.clone();
+            let source = source.clone();
+            let tool = tool.clone();
+            Arc::new(move || {
+                session.check_saved_binding(&source, tool.server_id(), Some(tool.tool_name()))
+            }) as Arc<dyn Fn() -> Result<(), McpError> + Send + Sync>
         });
-        let admission: transport::DispatchAdmission<'_> = saved_admission
-            .as_ref()
-            .map(|admit| admit as &(dyn Fn() -> Result<(), McpError> + Sync));
         let result = tokio::select! {
             biased;
             _ = self.0.stopped.cancelled() => Err(McpError::Stopped),

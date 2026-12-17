@@ -28,6 +28,7 @@ mod desktop_data;
 mod desktop_extensions;
 mod desktop_image_input;
 mod file_completion_ui;
+mod guided_workspace;
 #[cfg(test)]
 mod live_reasoning_tests;
 mod mcp_auth;

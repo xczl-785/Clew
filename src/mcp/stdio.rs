@@ -222,7 +222,7 @@ fn path_text(path: &Path) -> Result<String, McpError> {
         .ok_or(McpError::LaunchDenied)
 }
 
-fn prepare_start(
+pub(super) fn prepare_start(
     config: &McpStdioConfig,
     permissions: &EffectivePermissions,
 ) -> Result<ExecutionRequest, McpError> {

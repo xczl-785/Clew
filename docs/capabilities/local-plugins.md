@@ -10,6 +10,7 @@ are exposed to Desktop and TUI through the same local runtime.
 | Context7 | Optional API Key; anonymous access when no key is saved | The two named documentation tools only |
 | GitHub | Required PAT stored through the protected credential input | Read-only; repositories, issues and pull requests toolsets |
 | Notion | Browser OAuth with PKCE; no manually entered key | Read-only Notion tools |
+| Google Workspace | Explicit setup for your locally installed official `gwscli` | Search/read Drive files and Gmail threads; independent service switches |
 
 The GitHub toolset picker and read-only switch update a named local tool allowlist
 as well as [GitHub's documented optional request headers](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md#optional-headers). The GitHub CLI status
@@ -35,11 +36,44 @@ platforms supported in [MCP-006](mcp-client.md#mcp-006-http-oauth-显式授权).
   A failed cleanup is shown against only that plugin and can be retried. A manual
   server with the same ID is not overwritten or removed.
 
+## Google Workspace guided setup
+
+1. Install the official native [Google Workspace CLI](https://developers.google.com/workspace/guides/workspace-cli#manual-install)
+   yourself. Clew checks PATH and the documented local install locations. It does
+   not launch generic scripts or npm download shims; the community `gws` program
+   is a different product.
+2. Follow Google's [credential setup](https://developers.google.com/workspace/guides/workspace-cli#personal-mode)
+   in your own project, then sign in yourself with the displayed scoped command,
+   such as `gwscli auth login drive gmail --bundle=readonly`. Use a current
+   [release](https://developers.google.com/workspace/cli/release-notes) that fixes
+   Drive read-only commands; don't grant write access to compensate for an old
+   CLI. Existing authorizations may be broader, but Clew only forwards the
+   built-in read-only commands for the selected services.
+3. Choose **Recheck**. This explicitly checks the native binary and cached scopes
+   in a network-denied process. It doesn't register, log in, refresh, fetch a file
+   or read a message. **Ready** means the local check passed, not that Google APIs
+   or your account have been tested. Changing the services requires a fresh check.
+   If the local CLI authorization changes outside Clew, the old enrollment stops working until the user explicitly rechecks. Only local file metadata is used to detect the change, not the token or client secret. The Skill can give setup guidance without access to the connector.
+
+The official CLI does not publish a local MCP server mode. Clew's maintained
+bridge exposes only Drive `search_files` / `read_file_content` and Gmail
+`search_threads` / `get_thread` through the existing MCP approval path; the
+catalog doesn't run the CLI, and an approved action runs the original pinned
+executable once with a bounded, typed command. Changed executable bytes require
+explicit rechecking. There are no local download actions, write/edit/send
+actions, generic arguments, or fallback to unrestricted execution. If the
+terminal CLI needs to renew a session that project policy prevents it from
+updating, complete that step in your terminal and recheck. Clew never stores or
+reads out the Google token and never alters the user's installed CLI or OAuth
+setup. Windows and Mac use the same two-step safety boundary: explicit local
+enrollment, then existing project network and tool permission checks.
+The portable package includes the Skill; the application-specific guided
+component is not advertised as an independent standard STDIO server.
+
 ## Ownership and storage
 
 The compiled [catalog](../../src/plugins.rs) declares the package identities,
-capabilities and closed option types. Agent Plugins 1.0.0 manifest, HTTP
-definition and Skill bytes are packaged under the corresponding built-in
+capabilities and closed option types. Agent Plugins 1.0.0 manifest, service definition and Skill bytes are packaged under the corresponding built-in
 identity in the local application root's `plugins/` directory. The shared
 config CAS commits desired state and managed MCP projection together. Manual
 MCP/Skill writes keep their existing path; earlier ownerless MCP records read

@@ -38,7 +38,7 @@ use tokio::{runtime::Handle, sync::watch};
 use tracing::instrument::WithSubscriber;
 use url::Url;
 
-pub(super) type DispatchAdmission<'a> = Option<&'a (dyn Fn() -> Result<(), McpError> + Sync)>;
+pub(super) type DispatchAdmission = Option<Arc<dyn Fn() -> Result<(), McpError> + Send + Sync>>;
 
 pub(super) const MAX_WIRE_BYTES: usize = 512 * 1024;
 pub(super) const MAX_OUTPUT_BYTES: usize = 32 * 1024;
@@ -357,7 +357,7 @@ impl Connection {
         id: RequestId,
         name: String,
         arguments: Map<String, Value>,
-        admission: DispatchAdmission<'_>,
+        admission: DispatchAdmission,
     ) -> Result<CallToolResult, McpError> {
         let (result, _) = self
             .exchange(
@@ -374,7 +374,7 @@ impl Connection {
     async fn post(
         &self,
         message: &ClientJsonRpcMessage,
-        admission: DispatchAdmission<'_>,
+        admission: DispatchAdmission,
     ) -> Result<Response, McpError> {
         let access = self.authorized_access().await?;
         // Credential reads/refresh can pause after the owner admitted the tool.
@@ -450,7 +450,7 @@ impl Connection {
         id: RequestId,
         initial: bool,
         limit: usize,
-        admission: DispatchAdmission<'_>,
+        admission: DispatchAdmission,
     ) -> Result<(T, usize), McpError> {
         let response = self
             .post(

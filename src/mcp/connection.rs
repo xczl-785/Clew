@@ -33,6 +33,8 @@ pub(super) struct Negotiated {
 }
 
 pub(super) enum Connection {
+    #[cfg(any(windows, target_os = "macos"))]
+    GuidedLocalCli(super::guided_cli::Connection),
     Http(transport::Connection),
     #[cfg(any(windows, target_os = "macos"))]
     Stdio {
@@ -117,6 +119,19 @@ impl Connection {
                     .with_managed(*managed),
                 ))
             }
+            Target::GuidedLocalCli(receipt) => {
+                let permissions = permissions.ok_or(McpError::LaunchDenied)?;
+                #[cfg(any(windows, target_os = "macos"))]
+                return Ok(Self::GuidedLocalCli(super::guided_cli::Connection::new(
+                    receipt,
+                    permissions,
+                )?));
+                #[cfg(not(any(windows, target_os = "macos")))]
+                {
+                    let _ = (receipt, permissions);
+                    Err(McpError::UnsupportedPlatform)
+                }
+            }
             Target::Stdio(config) => {
                 let permissions = permissions.ok_or(McpError::LaunchDenied)?;
                 #[cfg(any(windows, target_os = "macos"))]
@@ -142,17 +157,27 @@ impl Connection {
         match self {
             Self::Http(http) => http.observe_probe_challenge(),
             #[cfg(any(windows, target_os = "macos"))]
+            Self::GuidedLocalCli(_) => {}
+            #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { .. } => {}
         }
     }
 
     pub(super) fn uses_network(&self) -> bool {
-        matches!(self, Self::Http(_))
+        match self {
+            Self::Http(_) => true,
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::GuidedLocalCli(_) => true,
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::Stdio { .. } => false,
+        }
     }
 
     pub(super) fn is_open(&self) -> bool {
         match self {
             Self::Http(http) => http.is_open(),
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::GuidedLocalCli(cli) => cli.is_open(),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => transport.is_open(),
         }
@@ -162,6 +187,8 @@ impl Connection {
         match self {
             Self::Http(http) => http.auth_current().await,
             #[cfg(any(windows, target_os = "macos"))]
+            Self::GuidedLocalCli(_) => true,
+            #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { .. } => true,
         }
     }
@@ -170,6 +197,8 @@ impl Connection {
         match self {
             Self::Http(http) => http.call_dispatched(),
             #[cfg(any(windows, target_os = "macos"))]
+            Self::GuidedLocalCli(cli) => cli.call_dispatched(),
+            #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { .. } => true,
         }
     }
@@ -177,6 +206,8 @@ impl Connection {
     fn next_id(&self) -> RequestId {
         match self {
             Self::Http(http) => http.call_id(),
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::GuidedLocalCli(cli) => cli.call_id(),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { request_id, .. } => {
                 NumberOrString::Number(request_id.fetch_add(1, Ordering::Relaxed))
@@ -192,6 +223,8 @@ impl Connection {
         match self {
             Self::Http(http) => http.begin_call(id),
             #[cfg(any(windows, target_os = "macos"))]
+            Self::GuidedLocalCli(cli) => cli.begin_call(),
+            #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => transport.is_open(),
         }
     }
@@ -200,6 +233,8 @@ impl Connection {
         match self {
             Self::Http(http) => http.finish_call(),
             #[cfg(any(windows, target_os = "macos"))]
+            Self::GuidedLocalCli(_) => {}
+            #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { .. } => {}
         }
     }
@@ -207,6 +242,8 @@ impl Connection {
     pub(super) async fn initialize(&self) -> Result<Negotiated, McpError> {
         match self {
             Self::Http(http) => http.initialize().await,
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::GuidedLocalCli(cli) => cli.initialize().await,
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => {
                 let id = self.next_id();
@@ -229,6 +266,8 @@ impl Connection {
         match self {
             Self::Http(http) => http.list(cursor, limit).await,
             #[cfg(any(windows, target_os = "macos"))]
+            Self::GuidedLocalCli(cli) => cli.list(cursor, limit),
+            #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => {
                 stdio_exchange(transport, list_request(cursor), self.next_id(), limit).await
             }
@@ -243,6 +282,8 @@ impl Connection {
     ) -> Result<(ListPage, usize), McpError> {
         match self {
             Self::Http(http) => http.list_resources(id, cursor, limit).await,
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::GuidedLocalCli(_) => Err(McpError::StaleResource),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => {
                 stdio_exchange(transport, list_resources_request(cursor), id, limit).await
@@ -259,6 +300,8 @@ impl Connection {
         match self {
             Self::Http(http) => http.read_resource(id, uri, limit).await,
             #[cfg(any(windows, target_os = "macos"))]
+            Self::GuidedLocalCli(_) => Err(McpError::StaleResource),
+            #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => {
                 stdio_exchange(transport, read_resource_request(uri), id, limit).await
             }
@@ -270,10 +313,12 @@ impl Connection {
         id: RequestId,
         name: String,
         arguments: Map<String, Value>,
-        admission: DispatchAdmission<'_>,
+        admission: DispatchAdmission,
     ) -> Result<CallToolResult, McpError> {
         match self {
             Self::Http(http) => http.call(id, name, arguments, admission).await,
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::GuidedLocalCli(cli) => cli.call(name, arguments, admission).await,
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => {
                 Ok(
@@ -289,6 +334,8 @@ impl Connection {
         match self {
             Self::Http(http) => http.close(notify_current, allow_network),
             #[cfg(any(windows, target_os = "macos"))]
+            Self::GuidedLocalCli(cli) => cli.close(),
+            #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => transport.close(),
         }
     }
@@ -299,6 +346,14 @@ impl Connection {
                 http.wait_closed().await;
                 // Local HTTP transport stopped. Remote retirement is best effort.
                 McpProbeCleanup::TransportClosed
+            }
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::GuidedLocalCli(cli) => {
+                if cli.wait_closed().await {
+                    McpProbeCleanup::ProcessGroupReclaimed
+                } else {
+                    McpProbeCleanup::Unconfirmed
+                }
             }
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => {

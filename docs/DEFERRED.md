@@ -75,8 +75,7 @@
 
 ## 插件体系后续阶段
 
-已实现边界见 [本机扩展与插件](capabilities/local-plugins.md)。以下内容不随 M2 实施：
+已实现边界见 [本机扩展与插件](capabilities/local-plugins.md)。M3 只提供官方本机 CLI 的只读引导与接入，以下仍延期：
 
 - **发布公开 CIMD 元数据 URL**：按 [CIMD 模板发布说明](../assets/mcp-oauth/README.md)发布真实的 HTTPS 文档，核对 client_id、回环 redirect URI、服务端能力和发行构建配置，最后用该发布构建验证 Notion 等真实提供方。缺省未配置发布 URL 时使用 DCR；不动态创建或配置托管站。
-- **M3**：Google Drive/Gmail 等高门槛服务的本地 CLI 检测及分步配置。
 - **M4**：远端 GitHub Registry、安装任意 Agent Plugins 1.0 仓库、跨设备导入/导出期望状态。

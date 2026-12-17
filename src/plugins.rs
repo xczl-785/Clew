@@ -19,6 +19,7 @@ pub enum AuthKind {
     OptionalKey,
     RequiredKey,
     Oauth,
+    GuidedCli,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -26,6 +27,7 @@ pub enum SettingsKind {
     None,
     ReadOnly,
     GitHub,
+    WorkspaceServices,
 }
 
 pub struct Builtin {
@@ -46,16 +48,25 @@ pub struct Builtin {
     files: [&'static str; 3],
     pub tools: &'static [ToolGroup],
 }
+enum ToolGate {
+    Always,
+    GitHub(McpGitHubToolset),
+    WorkspaceDrive,
+    WorkspaceGmail,
+}
 pub struct ToolGroup {
-    pub toolset: Option<McpGitHubToolset>,
+    gate: ToolGate,
     pub read: &'static [&'static str],
     pub write: &'static [&'static str],
 }
 macro_rules! package {
     ($id:literal, $skill:literal) => {
+        package!($id, $skill, "mcp.json")
+    };
+    ($id:literal, $skill:literal, $component:literal) => {
         [
             include_str!(concat!("../assets/plugins/", $id, "/plugin.json")),
-            include_str!(concat!("../assets/plugins/", $id, "/mcp.json")),
+            include_str!(concat!("../assets/plugins/", $id, "/", $component)),
             include_str!(concat!(
                 "../assets/plugins/",
                 $id,
@@ -84,7 +95,7 @@ pub static CATALOG: &[Builtin] = &[
         skill_description: "Verify current library APIs, framework behavior and code examples against versioned documentation before making changes.",
         files: package!("context7", "context7-documentation"),
         tools: &[ToolGroup {
-            toolset: None,
+            gate: ToolGate::Always,
             read: &["resolve-library-id", "query-docs"],
             write: &[],
         }],
@@ -107,7 +118,7 @@ pub static CATALOG: &[Builtin] = &[
         files: package!("github", "github-workflow"),
         tools: &[
             ToolGroup {
-                toolset: Some(McpGitHubToolset::Repos),
+                gate: ToolGate::GitHub(McpGitHubToolset::Repos),
                 read: &[
                     "get_file_contents",
                     "get_commit",
@@ -118,12 +129,12 @@ pub static CATALOG: &[Builtin] = &[
                 write: &[],
             },
             ToolGroup {
-                toolset: Some(McpGitHubToolset::Issues),
+                gate: ToolGate::GitHub(McpGitHubToolset::Issues),
                 read: &["issue_read", "list_issues", "search_issues"],
                 write: &["issue_write", "add_issue_comment"],
             },
             ToolGroup {
-                toolset: Some(McpGitHubToolset::PullRequests),
+                gate: ToolGate::GitHub(McpGitHubToolset::PullRequests),
                 read: &[
                     "pull_request_read",
                     "list_pull_requests",
@@ -150,7 +161,7 @@ pub static CATALOG: &[Builtin] = &[
         skill_description: "Use Notion for workspace research, page reading, and explicit user-approved updates.",
         files: package!("notion", "notion-workspace"),
         tools: &[ToolGroup {
-            toolset: None,
+            gate: ToolGate::Always,
             read: &[
                 "notion-search",
                 "notion-fetch",
@@ -164,6 +175,39 @@ pub static CATALOG: &[Builtin] = &[
                 "notion-create-comment",
             ],
         }],
+    },
+    Builtin {
+        id: "google-workspace",
+        name: "Google Workspace",
+        icon: "google-workspace",
+        version: "1.0.0",
+        description: "Find and read Google Drive files and Gmail threads with your local Google Workspace CLI.",
+        description_zh: "通过本机 Google Workspace CLI 搜索和读取 Drive 文件与 Gmail 邮件。",
+        homepage: "https://developers.google.com/workspace/guides/workspace-cli",
+        server: "clew_google_workspace",
+        endpoint: "",
+        auth: AuthKind::GuidedCli,
+        settings: SettingsKind::WorkspaceServices,
+        local_cli: false,
+        skill: "google-workspace-read",
+        skill_description: "Find and read Google Drive documents and Gmail threads through the enabled read-only Clew tools.",
+        files: package!(
+            "google-workspace",
+            "google-workspace-read",
+            "guided-cli.json"
+        ),
+        tools: &[
+            ToolGroup {
+                gate: ToolGate::WorkspaceDrive,
+                read: &["search_files", "read_file_content"],
+                write: &[],
+            },
+            ToolGroup {
+                gate: ToolGate::WorkspaceGmail,
+                read: &["search_threads", "get_thread"],
+                write: &[],
+            },
+        ],
     },
 ];
 pub fn by_id(id: &str) -> Option<&'static Builtin> {
@@ -240,17 +284,38 @@ pub struct PluginInstall {
 }
 
 // Closed vocabulary: no arbitrary header, free-text option or secret-bearing field.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PluginOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub readonly: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub toolsets: Option<Vec<McpGitHubToolset>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drive: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gmail: Option<bool>,
 }
 impl PluginOptions {
     pub fn is_empty(&self) -> bool {
-        self.readonly.is_none() && self.toolsets.is_none()
+        self.readonly.is_none()
+            && self.toolsets.is_none()
+            && self.drive.is_none()
+            && self.gmail.is_none()
+    }
+    pub fn drive_enabled(&self) -> bool {
+        self.drive.unwrap_or(true)
+    }
+    pub fn gmail_enabled(&self) -> bool {
+        self.gmail.unwrap_or(true)
+    }
+    pub fn patch(&mut self, patch: Self) {
+        self.readonly = patch.readonly.or(self.readonly);
+        if let Some(toolsets) = patch.toolsets {
+            self.toolsets = Some(toolsets);
+        }
+        self.drive = patch.drive.or(self.drive);
+        self.gmail = patch.gmail.or(self.gmail);
     }
 }
 const DEFAULT_SETS: &[McpGitHubToolset] = &[
@@ -263,15 +328,26 @@ impl Builtin {
     pub fn options_valid(&self, options: &PluginOptions) -> bool {
         match self.settings {
             SettingsKind::None => options.is_empty(),
-            SettingsKind::ReadOnly => options.toolsets.is_none(),
-            SettingsKind::GitHub => options.toolsets.as_ref().is_none_or(|sets| {
-                !sets.is_empty()
-                    && sets.len() <= DEFAULT_SETS.len()
-                    && sets
-                        .iter()
-                        .enumerate()
-                        .all(|(i, set)| !sets[..i].contains(set))
-            }),
+            SettingsKind::ReadOnly => {
+                options.toolsets.is_none() && options.drive.is_none() && options.gmail.is_none()
+            }
+            SettingsKind::GitHub => {
+                options.drive.is_none()
+                    && options.gmail.is_none()
+                    && options.toolsets.as_ref().is_none_or(|sets| {
+                        !sets.is_empty()
+                            && sets.len() <= DEFAULT_SETS.len()
+                            && sets
+                                .iter()
+                                .enumerate()
+                                .all(|(i, set)| !sets[..i].contains(set))
+                    })
+            }
+            SettingsKind::WorkspaceServices => {
+                options.readonly.is_none()
+                    && options.toolsets.is_none()
+                    && (options.drive_enabled() || options.gmail_enabled())
+            }
         }
     }
     pub fn toolsets(&self, options: &PluginOptions) -> Vec<McpGitHubToolset> {
@@ -287,11 +363,11 @@ impl Builtin {
         let write = options.readonly == Some(false);
         self.tools
             .iter()
-            .filter(|group| {
-                group
-                    .toolset
-                    .as_ref()
-                    .is_none_or(|set| toolsets.contains(set))
+            .filter(|group| match &group.gate {
+                ToolGate::Always => true,
+                ToolGate::GitHub(set) => toolsets.contains(set),
+                ToolGate::WorkspaceDrive => options.drive_enabled(),
+                ToolGate::WorkspaceGmail => options.gmail_enabled(),
             })
             .flat_map(|group| {
                 group
@@ -314,10 +390,17 @@ impl Builtin {
     pub fn skill_root(&self, root: &LocalDataRoot) -> PathBuf {
         self.directory(root).join("skills").join(self.skill)
     }
+    fn component_name(&self) -> &'static str {
+        if self.auth == AuthKind::GuidedCli {
+            "guided-cli.json"
+        } else {
+            "mcp.json"
+        }
+    }
     pub fn package(&self) -> [(PathBuf, &'static str); 3] {
         [
             ("plugin.json".into(), self.files[0]),
-            ("mcp.json".into(), self.files[1]),
+            (self.component_name().into(), self.files[1]),
             (
                 Path::new("skills").join(self.skill).join("SKILL.md"),
                 self.files[2],
@@ -331,14 +414,21 @@ impl Builtin {
         ) else {
             return false;
         };
-        let Some(servers) = mcp["mcpServers"].as_object() else {
+        if manifest["$schema"] != MANIFEST
+            || manifest["name"] != self.id
+            || manifest["version"] != self.version
+        {
             return false;
-        };
-        manifest["$schema"] == MANIFEST
-            && manifest["name"] == self.id
-            && manifest["version"] == self.version
-            && mcp["$schema"] == MCP_SCHEMA
-            && servers.len() == 1
+        }
+        if self.auth == AuthKind::GuidedCli {
+            // This Clew bridge is not a portable stdio server supplied by Google.
+            return mcp
+                == serde_json::json!({"formatVersion":1,"kind":"guided-local-cli","profile":self.id,"cli":"gwscli"});
+        }
+        mcp["$schema"] == MCP_SCHEMA
+            && mcp["mcpServers"]
+                .as_object()
+                .is_some_and(|servers| servers.len() == 1)
             && mcp["mcpServers"][self.server]["type"] == "streamable-http"
             && mcp["mcpServers"][self.server]["url"] == self.endpoint
     }
@@ -347,7 +437,10 @@ impl Builtin {
             && matches_file(&self.directory(root).join("plugin.json"), self.files[0])
     }
     pub fn mcp_present(&self, root: &LocalDataRoot) -> bool {
-        matches_file(&self.directory(root).join("mcp.json"), self.files[1])
+        matches_file(
+            &self.directory(root).join(self.component_name()),
+            self.files[1],
+        )
     }
 }
 pub fn is_direct(path: &Path) -> bool {

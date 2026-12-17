@@ -1,5 +1,6 @@
 use super::{
     McpError,
+    guided_cli::{self, McpGuidedCliReceipt},
     oauth::{OAuthBinding, OAuthConfig},
 };
 use crate::plugins::{self, SettingsKind};
@@ -122,6 +123,7 @@ pub enum McpTransport {
     StreamableHttp,
     OAuthHttp(OAuthConfig),
     BearerHttp(String),
+    GuidedLocalCli(McpGuidedCliReceipt),
     Stdio(McpStdioConfig),
 }
 
@@ -129,6 +131,7 @@ impl McpTransport {
     pub fn name(&self) -> &'static str {
         match self {
             Self::StreamableHttp | Self::OAuthHttp(_) | Self::BearerHttp(_) => "streamable_http",
+            Self::GuidedLocalCli(_) => "guided_local_cli",
             Self::Stdio(_) => "stdio",
         }
     }
@@ -170,6 +173,16 @@ enum ServerInput {
         enabled_tools: Vec<String>,
         #[serde(default)]
         allow_resources: bool,
+    },
+    GuidedLocalCli {
+        #[serde(default)]
+        enabled: bool,
+        executable: std::path::PathBuf,
+        sha256: String,
+        auth_fingerprint: Option<String>,
+        owner: McpOwner,
+        #[serde(default)]
+        enabled_tools: Vec<String>,
     },
     Stdio {
         #[serde(default)]
@@ -214,6 +227,26 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 enabled_tools,
                 plugin_headers,
                 allow_resources,
+            },
+            ServerInput::GuidedLocalCli {
+                enabled,
+                executable,
+                sha256,
+                auth_fingerprint,
+                owner,
+                enabled_tools,
+            } => Self {
+                owner,
+                enabled,
+                enabled_tools,
+                transport: McpTransport::GuidedLocalCli(McpGuidedCliReceipt {
+                    executable,
+                    sha256,
+                    auth_fingerprint,
+                }),
+                url: String::new(),
+                plugin_headers: None,
+                allow_resources: false,
             },
             ServerInput::Stdio {
                 owner,
@@ -261,6 +294,18 @@ impl Serialize for McpServerConfig {
                 map.serialize_entry("url", &self.url)?;
                 map.serialize_entry("oauth", config)?;
             }
+            McpTransport::GuidedLocalCli(receipt) => {
+                if !self.url.is_empty() || self.allow_resources || self.plugin_headers.is_some() {
+                    return Err(serde::ser::Error::custom(
+                        "invalid guided CLI transport configuration",
+                    ));
+                }
+                map.serialize_entry("executable", &receipt.executable)?;
+                map.serialize_entry("sha256", &receipt.sha256)?;
+                if let Some(fingerprint) = &receipt.auth_fingerprint {
+                    map.serialize_entry("auth_fingerprint", fingerprint)?;
+                }
+            }
             McpTransport::Stdio(config) => {
                 if !self.url.is_empty() {
                     return Err(serde::ser::Error::custom(
@@ -305,6 +350,7 @@ pub(super) enum Target {
         headers: Option<McpPluginHeaders>,
         managed: bool,
     },
+    GuidedLocalCli(McpGuidedCliReceipt),
     Stdio(McpStdioConfig),
 }
 
@@ -317,6 +363,9 @@ impl Target {
     }
 
     pub(super) fn stdio_executable(&self) -> Option<std::path::PathBuf> {
+        if let Self::GuidedLocalCli(receipt) = self {
+            return Some(receipt.executable.clone());
+        }
         let Self::Stdio(config) = self else {
             return None;
         };
@@ -593,6 +642,22 @@ impl McpServerConfig {
                     binding,
                     managed: !self.owner.is_manual(),
                 }
+            }
+            McpTransport::GuidedLocalCli(receipt) => {
+                if !self.url.is_empty()
+                    || self.allow_resources
+                    || self.plugin_headers.is_some()
+                    || !matches!(&self.owner, McpOwner::Plugin(plugin) if plugin == guided_cli::OWNER)
+                    || id != guided_cli::SERVER
+                    || !receipt.well_formed()
+                    || self
+                        .enabled_tools
+                        .iter()
+                        .any(|tool| !guided_cli::allowed_tool(tool))
+                {
+                    return Err(McpError::InvalidConfig);
+                }
+                Target::GuidedLocalCli(receipt.clone())
             }
             McpTransport::Stdio(config) => {
                 if !self.url.is_empty() {
