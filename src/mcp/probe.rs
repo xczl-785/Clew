@@ -140,8 +140,10 @@ impl McpSession {
                     );
                 }
                 oauth::build_resource_client().map_err(|_| McpError::AuthUnavailable)
+            } else if endpoint.target.uses_catalog_proxy() {
+                transport::build_catalog_client()
             } else {
-                transport::build_client()
+                transport::build_client().map(super::http_route::WireClient::from)
             };
             match http {
                 Ok(http) => Some(http),
@@ -225,6 +227,50 @@ impl McpSession {
 mod external_tests {
     use super::*;
     use crate::mcp::{McpOwner, McpTransport};
+
+    #[test]
+    fn fixed_proxy_profile_requires_builtin_owner_identity_and_exact_endpoint() {
+        let catalog = crate::plugins::by_id("context7").unwrap();
+        let build = |owner, url: &str| McpServerConfig {
+            owner,
+            enabled: true,
+            transport: McpTransport::StreamableHttp,
+            url: url.to_owned(),
+            enabled_tools: vec!["query-docs".to_owned()],
+            plugin_headers: None,
+            allow_resources: false,
+        };
+        let owned = McpOwner::Plugin(catalog.id.into());
+        assert!(
+            build(owned.clone(), catalog.endpoint)
+                .endpoint(catalog.server)
+                .unwrap()
+                .target
+                .uses_catalog_proxy()
+        );
+        assert!(
+            !build(owned, "http://127.0.0.1:3000/mcp")
+                .endpoint(catalog.server)
+                .unwrap()
+                .target
+                .uses_catalog_proxy()
+        );
+        assert!(
+            !build(McpOwner::Manual, catalog.endpoint)
+                .endpoint("manual")
+                .unwrap()
+                .target
+                .uses_catalog_proxy()
+        );
+        let unknown = build(
+            McpOwner::ExternalPlugin("fixture".into()),
+            "https://external.example/mcp",
+        )
+        .endpoint("external")
+        .unwrap();
+        assert!(!unknown.target.uses_catalog_proxy());
+        assert!(unknown.target.needs_public_client());
+    }
 
     #[test]
     fn external_destination_is_https_public_by_construction_even_for_a_disabled_probe() {

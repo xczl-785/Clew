@@ -89,7 +89,10 @@ pub(super) async fn exchange(
         .add_extra_param("resource", binding.resource())
         .request_async(http)
         .await
-        .map_err(|_| OAuthError::ExchangeFailed)?;
+        .map_err(|error| match error {
+            RequestTokenError::Request(error) => error.during_stage(OAuthError::ExchangeFailed),
+            _ => OAuthError::ExchangeFailed,
+        })?;
     let mut grant = OAuthGrant {
         binding,
         issuer: meta.issuer,

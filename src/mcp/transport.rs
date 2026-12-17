@@ -2,7 +2,6 @@
 //! message logging. This transport only performs the bounded, client-initiated
 //! Streamable HTTP exchange (JSON or a POST response SSE stream).
 
-use super::config::McpPluginHeaders;
 use super::{
     McpError,
     connection::{
@@ -12,6 +11,10 @@ use super::{
     image::VerifiedMcpImage,
     oauth::{self, OAuthAccess, OAuthAuthContext, OAuthBinding, OAuthError, OAuthRejection},
     resource::{ListPage, ReadPage},
+};
+use super::{
+    config::McpPluginHeaders,
+    http_route::{CONNECT_TIMEOUT, Failure, WireClient},
 };
 use crate::{ToolResult, TurnCancellation};
 use futures::{StreamExt, TryStreamExt};
@@ -77,7 +80,7 @@ pub(super) struct Connection {
     managed: bool,
     observe_probe_challenge: bool,
     observe_resource_changes: bool,
-    client: Client,
+    client: WireClient,
     url: Url,
     handle: Handle,
     wire: Mutex<WireState>,
@@ -109,9 +112,30 @@ pub(super) fn build_client() -> Result<Client, McpError> {
         .map_err(|_| McpError::Unavailable)
 }
 
+pub(super) fn build_catalog_client() -> Result<WireClient, McpError> {
+    crate::http_client_builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .connect_timeout(CONNECT_TIMEOUT)
+        .build()
+        .map(WireClient::catalog)
+        .map_err(|_| McpError::Unavailable)
+}
+
+fn wire_failure(error: Failure) -> McpError {
+    match error {
+        Failure::Dns => McpError::NetworkDns,
+        Failure::NonPublic => McpError::NetworkPublicDns,
+        Failure::Proxy | Failure::UnsupportedProxy => McpError::NetworkProxy,
+        Failure::Timeout => McpError::Timeout,
+        Failure::Unavailable => McpError::Unavailable,
+    }
+}
+
 impl Connection {
     pub(super) fn new(
-        client: Client,
+        client: impl Into<WireClient>,
         url: Url,
         handle: Handle,
         observe_resource_changes: bool,
@@ -123,7 +147,7 @@ impl Connection {
             managed: false,
             observe_probe_challenge: false,
             observe_resource_changes,
-            client,
+            client: client.into(),
             url,
             handle,
             wire: Mutex::default(),
@@ -144,7 +168,7 @@ impl Connection {
     }
 
     pub(super) fn new_authorized(
-        client: Client,
+        client: impl Into<WireClient>,
         url: Url,
         handle: Handle,
         binding: OAuthBinding,
@@ -157,7 +181,7 @@ impl Connection {
     }
 
     pub(super) fn new_bearer(
-        client: Client,
+        client: impl Into<WireClient>,
         url: Url,
         handle: Handle,
         id: String,
@@ -405,18 +429,17 @@ impl Connection {
                 state.call_dispatched = true;
             }
             request_with_session(
-                self.client.post(self.url.clone()),
+                self.client.request(reqwest::Method::POST, self.url.clone()),
                 &state,
                 self.plugin_headers.as_ref(),
             )
         };
-        let response = request
-            .header(ACCEPT, MEDIA)
-            .json(message)
-            .send()
+        let response = self
+            .client
+            .send(request.header(ACCEPT, MEDIA).json(message))
             .with_subscriber(quiet())
             .await
-            .map_err(|_| McpError::Unavailable)?;
+            .map_err(wire_failure)?;
         if response.status() == StatusCode::UNAUTHORIZED
             && self.managed
             && let Some(access) = &access
@@ -548,14 +571,15 @@ impl Connection {
                         // leaving a chance to end the session when the peer ignores that notice.
                         let _ = tokio::time::timeout(
                             CLOSE_TIMEOUT / 2,
-                            request_with_session(
-                                client.post(url.clone()),
-                                &state,
-                                plugin_headers.as_ref(),
-                            )
-                            .header(ACCEPT, MEDIA)
-                            .json(&message)
-                            .send(),
+                            client.send(
+                                request_with_session(
+                                    client.request(reqwest::Method::POST, url.clone()),
+                                    &state,
+                                    plugin_headers.as_ref(),
+                                )
+                                .header(ACCEPT, MEDIA)
+                                .json(&message),
+                            ),
                         )
                         .await;
                     }
@@ -576,13 +600,13 @@ impl Connection {
                         {
                             return;
                         }
-                        let _ = request_with_session(
-                            client.delete(url),
-                            &state,
-                            plugin_headers.as_ref(),
-                        )
-                        .send()
-                        .await;
+                        let _ = client
+                            .send(request_with_session(
+                                client.request(reqwest::Method::DELETE, url),
+                                &state,
+                                plugin_headers.as_ref(),
+                            ))
+                            .await;
                     }
                 };
                 tokio::select! {

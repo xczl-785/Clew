@@ -4,6 +4,7 @@
 mod config;
 mod connection;
 mod guided_cli;
+mod http_route;
 pub(crate) mod image;
 pub mod oauth;
 mod probe;
@@ -62,6 +63,9 @@ pub enum McpError {
     Catalog,
     CatalogChanged,
     Unavailable,
+    NetworkDns,
+    NetworkPublicDns,
+    NetworkProxy,
     StaleTool,
     StaleResource,
     AccessDenied,
@@ -93,6 +97,9 @@ impl McpError {
             Self::Catalog => "McpCatalogUnavailable",
             Self::CatalogChanged => "McpCatalogChanged",
             Self::Unavailable => "McpUnavailable",
+            Self::NetworkDns => "McpNetworkDns",
+            Self::NetworkPublicDns => "McpNetworkPublicDns",
+            Self::NetworkProxy => "McpNetworkProxy",
             Self::StaleTool => "McpStaleTool",
             Self::StaleResource => "McpStaleResource",
             Self::AccessDenied => "McpAccessDenied",
@@ -393,8 +400,20 @@ impl McpSession {
             .0
             .endpoints
             .iter()
-            .any(|endpoint| endpoint.target.is_http() && !endpoint.target.needs_public_client())
+            .any(|endpoint| {
+                endpoint.target.is_http()
+                    && !endpoint.target.needs_public_client()
+                    && !endpoint.target.uses_catalog_proxy()
+            })
             .then(transport::build_client)
+            .and_then(Result::ok)
+            .map(http_route::WireClient::from);
+        let catalog_client = self
+            .0
+            .endpoints
+            .iter()
+            .any(|endpoint| endpoint.target.uses_catalog_proxy())
+            .then(transport::build_catalog_client)
             .and_then(Result::ok);
         let oauth_client = self
             .0
@@ -404,7 +423,12 @@ impl McpSession {
             .then(oauth::build_resource_client)
             .and_then(Result::ok);
         #[cfg(test)]
-        let oauth_client = self.0.fixture_http.clone().or(oauth_client);
+        let oauth_client = self
+            .0
+            .fixture_http
+            .clone()
+            .map(http_route::WireClient::from)
+            .or(oauth_client);
         let mut catalogs = Catalogs::default();
         let mut last_error = None;
         let mut available = false;
@@ -431,6 +455,8 @@ impl McpSession {
                 self.0.permissions.as_ref(),
                 if endpoint.target.needs_public_client() {
                     oauth_client.as_ref()
+                } else if endpoint.target.uses_catalog_proxy() {
+                    catalog_client.as_ref()
                 } else {
                     client.as_ref()
                 },

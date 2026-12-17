@@ -26,7 +26,8 @@ futures = "0.3"
 genai = "0.6"
 google-cloud-auth = { version = "=1.19.0", default-features = false, features = ["default-rustls-provider"] }
 http = "1"
-hyper-util = { version = "0.1.20", default-features = false, features = ["client-proxy"] }
+hyper-rustls = { version = "0.27.9", default-features = false, features = ["http1", "http2", "rustls-platform-verifier", "aws-lc-rs"] }
+hyper-util = { version = "0.1.20", default-features = false, features = ["client-legacy", "client-proxy", "http1", "tokio"] }
 html5ever = "=0.40.1"
 ignore = "0.4"
 # User-selected raster preparation; no other image formats or threaded codecs.
@@ -50,6 +51,7 @@ serde_yaml_ng = "0.10"
 responses-protocol = { path = "crates/responses-protocol" }
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "test-util", "time", "net", "io-util", "process", "signal"] }
+tower-service = "0.3"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "registry"] }
 tree-sitter = "=0.25.10"
@@ -88,4 +90,6 @@ serde_json = "1"
 unic-langid = "0.9"
 
 [dev-dependencies]
+# Inspect a synthetic TLS ClientHello without trusting a test CA.
+rustls = { version = "0.23", default-features = false, features = ["std"] }
 fluent-syntax = "0.12"

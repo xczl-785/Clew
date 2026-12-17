@@ -101,6 +101,32 @@ requirement and does not consent or retry on the user's behalf.
 The portable package includes the Skill; the application-specific guided
 component is not advertised as an independent standard STDIO server.
 
+## Proxies and connection diagnostics
+
+Remote HTTP plugin checks and GitHub package downloads use the same proxy
+selection as model requests: process `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`
+with `NO_PROXY`, or the supported OS proxy settings (including Windows manual
+proxy and its bypass list). A process has to inherit environment settings;
+starting Desktop independently of a terminal does not inherit that terminal's
+variables. This is separate from the current project's network permission.
+
+Manual local MCP and the numeric OAuth loopback callback do not use a proxy.
+Package and catalog origin requests remain HTTPS-only, do not follow redirects
+and do not retry automatically. Externally supplied public MCP/OAuth endpoints
+still reject private, link-local and fake/reserved DNS answers. On an eligible
+HTTP(S) or SOCKS5 route Clew validates the target before asking the selected
+proxy to tunnel to that numeric address; TLS still verifies the original host.
+The exact compiled Notion origin (`mcp.notion.com:443`) can use HTTP(S) proxy DNS;
+this does not let provider metadata turn an arbitrary discovered domain into a
+trusted origin. Opening the browser uses its own proxy configuration. For other
+hosts in Fake-IP mode, use a DNS mode returning public addresses or configure
+your proxy to return a real DNS answer for the affected host; Clew does not treat
+fake/private answers as public.
+
+Connection feedback distinguishes a project policy block, DNS resolution or
+public-address validation, proxy failure, timeout and credential failure where
+known. It never displays proxy credentials or raw network errors.
+
 ## External packages
 
 Choose **Install external plugin** in the Plugins section. Open a local package

@@ -174,6 +174,9 @@ impl EditError {
                 OAuthError::BindingChanged => "version_conflict",
                 OAuthError::Cancelled => "oauth_cancelled",
                 OAuthError::Timeout => "oauth_timeout",
+                OAuthError::NetworkDns => "oauth_network_dns",
+                OAuthError::NetworkPublicDns => "oauth_network_public_dns",
+                OAuthError::NetworkProxy => "oauth_network_proxy",
                 OAuthError::Required => "oauth_required",
                 OAuthError::InsufficientScope => "oauth_insufficient_scope",
                 OAuthError::InvalidConfiguration | OAuthError::InvalidResource => {

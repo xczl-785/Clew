@@ -1,11 +1,42 @@
 //! Shared HTTP transport setup; keep platform proxy discovery out of model and auth logic.
+use hyper_util::client::proxy::matcher::{Intercept, Matcher};
 use reqwest::ClientBuilder;
+
+/// A frozen copy of Clew's effective proxy selection, also used by guarded
+/// transports that must supply a separate validated CONNECT authority.
+pub(crate) enum ProxySelection {
+    OS(Matcher),
+    #[cfg(windows)]
+    Windows(WindowsProxy),
+}
+
+impl ProxySelection {
+    pub(crate) fn current() -> Self {
+        #[cfg(windows)]
+        if let Some(settings) = windows_proxy_settings() {
+            return Self::Windows(settings);
+        }
+        Self::OS(Matcher::from_system())
+    }
+
+    pub(crate) fn match_url(&self, uri: &http::Uri) -> Option<Intercept> {
+        match self {
+            Self::OS(matcher) => matcher.intercept(uri),
+            #[cfg(windows)]
+            Self::Windows(settings) => {
+                let url = reqwest::Url::parse(&uri.to_string()).ok()?;
+                let address = settings.address(&url)?;
+                Matcher::builder().all(address).build().intercept(uri)
+            }
+        }
+    }
+}
 
 pub fn http_client_builder() -> ClientBuilder {
     let builder = reqwest::Client::builder();
     #[cfg(windows)]
-    if let Some(proxy) = windows_proxy() {
-        return builder.proxy(proxy);
+    if let Some(settings) = windows_proxy_settings() {
+        return builder.proxy(reqwest::Proxy::custom(move |url| settings.address(url)));
     }
     builder
 }
@@ -83,7 +114,7 @@ fn overlay_environment(
 }
 
 #[cfg(windows)]
-fn windows_proxy() -> Option<reqwest::Proxy> {
+fn windows_proxy_settings() -> Option<WindowsProxy> {
     // Keep CGI's HTTP_PROXY protection under reqwest's ownership.
     if std::env::var_os("REQUEST_METHOD").is_some() {
         return None;
@@ -119,38 +150,58 @@ fn windows_proxy() -> Option<reqwest::Proxy> {
     } else {
         settings.get_string("ProxyOverride").unwrap_or_default()
     };
-    Some(proxy_for_routes(routes, bypass, no_proxy))
+    Some(WindowsProxy::new(routes, bypass, no_proxy))
 }
 
 #[cfg(any(windows, test))]
+pub(crate) struct WindowsProxy {
+    routes: ProxyRoutes,
+    bypass: String,
+    bypass_matcher: Option<Matcher>,
+}
+
+#[cfg(any(windows, test))]
+impl WindowsProxy {
+    fn new(routes: ProxyRoutes, bypass: String, no_proxy: Option<String>) -> Self {
+        // reqwest's custom proxy matcher doesn't apply NoProxy itself.
+        let bypass_matcher = no_proxy.map(|rules| {
+            Matcher::builder()
+                .all("http://unused-proxy.invalid:1")
+                .no(rules)
+                .build()
+        });
+        Self {
+            routes,
+            bypass,
+            bypass_matcher,
+        }
+    }
+
+    fn address(&self, url: &reqwest::Url) -> Option<String> {
+        let (address, origin) = match url.scheme() {
+            "http" => (&self.routes.http, self.routes.http_origin),
+            "https" => (&self.routes.https, self.routes.https_origin),
+            _ => return None,
+        };
+        if matches!(origin, RouteOrigin::System) && system_bypasses(&self.bypass, url) {
+            return None;
+        }
+        if let Some(matcher) = &self.bypass_matcher {
+            let uri = url.as_str().parse().ok()?;
+            matcher.intercept(&uri)?;
+        }
+        address.clone()
+    }
+}
+
+#[cfg(test)]
 fn proxy_for_routes(
     routes: ProxyRoutes,
     bypass: String,
     no_proxy: Option<String>,
 ) -> reqwest::Proxy {
-    // reqwest 0.13's custom proxy path does not apply its NoProxy field.
-    // Reuse the same public matcher directly for domains, IPs and CIDR rules.
-    let bypass_matcher = no_proxy.map(|rules| {
-        hyper_util::client::proxy::matcher::Matcher::builder()
-            .all("http://unused-proxy.invalid:1")
-            .no(rules)
-            .build()
-    });
-    reqwest::Proxy::custom(move |url| {
-        let (address, origin) = match url.scheme() {
-            "http" => (&routes.http, routes.http_origin),
-            "https" => (&routes.https, routes.https_origin),
-            _ => return None,
-        };
-        if matches!(origin, RouteOrigin::System) && system_bypasses(&bypass, url) {
-            return None;
-        }
-        if let Some(matcher) = &bypass_matcher {
-            let uri = url.as_str().parse().ok()?;
-            matcher.intercept(&uri)?;
-        }
-        address.clone()
-    })
+    let settings = WindowsProxy::new(routes, bypass, no_proxy);
+    reqwest::Proxy::custom(move |url| settings.address(url))
 }
 
 #[cfg(any(windows, test))]

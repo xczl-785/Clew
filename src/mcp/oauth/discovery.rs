@@ -349,7 +349,7 @@ pub(super) async fn register(
             serde_json::to_vec(&document).map_err(|_| OAuthError::RegistrationFailed)?,
         )
         .await
-        .map_err(|_| OAuthError::RegistrationFailed)?;
+        .map_err(|error| error.during_stage(OAuthError::RegistrationFailed))?;
     if !matches!(response.status(), StatusCode::CREATED | StatusCode::OK) || !is_json(&response) {
         return Err(OAuthError::RegistrationFailed);
     }

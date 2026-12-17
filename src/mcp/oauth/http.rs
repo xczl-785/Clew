@@ -1,14 +1,14 @@
-//! OAuth HTTP never inherits a proxy, follows redirects, retries, or logs the
-//! remote URL/headers/body. DNS restrictions apply to the actual connect path.
+//! OAuth keeps URL and DNS admission across direct and guarded proxy routes.
 
 use super::OAuthError;
+use crate::mcp::http_route::{CONNECT_TIMEOUT, Failure, WireClient};
 use futures::TryStreamExt;
 use reqwest::{
     Client, Method, Response,
     dns::{Addrs, Name, Resolve, Resolving},
     redirect::Policy,
 };
-use std::{io, net::IpAddr, sync::Arc, time::Duration};
+use std::{fmt, io, net::IpAddr, sync::Arc};
 use tracing::instrument::WithSubscriber;
 use url::{Host, Url};
 
@@ -18,20 +18,21 @@ const MAX_URL: usize = 4096;
 
 #[derive(Clone)]
 pub(super) struct Http {
-    client: Client,
+    client: WireClient,
     #[cfg(test)]
     allow_fixture_loopback: bool,
 }
 
-pub(in crate::mcp) fn build_resource_client() -> Result<Client, OAuthError> {
-    Client::builder()
+pub(in crate::mcp) fn build_resource_client() -> Result<WireClient, OAuthError> {
+    let direct = Client::builder()
         .no_proxy()
         .redirect(Policy::none())
         .retry(reqwest::retry::never())
         .dns_resolver(Arc::new(PublicResolver))
-        .connect_timeout(Duration::from_secs(4))
+        .connect_timeout(CONNECT_TIMEOUT)
         .build()
-        .map_err(|_| OAuthError::DiscoveryUnavailable)
+        .map_err(|_| OAuthError::DiscoveryUnavailable)?;
+    WireClient::public(direct).map_err(http_failure)
 }
 
 impl Http {
@@ -46,7 +47,7 @@ impl Http {
     #[cfg(test)]
     pub(super) fn for_tests(client: Client) -> Self {
         Self {
-            client,
+            client: client.into(),
             allow_fixture_loopback: true,
         }
     }
@@ -70,10 +71,14 @@ impl Http {
         if self.allow_fixture_loopback && url.host_str() == Some("127.0.0.1") {
             return Ok(());
         }
+        if self.client.uses_official_browser_route(url) {
+            return Ok(());
+        }
         if let Some(Host::Domain(domain)) = url.host() {
-            resolve_public(domain)
-                .await
-                .map_err(|_| OAuthError::PolicyDenied)?;
+            resolve_public(domain).await.map_err(|error| match error {
+                PublicDnsFailure::Lookup => OAuthError::NetworkDns,
+                PublicDnsFailure::NonPublic => OAuthError::NetworkPublicDns,
+            })?;
         }
         Ok(())
     }
@@ -90,15 +95,17 @@ impl Http {
         if body.len() > MAX_REQUEST {
             return Err(OAuthError::InvalidConfiguration);
         }
-        let response = self
+        let request = self
             .client
             .request(method, url.clone())
             .headers(headers)
-            .body(body)
-            .send()
+            .body(body);
+        let response = self
+            .client
+            .send(request)
             .with_subscriber(quiet())
             .await
-            .map_err(|_| OAuthError::DiscoveryUnavailable)?;
+            .map_err(http_failure)?;
         if response.status().is_redirection() {
             return Err(OAuthError::PolicyDenied);
         }
@@ -119,6 +126,16 @@ impl Http {
         reply
             .body(bytes(response).await?)
             .map_err(|_| OAuthError::DiscoveryUnavailable)
+    }
+}
+
+fn http_failure(error: Failure) -> OAuthError {
+    match error {
+        Failure::Dns => OAuthError::NetworkDns,
+        Failure::NonPublic => OAuthError::NetworkPublicDns,
+        Failure::Proxy | Failure::UnsupportedProxy => OAuthError::NetworkProxy,
+        Failure::Timeout => OAuthError::Timeout,
+        Failure::Unavailable => OAuthError::DiscoveryUnavailable,
     }
 }
 
@@ -232,18 +249,41 @@ fn public_address(ip: IpAddr) -> bool {
     }
 }
 
-async fn resolve_public(host: &str) -> io::Result<Vec<std::net::SocketAddr>> {
-    if !public_hostname(host) {
-        return Err(io::Error::other("OAuth DNS destination rejected"));
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::mcp) enum PublicDnsFailure {
+    Lookup,
+    NonPublic,
+}
+impl fmt::Display for PublicDnsFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("public HTTPS DNS verification failed")
     }
-    let addresses = tokio::net::lookup_host((host, 0))
-        .await?
-        .collect::<Vec<_>>();
-    if addresses.is_empty()
-        || addresses.len() > 32
-        || addresses.iter().any(|entry| !public_address(entry.ip()))
-    {
-        return Err(io::Error::other("OAuth DNS destination rejected"));
+}
+impl std::error::Error for PublicDnsFailure {}
+
+pub(in crate::mcp) async fn resolve_public(
+    host: &str,
+) -> Result<Vec<std::net::SocketAddr>, PublicDnsFailure> {
+    if !public_hostname(host) {
+        return Err(PublicDnsFailure::NonPublic);
+    }
+    checked_public_addresses(
+        tokio::net::lookup_host((host, 0))
+            .await
+            .map_err(|_| PublicDnsFailure::Lookup)?
+            .take(33)
+            .collect(),
+    )
+}
+
+pub(in crate::mcp) fn checked_public_addresses(
+    addresses: Vec<std::net::SocketAddr>,
+) -> Result<Vec<std::net::SocketAddr>, PublicDnsFailure> {
+    if addresses.is_empty() {
+        return Err(PublicDnsFailure::Lookup);
+    }
+    if addresses.len() > 32 || addresses.iter().any(|entry| !public_address(entry.ip())) {
+        return Err(PublicDnsFailure::NonPublic);
     }
     Ok(addresses)
 }
@@ -252,15 +292,95 @@ struct PublicResolver;
 
 impl Resolve for PublicResolver {
     fn resolve(&self, name: Name) -> Resolving {
-        Box::pin(
-            async move { Ok(Box::new(resolve_public(name.as_str()).await?.into_iter()) as Addrs) },
-        )
+        Box::pin(async move {
+            Ok(Box::new(
+                resolve_public(name.as_str())
+                    .await
+                    .map_err(io::Error::other)?
+                    .into_iter(),
+            ) as Addrs)
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn oauth_back_channel_names_proxy_failure_without_sending_credentials() {
+        use crate::http_client::ProxySelection;
+        use hyper_util::client::proxy::matcher::Matcher;
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = proxy.local_addr().unwrap();
+        let direct = Client::builder().no_proxy().build().unwrap();
+        let routes = ProxySelection::OS(
+            Matcher::builder()
+                .https(format!("http://{address}"))
+                .build(),
+        );
+        let oauth = Http {
+            client: WireClient::public_for_tests(direct, routes),
+            allow_fixture_loopback: false,
+        };
+        let token = Url::parse("https://93.184.216.34/oauth/token").unwrap();
+        let tries = async {
+            let (mut stream, _) = proxy.accept().await.unwrap();
+            let mut request = Vec::new();
+            while request.len() < 4096 && !request.ends_with(b"\r\n\r\n") {
+                request.push(stream.read_u8().await.unwrap());
+            }
+            let header = String::from_utf8(request).unwrap();
+            assert!(header.starts_with("CONNECT 93.184.216.34:443 HTTP/1.1"));
+            assert!(!header.contains("fake-code-for-offline-fixture"));
+            stream
+                .write_all(
+                    b"HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n",
+                )
+                .await
+                .unwrap();
+        };
+        let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(4), async {
+            tokio::join!(
+                oauth.send(
+                    Method::POST,
+                    &token,
+                    reqwest::header::HeaderMap::new(),
+                    b"code=fake-code-for-offline-fixture".to_vec()
+                ),
+                tries
+            )
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.unwrap_err(), OAuthError::NetworkProxy);
+    }
+
+    #[test]
+    fn direct_and_proxy_share_all_answers_dns_authority() {
+        let addr = |s: &str| s.parse().unwrap();
+        assert!(checked_public_addresses(vec![addr("93.184.216.34:0")]).is_ok());
+        for bad in [
+            "192.168.0.4:0",
+            "198.19.10.1:0",
+            "[::1]:0",
+            "[::ffff:169.254.169.254]:0",
+        ] {
+            assert_eq!(
+                checked_public_addresses(vec![addr("93.184.216.34:0"), addr(bad)]),
+                Err(PublicDnsFailure::NonPublic)
+            );
+        }
+        assert_eq!(
+            checked_public_addresses(vec![]),
+            Err(PublicDnsFailure::Lookup)
+        );
+    }
 
     #[test]
     fn rejects_non_public_direct_oauth_endpoints() {

@@ -7,7 +7,9 @@ mod http;
 mod tokens;
 
 pub(super) use discovery::{has_bearer_challenge, insufficient_scope};
-pub(super) use http::{build_resource_client, strict_endpoint};
+#[cfg(test)]
+pub(super) use http::checked_public_addresses;
+pub(super) use http::{PublicDnsFailure, build_resource_client, resolve_public, strict_endpoint};
 
 use super::McpServerConfig;
 use crate::TurnCancellation;
@@ -230,6 +232,9 @@ pub enum OAuthError {
     Required,
     InsufficientScope,
     DiscoveryUnavailable,
+    NetworkDns,
+    NetworkPublicDns,
+    NetworkProxy,
     InvalidResource,
     BindingChanged,
     PkceUnsupported,
@@ -247,6 +252,17 @@ pub enum OAuthError {
 }
 
 impl OAuthError {
+    fn during_stage(self, default: Self) -> Self {
+        match self {
+            Self::NetworkDns
+            | Self::NetworkPublicDns
+            | Self::NetworkProxy
+            | Self::PolicyDenied
+            | Self::Timeout => self,
+            _ => default,
+        }
+    }
+
     pub fn code(self) -> &'static str {
         match self {
             Self::InvalidConfiguration => "OAuthInvalidConfiguration",
@@ -254,6 +270,9 @@ impl OAuthError {
             Self::Required => "OAuthRequired",
             Self::InsufficientScope => "OAuthInsufficientScope",
             Self::DiscoveryUnavailable => "OAuthDiscoveryUnavailable",
+            Self::NetworkDns => "OAuthNetworkDns",
+            Self::NetworkPublicDns => "OAuthNetworkPublicDns",
+            Self::NetworkProxy => "OAuthNetworkProxy",
             Self::InvalidResource => "OAuthInvalidResource",
             Self::BindingChanged => "OAuthBindingChanged",
             Self::PkceUnsupported => "OAuthPkceUnsupported",

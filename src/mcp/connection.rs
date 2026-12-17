@@ -48,11 +48,21 @@ impl Target {
         matches!(
             self,
             Self::OAuthHttp { .. }
-                | Self::Http(_, _, true)
+                | Self::Http {
+                    public_only: true,
+                    ..
+                }
                 | Self::BearerHttp {
                     public_only: true,
                     ..
                 }
+        )
+    }
+
+    pub(super) fn uses_catalog_proxy(&self) -> bool {
+        matches!(
+            self,
+            Self::Http { catalog: true, .. } | Self::BearerHttp { catalog: true, .. }
         )
     }
 }
@@ -61,7 +71,7 @@ impl Connection {
     pub(super) fn open(
         target: &Target,
         permissions: Option<&EffectivePermissions>,
-        http: Option<&reqwest::Client>,
+        http: Option<&super::http_route::WireClient>,
         auth: Option<&Arc<dyn OAuthAuthContext>>,
         handle: &Handle,
         cancellation: &TurnCancellation,
@@ -74,8 +84,15 @@ impl Connection {
             return Err(McpError::LaunchDenied);
         }
         match target {
-            Target::Http(url, headers, public_only) => {
-                if permissions.map_or(*public_only, |p| p.network() != NetworkPermission::Allow) {
+            Target::Http {
+                url,
+                headers,
+                public_only,
+                catalog,
+            } => {
+                if permissions.map_or(*public_only || *catalog, |p| {
+                    p.network() != NetworkPermission::Allow
+                }) {
                     return Err(McpError::AccessDenied);
                 }
                 Ok(Self::Http(
@@ -96,6 +113,7 @@ impl Connection {
                 headers,
                 managed,
                 public_only: _,
+                catalog: _,
             } => {
                 if permissions.is_none_or(|p| p.network() != NetworkPermission::Allow) {
                     return Err(McpError::AccessDenied);

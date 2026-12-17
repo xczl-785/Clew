@@ -356,7 +356,12 @@ impl Serialize for McpServerConfig {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Target {
-    Http(Url, Option<McpPluginHeaders>, bool),
+    Http {
+        url: Url,
+        headers: Option<McpPluginHeaders>,
+        public_only: bool,
+        catalog: bool,
+    },
     OAuthHttp {
         url: Url,
         binding: OAuthBinding,
@@ -369,6 +374,7 @@ pub(super) enum Target {
         headers: Option<McpPluginHeaders>,
         managed: bool,
         public_only: bool,
+        catalog: bool,
     },
     GuidedLocalCli(McpGuidedCliReceipt),
     Stdio(McpStdioConfig),
@@ -378,7 +384,7 @@ impl Target {
     pub(super) fn is_http(&self) -> bool {
         matches!(
             self,
-            Self::Http(..) | Self::OAuthHttp { .. } | Self::BearerHttp { .. }
+            Self::Http { .. } | Self::OAuthHttp { .. } | Self::BearerHttp { .. }
         )
     }
 
@@ -656,6 +662,14 @@ impl McpServerConfig {
         {
             return Err(McpError::InvalidConfig);
         }
+        // A manual row or changed URL never gains the fixed-origin proxy
+        // profile merely by using a known service name.
+        let catalog = match &self.owner {
+            McpOwner::Plugin(name) => plugins::by_id(name).is_some_and(|entry| {
+                entry.server == id && !entry.endpoint.is_empty() && entry.endpoint == self.url
+            }),
+            _ => false,
+        };
         let remote_url = || {
             let url = endpoint(&self.url)?;
             if external {
@@ -664,9 +678,12 @@ impl McpServerConfig {
             Ok(url)
         };
         let target = match &self.transport {
-            McpTransport::StreamableHttp => {
-                Target::Http(remote_url()?, self.plugin_headers.clone(), external)
-            }
+            McpTransport::StreamableHttp => Target::Http {
+                url: remote_url()?,
+                headers: self.plugin_headers.clone(),
+                public_only: external,
+                catalog,
+            },
             McpTransport::BearerHttp(reference) => {
                 let url = remote_url()?;
                 if !reference.starts_with("mcp-bearer-")
@@ -682,6 +699,7 @@ impl McpServerConfig {
                     headers: self.plugin_headers.clone(),
                     managed: !self.owner.is_manual(),
                     public_only: external,
+                    catalog,
                 }
             }
             McpTransport::OAuthHttp(config) => {

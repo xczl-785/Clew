@@ -55,6 +55,8 @@ pub enum IntakeError {
     PackageTooLarge,
     NetworkDenied,
     FetchFailed,
+    FetchTimeout,
+    FetchConnection,
     SourceChanged,
     LocalUnavailable,
 }
@@ -68,6 +70,8 @@ impl IntakeError {
             Self::PackageTooLarge => "plugin_package_too_large",
             Self::NetworkDenied => "mcp_access_denied",
             Self::FetchFailed => "plugin_fetch_failed",
+            Self::FetchTimeout => "plugin_fetch_timeout",
+            Self::FetchConnection => "plugin_fetch_connection",
             Self::SourceChanged => "plugin_source_changed",
             Self::LocalUnavailable => "plugin_source_unavailable",
         }
@@ -157,7 +161,7 @@ pub async fn inspect_with_network_gate(
                 github_package(repository, &reference, &network_allowed),
             )
             .await
-            .map_err(|_| IntakeError::FetchFailed)?
+            .map_err(|_| IntakeError::FetchTimeout)?
         }
     }
 }
@@ -173,13 +177,8 @@ pub async fn registry_with_network_gate(
     network_allowed: impl Fn() -> bool + Send + Sync,
 ) -> Result<Vec<RegistryEntry>, IntakeError> {
     network_gate(network_allowed())?;
-    let data = fetch(
-        &github_client()?,
-        registry_url(url)?,
-        FILE,
-        &network_allowed,
-    )
-    .await?;
+    let url = registry_url(url)?;
+    let data = fetch(&github_client()?, url, FILE, &network_allowed).await?;
     parse_registry(&data)
 }
 fn network_gate(allowed: bool) -> Result<(), IntakeError> {
@@ -190,14 +189,33 @@ fn network_gate(allowed: bool) -> Result<(), IntakeError> {
     }
 }
 fn github_client() -> Result<Client, IntakeError> {
-    Client::builder()
+    github_client_with(crate::http_client_builder())
+}
+fn github_client_with(builder: reqwest::ClientBuilder) -> Result<Client, IntakeError> {
+    builder
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
+        .retry(reqwest::retry::never())
         .user_agent("Clew-Agent-Plugins")
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(|_| IntakeError::FetchFailed)
+}
+fn fetch_error(error: reqwest::Error) -> IntakeError {
+    if error.is_timeout() {
+        IntakeError::FetchTimeout
+    } else if error.is_connect() {
+        IntakeError::FetchConnection
+    } else {
+        IntakeError::FetchFailed
+    }
+}
+fn accept_fetch_status(status: reqwest::StatusCode) -> Result<(), IntakeError> {
+    if status.is_success() {
+        Ok(())
+    } else {
+        Err(IntakeError::FetchFailed)
+    }
 }
 async fn fetch(
     client: &Client,
@@ -206,14 +224,19 @@ async fn fetch(
     network_allowed: &(impl Fn() -> bool + Sync),
 ) -> Result<Vec<u8>, IntakeError> {
     network_gate(network_allowed())?;
-    let mut response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|_| IntakeError::FetchFailed)?;
-    if !response.status().is_success() {
-        return Err(IntakeError::FetchFailed);
+    if url.scheme() != "https"
+        || !matches!(
+            url.host_str(),
+            Some("api.github.com" | "raw.githubusercontent.com")
+        )
+        || url.port_or_known_default() != Some(443)
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(IntakeError::InvalidSource);
     }
+    let mut response = client.get(url).send().await.map_err(fetch_error)?;
+    accept_fetch_status(response.status())?;
     if response
         .content_length()
         .is_some_and(|len| len > limit as u64)
@@ -221,11 +244,7 @@ async fn fetch(
         return Err(IntakeError::PackageTooLarge);
     }
     let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| IntakeError::FetchFailed)?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(fetch_error)? {
         if chunk.len() > limit - body.len() {
             return Err(IntakeError::PackageTooLarge);
         }
@@ -1293,3 +1312,119 @@ fn strict_json<T: DeserializeOwned>(bytes: &[u8], error: IntakeError) -> Result<
 #[cfg(test)]
 #[path = "external_plugin_package_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod proxy_tests {
+    use super::*;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::{TcpListener, TcpStream},
+        time::timeout,
+    };
+
+    fn local_client(listener: &TcpListener) -> Client {
+        // Explicit test-only route; no system or environment mutation, no cloud.
+        let proxy =
+            reqwest::Proxy::all(format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        github_client_with(reqwest::Client::builder().no_proxy().proxy(proxy)).unwrap()
+    }
+
+    async fn connect_head(stream: &mut TcpStream) -> String {
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            assert!(head.len() < 8192, "fixture CONNECT headers are bounded");
+            head.push(stream.read_u8().await.unwrap());
+        }
+        String::from_utf8(head).unwrap()
+    }
+
+    #[tokio::test]
+    async fn selected_proxy_only_receives_the_exact_github_authorities_and_never_chases_connect_redirects()
+     {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = local_client(&listener);
+        for host in ["api.github.com", "raw.githubusercontent.com"] {
+            let path = Url::parse(&format!("https://{host}/fixture-private-path")).unwrap();
+            let proxy = async {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let head = connect_head(&mut stream).await;
+                assert_eq!(
+                    head.lines().next().unwrap(),
+                    format!("CONNECT {host}:443 HTTP/1.1"),
+                );
+                assert!(!head.contains("fixture-private-path"));
+                stream.write_all(b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/never-contact\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+            };
+            let (result, ()) = timeout(Duration::from_secs(3), async {
+                tokio::join!(fetch(&client, path, 1024, &|| true), proxy)
+            })
+            .await
+            .unwrap();
+            assert_eq!(result, Err(IntakeError::FetchConnection));
+        }
+        assert!(
+            timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err()
+        );
+        // Outer TLS HTTP responses have the same fail-closed status contract,
+        // independently of proxy CONNECT handshake responses above.
+        assert_eq!(
+            accept_fetch_status(reqwest::StatusCode::FOUND),
+            Err(IntakeError::FetchFailed)
+        );
+        assert_eq!(
+            accept_fetch_status(reqwest::StatusCode::TEMPORARY_REDIRECT),
+            Err(IntakeError::FetchFailed)
+        );
+    }
+
+    #[tokio::test]
+    async fn project_deny_and_host_validation_precede_any_proxy_socket() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = local_client(&listener);
+        assert_eq!(
+            fetch(
+                &client,
+                Url::parse("https://api.github.com/fixture").unwrap(),
+                64,
+                &|| false
+            )
+            .await,
+            Err(IntakeError::NetworkDenied),
+        );
+        for raw in [
+            "https://api.github.com.example.invalid/path",
+            "https://raw.githubusercontent.com.example.invalid/path",
+            "https://api.github.com:444/path",
+            "http://api.github.com/path",
+            "https://127.0.0.1/path",
+            "https://fixture@api.github.com/path",
+        ] {
+            assert_eq!(
+                fetch(&client, Url::parse(raw).unwrap(), 64, &|| true).await,
+                Err(IntakeError::InvalidSource),
+            );
+        }
+        assert!(matches!(
+            registry("https://example.invalid/untrusted-registry.json", false).await,
+            Err(IntakeError::NetworkDenied),
+        ));
+        assert!(matches!(
+            inspect(
+                &PackageSource::Github {
+                    repository: "https://example.invalid/elsewhere/repo".to_owned(),
+                    reference: None,
+                },
+                false
+            )
+            .await,
+            Err(IntakeError::NetworkDenied),
+        ));
+        assert!(
+            timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err()
+        );
+    }
+}
