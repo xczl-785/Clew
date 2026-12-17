@@ -474,3 +474,111 @@
   margin-top: var(--desk-4);
   color: var(--settings-row-muted);
 }
+
+/* Commit actions share one visual weight across plugin details and review flows. */
+.cba-settings-page
+  .clew-extension-settings
+  :is(
+    .clew-plugin-detail,
+    .clew-plugin-external-pane,
+    .clew-plugin-external-panes
+  )
+  .cba-settings-primary {
+  justify-self: start;
+  min-block-size: var(--desk-control);
+  padding: var(--desk-4) var(--desk-12);
+  border: 1px solid transparent;
+  border-radius: var(--desk-radius);
+  background: var(--action-fill);
+  color: var(--action-text);
+  font-weight: 600;
+}
+.cba-settings-page
+  .clew-extension-settings
+  :is(
+    .clew-plugin-detail,
+    .clew-plugin-external-pane,
+    .clew-plugin-external-panes
+  )
+  .cba-settings-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--action-fill) 88%, var(--action-text));
+}
+.cba-settings-page
+  .clew-extension-settings
+  :is(
+    .clew-plugin-detail,
+    .clew-plugin-external-pane,
+    .clew-plugin-external-panes
+  )
+  .cba-settings-primary:disabled {
+  border-color: var(--settings-row-line);
+  background: var(--settings-control-fill);
+  color: var(--settings-row-muted);
+  cursor: default;
+}
+.cba-settings-page
+  .clew-extension-settings
+  :is(.cba-settings-primary, .cba-settings-secondary):focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 2px;
+}
+.cba-settings-page
+  .clew-extension-settings
+  :is(.cba-settings-primary, .cba-settings-secondary)[aria-busy="true"] {
+  cursor: progress;
+}
+.clew-plugin-inline-result {
+  color: var(--settings-row-muted);
+  margin-block: var(--desk-4) 0;
+}
+.clew-plugin-inline-result.warning {
+  color: var(--intent-warn);
+}
+.clew-plugin-inline-result p {
+  margin-block: 0 var(--desk-4);
+}
+.clew-plugin-row > .clew-plugin-inline-result {
+  grid-column: 1 / -1;
+}
+.clew-plugin-key + .clew-plugin-inline-result,
+.clew-plugin-key-field + .clew-plugin-inline-result,
+.cba-settings-group > .clew-plugin-inline-result {
+  padding: 0 var(--desk-12) var(--desk-8);
+}
+.clew-plugin-write-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--desk-8);
+  margin-top: var(--desk-8);
+  min-width: 0;
+}
+.clew-plugin-write-actions .clew-plugin-guide-command {
+  margin: 0;
+}
+.clew-plugin-list-empty {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--desk-8);
+  align-items: center;
+  padding: var(--desk-12);
+  color: var(--settings-row-muted);
+}
+.clew-plugin-list-empty p {
+  color: var(--settings-row-ink);
+  font-weight: 600;
+}
+.clew-plugin-list-receipt {
+  margin-block: 0 var(--desk-12);
+}
+.clew-plugin-portable-diff:where(dl) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.clew-plugin-portable-diff :is(dt, dd) {
+  margin-inline: 0;
+}
+
+.clew-plugin-detail .cba-settings-row-control {
+  flex-wrap: wrap;
+  gap: var(--desk-8);
+}

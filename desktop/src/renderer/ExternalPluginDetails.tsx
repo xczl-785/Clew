@@ -5,7 +5,12 @@ import {
 } from "./ProtectedKeyField";
 import { PluginStatusBadge as Badge } from "./PluginStatusBadge";
 import { settingsText as st } from "./settings-locales";
-import { ExternalPane, PackageFacts } from "./ExternalPluginSettings";
+import {
+  ExternalPane,
+  PackageFacts,
+  ExternalPolicyNotice,
+  isExternalPolicyDenied,
+} from "./ExternalPluginSettings";
 import type {
   ExternalPackage as PackageInfo,
   ExternalProbe,
@@ -27,12 +32,18 @@ export function ExternalDetails({
   cleanupPending,
   update,
   onWorking,
+  openPolicy,
+  policyDenied,
+  completion,
 }: {
   item: PackageInfo;
   pending: boolean;
   projectId?: string;
   version: string;
   pluginStatus: string;
+  openPolicy?: () => void;
+  policyDenied?: boolean;
+  completion?: string;
   installed: boolean;
   enabled: boolean;
   cleanupPending?: boolean;
@@ -46,9 +57,16 @@ export function ExternalDetails({
   const [remove, setRemove] = useState(false);
   const [working, setWorking] = useState(false);
   const [busyId, setBusyId] = useState("");
+  const [busyOperation, setBusyOperation] = useState<"probe" | "save">();
   const [probes, setProbes] = useState<Record<string, ExternalProbe>>({});
   const [selections, setSelections] = useState<Record<string, string[]>>({});
   const [notice, setNotice] = useState("");
+  const [noticeId, setNoticeId] = useState("");
+  const [policyId, setPolicyId] = useState("");
+  const packageMissing =
+    installed &&
+    (item.packageReady === false ||
+      (item.packageReady == null && pluginStatus === "needs_setup"));
   const [credentialService, setCredentialService] = useState<string>();
   const [editingKey, setEditingKey] = useState<string>();
   const [hasKey, setHasKey] = useState(false);
@@ -87,6 +105,9 @@ export function ExternalDetails({
     setWorking(true);
     onWorking(true);
     setBusyId(server.id);
+    setBusyOperation("probe");
+    setNoticeId(server.id);
+    setPolicyId("");
     setNotice("");
     try {
       const result = await window.clew.pluginsExternalProbe(
@@ -104,10 +125,17 @@ export function ExternalDetails({
       }));
       if (result.status === "needs_authorization")
         setCredentialService(server.id);
+      if (
+        result.status === "policy_denied" &&
+        result.diagnostic === "plugin_network_denied"
+      ) {
+        setPolicyId(server.id);
+        return;
+      }
       const message = (
         {
           needs_authorization: "此服务需要认证。认证后重新发现工具。",
-          policy_denied: "当前项目禁止联网。未发出请求。",
+          policy_denied: "访问为当前服务所禁止。请检查项目权限或服务安全设置。",
           insufficient_scope: "当前授权范围不足，未启用新工具。",
           unavailable: "未返回工具。请检查服务连接与认证。",
           cancelled: "已取消发现工具。",
@@ -122,11 +150,13 @@ export function ExternalDetails({
         ),
       );
     } catch (error) {
-      problem(error);
+      if (isExternalPolicyDenied(error)) setPolicyId(server.id);
+      else problem(error);
     } finally {
       setWorking(false);
       onWorking(false);
       setBusyId("");
+      setBusyOperation(undefined);
     }
   }
   async function save(server: PackageInfo["services"][number], clear = false) {
@@ -134,6 +164,10 @@ export function ExternalDetails({
     setWorking(true);
     onWorking(true);
     setBusyId(server.id);
+    setBusyOperation("save");
+    setNoticeId(server.id);
+    setPolicyId("");
+    setNotice("");
     try {
       const result = await window.clew.pluginsExternalSetTools(
         projectId,
@@ -156,6 +190,7 @@ export function ExternalDetails({
       setWorking(false);
       onWorking(false);
       setBusyId("");
+      setBusyOperation(undefined);
     }
   }
   async function auth(
@@ -166,6 +201,8 @@ export function ExternalDetails({
     setWorking(true);
     onWorking(true);
     setNotice("");
+    setNoticeId(service);
+    setPolicyId("");
     try {
       const attempt = operation === "oauth" ? crypto.randomUUID() : undefined;
       if (attempt) setOAuthTicket({ id: attempt, server: service });
@@ -205,6 +242,7 @@ export function ExternalDetails({
         /oauth_cancelled|confirmation_cancelled/.test(error.message)
       )
         setNotice(st("已取消授权。"));
+      else if (isExternalPolicyDenied(error)) setPolicyId(service);
       else problem(error);
     } finally {
       setWorking(false);
@@ -226,17 +264,29 @@ export function ExternalDetails({
       >
         <span>
           <Badge text={st("外部插件")} />{" "}
+          {installed && (
+            <Badge
+              text={st(
+                packageMissing
+                  ? enabled
+                    ? "期望启用"
+                    : "期望停用"
+                  : enabled
+                    ? "已启用"
+                    : "已停用",
+              )}
+            />
+          )}{" "}
           <Badge
             text={st(
               cleanupPending
                 ? "清理未完成"
-                : pluginStatus === "needs_setup"
-                  ? "待配置"
-                  : enabled
-                    ? "已启用"
-                    : "已停用",
+                : packageMissing
+                  ? "本机待恢复"
+                  : "本机已安装",
             )}
-            warning={cleanupPending || pluginStatus === "needs_setup"}
+            warning={cleanupPending || packageMissing}
+            positive={installed && !packageMissing && !cleanupPending}
           />
         </span>
         <button
@@ -274,26 +324,36 @@ export function ExternalDetails({
           </div>
         </section>
       )}
-      <PackageFacts item={item} />
-      {!item.services.length &&
-        !item.skills.length &&
-        pluginStatus === "needs_setup" && (
-          <section className="cba-settings-area">
-            <div className="cba-settings-card cba-settings-row">
-              <p className="cba-settings-row-description">
-                {st("此设备尚无与锁定版本相符的插件包。")}
-              </p>
-              <button
-                type="button"
-                className="cba-settings-secondary"
-                disabled={operating}
-                onClick={restore}
-              >
-                {st("恢复插件包")}
-              </button>
-            </div>
-          </section>
-        )}
+      {completion && (
+        <p className="cba-settings-footnote" role="status">
+          {completion}
+        </p>
+      )}
+      {packageMissing && !cleanupPending && (
+        <section className="cba-settings-area">
+          <div className="cba-settings-card cba-settings-row">
+            <p className="cba-settings-row-description">
+              {st("此设备尚无与锁定版本相符的插件包。")}
+            </p>
+            <button
+              type="button"
+              className="cba-settings-primary"
+              aria-busy={pending}
+              disabled={operating}
+              onClick={restore}
+            >
+              {st(pending ? "正在读取…" : "恢复插件包")}
+            </button>
+          </div>
+          <p className="cba-settings-footnote">
+            {st("恢复后才能查看此插件声明的组件。")}
+          </p>
+          {policyDenied && <ExternalPolicyNotice openPolicy={openPolicy} />}
+        </section>
+      )}
+      <PackageFacts
+        item={packageMissing ? { ...item, packageReady: false } : item}
+      />
       {item.services
         .filter((service) => !service.blockedReason)
         .map((service) => {
@@ -309,6 +369,24 @@ export function ExternalDetails({
                 {st("允许的工具")} · {service.id}
               </h3>
               <div className="cba-settings-card clew-plugin-external-facts">
+                <p className="cba-settings-row-description">
+                  {st("认证")} ·{" "}
+                  {st(
+                    service.status === "auth_expired" ||
+                      service.authorization === "expired"
+                      ? "授权已失效"
+                      : service.status === "needs_setup" ||
+                          result?.status === "needs_authorization"
+                        ? "待认证"
+                        : service.hasCredential ||
+                            service.authorization === "authorized"
+                          ? "已保存凭证"
+                          : "连接时检查认证",
+                  )}
+                  {" · "}
+                  {st("工具发现")} ·{" "}
+                  {st(result?.tools.length ? "本次已发现" : "本次尚未发现")}
+                </p>
                 {service.enabledTools.length ? (
                   <ul className="clew-plugin-tool-tokens">
                     {service.enabledTools.map((name) => (
@@ -508,10 +586,13 @@ export function ExternalDetails({
                     type="button"
                     className="cba-settings-secondary"
                     disabled={!projectId || !enabled || operating}
+                    aria-busy={
+                      busyId === service.id && busyOperation === "probe"
+                    }
                     onClick={() => void probe(service)}
                   >
                     {st(
-                      working && busyId === service.id
+                      busyId === service.id && busyOperation === "probe"
                         ? "正在处理…"
                         : "发现工具",
                     )}
@@ -521,28 +602,37 @@ export function ExternalDetails({
                       type="button"
                       className="cba-settings-primary"
                       disabled={operating || !projectId}
+                      aria-busy={
+                        busyId === service.id && busyOperation === "save"
+                      }
                       onClick={() => void save(service)}
                     >
-                      {st("保存工具白名单")}
+                      {st(
+                        busyId === service.id && busyOperation === "save"
+                          ? "正在保存…"
+                          : "保存工具白名单",
+                      )}
                     </button>
                   ) : null}
                 </div>
+                {policyId === service.id ? (
+                  <ExternalPolicyNotice openPolicy={openPolicy} />
+                ) : noticeId === service.id && notice ? (
+                  <p className="cba-settings-footnote" role="status">
+                    {notice}
+                  </p>
+                ) : null}
               </div>
             </section>
           );
         })}
-      {notice && (
-        <p className="cba-settings-footnote" role="status">
-          {notice}
-        </p>
-      )}
       <div className="clew-plugin-actions">
         <button
           type="button"
           className={
             enabled ? "cba-settings-secondary" : "cba-settings-primary"
           }
-          disabled={operating || !installed || cleanupPending}
+          disabled={operating || !installed || cleanupPending || packageMissing}
           onClick={() => void action(enabled ? "disable" : "enable")}
         >
           {st(enabled ? "停用插件" : "启用插件")}

@@ -7,7 +7,8 @@ import type {
   ExternalPackage as PackageInfo,
   ExternalInstallPreview as InstallPreview,
   PluginImportPreview as ImportPreview,
-  PluginPortableFacts,
+  PluginPortableDetail,
+  PluginPortablePrerequisite,
 } from "../shared";
 
 export function ExternalPane({
@@ -141,57 +142,115 @@ export function PackageFacts({ item }: { item: PackageInfo }) {
           </dl>
         </section>
       )}
-      <section className="cba-settings-area" aria-label={st("声明能力")}>
-        <h3>{st("声明能力")}</h3>
-        <div className="cba-settings-card cba-settings-group">
-          {item.services.map((service) => (
-            <div key={service.id} className="cba-settings-row">
-              <div className="cba-settings-row-copy">
-                <div className="cba-settings-row-title">{service.id}</div>
-                <p className="cba-settings-row-description clew-plugin-endpoint">
-                  {service.transport === "streamable_http"
-                    ? "Streamable HTTP"
-                    : service.transport}
-                  {service.endpoint && (
-                    <>
-                      {" "}
-                      · <code>{service.endpoint}</code>
-                    </>
-                  )}
-                </p>
-              </div>
-              <Badge
-                warning={!!service.blockedReason}
-                text={st(
-                  !service.blockedReason
-                    ? authLabel(service.auth)
-                    : blockedLabel(service.blockedReason),
-                )}
-              />
-            </div>
-          ))}
-          {item.skills.map((skill) => (
-            <div key={skill.name} className="cba-settings-row">
-              <div className="cba-settings-row-copy">
-                <div className="cba-settings-row-title">{skill.name}</div>
-                {skill.description && (
-                  <p className="cba-settings-row-description">
-                    {skill.description}
+      {item.packageReady !== false && (
+        <section className="cba-settings-area" aria-label={st("声明能力")}>
+          <h3>{st("声明能力")}</h3>
+          <div className="cba-settings-card cba-settings-group">
+            {item.services.map((service) => (
+              <div key={service.id} className="cba-settings-row">
+                <div className="cba-settings-row-copy">
+                  <div className="cba-settings-row-title">{service.id}</div>
+                  <p className="cba-settings-row-description clew-plugin-endpoint">
+                    {service.transport === "streamable_http"
+                      ? "Streamable HTTP"
+                      : service.transport}
+                    {service.endpoint && (
+                      <>
+                        {" "}
+                        · <code>{service.endpoint}</code>
+                      </>
+                    )}
                   </p>
-                )}
+                </div>
+                <Badge
+                  warning={!!service.blockedReason}
+                  text={st(
+                    !service.blockedReason
+                      ? authLabel(service.auth)
+                      : blockedLabel(service.blockedReason),
+                  )}
+                />
               </div>
-              <Badge text={st("外部技能")} />
-            </div>
-          ))}
-          {!item.skills.length && !item.services.length && (
-            <p className="cba-settings-row-description clew-plugin-external-empty">
-              {st("未声明 MCP 服务或技能。")}
-            </p>
-          )}
-        </div>
-      </section>
+            ))}
+            {item.skills.map((skill) => (
+              <div key={skill.name} className="cba-settings-row">
+                <div className="cba-settings-row-copy">
+                  <div className="cba-settings-row-title">{skill.name}</div>
+                  {skill.description && (
+                    <p className="cba-settings-row-description">
+                      {skill.description}
+                    </p>
+                  )}
+                </div>
+                <Badge text={st("外部技能")} />
+              </div>
+            ))}
+            {!item.skills.length && !item.services.length && (
+              <p className="cba-settings-row-description clew-plugin-external-empty">
+                {st("未声明 MCP 服务或技能。")}
+              </p>
+            )}
+          </div>
+        </section>
+      )}
     </>
   );
+}
+
+type LocalFeedback = {
+  policyDenied?: boolean;
+  openPolicy?: () => void;
+  completion?: string;
+};
+
+export function isExternalPolicyDenied(error: unknown) {
+  return (
+    error instanceof Error && /\bplugin_network_denied\b/.test(error.message)
+  );
+}
+
+export function ExternalPolicyNotice({
+  openPolicy,
+}: {
+  openPolicy?: () => void;
+}) {
+  return (
+    <div className="cba-settings-footnote" role="status">
+      {st("当前项目禁止联网。未发起联网请求。")}
+      {openPolicy && (
+        <>
+          {" "}
+          <button
+            type="button"
+            className="clew-plugin-guide-link"
+            onClick={openPolicy}
+          >
+            {st("前往权限与安全")}
+          </button>
+        </>
+      )}
+      {!openPolicy && (
+        <p className="cba-settings-row-description">
+          {st("检查项目配置中的网络权限：")} <code>~/.clew/config.json</code> ·{" "}
+          <code>permissions.network</code>
+        </p>
+      )}
+    </div>
+  );
+}
+
+function OperationFeedback({
+  policyDenied,
+  openPolicy,
+  completion,
+}: LocalFeedback) {
+  return policyDenied ? (
+    <ExternalPolicyNotice openPolicy={openPolicy} />
+  ) : completion ? (
+    <p className="cba-settings-footnote" role="status">
+      {completion}
+    </p>
+  ) : null;
 }
 
 export function InstallExternal({
@@ -201,7 +260,8 @@ export function InstallExternal({
   inspect,
   choose,
   apply,
-}: {
+  ...feedback
+}: LocalFeedback & {
   preview?: InstallPreview;
   pending: boolean;
   back: () => void;
@@ -212,10 +272,13 @@ export function InstallExternal({
   const [kind, setKind] = useState<SourceKind>("github");
   const [value, setValue] = useState("");
   const [selected, setSelected] = useState<string>();
+  const [operation, setOperation] = useState<"inspect" | "choose" | "apply">();
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!pending && (kind === "local" || value.trim()))
+    if (!pending && (kind === "local" || value.trim())) {
+      setOperation("inspect");
       inspect(kind, value.trim());
+    }
   };
   return (
     <ExternalPane
@@ -253,9 +316,15 @@ export function InstallExternal({
               type="button"
               className="cba-settings-primary"
               disabled={pending}
-              onClick={apply}
+              aria-busy={pending && operation === "apply"}
+              onClick={() => {
+                setOperation("apply");
+                apply();
+              }}
             >
-              {st("确认并安装")}
+              {st(
+                pending && operation === "apply" ? "正在安装…" : "确认并安装",
+              )}
             </button>
           </div>
         </>
@@ -290,9 +359,19 @@ export function InstallExternal({
               type="button"
               className="cba-settings-primary"
               disabled={pending || !selected}
-              onClick={() => selected && choose(selected)}
+              aria-busy={pending && operation === "choose"}
+              onClick={() => {
+                if (selected) {
+                  setOperation("choose");
+                  choose(selected);
+                }
+              }}
             >
-              {st("预览所选插件")}
+              {st(
+                pending && operation === "choose"
+                  ? "正在读取…"
+                  : "预览所选插件",
+              )}
             </button>
           </div>
         </section>
@@ -355,62 +434,75 @@ export function InstallExternal({
               type="submit"
               className="cba-settings-primary"
               disabled={pending || (kind !== "local" && !value.trim())}
+              aria-busy={pending}
             >
-              {st(kind === "local" ? "选择目录并预览" : "读取并预览")}
+              {st(
+                pending
+                  ? "正在读取…"
+                  : kind === "local"
+                    ? "选择目录并预览"
+                    : "读取并预览",
+              )}
             </button>
           </div>
         </form>
       )}
-      {pending && (
-        <p className="cba-settings-footnote" role="status">
-          {st("正在处理…")}
-        </p>
-      )}
+      <OperationFeedback {...feedback} />
     </ExternalPane>
   );
 }
 
-function PortableFacts({ value }: { value: PluginPortableFacts }) {
-  const flags = [
-    value.options?.readonly === undefined
-      ? undefined
-      : value.options.readonly
-        ? "只读"
-        : "可以写入",
-    value.options?.drive === undefined
-      ? undefined
-      : value.options.drive
-        ? "Drive 开启"
-        : "Drive 关闭",
-    value.options?.gmail === undefined
-      ? undefined
-      : value.options.gmail
-        ? "Gmail 开启"
-        : "Gmail 关闭",
-  ].filter((label): label is string => label !== undefined);
-  const origin = value.source;
-  const lock = origin?.kind === "github" ? origin.commit : origin?.digest;
+const detailLabels: Record<PluginPortableDetail["field"], string> = {
+  enabled: "插件启用状态",
+  drive: "Drive 服务",
+  gmail: "Gmail 服务",
+  drive_write: "Drive 写入",
+  gmail_write: "Gmail 写入",
+  readonly: "只读模式",
+  toolsets: "工具集",
+  wanted_tools: "文件中的工具白名单",
+  local_tools: "本机生效的工具白名单",
+  builtin_tools: "内置工具白名单",
+};
+const prerequisiteLabels: Record<PluginPortablePrerequisite, string> = {
+  package_required: "此设备需恢复锁定的插件包。",
+  local_tool_confirmation: "需在本机发现并确认允许的工具。",
+  workspace_check_required: "需在本机重新检测 Google Workspace 授权。",
+  drive_write_scope_required: "本机缺少 Drive 写入授权。",
+  gmail_write_scope_required: "本机缺少 Gmail 写入授权。",
+  credentials_required: "需在本机设置凭证。",
+  oauth_required: "需在本机完成 OAuth 授权。",
+};
+function DetailValue({ value }: { value: PluginPortableDetail["before"] }) {
+  if (value === null) return <>{st("无记录")}</>;
+  if (typeof value === "boolean") return <>{st(value ? "开启" : "关闭")}</>;
+  if (!value.length) return <>{st("无")}</>;
+  return <code>{value.join(", ")}</code>;
+}
+function PortableChanges({ details }: { details: PluginPortableDetail[] }) {
   return (
-    <span className="clew-plugin-portable-facts">
-      <span>
-        {[
-          st(value.enabled ? "已启用" : "已停用"),
-          ...flags.map(st),
-          ...(value.options?.toolsets ?? []),
-        ].join(" · ")}
-      </span>
-      {origin && (
-        <span>
-          {origin.kind === "github" ? origin.repository : st("本地目录")} ·{" "}
-          <code title={lock}>{lock?.slice(0, 12)}</code>
-        </span>
-      )}
-      {value.tools?.map((tool) => (
-        <span key={tool.serverId}>
-          <code>{tool.serverId}</code> · {tool.enabledTools.join(", ")}
-        </span>
+    <dl className="clew-plugin-portable-diff">
+      {details.map((detail) => (
+        <div key={detail.field + ":" + (detail.serverId ?? "")}>
+          <dt>
+            {st(detailLabels[detail.field])}
+            {detail.serverId && (
+              <>
+                {" "}
+                · <code>{detail.serverId}</code>
+              </>
+            )}
+          </dt>
+          <dd>
+            <small>{st("本机现状")} </small>
+            <DetailValue value={detail.before} />
+            <span aria-hidden="true"> → </span>
+            <small>{st("应用后")} </small>
+            <DetailValue value={detail.after} />
+          </dd>
+        </div>
       ))}
-    </span>
+    </dl>
   );
 }
 
@@ -422,7 +514,8 @@ export function TransferPlugins({
   choose,
   apply,
   save,
-}: {
+  ...feedback
+}: LocalFeedback & {
   mode: "import" | "export";
   preview?: ImportPreview;
   pending: boolean;
@@ -431,6 +524,7 @@ export function TransferPlugins({
   apply: () => void;
   save: () => void;
 }) {
+  const [operation, setOperation] = useState<"choose" | "apply" | "save">();
   const copy = {
     add: "新增",
     update: "更新",
@@ -462,9 +556,17 @@ export function TransferPlugins({
               className="cba-settings-primary"
               type="button"
               disabled={pending}
-              onClick={save}
+              aria-busy={pending && operation === "save"}
+              onClick={() => {
+                setOperation("save");
+                save();
+              }}
             >
-              {st("保存 JSON 文件")}
+              {st(
+                pending && operation === "save"
+                  ? "正在保存…"
+                  : "保存 JSON 文件",
+              )}
             </button>
           </div>
         </section>
@@ -475,31 +577,49 @@ export function TransferPlugins({
         >
           <h3>{st("导入差异")}</h3>
           <p className="cba-settings-footnote">
-            {st("不会覆盖手动配置的 MCP 服务。依赖本机凭证的插件需重新配置。")}
+            {st(
+              "不会覆盖手动配置的 MCP 服务。工具能否使用仍取决于本机授权和凭证。",
+            )}
           </p>
           <div className="cba-settings-card cba-settings-group">
             {preview.changes.map((row) => (
               <div className="cba-settings-row" key={row.id}>
                 <div className="cba-settings-row-copy">
                   <strong>{row.id}</strong>
+                  {row.desired?.source && (
+                    <p className="cba-settings-row-description">
+                      {row.desired.source.kind === "github"
+                        ? row.desired.source.repository
+                        : st("本地目录")}
+                      {" · "}
+                      <code
+                        title={
+                          row.desired.source.kind === "github"
+                            ? row.desired.source.commit
+                            : row.desired.source.digest
+                        }
+                      >
+                        {(row.desired.source.kind === "github"
+                          ? row.desired.source.commit
+                          : row.desired.source.digest
+                        ).slice(0, 12)}
+                      </code>
+                    </p>
+                  )}
                   {row.reason && changeReason(row.reason) && (
                     <p className="cba-settings-row-description">
                       {st(changeReason(row.reason))}
                     </p>
                   )}
-                  {row.kind !== "skip" && row.desired && (
-                    <div className="clew-plugin-portable-diff">
-                      {row.previous && (
-                        <div>
-                          <small>{st("本机现状")}</small>
-                          <PortableFacts value={row.previous} />
-                        </div>
-                      )}
-                      <div>
-                        <small>{st("文件中的期望状态")}</small>
-                        <PortableFacts value={row.desired} />
-                      </div>
-                    </div>
+                  {row.details.length > 0 && (
+                    <PortableChanges details={row.details} />
+                  )}
+                  {!!row.prerequisites.length && (
+                    <ul className="cba-settings-row-description">
+                      {row.prerequisites.map((item) => (
+                        <li key={item}>{st(prerequisiteLabels[item])}</li>
+                      ))}
+                    </ul>
                   )}
                 </div>
                 <Badge
@@ -520,22 +640,37 @@ export function TransferPlugins({
               className="cba-settings-secondary"
               type="button"
               disabled={pending}
-              onClick={choose}
+              aria-busy={pending && operation === "choose"}
+              onClick={() => {
+                setOperation("choose");
+                choose();
+              }}
             >
-              {st("选择其他 JSON 文件")}
+              {st(
+                pending && operation === "choose"
+                  ? "正在读取…"
+                  : "选择其他 JSON 文件",
+              )}
             </button>
             <button
               className="cba-settings-primary"
               type="button"
               disabled={
                 pending ||
+                !!feedback.completion ||
                 !preview.changes.some(
                   (row) => row.kind === "add" || row.kind === "update",
                 )
               }
-              onClick={apply}
+              aria-busy={pending && operation === "apply"}
+              onClick={() => {
+                setOperation("apply");
+                apply();
+              }}
             >
-              {st("确认并应用")}
+              {st(
+                pending && operation === "apply" ? "正在应用…" : "确认并应用",
+              )}
             </button>
           </div>
         </section>
@@ -549,18 +684,22 @@ export function TransferPlugins({
               className="cba-settings-secondary"
               type="button"
               disabled={pending}
-              onClick={choose}
+              aria-busy={pending && operation === "choose"}
+              onClick={() => {
+                setOperation("choose");
+                choose();
+              }}
             >
-              {st("选择 JSON 文件")}
+              {st(
+                pending && operation === "choose"
+                  ? "正在读取…"
+                  : "选择 JSON 文件",
+              )}
             </button>
           </div>
         </section>
       )}
-      {pending && (
-        <p className="cba-settings-footnote" role="status">
-          {st("正在处理…")}
-        </p>
-      )}
+      <OperationFeedback {...feedback} />
     </ExternalPane>
   );
 }

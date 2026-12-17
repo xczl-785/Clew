@@ -1,6 +1,159 @@
 // Authored settings UI only. Never translate provider data, names, paths or diagnostics.
 import { translate } from "./i18n";
 export const settingsCatalog: Record<string, [string, string]> = {
+  "当前项目禁止联网。未发起授权。": [
+    "Networking is blocked for this project. Authorization was not started.",
+    "目前的專案禁止連網。未開始授權。",
+  ],
+  "当前项目禁止联网。未检查 gh 状态。": [
+    "Networking is blocked for this project. gh status was not checked.",
+    "目前的專案禁止連網。未檢查 gh 狀態。",
+  ],
+  "当前项目禁止联网。未发送测试请求。": [
+    "Networking is blocked for this project. No test request was sent.",
+    "目前的專案禁止連網。未送出測試請求。",
+  ],
+  "当前项目禁止联网。未发起联网请求。": [
+    "Networking is blocked for this project. No network request was made.",
+    "目前的專案禁止連網。未發出連網請求。",
+  ],
+  "检查 Clew 本机配置中的网络权限：": [
+    "Check network access in Clew’s local configuration:",
+    "檢查 Clew 本機設定中的網路權限：",
+  ],
+  "检查项目配置中的网络权限：": [
+    "Check network access in Clew’s local configuration:",
+    "檢查 Clew 本機設定中的網路權限：",
+  ],
+  "联网由 Clew 本机配置的 permissions.network 控制。": [
+    "Network access is controlled by permissions.network in Clew’s local configuration.",
+    "連網由 Clew 本機設定的 permissions.network 控制。",
+  ],
+  "访问为当前服务所禁止。请检查项目权限或服务安全设置。": [
+    "Access to this service is blocked. Check project permissions or the service’s security settings.",
+    "目前的服務禁止存取。請檢查專案權限或服務安全設定。",
+  ],
+  前往权限与安全: ["Open Permissions & Safety", "前往權限與安全"],
+  项目禁止联网: ["Project network access blocked", "專案禁止連網"],
+  "添加 PAT 后可以测试连接。": [
+    "Add a PAT to test the connection.",
+    "新增 PAT 後即可測試連線。",
+  ],
+  "更换 PAT 后可以测试连接。": [
+    "Replace the PAT to test the connection.",
+    "更換 PAT 後即可測試連線。",
+  ],
+  "完成授权后可以测试连接。": [
+    "Finish authorization to test the connection.",
+    "完成授權後即可測試連線。",
+  ],
+  "检查连接和可用工具，不调用工具。": [
+    "Check the connection and discover available tools without calling them.",
+    "檢查連線及可用工具，不呼叫工具。",
+  ],
+  "打开一个项目后可以检查 gh 状态。": [
+    "Open a project to check gh status.",
+    "開啟一個專案後即可檢查 gh 狀態。",
+  ],
+  连接测试: ["Connection test", "連線測試"],
+  未检测: ["Not checked", "未檢查"],
+  "读取可用 · 写入待授权": [
+    "Reads available · write authorization needed",
+    "可讀取 · 寫入待授權",
+  ],
+  "读取可用 · 写入待检测": [
+    "Reads available · write access not yet checked",
+    "可讀取 · 寫入待檢查",
+  ],
+  读取已授权: ["Read access authorized", "讀取已授權"],
+  读取检查通过: ["Read access checked", "讀取檢查通過"],
+  "读取仍可用。写入待授权，处理入口在对应开关旁。": [
+    "Reads are still available. Finish write authorization next to the relevant switch.",
+    "仍可讀取。寫入待授權，請從對應開關旁處理。",
+  ],
+  "读取仍可用。写入待检测，处理入口在对应开关旁。": [
+    "Reads are still available. Check write access next to the relevant switch.",
+    "仍可讀取。寫入待檢查，請從對應開關旁處理。",
+  ],
+  "读取仍可用。复制授权命令，在终端为所选服务完成授权后重新检测。": [
+    "Reads are still available. Copy the command, authorize the selected services in a terminal, then recheck.",
+    "仍可讀取。請複製授權指令，在終端為所選服務完成授權後重新檢查。",
+  ],
+  "先重新检测本机是否已有写入权限。": [
+    "Recheck whether this device already has write access.",
+    "請先重新檢查本機是否已有寫入權限。",
+  ],
+  "此技能只提供读取与设置指引。写入由单独启用的工具处理。": [
+    "This skill guides read access and setup only. Separate enabled tools handle writes.",
+    "此技能僅提供讀取與設定指引。寫入由另行啟用的工具處理。",
+  ],
+  查看插件: ["View plugin", "查看外掛程式"],
+  "尚未安装插件。": ["No plugins installed yet.", "尚未安裝外掛程式。"],
+  查看内置目录: ["View built-in catalog", "查看內建目錄"],
+  "可在内置目录查看插件，或安装外部插件。": [
+    "Browse the built-in catalog or install an external plugin.",
+    "可瀏覽內建目錄，或安裝外部外掛程式。",
+  ],
+  待恢复插件包: ["Plugin package needs restoring", "待恢復外掛套件"],
+  "正在安装…": ["Installing…", "正在安裝…"],
+  "正在卸载…": ["Uninstalling…", "正在解除安裝…"],
+  "正在读取…": ["Reading…", "正在讀取…"],
+  "正在应用…": ["Applying…", "正在套用…"],
+  插件启用状态: ["Plugin enabled state", "外掛程式啟用狀態"],
+  "Drive 服务": ["Drive service", "Drive 服務"],
+  "Gmail 服务": ["Gmail service", "Gmail 服務"],
+  "Drive 写入": ["Drive writes", "Drive 寫入"],
+  "Gmail 写入": ["Gmail writes", "Gmail 寫入"],
+  只读模式: ["Read-only mode", "唯讀模式"],
+  文件中的工具白名单: ["Tool allowlist in the file", "檔案中的工具允許清單"],
+  本机生效的工具白名单: [
+    "Active local tool allowlist",
+    "本機生效的工具允許清單",
+  ],
+  内置工具白名单: ["Built-in tool allowlist", "內建工具允許清單"],
+  "此设备需恢复锁定的插件包。": [
+    "Restore the pinned plugin package on this device.",
+    "請在此裝置還原鎖定的外掛套件。",
+  ],
+  "需在本机发现并确认允许的工具。": [
+    "Discover and confirm allowed tools on this device.",
+    "須在本機探索並確認允許的工具。",
+  ],
+  "需在本机重新检测 Google Workspace 授权。": [
+    "Recheck Google Workspace authorization on this device.",
+    "須在本機重新檢查 Google Workspace 授權。",
+  ],
+  "本机缺少 Drive 写入授权。": [
+    "This device is not authorized to write to Drive.",
+    "本機缺少 Drive 寫入授權。",
+  ],
+  "本机缺少 Gmail 写入授权。": [
+    "This device is not authorized to write to Gmail.",
+    "本機缺少 Gmail 寫入授權。",
+  ],
+  "需在本机设置凭证。": [
+    "Set up credentials on this device.",
+    "須在本機設定憑證。",
+  ],
+  "需在本机完成 OAuth 授权。": [
+    "Complete OAuth authorization on this device.",
+    "須在本機完成 OAuth 授權。",
+  ],
+  无记录: ["None", "無記錄"],
+  应用后: ["After applying", "套用後"],
+  本机待恢复: ["Needs restoring on this device", "本機待恢復"],
+  本机已安装: ["Installed on this device", "本機已安裝"],
+  "恢复后才能查看此插件声明的组件。": [
+    "Restore the package to view what this plugin includes.",
+    "還原套件後才能查看此外掛程式宣告的元件。",
+  ],
+  认证: ["Authentication", "驗證"],
+  待认证: ["Authentication needed", "待驗證"],
+  工具发现: ["Tool discovery", "工具探索"],
+  本次已发现: ["Discovered in this check", "已在本次檢查中探索"],
+  本次尚未发现: ["Not discovered this time", "本次尚未探索到"],
+  期望启用: ["Requested enabled", "預期啟用"],
+  期望停用: ["Requested disabled", "預期停用"],
   返回插件: ["Back to plugins", "返回外掛程式"],
   来源与锁定版本: ["Source and locked version", "來源與鎖定版本"],
   "GitHub 仓库": ["GitHub repository", "GitHub 儲存庫"],
@@ -61,9 +214,9 @@ export const settingsCatalog: Record<string, [string, string]> = {
     ],
   "保存 JSON 文件": ["Save JSON file", "儲存 JSON 檔案"],
   导入差异: ["Import changes", "匯入差異"],
-  "不会覆盖手动配置的 MCP 服务。依赖本机凭证的插件需重新配置。": [
-    "Manual MCP services will not be overwritten. Plugins that need local credentials require setup.",
-    "不會覆寫手動設定的 MCP 服務。需本機憑證的外掛程式必須重新設定。",
+  "不会覆盖手动配置的 MCP 服务。工具能否使用仍取决于本机授权和凭证。": [
+    "Manual MCP services will not be overwritten. Tool availability still depends on local authorization and credentials.",
+    "不會覆寫手動設定的 MCP 服務。工具是否可用仍取決於本機授權與憑證。",
   ],
   本机现状: ["Current on this device", "本機現況"],
   文件中的期望状态: ["Desired state in the file", "檔案中的預期狀態"],

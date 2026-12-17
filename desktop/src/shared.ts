@@ -567,6 +567,8 @@ export type PluginPortableFacts = {
     readonly?: boolean;
     drive?: boolean;
     gmail?: boolean;
+    drive_write?: boolean;
+    gmail_write?: boolean;
     toolsets?: string[];
   };
   source?:
@@ -574,6 +576,31 @@ export type PluginPortableFacts = {
     | { kind: "github"; repository: string; commit: string; digest: string };
   tools?: { serverId: string; enabledTools: string[] }[];
 };
+export type PluginPortableField =
+  | "enabled"
+  | "drive"
+  | "gmail"
+  | "drive_write"
+  | "gmail_write"
+  | "readonly"
+  | "toolsets"
+  | "wanted_tools"
+  | "local_tools"
+  | "builtin_tools";
+export type PluginPortableDetail = {
+  field: PluginPortableField;
+  serverId?: string;
+  before: boolean | string[] | null;
+  after: boolean | string[] | null;
+};
+export type PluginPortablePrerequisite =
+  | "package_required"
+  | "local_tool_confirmation"
+  | "workspace_check_required"
+  | "drive_write_scope_required"
+  | "gmail_write_scope_required"
+  | "credentials_required"
+  | "oauth_required";
 export type PluginImportPreview = {
   ticket: string;
   changes: {
@@ -582,6 +609,8 @@ export type PluginImportPreview = {
     reason?: string;
     desired?: PluginPortableFacts;
     previous?: PluginPortableFacts;
+    details: PluginPortableDetail[];
+    prerequisites: PluginPortablePrerequisite[];
   }[];
 };
 export type ExternalProbe = {

@@ -20,6 +20,12 @@ import type {
 import { languageState, useI18n } from "./i18n";
 import { settingsText as st } from "./settings-locales";
 import { Icon } from "./parts";
+import { CopyText } from "./rich";
+import {
+  isPluginNetworkDenied,
+  pluginGroups,
+  pluginOverview,
+} from "./plugin-ux-surface";
 import { GuidedPluginSetup } from "./GuidedPluginSetup";
 import { PluginStatusBadge as Badge } from "./PluginStatusBadge";
 import { McpSettingsPane } from "./McpSettingsPane";
@@ -52,7 +58,7 @@ const ghLabels = {
   notAuthenticated: "gh 尚未登录",
   authenticated: "gh 已登录",
   unavailable: "无法读取 gh 状态",
-  networkDenied: "项目禁止联网，未检查 gh 状态",
+  networkDenied: "未检测",
 } as const;
 
 const catalogText = (copy: string, zh?: string) =>
@@ -97,16 +103,6 @@ function PluginIcon({ name }: { name: string }) {
   );
 }
 
-const pluginStates = {
-  not_installed: "未安装",
-  enabled: "已启用",
-  connected: "已连接",
-  ready: "已就绪",
-  disabled: "已停用",
-  error: "连接有问题",
-  needs_setup: "待配置",
-  auth_expired: "授权已失效",
-} as const;
 const mcpStates = {
   unavailable: "不可用",
   not_checked: "尚未测试",
@@ -125,36 +121,109 @@ const skillStates = {
   error: "加载失败",
 } as const;
 
-function PluginBadge({ value }: { value: Plugin }) {
+function PluginBadge({
+  value,
+  networkDenied,
+}: {
+  value: Plugin;
+  networkDenied?: boolean;
+}) {
+  const { text, tone } = pluginOverview(value, networkDenied);
   return (
     <Badge
-      text={
-        value.cleanupPending || value.diagnostic === "plugin_cleanup_pending"
-          ? "清理未完成"
-          : pluginStates[value.status]
-      }
-      positive={["connected", "ready", "enabled"].includes(value.status)}
-      warning={
-        value.cleanupPending ||
-        ["error", "needs_setup", "auth_expired"].includes(value.status)
-      }
+      text={text}
+      positive={tone === "positive"}
+      warning={tone === "warning"}
     />
   );
 }
 
-const networkDenied =
-  "当前项目禁止联网。未发送测试请求。请开启项目的网络访问后重试。";
+type SetupAction = DetailAction | "check" | "authorize";
+type InlineResult = {
+  pluginId: string;
+  action: SetupAction;
+  optionId?: string;
+  phase: "working" | "success" | "failure" | "network";
+  text: string;
+};
+
+const networkCopy = {
+  authorize: "当前项目禁止联网。未发起授权。",
+  check: "当前项目禁止联网。未发送测试请求。",
+  probe_gh: "当前项目禁止联网。未检查 gh 状态。",
+} as const;
+
+function NetworkPolicy({ action }: { action: keyof typeof networkCopy }) {
+  return (
+    <div
+      className="clew-plugin-inline-result warning"
+      role="status"
+      data-testid={"plugin-network-denied-" + action}
+    >
+      <p>{st(networkCopy[action])}</p>
+      <p>
+        {st("检查 Clew 本机配置中的网络权限：")}{" "}
+        <code>~/.clew/config.json</code> · <code>permissions.network</code>
+      </p>
+    </div>
+  );
+}
+
+function ActionResult({
+  result,
+  actions,
+  optionId,
+}: {
+  result?: InlineResult;
+  actions: readonly SetupAction[];
+  optionId?: string;
+}) {
+  if (
+    !result ||
+    !actions.includes(result.action) ||
+    result.optionId !== optionId
+  )
+    return null;
+  if (result.phase === "network" && result.action in networkCopy)
+    return <NetworkPolicy action={result.action as keyof typeof networkCopy} />;
+  if (
+    !result.text ||
+    (result.phase === "working" &&
+      (result.action === "check" || result.action === "probe_gh"))
+  )
+    return null;
+  return (
+    <p
+      className={
+        "clew-plugin-inline-result" +
+        (result.phase === "failure" ? " warning" : "")
+      }
+      role={result.phase === "failure" ? "alert" : "status"}
+    >
+      {result.text}
+    </p>
+  );
+}
+
+const lifecycleActions = ["install", "enable", "disable", "uninstall"] as const;
+const credentialActions = ["credential_save", "credential_clear"] as const;
+const authorizeActions = ["authorize", "oauth_disconnect"] as const;
+
 function checkMessage(plugin?: Plugin) {
   if (plugin?.guided) {
     if (plugin.diagnostic === "plugin_mcp_owner_conflict")
       return st("同名的手动 MCP 服务仍在使用。没有修改该服务。");
-    if (plugin.diagnostic === "McpAccessDenied") return st(networkDenied);
+    if (isPluginNetworkDenied(plugin.diagnostic)) return st(networkCopy.check);
     return ""; // The checklist projects the classified results in their own rows.
   }
   if (plugin?.mcpStatus === "connected") return st("连接测试通过。");
-  if (plugin?.status === "needs_setup") return st("请先完成鉴权，再测试连接。");
+  if (
+    plugin?.diagnostic === "plugin_credential_required" ||
+    plugin?.status === "needs_setup"
+  )
+    return st("请先完成鉴权，再测试连接。");
   if (plugin?.status === "auth_expired") return st("授权已失效，请重新授权。");
-  if (plugin?.diagnostic === "McpAccessDenied") return st(networkDenied);
+  if (isPluginNetworkDenied(plugin?.diagnostic)) return st(networkCopy.check);
   if (plugin?.diagnostic === "plugin_mcp_owner_conflict")
     return st("同名的手动 MCP 服务仍在使用。没有修改该服务。");
   return st("连接测试未通过。可重试或检查网络与 API Key。");
@@ -162,7 +231,7 @@ function checkMessage(plugin?: Plugin) {
 
 function messageFor(error: unknown, checking: boolean) {
   const code = error instanceof Error ? error.message : "";
-  if (code.includes("McpAccessDenied")) return st(networkDenied);
+  if (isPluginNetworkDenied(code)) return st(networkCopy.check);
   if (code.includes("version_conflict"))
     return st("共享配置已更改，已重新读取。请核对后再操作。");
   if (
@@ -186,6 +255,7 @@ function PluginDetails({
   cancelAuthorization,
   disconnectAuthorization,
   authorizing,
+  outcome,
   back,
 }: {
   plugin: Plugin & { mcp: NonNullable<Plugin["mcp"]> };
@@ -202,6 +272,7 @@ function PluginDetails({
   cancelAuthorization: () => void;
   disconnectAuthorization: () => void;
   authorizing: boolean;
+  outcome?: InlineResult;
   back: () => void;
 }) {
   const api = window.clew;
@@ -230,6 +301,21 @@ function PluginDetails({
   const expired =
     plugin.authorization === "expired" || plugin.status === "auth_expired";
   const oauthUnavailable = plugin.authorization === "unavailable";
+  const checkBlocked =
+    required && (!plugin.hasCredential || expired)
+      ? expired
+        ? "更换 PAT 后可以测试连接。"
+        : "添加 PAT 后可以测试连接。"
+      : oauth && !connected
+        ? "完成授权后可以测试连接。"
+        : !projectId
+          ? "打开一个项目后可以测试连接。"
+          : undefined;
+  const knownNetworkBlock =
+    isPluginNetworkDenied(plugin.diagnostic) || outcome?.phase === "network";
+  const checkOutcome = outcome?.action === "check" ? outcome : undefined;
+  const canCheckGuided =
+    !!projectId && plugin.installed && plugin.enabled && !pending;
   const canStartOAuth =
     plugin.authorization === "signedOut" || plugin.authorization === "expired";
   const authTitle = authorizing
@@ -304,7 +390,11 @@ function PluginDetails({
             disabled={pending}
             onClick={() => void action("install")}
           >
-            {st("安装插件")}
+            {st(
+              outcome?.action === "install" && outcome.phase === "working"
+                ? "正在安装…"
+                : "安装插件",
+            )}
           </button>
         )}
         {(plugin.installed || plugin.cleanupPending) && (
@@ -325,11 +415,16 @@ function PluginDetails({
             <h2 tabIndex={-1} ref={heading}>
               {plugin.name}
             </h2>
-            <Badge text={authLabels[plugin.authKind]} />
+            <span className="clew-plugin-muted">
+              {st(authLabels[plugin.authKind])}
+            </span>
             <span className="clew-plugin-muted">v{plugin.version}</span>
           </div>
           <p className="cba-settings-row-description">{pluginCopy(plugin)}</p>
-          <PluginBadge value={plugin} />
+          <PluginBadge value={plugin} networkDenied={knownNetworkBlock} />
+          {guided && outcome?.phase !== "working" && (
+            <ActionResult result={outcome} actions={["install"]} />
+          )}
         </div>
       </header>
 
@@ -364,6 +459,7 @@ function PluginDetails({
               {st("确认卸载")}
             </button>
           </div>
+          <ActionResult result={outcome} actions={["uninstall"]} />
         </section>
       )}
 
@@ -377,74 +473,9 @@ function PluginDetails({
           onCheck={() => void check()}
         />
       )}
-
-      <section className="cba-settings-area">
-        <h3>{st("包含能力")}</h3>
-        <div className="cba-settings-card cba-settings-group">
-          <div className="cba-settings-row">
-            <div className="cba-settings-row-copy">
-              <div className="cba-settings-row-title">
-                MCP · <code>{plugin.mcp.id}</code>
-              </div>
-              <p className="cba-settings-row-description clew-plugin-endpoint">
-                {plugin.mcp.transport === "streamable_http"
-                  ? "Streamable HTTP · " + plugin.mcp.endpoint
-                  : st("本机命令行") + (guided ? " · " + guided.cli : "")}
-              </p>
-            </div>
-            <Badge
-              text={plugin.installed ? mcpStates[plugin.mcpStatus] : "未安装"}
-              positive={["connected", "ready"].includes(plugin.mcpStatus)}
-              warning={["error", "needs_setup", "auth_expired"].includes(
-                plugin.mcpStatus,
-              )}
-            />
-          </div>
-          {plugin.skill && (
-            <div className="cba-settings-row">
-              <div className="cba-settings-row-copy">
-                <div className="cba-settings-row-title">
-                  Skill · <code>{"$" + plugin.skill.name}</code>
-                </div>
-                <p className="cba-settings-row-description">
-                  {builtinPluginSkillDescription(
-                    plugin.skill,
-                    plugin.id,
-                    languageState().locale,
-                  )}
-                </p>
-              </div>
-              <Badge
-                text={skillStates[plugin.skillStatus]}
-                positive={plugin.skillStatus === "mounted"}
-                warning={plugin.skillStatus === "error"}
-              />
-            </div>
-          )}
-        </div>
-        {plugin.diagnostic === "plugin_mcp_owner_conflict" && (
-          <p className="cba-settings-footnote">
-            {st("同名的手动 MCP 服务仍在使用。没有修改该服务。")}
-          </p>
-        )}
-        {(plugin.cleanupPending ||
-          plugin.diagnostic === "plugin_cleanup_pending") && (
-          <p className="cba-settings-footnote">
-            {st("清理未完成，可重新执行卸载。")}
-          </p>
-        )}
-        {plugin.enabled &&
-          ["error", "needs_setup", "auth_expired"].includes(plugin.mcpStatus) &&
-          plugin.skillStatus === "mounted" && (
-            <p className="cba-settings-footnote">
-              {st(
-                guided
-                  ? "尚未完成本机设置，配套技能仍可使用。"
-                  : "MCP 未连接，配套技能仍可使用。",
-              )}
-            </p>
-          )}
-      </section>
+      {guided && checkOutcome?.phase === "failure" && (
+        <ActionResult result={checkOutcome} actions={["check"]} />
+      )}
 
       {!oauth && !guided && (
         <section className="cba-settings-area" data-testid="plugin-key-section">
@@ -475,7 +506,11 @@ function PluginDetails({
                 <div className="cba-settings-row-control">
                   <button
                     type="button"
-                    className="cba-settings-secondary"
+                    className={
+                      required && (!plugin.hasCredential || expired)
+                        ? "cba-settings-primary"
+                        : "cba-settings-secondary"
+                    }
                     disabled={pending}
                     onClick={() => setEditingKey(true)}
                   >
@@ -533,6 +568,7 @@ function PluginDetails({
                 </div>
               </form>
             )}
+            <ActionResult result={outcome} actions={credentialActions} />
           </div>
         </section>
       )}
@@ -546,18 +582,34 @@ function PluginDetails({
                 {st(ghLabels[ghStatus])}
               </div>
               <p className="cba-settings-row-description">
-                {st("检查可能联网，不会登录或更改 gh 配置。")}
+                {st(
+                  projectId
+                    ? "检查可能联网，不会登录或更改 gh 配置。"
+                    : "打开一个项目后可以检查 gh 状态。",
+                )}
               </p>
             </div>
             <button
               type="button"
               className="cba-settings-secondary"
-              disabled={pending || !plugin.installed}
+              disabled={pending || !plugin.installed || !projectId}
+              aria-busy={
+                outcome?.action === "probe_gh" && outcome.phase === "working"
+              }
               onClick={() => void action("probe_gh")}
             >
-              {st("检查 gh 状态")}
+              {st(
+                outcome?.action === "probe_gh" && outcome.phase === "working"
+                  ? "检测中…"
+                  : "检查 gh 状态",
+              )}
             </button>
           </div>
+          {outcome?.action === "probe_gh" ? (
+            <ActionResult result={outcome} actions={["probe_gh"]} />
+          ) : (
+            ghStatus === "networkDenied" && <NetworkPolicy action="probe_gh" />
+          )}
         </section>
       )}
 
@@ -592,7 +644,7 @@ function PluginDetails({
                   {!connected && (
                     <button
                       type="button"
-                      className="cba-settings-secondary"
+                      className="cba-settings-primary"
                       disabled={
                         pending ||
                         !projectId ||
@@ -619,8 +671,98 @@ function PluginDetails({
               )}
             </div>
           </div>
+          <ActionResult result={outcome} actions={authorizeActions} />
         </section>
       )}
+
+      <section className="cba-settings-area">
+        <h3>{st("包含能力")}</h3>
+        <div className="cba-settings-card cba-settings-group">
+          <div className="cba-settings-row">
+            <div className="cba-settings-row-copy">
+              <div className="cba-settings-row-title">
+                MCP · <code>{plugin.mcp.id}</code>
+              </div>
+              <p className="cba-settings-row-description clew-plugin-endpoint">
+                {plugin.mcp.transport === "streamable_http"
+                  ? "Streamable HTTP · " + plugin.mcp.endpoint
+                  : st("本机命令行") + (guided ? " · " + guided.cli : "")}
+              </p>
+            </div>
+            <Badge
+              text={
+                plugin.installed
+                  ? !guided &&
+                    (isPluginNetworkDenied(plugin.diagnostic) ||
+                      checkOutcome?.phase === "network")
+                    ? "未检测"
+                    : mcpStates[plugin.mcpStatus]
+                  : "未安装"
+              }
+              positive={
+                !knownNetworkBlock &&
+                ["connected", "ready"].includes(plugin.mcpStatus)
+              }
+              warning={
+                !knownNetworkBlock &&
+                ["error", "needs_setup", "auth_expired"].includes(
+                  plugin.mcpStatus,
+                )
+              }
+            />
+          </div>
+          {plugin.skill && (
+            <div className="cba-settings-row">
+              <div className="cba-settings-row-copy">
+                <div className="cba-settings-row-title">
+                  Skill · <code>{"$" + plugin.skill.name}</code>
+                </div>
+                <p className="cba-settings-row-description">
+                  {builtinPluginSkillDescription(
+                    plugin.skill,
+                    plugin.id,
+                    languageState().locale,
+                  )}
+                </p>
+                {guided && (
+                  <p className="cba-settings-row-description">
+                    {st(
+                      "此技能只提供读取与设置指引。写入由单独启用的工具处理。",
+                    )}
+                  </p>
+                )}
+              </div>
+              <Badge
+                text={skillStates[plugin.skillStatus]}
+                positive={plugin.skillStatus === "mounted"}
+                warning={plugin.skillStatus === "error"}
+              />
+            </div>
+          )}
+        </div>
+        {plugin.diagnostic === "plugin_mcp_owner_conflict" && (
+          <p className="cba-settings-footnote">
+            {st("同名的手动 MCP 服务仍在使用。没有修改该服务。")}
+          </p>
+        )}
+        {(plugin.cleanupPending ||
+          plugin.diagnostic === "plugin_cleanup_pending") && (
+          <p className="cba-settings-footnote">
+            {st("清理未完成，可重新执行卸载。")}
+          </p>
+        )}
+        {plugin.enabled &&
+          ["error", "needs_setup", "auth_expired"].includes(plugin.mcpStatus) &&
+          plugin.skillStatus === "mounted" && (
+            <p className="cba-settings-footnote">
+              {st(
+                guided
+                  ? "尚未完成本机设置，配套技能仍可使用。"
+                  : "MCP 未连接，配套技能仍可使用。",
+              )}
+            </p>
+          )}
+      </section>
 
       {plugin.options.length > 0 && (
         <section
@@ -664,6 +806,54 @@ function PluginDetails({
                         {catalogText(option.description, option.descriptionZh)}
                       </p>
                     )}
+                    {guided &&
+                      option.value &&
+                      !serviceOff &&
+                      (writeState === "scopeInsufficient" ||
+                        writeState === "recheck") && (
+                        <>
+                          <p className="cba-settings-row-description">
+                            {st(
+                              writeState === "scopeInsufficient"
+                                ? "读取仍可用。复制授权命令，在终端为所选服务完成授权后重新检测。"
+                                : "先重新检测本机是否已有写入权限。",
+                            )}
+                          </p>
+                          <div className="clew-plugin-write-actions">
+                            {writeState === "scopeInsufficient" && (
+                              <div className="clew-plugin-guide-command">
+                                <code>{guided.loginCommand}</code>
+                                <CopyText
+                                  text={guided.loginCommand}
+                                  label={st("复制授权命令")}
+                                  compact
+                                />
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              className="cba-settings-secondary"
+                              aria-busy={checking}
+                              disabled={!canCheckGuided}
+                              onClick={() => void check()}
+                            >
+                              {st(checking ? "检测中…" : "重新检测")}
+                            </button>
+                          </div>
+                          {checkOutcome?.phase === "failure" &&
+                            checkOutcome.text && (
+                              <ActionResult
+                                result={checkOutcome}
+                                actions={["check"]}
+                              />
+                            )}
+                        </>
+                      )}
+                    <ActionResult
+                      result={outcome}
+                      actions={["set_options"]}
+                      optionId={option.id}
+                    />
                   </div>
                   <div className="cba-settings-row-control">
                     {writeState &&
@@ -734,6 +924,11 @@ function PluginDetails({
                       </label>
                     ))}
                   </div>
+                  <ActionResult
+                    result={outcome}
+                    actions={["set_options"]}
+                    optionId={option.id}
+                  />
                 </fieldset>
               );
             })}
@@ -761,21 +956,49 @@ function PluginDetails({
         </div>
       </section>
 
-      {plugin.enabled && !projectId && !guided && (
-        <p className="cba-settings-footnote">
-          {st("打开一个项目后可以测试连接。")}
-        </p>
+      {plugin.enabled && !guided && (
+        <section
+          className="cba-settings-area"
+          data-testid="plugin-network-check"
+        >
+          <div className="cba-settings-card cba-settings-row">
+            <div className="cba-settings-row-copy">
+              <h3 className="cba-settings-row-title">{st("连接测试")}</h3>
+              <p
+                className="cba-settings-row-description"
+                id="clew-plugin-check-reason"
+              >
+                {st(checkBlocked ?? "检查连接和可用工具，不调用工具。")}
+              </p>
+              {checkOutcome ? (
+                <ActionResult result={checkOutcome} actions={["check"]} />
+              ) : (
+                isPluginNetworkDenied(plugin.diagnostic) && (
+                  <NetworkPolicy action="check" />
+                )
+              )}
+            </div>
+            <button
+              type="button"
+              className={
+                checkBlocked ? "cba-settings-secondary" : "cba-settings-primary"
+              }
+              disabled={pending || !!checkBlocked}
+              aria-describedby="clew-plugin-check-reason"
+              aria-busy={checking}
+              onClick={() => void check()}
+            >
+              {st(checking ? "检测中…" : "测试连接")}
+            </button>
+          </div>
+        </section>
       )}
       <div className="clew-plugin-footer">
-        {plugin.enabled && !guided && (
-          <button
-            type="button"
-            className="cba-settings-secondary"
-            disabled={pending || !projectId}
-            onClick={() => void check()}
-          >
-            {st("测试连接")}
-          </button>
+        {!confirmUninstall && (
+          <ActionResult
+            result={outcome}
+            actions={guided ? ["enable", "disable"] : lifecycleActions}
+          />
         )}
         {(plugin.cleanupPending || guided) &&
         !plugin.installed ? null : !plugin.installed ? (
@@ -823,6 +1046,8 @@ export function ExtensionSettings({
   const [state, setState] = useState<PluginSettings>();
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [flowPolicy, setFlowPolicy] = useState(false);
+  const [outcome, setOutcome] = useState<InlineResult>();
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -830,7 +1055,10 @@ export function ExtensionSettings({
   const oauthAttempt = useRef<{ id: string; cancelled: boolean } | undefined>(
     undefined,
   );
-  const [gh, setGh] = useState<Record<string, PluginGhStatus>>({});
+  const [gh, setGh] = useState<{
+    projectId: string;
+    items: Record<string, PluginGhStatus>;
+  }>();
 
   const busy = useRef(false);
   const writing = useRef(onWriting);
@@ -875,9 +1103,13 @@ export function ExtensionSettings({
   }, [pending, childBusy]);
 
   const selectedPlugin = state?.items.find((item) => item.id === selectedId);
+  const ghStatus =
+    selectedPlugin && gh && gh.projectId === projectId
+      ? gh.items[selectedPlugin.id]
+      : undefined;
   const plugin =
-    selectedPlugin && gh[selectedPlugin.id]
-      ? { ...selectedPlugin, ghStatus: gh[selectedPlugin.id] }
+    selectedPlugin && ghStatus
+      ? { ...selectedPlugin, ghStatus }
       : selectedPlugin;
   function openDetail(id: string, origin?: HTMLElement) {
     if (busy.current || childBusy) return;
@@ -887,6 +1119,8 @@ export function ExtensionSettings({
     selected.current = id;
     setSelectedId(id);
     setError("");
+    setOutcome(undefined);
+    setFlowPolicy(false);
     setMessage("");
   }
   function closeDetail() {
@@ -899,6 +1133,8 @@ export function ExtensionSettings({
     setPortablePreview(undefined);
     setMessage("");
     setError("");
+    setOutcome(undefined);
+    setFlowPolicy(false);
   }
   useLayoutEffect(() => {
     const scroll = pane.current?.closest(".cba-settings-main");
@@ -953,12 +1189,18 @@ export function ExtensionSettings({
     setExternalPreview(undefined);
     setPortablePreview(undefined);
     setError("");
+    setOutcome(undefined);
+    setFlowPolicy(false);
     setMessage("");
   }
 
   function externalProblem(problem: unknown) {
     const code = problem instanceof Error ? problem.message : "";
     if (code.includes("confirmation_cancelled")) return;
+    if (isPluginNetworkDenied(code)) {
+      setFlowPolicy(true);
+      return;
+    }
     if (code.includes("version_conflict")) {
       setExternalPreview(undefined);
       setPortablePreview(undefined);
@@ -968,13 +1210,16 @@ export function ExtensionSettings({
     }
     const copy: [RegExp, string][] = [
       [
-        /McpAccessDenied|mcp_access_denied|network_denied|network_disabled/i,
-        "当前项目禁止联网。未发出请求。",
+        /oauth_policy_denied/,
+        "访问为当前服务所禁止。请检查项目权限或服务安全设置。",
       ],
       [/plugin_review_expired/, "此预览已过期，请重新读取。"],
       [/plugin_export_exists/, "文件已存在。请另选一个文件名。"],
       [/plugin_import_too_large/, "JSON 文件超过允许大小。"],
-      [/mcp_project_required/, "打开一个项目后可以连接外部 MCP 服务。"],
+      [
+        /(?:mcp|plugin)_project_required/,
+        "打开一个项目后可以连接外部 MCP 服务。",
+      ],
       [
         /owner_conflict|collision|mcp_server_exists/,
         "插件或服务的标识冲突。未覆盖现有设置。",
@@ -1000,6 +1245,7 @@ export function ExtensionSettings({
     busy.current = true;
     setPending(true);
     setError("");
+    setFlowPolicy(false);
     setMessage("");
     try {
       const result = await request();
@@ -1067,6 +1313,31 @@ export function ExtensionSettings({
     setChecking(kind === "check");
     setError("");
     setMessage("");
+    setFlowPolicy(false);
+    const optionId = options && Object.keys(options)[0];
+    const feedback = (phase: InlineResult["phase"], text: string) => {
+      if (!item.external) {
+        setOutcome({ pluginId: item.id, action: kind, optionId, phase, text });
+      } else if (phase === "network") {
+        setFlowPolicy(true);
+      } else if (phase === "failure") {
+        setError(text);
+      } else if (phase === "success") {
+        setMessage(text);
+      }
+    };
+    feedback(
+      "working",
+      st(
+        kind === "check" || kind === "probe_gh"
+          ? "检测中…"
+          : kind === "install"
+            ? "正在安装…"
+            : kind === "uninstall"
+              ? "正在卸载…"
+              : "正在保存…",
+      ),
+    );
     try {
       if (kind === "probe_gh") {
         const result = await api.pluginsGhStatus(
@@ -1074,7 +1345,16 @@ export function ExtensionSettings({
           state.version,
           item.id,
         );
-        setGh((previous) => ({ ...previous, [item.id]: result.status }));
+        if (projectId) {
+          setGh((previous) => ({
+            projectId,
+            items: {
+              ...(previous?.projectId === projectId ? previous.items : {}),
+              [item.id]: result.status,
+            },
+          }));
+        }
+        feedback(result.status === "networkDenied" ? "network" : "success", "");
         return true;
       }
       const next =
@@ -1092,17 +1372,26 @@ export function ExtensionSettings({
       setState(next);
       const result = next.items.find((e) => e.id === item.id);
       if (kind === "uninstall" && result?.cleanupPending) {
-        setError(st("清理未完成，可重新执行卸载。"));
+        feedback("failure", st("清理未完成，可重新执行卸载。"));
         return false;
       }
       if (kind === "uninstall" && selected.current === item.id) {
         busy.current = false;
         closeDetail();
+        setMessage(st("插件已卸载。"));
+        return true;
       }
       if (kind === "check") {
-        setMessage(checkMessage(result));
+        if (isPluginNetworkDenied(result?.diagnostic)) {
+          feedback("network", "");
+        } else {
+          const ok =
+            result?.mcpStatus === "connected" || result?.mcpStatus === "ready";
+          feedback(ok ? "success" : "failure", checkMessage(result));
+        }
       } else {
-        setMessage(
+        feedback(
+          "success",
           st(
             {
               install: "插件已安装并启用。",
@@ -1134,7 +1423,9 @@ export function ExtensionSettings({
         const actual = await api.pluginsSettings(projectId).catch(() => null);
         if (actual) setState(actual);
       }
-      setError(messageFor(problem, kind === "check"));
+      if (kind === "check" && isPluginNetworkDenied(problem))
+        feedback("network", "");
+      else feedback("failure", messageFor(problem, kind === "check"));
       return false;
     } finally {
       busy.current = false;
@@ -1152,6 +1443,9 @@ export function ExtensionSettings({
     setAuthorizing(true);
     setError("");
     setMessage("");
+    const feedback = (phase: InlineResult["phase"], text: string) =>
+      setOutcome({ pluginId: item.id, action: "authorize", phase, text });
+    feedback("working", "");
     try {
       const next = await api.pluginsOAuthStart(
         projectId,
@@ -1159,27 +1453,39 @@ export function ExtensionSettings({
         item.id,
         attempt.id,
       );
-      if (attempt.cancelled) return;
+      if (attempt.cancelled) {
+        feedback("success", st("已取消授权。"));
+        return;
+      }
       setState(next);
       const actual = next.items.find((row) => row.id === item.id);
       if (actual?.authorization === "authorized" || actual?.hasCredential)
-        setMessage(st("已完成授权。"));
-      else setError(st("未能完成授权，请重试。"));
+        feedback("success", st("已完成授权。"));
+      else feedback("failure", st("未能完成授权，请重试。"));
     } catch (problem) {
       if (
         attempt.cancelled ||
         (problem instanceof Error &&
           /(?:confirmation|oauth)_cancelled/.test(problem.message))
       )
-        setMessage(st("已取消授权。"));
+        feedback("success", st("已取消授权。"));
+      else if (isPluginNetworkDenied(problem)) feedback("network", "");
       else if (
         problem instanceof Error &&
         problem.message.includes("version_conflict")
       ) {
         const next = await api.pluginsSettings(projectId).catch(() => null);
         if (next) setState(next);
-        setError(messageFor(problem, false));
-      } else setError(st("未能完成授权，请重试。"));
+        feedback("failure", messageFor(problem, false));
+      } else if (
+        problem instanceof Error &&
+        /\boauth_policy_denied\b/.test(problem.message)
+      )
+        feedback(
+          "failure",
+          st("访问为当前服务所禁止。请检查项目权限或服务安全设置。"),
+        );
+      else feedback("failure", st("未能完成授权，请重试。"));
     } finally {
       oauthAttempt.current = undefined;
       busy.current = false;
@@ -1196,7 +1502,13 @@ export function ExtensionSettings({
       await api.pluginsOAuthCancel(attempt.id);
     } catch {
       attempt.cancelled = false;
-      setError(st("未能取消授权。"));
+      if (selected.current)
+        setOutcome({
+          pluginId: selected.current,
+          action: "authorize",
+          phase: "failure",
+          text: st("未能取消授权。"),
+        });
     }
   }
 
@@ -1217,22 +1529,10 @@ export function ExtensionSettings({
       [next]?.focus();
   }
 
-  const visible = (state?.items ?? []).filter((item) => {
-    const needle = query.trim().toLocaleLowerCase();
-    return (
-      (!installedOnly || item.installed) &&
-      (!needle ||
-        [
-          item.name,
-          item.description,
-          pluginCopy(item),
-          item.mcp?.id ?? "",
-          ...(item.external?.services.map((service) => service.id) ?? []),
-        ].some((value) => value.toLocaleLowerCase().includes(needle)))
-    );
-  });
-  const installed = visible.filter(
-    (item) => item.installed || (item.external && item.cleanupPending),
+  const { installed, catalog, empty } = pluginGroups(
+    state?.items ?? [],
+    query,
+    installedOnly,
   );
 
   return (
@@ -1246,6 +1546,8 @@ export function ExtensionSettings({
           <InstallExternal
             preview={externalPreview}
             pending={pending}
+            policyDenied={flowPolicy}
+            completion={message}
             back={closeDetail}
             inspect={inspect}
             choose={(entry) => {
@@ -1283,6 +1585,8 @@ export function ExtensionSettings({
             mode={workflow}
             preview={portablePreview}
             pending={pending}
+            policyDenied={flowPolicy}
+            completion={message}
             back={closeDetail}
             choose={pickPortable}
             apply={() => {
@@ -1293,7 +1597,7 @@ export function ExtensionSettings({
                 (next) => {
                   if (!next) return;
                   setState(next);
-                  closeDetail();
+                  setPortablePreview(undefined);
                   setMessage(st("插件期望状态已导入。"));
                 },
               );
@@ -1345,6 +1649,14 @@ export function ExtensionSettings({
           >
             {tab === "plugins" && (
               <>
+                {message && (
+                  <p
+                    className="cba-settings-footnote clew-plugin-list-receipt"
+                    role="status"
+                  >
+                    {message}
+                  </p>
+                )}
                 <div className="clew-plugin-toolbar">
                   <label className="search-box">
                     <Icon n="search" size={15} />
@@ -1427,6 +1739,11 @@ export function ExtensionSettings({
                               <button
                                 type="button"
                                 className="clew-plugin-item"
+                                data-testid={
+                                  item.external
+                                    ? "plugin-installed-" + item.id
+                                    : "plugin-catalog-" + item.id
+                                }
                                 disabled={pending}
                                 onClick={(event) =>
                                   openDetail(item.id, event.currentTarget)
@@ -1437,9 +1754,6 @@ export function ExtensionSettings({
                                   <span className="clew-plugin-title">
                                     <strong>{item.name}</strong>
                                     <PluginBadge value={item} />
-                                    <Badge
-                                      text={st(authLabels[item.authKind])}
-                                    />
                                   </span>
                                   <span className="cba-settings-row-description">
                                     {pluginCopy(item)}
@@ -1451,6 +1765,7 @@ export function ExtensionSettings({
                                   type="button"
                                   className="cba-settings-secondary"
                                   disabled={pending}
+                                  data-testid={"plugin-configure-" + item.id}
                                   onClick={(event) =>
                                     openDetail(item.id, event.currentTarget)
                                   }
@@ -1472,58 +1787,82 @@ export function ExtensionSettings({
                                   }
                                 />
                               </div>
+                              {outcome?.pluginId === item.id && (
+                                <ActionResult
+                                  result={outcome}
+                                  actions={lifecycleActions}
+                                />
+                              )}
                             </div>
                           ))}
                         </div>
                       </section>
                     )}
-                    {!installedOnly && (
+                    {empty === "first_install" && (
+                      <div
+                        className="cba-settings-card clew-plugin-list-empty"
+                        data-testid="plugin-empty-installed"
+                      >
+                        <p>{st("尚未安装插件。")}</p>
+                        {installedOnly ? (
+                          <button
+                            type="button"
+                            className="cba-settings-secondary"
+                            onClick={() => setInstalledOnly(false)}
+                          >
+                            {st("查看内置目录")}
+                          </button>
+                        ) : (
+                          <span>
+                            {st("可在内置目录查看插件，或安装外部插件。")}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {catalog.length > 0 && (
                       <section className="cba-settings-area">
                         <h3>{st("内置目录")}</h3>
                         <div className="clew-plugin-catalog">
-                          {visible
-                            .filter((item) => !item.external)
-                            .map((item) => (
-                              <button
-                                type="button"
-                                className="cba-settings-card clew-plugin-catalog-card"
-                                data-testid={"plugin-catalog-" + item.id}
-                                key={item.id}
-                                disabled={pending}
-                                onClick={(event) =>
-                                  openDetail(item.id, event.currentTarget)
-                                }
-                              >
-                                <span className="clew-plugin-card-ident">
-                                  <PluginIcon name={item.icon} />
-                                  <span>
-                                    <strong>{item.name}</strong>
-                                    <small>
-                                      {item.skill ? "1 MCP · 1 Skill" : "1 MCP"}
-                                    </small>
-                                  </span>
-                                  <span className="clew-plugin-card-action">
-                                    {item.cleanupPending || item.installed ? (
-                                      <PluginBadge value={item} />
-                                    ) : (
-                                      st("安装")
-                                    )}
-                                  </span>
+                          {catalog.map((item) => (
+                            <button
+                              type="button"
+                              className="cba-settings-card clew-plugin-catalog-card"
+                              data-testid={"plugin-catalog-" + item.id}
+                              key={item.id}
+                              disabled={pending}
+                              onClick={(event) =>
+                                openDetail(item.id, event.currentTarget)
+                              }
+                            >
+                              <span className="clew-plugin-card-ident">
+                                <PluginIcon name={item.icon} />
+                                <span>
+                                  <strong>{item.name}</strong>
+                                  <small>
+                                    {item.skill ? "1 MCP · 1 Skill" : "1 MCP"}
+                                  </small>
                                 </span>
-                                <span className="cba-settings-row-description">
-                                  {pluginCopy(item)}
+                                <span className="clew-plugin-card-action">
+                                  {st("查看插件")}
                                 </span>
-                                <span className="clew-plugin-card-foot">
-                                  <Badge text={st(authLabels[item.authKind])} />
-                                  <span>v{item.version}</span>
-                                </span>
-                              </button>
-                            ))}
+                              </span>
+                              <span className="cba-settings-row-description">
+                                {pluginCopy(item)}
+                              </span>
+                              <span className="clew-plugin-card-foot">
+                                <span>{st(authLabels[item.authKind])}</span>
+                                <span>v{item.version}</span>
+                              </span>
+                            </button>
+                          ))}
                         </div>
                       </section>
                     )}
-                    {!visible.length && (
-                      <p className="cba-settings-footnote">
+                    {empty === "no_matches" && (
+                      <p
+                        className="cba-settings-footnote"
+                        data-testid="plugin-empty-search"
+                      >
                         {st("没有匹配的插件。")}
                       </p>
                     )}
@@ -1630,6 +1969,8 @@ export function ExtensionSettings({
             enabled={plugin.enabled}
             cleanupPending={plugin.cleanupPending}
             pluginStatus={plugin.status}
+            policyDenied={flowPolicy}
+            completion={message}
             problem={externalProblem}
             update={setState}
             restore={restorePlugin}
@@ -1653,25 +1994,16 @@ export function ExtensionSettings({
                 void change(plugin, "oauth_disconnect")
               }
               authorizing={authorizing}
+              outcome={outcome?.pluginId === plugin.id ? outcome : undefined}
               check={() => change(plugin, "check")}
               back={closeDetail}
             />
           )
         ))
       )}
-      {pending && (
-        <p className="cba-settings-footnote" role="status">
-          {st("正在处理…")}
-        </p>
-      )}
       {error && (
         <p className="cba-settings-error" role="alert">
           {error}
-        </p>
-      )}
-      {message && (
-        <p className="cba-settings-footnote" role="status">
-          {message}
         </p>
       )}
     </div>

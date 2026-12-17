@@ -34,6 +34,7 @@ process.exit(
       "test/credential-input.test.mjs",
       "test/plugin-settings.test.mjs",
       "test/external-plugin-settings.test.mjs",
+      "test/plugin-ux-surface.test.mjs",
       "test/builtin-plugin-skill-copy.test.mjs",
       "dist/tests/shell-ui-persistence.test.cjs",
       "dist/tests/delivery-coordinator.test.cjs",

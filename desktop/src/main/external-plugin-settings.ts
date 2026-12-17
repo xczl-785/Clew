@@ -6,6 +6,8 @@ import type {
   ExternalSource,
   PluginImportPreview,
   PluginPortableFacts,
+  PluginPortableDetail,
+  PluginPortablePrerequisite,
   PluginSettings,
 } from "../shared.ts";
 
@@ -237,7 +239,13 @@ function portableFacts(value: unknown, id: string): PluginPortableFacts {
   if (row.kind === "builtin") {
     const options = extObject(row.options ?? {});
     const facts: PluginPortableFacts = { enabled: row.enabled, options: {} };
-    for (const key of ["readonly", "drive", "gmail"] as const) {
+    for (const key of [
+      "readonly",
+      "drive",
+      "gmail",
+      "drive_write",
+      "gmail_write",
+    ] as const) {
       if (options[key] === undefined) continue;
       if (typeof options[key] !== "boolean") throw invalid();
       facts.options![key] = options[key];
@@ -280,6 +288,60 @@ function portableFacts(value: unknown, id: string): PluginPortableFacts {
       (service) => service.serverId,
     ),
   };
+}
+
+const detailFields = [
+  "enabled",
+  "drive",
+  "gmail",
+  "drive_write",
+  "gmail_write",
+  "readonly",
+  "toolsets",
+  "wanted_tools",
+  "local_tools",
+  "builtin_tools",
+] as const;
+const prerequisiteKinds = [
+  "package_required",
+  "local_tool_confirmation",
+  "workspace_check_required",
+  "drive_write_scope_required",
+  "gmail_write_scope_required",
+  "credentials_required",
+  "oauth_required",
+] as const;
+function portableDetail(value: unknown): PluginPortableDetail {
+  const row = extObject(value);
+  const field = enumValue(row.field, detailFields);
+  const isTools =
+    field === "wanted_tools" ||
+    field === "local_tools" ||
+    field === "builtin_tools";
+  if (!isTools && row.serverId != null) throw invalid();
+  const read = (input: unknown): PluginPortableDetail["before"] => {
+    if (input === null) return null;
+    if (field === "toolsets") {
+      return unique(
+        list(input, 3, (part) =>
+          enumValue(part, ["repos", "issues", "pull_requests"]),
+        ),
+        String,
+      );
+    }
+    if (isTools) return unique(list(input, 32, toolName), String);
+    if (typeof input === "boolean") return input;
+    throw invalid();
+  };
+  return {
+    field,
+    ...(isTools ? { serverId: extId(row.serverId) } : {}),
+    before: read(row.before),
+    after: read(row.after),
+  };
+}
+function portablePrerequisite(value: unknown): PluginPortablePrerequisite {
+  return enumValue(value, prerequisiteKinds);
 }
 
 type InstallArgs = {
@@ -863,6 +925,14 @@ export function createExternalPluginHandlers(host: Host) {
                 ...(row.previous
                   ? { previous: portableFacts(row.previous, extId(row.id)) }
                   : {}),
+                details: unique(
+                  list(row.details, 64, portableDetail),
+                  (detail) => detail.field + ":" + (detail.serverId ?? ""),
+                ),
+                prerequisites: unique(
+                  list(row.prerequisites, 7, portablePrerequisite),
+                  String,
+                ),
               };
             }),
             (row) => row.id,

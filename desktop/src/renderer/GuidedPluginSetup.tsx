@@ -75,11 +75,18 @@ export function GuidedPluginSetup({
   const inactive = !plugin.installed || !plugin.enabled;
   const canCheck = projectId && !inactive && !pending;
   const [cli, auth, connection] = states[setup.state];
-  const needsWriteScope = Object.values(setup.writeState).includes(
-    "scopeInsufficient",
-  );
+  const writeStates = Object.values(setup.writeState);
+  const readsReady = setup.state === "ready" && plugin.mcpStatus === "ready";
+  const needsWriteScope =
+    readsReady && writeStates.includes("scopeInsufficient");
+  const needsWriteCheck = readsReady && writeStates.includes("recheck");
+  const writeIncomplete = needsWriteScope || needsWriteCheck;
   const authChanged = setup.diagnostic === "guided_auth_changed";
-  const authState: Badge = authChanged ? ["本机授权已变化", "warning"] : auth;
+  const authState: Badge = authChanged
+    ? ["本机授权已变化", "warning"]
+    : writeIncomplete
+      ? ["读取已授权", "positive"]
+      : auth;
   const nextAction = !plugin.installed
     ? "安装插件后，可在这里检测。"
     : !plugin.enabled
@@ -106,7 +113,9 @@ export function GuidedPluginSetup({
         ? plugin.mcpStatus === "error"
           ? ["检测未通过", "warning"]
           : ["未连接"]
-        : connection;
+        : writeIncomplete
+          ? ["读取检查通过", "positive"]
+          : connection;
   const steps = [
     {
       title: "安装本机 CLI",
@@ -153,20 +162,27 @@ export function GuidedPluginSetup({
       body: (
         <>
           <p className="cba-settings-row-description">{st(nextAction)}</p>
-          {!inactive && needsWriteScope && (
+          {!inactive && writeIncomplete && (
             <p
               className="cba-settings-row-description"
               role="status"
               data-testid="guided-write-scope"
             >
               {st(
-                "本机写入权限不足，读取仍可用。请在终端运行第 2 步的授权命令，再重新检测。",
+                needsWriteScope
+                  ? "读取仍可用。写入待授权，处理入口在对应开关旁。"
+                  : "读取仍可用。写入待检测，处理入口在对应开关旁。",
               )}
             </p>
           )}
           <button
             type="button"
-            className="cba-settings-secondary"
+            className={
+              !readsReady && !inactive
+                ? "cba-settings-primary"
+                : "cba-settings-secondary"
+            }
+            aria-busy={checking}
             onClick={onCheck}
             disabled={!canCheck}
           >

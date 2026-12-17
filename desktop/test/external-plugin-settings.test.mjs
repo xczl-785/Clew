@@ -102,7 +102,14 @@ function fixture(overrides = {}) {
         case "pluginsPortablePreview":
           return {
             version: request.version,
-            changes: [{ id: "weather-notes", kind: "add" }],
+            changes: [
+              {
+                id: "weather-notes",
+                kind: "add",
+                details: [],
+                prerequisites: [],
+              },
+            ],
           };
         case "pluginsExternalProbe":
           return {
@@ -278,7 +285,9 @@ test("portable files stay native and application can only use the exact previewe
   const { handlers, calls, writes } = fixture();
   const preview = await handlers.pluginsPortablePreview(undefined, "rev1");
   assert.equal("content" in preview, false);
-  assert.deepEqual(preview.changes, [{ id: "weather-notes", kind: "add" }]);
+  assert.deepEqual(preview.changes, [
+    { id: "weather-notes", kind: "add", details: [], prerequisites: [] },
+  ]);
   await assert.rejects(async () =>
     handlers.pluginsPortableImport(undefined, preview.ticket, "{}"),
   );
@@ -294,6 +303,45 @@ test("portable files stay native and application can only use the exact previewe
     /plugin_import_too_large/,
   );
   assert.equal(rejected.calls.length, 0);
+});
+
+test("canonical before/after details and local prerequisites cross IPC without arbitrary sidecar data", async () => {
+  const detail = { field: "drive_write", before: false, after: true };
+  const tools = {
+    field: "local_tools",
+    serverId: "weather_mcp",
+    before: ["weather_read"],
+    after: [],
+  };
+  const row = {
+    id: "weather-notes",
+    kind: "update",
+    details: [detail, tools],
+    prerequisites: ["drive_write_scope_required", "local_tool_confirmation"],
+  };
+  const get = (changes) =>
+    fixture({
+      query: async ({ version }) => ({ version, changes }),
+    }).handlers.pluginsPortablePreview(undefined, "rev1");
+  const before = await get([
+    {
+      ...row,
+      token: "must not cross IPC",
+      details: [{ ...detail, token: "private" }, tools],
+    },
+  ]);
+  assert.deepEqual(before.changes, [row]);
+  for (const bad of [
+    { ...row, details: undefined },
+    { ...row, details: [{ ...detail, after: ["false"] }] },
+    { ...row, details: [{ ...tools, after: ["*"] }] },
+    { ...row, details: [{ ...tools, serverId: undefined }] },
+    { ...row, details: [{ ...detail, serverId: "weather_mcp" }] },
+    { ...row, details: [{ ...detail, field: "unknown" }] },
+    { ...row, details: [detail, detail] },
+    { ...row, prerequisites: ["raw-oauth-token"] },
+  ])
+    await assert.rejects(() => get([bad]), /invalid_data_reply/);
 });
 
 test("probe is independent of enabled tool selection; wildcards and duplicates are rejected", async () => {
