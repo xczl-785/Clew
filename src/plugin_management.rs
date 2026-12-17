@@ -610,6 +610,57 @@ mod tests {
         assert_eq!(after.mcp.servers[ID], manual);
     }
 
+    #[cfg(target_os = "macos")]
+    use crate::credentials::PrivateMcpTestVault;
+
+    #[cfg(target_os = "macos")]
+    impl PluginCredentials for PrivateMcpTestVault {
+        fn create(&self, secret: &str) -> Result<String, &'static str> {
+            self.create(secret).map_err(|_| "private_keychain_write")
+        }
+        fn clear(&self, reference: &str) -> Result<(), &'static str> {
+            self.delete(reference)
+                .map_err(|_| "private_keychain_delete")
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn plugin_native_keychain_write_read_disable_reenable_and_exact_erase() {
+        let f = Fixture::new();
+        let vault = PrivateMcpTestVault::new().expect("isolated native keychain");
+        let apply = |action, secret| {
+            edit_with(&f.store, &f.root, &f.version(), ID, action, secret, &vault).unwrap()
+        };
+        let secret = "ctx7sk-isolated-native-test";
+        apply(Action::Install, None);
+        let saved = apply(Action::CredentialSave, Some(secret));
+        let doc = load(&f.store, None)
+            .unwrap()
+            .document
+            .unwrap_or_else(|_| panic!("valid document"));
+        let reference = bearer(owned_mcp(&doc).unwrap()).unwrap();
+        assert_eq!(vault.read(reference).unwrap().as_deref(), Some(secret));
+        assert!(!crate::credentials::valid_reference(reference));
+        assert!(!saved.to_string().contains(secret));
+        assert!(
+            !fs::read_to_string(f.root.config_path())
+                .unwrap()
+                .contains(secret)
+        );
+        assert_eq!(
+            apply(Action::Disable, None)["items"][0]["hasCredential"],
+            true
+        );
+        assert_eq!(vault.read(reference).unwrap().as_deref(), Some(secret));
+        assert_eq!(apply(Action::Enable, None)["items"][0]["enabled"], true);
+        assert_eq!(
+            apply(Action::Uninstall, None)["items"][0]["status"],
+            "not_installed"
+        );
+        assert!(vault.read(reference).unwrap().is_none());
+    }
+
     #[test]
     fn reserved_server_manual_collision_and_pending_uninstall_never_erase_other_records() {
         let f = Fixture::new();

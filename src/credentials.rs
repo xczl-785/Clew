@@ -26,6 +26,8 @@ pub(crate) struct SystemCredentials;
 
 // The MCP account is a protected record in a separate native namespace. It
 // must never be accepted as a model credential reference or expose that key.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use macos::PrivateMcpTestVault;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{mcp_clear, mcp_read, mcp_write};
 
@@ -351,6 +353,46 @@ mod macos {
                 insert_exact(&user_keychain()?, &reference, secret)?;
                 Ok(reference)
             })
+        }
+    }
+
+    /// Private test file only. Never changes the default keychain or its search list.
+    #[cfg(test)]
+    pub(crate) struct PrivateMcpTestVault {
+        keychain: SecKeychain,
+        _directory: tempfile::TempDir,
+    }
+
+    #[cfg(test)]
+    impl PrivateMcpTestVault {
+        pub(crate) fn new() -> Result<Self, String> {
+            use security_framework::os::macos::keychain::CreateOptions;
+            let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
+            let keychain = without_prompt(|| {
+                CreateOptions::new()
+                    .password("private-clew-test-file")
+                    .prompt_user(false)
+                    .create(directory.path().join("fixture.keychain"))
+                    .map_err(native_error)
+            })?;
+            Ok(Self {
+                keychain,
+                _directory: directory,
+            })
+        }
+
+        pub(crate) fn create(&self, secret: &str) -> Result<String, String> {
+            let reference = format!("{BEARER_PREFIX}{}", fresh_reference());
+            without_prompt(|| insert_exact(&self.keychain, &reference, secret))?;
+            Ok(reference)
+        }
+
+        pub(crate) fn read(&self, reference: &str) -> Result<Option<String>, String> {
+            without_prompt(|| read_exact(&self.keychain, reference))
+        }
+
+        pub(crate) fn delete(&self, reference: &str) -> Result<(), String> {
+            without_prompt(|| delete_exact(&self.keychain, reference))
         }
     }
 
