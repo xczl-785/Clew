@@ -90,6 +90,13 @@ const guidedStates = [
   "ready",
   "unavailable",
 ] as const;
+const guidedWriteStates = [
+  "disabled",
+  "readOnly",
+  "writable",
+  "recheck",
+  "scopeInsufficient",
+] as const;
 const ghStates = [
   "notChecked",
   "notInstalled",
@@ -244,18 +251,19 @@ function visibleGuidedSetup(value: unknown): GuidedCliSetup {
   const cli = state(setup.cli, ["gwscli"]);
   const loginCommand = text(setup.loginCommand, 100);
   // The renderer may only present and copy this fixed CLI invocation. It never runs it.
-  if (
-    !/^gwscli auth login (?:drive(?: gmail)?|gmail(?: drive)?) --bundle=readonly$/.test(
-      loginCommand,
-    )
-  )
+  if (!/^gwscli auth login (?:drive(?: gmail)?|gmail)$/.test(loginCommand))
     throw invalid();
+  const writeState = record(setup.writeState);
   return {
     cli,
     state: state(setup.state, guidedStates),
     installUrl: guidedDocsLink(setup.installUrl),
     setupUrl: guidedDocsLink(setup.setupUrl),
     loginCommand,
+    writeState: {
+      drive: state(writeState.drive, guidedWriteStates),
+      gmail: state(writeState.gmail, guidedWriteStates),
+    },
     ...pluginDiagnostic(setup.diagnostic),
   };
 }

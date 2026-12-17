@@ -1304,7 +1304,7 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "OAuth sign-in is not supported on this platform",
     "目前平台不支援 OAuth 登入",
   ],
-  "本机 CLI · 只读": ["Local CLI · Read-only", "本機 CLI · 唯讀"],
+  "本机 CLI": ["Local CLI", "本機 CLI"],
   本机命令行: ["Local command line", "本機命令列"],
   连接向导: ["Connection setup", "連線精靈"],
   "安装本机 CLI": ["Install the local CLI", "安裝本機 CLI"],
@@ -1313,23 +1313,24 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "依作業系統選擇 Google 官方原生安裝方式：",
   ],
   查看官方安装指南: ["Official installation guide", "查看官方安裝指南"],
-  完成本机只读授权: ["Authorize read-only access locally", "完成本機唯讀授權"],
-  "使用自己的 Google Cloud 项目和账号。只为启用的服务申请只读权限。": [
-    "Use your own Google Cloud project and account. Request read-only access only for the enabled services.",
-    "使用自己的 Google Cloud 專案與帳戶。只為啟用的服務申請唯讀權限。",
-  ],
+  完成本机授权: ["Authorize access locally", "完成本機授權"],
+  "使用自己的 Google Cloud 项目和账号，为所选服务完成本机授权。CLI 可能申请比 Clew 默认启用更广的权限。":
+    [
+      "Use your Google Cloud project and account to authorize the selected services locally. The CLI may request broader permissions than Clew enables by default.",
+      "使用自己的 Google Cloud 專案與帳戶，為所選服務完成本機授權。CLI 可能申請比 Clew 預設啟用更廣的權限。",
+    ],
   查看个人项目设置指南: [
     "Personal project setup guide",
     "查看個人專案設定指南",
   ],
-  复制只读授权命令: ["Copy read-only sign-in command", "複製唯讀授權命令"],
+  复制授权命令: ["Copy sign-in command", "複製授權命令"],
   检测并连接: ["Check and connect", "檢查並連線"],
   尚未检测: ["Not checked", "尚未檢查"],
   待检测: ["Awaiting check", "待檢查"],
   未连接: ["Not connected", "未連線"],
   "未找到 CLI": ["CLI not found", "找不到 CLI"],
   待授权: ["Authorization needed", "待授權"],
-  只读权限不足: ["Missing read-only permissions", "唯讀權限不足"],
+  读取权限不足: ["Missing read permissions", "讀取權限不足"],
   本机检查通过: ["Local check passed", "本機檢查通過"],
   待确认: ["Pending check", "待確認"],
   检测未通过: ["Check failed", "檢查未通過"],
@@ -1351,14 +1352,30 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "Complete step 1, then check again.",
     "先完成第一步，再回來檢查。",
   ],
-  "完成第二步的只读授权后，再回来检测。": [
-    "Complete the read-only authorization in step 2, then check again.",
-    "完成第二步的唯讀授權後，再回來檢查。",
+  "完成第二步的本机授权后，再回来检测。": [
+    "Complete the local authorization in step 2, then check again.",
+    "完成第二步的本機授權後，再回來檢查。",
   ],
-  "已核对本机授权。Clew 仅读所选服务；检测不会读取文件或邮件。": [
-    "Local authorization checked. Clew uses only read-only tools; the check did not read files or messages.",
-    "已核對本機授權。Clew 只使用所選服務的唯讀工具；檢查不會讀取檔案或郵件。",
+  "已核对本机授权。检测不会读取文件或邮件。": [
+    "Local authorization checked. The check does not read files or messages.",
+    "已核對本機授權。檢查不會讀取檔案或郵件。",
   ],
+  "Clew 默认仅允许读取。可按需打开写入开关；写入仍遵循当前会话的权限模式。": [
+    "Clew is read-only by default. Enable writing for each service as needed; writes still follow the current session's permission mode.",
+    "Clew 預設僅允許讀取。可按需開啟寫入開關；寫入仍遵循目前對話的權限模式。",
+  ],
+  "本机写入权限不足，读取仍可用。请在终端运行第 2 步的授权命令，再重新检测。": [
+    "Reading still works, but the local authorization lacks write permissions. Run the sign-in command in step 2, then check again.",
+    "本機寫入權限不足，讀取仍可用。請在終端機執行第 2 步的授權命令，再重新檢查。",
+  ],
+  "先启用对应服务。": [
+    "Enable the corresponding service first.",
+    "請先啟用對應服務。",
+  ],
+  服务未启用: ["Service disabled", "服務未啟用"],
+  写入已就绪: ["Ready to write", "寫入已就緒"],
+  写入待检测: ["Write access pending check", "寫入待檢查"],
+  写入权限不足: ["Missing write permissions", "寫入權限不足"],
   "仅检查本机 CLI 和所选服务的授权。不会安装 CLI 或代你登录。": [
     "Only checks the local CLI and authorization for the enabled services. Does not install the CLI or sign in on your behalf.",
     "只檢查本機 CLI 和所選服務的授權。不會安裝 CLI 或代你登入。",

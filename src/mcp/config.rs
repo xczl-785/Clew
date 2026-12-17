@@ -187,6 +187,8 @@ enum ServerInput {
         executable: std::path::PathBuf,
         sha256: String,
         auth_fingerprint: Option<String>,
+        can_drive_write: Option<bool>,
+        can_gmail_write: Option<bool>,
         owner: McpOwner,
         #[serde(default)]
         enabled_tools: Vec<String>,
@@ -240,6 +242,8 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 executable,
                 sha256,
                 auth_fingerprint,
+                can_drive_write,
+                can_gmail_write,
                 owner,
                 enabled_tools,
             } => Self {
@@ -250,6 +254,8 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                     executable,
                     sha256,
                     auth_fingerprint,
+                    can_drive_write,
+                    can_gmail_write,
                 }),
                 url: String::new(),
                 plugin_headers: None,
@@ -311,6 +317,12 @@ impl Serialize for McpServerConfig {
                 map.serialize_entry("sha256", &receipt.sha256)?;
                 if let Some(fingerprint) = &receipt.auth_fingerprint {
                     map.serialize_entry("auth_fingerprint", fingerprint)?;
+                }
+                if let Some(value) = receipt.can_drive_write {
+                    map.serialize_entry("can_drive_write", &value)?;
+                }
+                if let Some(value) = receipt.can_gmail_write {
+                    map.serialize_entry("can_gmail_write", &value)?;
                 }
             }
             McpTransport::Stdio(config) => {
@@ -695,7 +707,7 @@ impl McpServerConfig {
                     || self
                         .enabled_tools
                         .iter()
-                        .any(|tool| !guided_cli::allowed_tool(tool))
+                        .any(|tool| !guided_cli::allowed_tool(receipt, tool))
                 {
                     return Err(McpError::InvalidConfig);
                 }

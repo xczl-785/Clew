@@ -97,6 +97,14 @@ fn default_transport(plugin: &Builtin) -> Option<McpTransport> {
     }
 }
 fn server(plugin: &Builtin, wanted: &PluginInstall, transport: McpTransport) -> McpServerConfig {
+    let enabled_tools = match &transport {
+        McpTransport::GuidedLocalCli(receipt) => plugin.tools_with_workspace_write(
+            &wanted.options,
+            receipt.can_drive_write == Some(true),
+            receipt.can_gmail_write == Some(true),
+        ),
+        _ => plugin.tools(&wanted.options),
+    };
     McpServerConfig {
         owner: McpOwner::Plugin(plugin.id.into()),
         enabled: wanted.enabled
@@ -104,7 +112,7 @@ fn server(plugin: &Builtin, wanted: &PluginInstall, transport: McpTransport) -> 
                 || matches!(transport, McpTransport::BearerHttp(_))),
         transport,
         url: plugin.endpoint.into(),
-        enabled_tools: plugin.tools(&wanted.options),
+        enabled_tools,
         allow_resources: false,
         plugin_headers: plugin.headers(&wanted.options),
     }
@@ -196,14 +204,26 @@ fn options_view(plugin: &Builtin, options: &PluginOptions) -> Vec<Value> {
     if matches!(plugin.settings, SettingsKind::WorkspaceServices) {
         out.push(
             json!({"id":"drive","label":"Google Drive","labelZh":"Google Drive",
-            "description":"Search files and read content. Changes and uploads are unavailable.",
-            "descriptionZh":"搜索文件和读取内容，不允许修改或上传。",
+            "description":"Allow searching files and reading their contents.",
+            "descriptionZh":"允许搜索文件并读取内容。",
             "kind":"toggle","value":options.drive_enabled()}),
         );
         out.push(json!({"id":"gmail","label":"Gmail","labelZh":"Gmail",
-            "description":"Search threads and read messages. Sending or editing mail is unavailable.",
-            "descriptionZh":"搜索会话和读取邮件，不允许发送或编辑。",
+            "description":"Allow searching threads and reading messages.",
+            "descriptionZh":"允许搜索会话并读取邮件。",
             "kind":"toggle","value":options.gmail_enabled()}));
+        out.push(
+            json!({"id":"drive_write","label":"Allow Drive writes","labelZh":"允许 Drive 写入",
+            "description":"Make approved file creation and upload tools available.",
+            "descriptionZh":"启用经批准的文件创建和上传工具。",
+            "kind":"toggle","value":options.drive_write_requested()}),
+        );
+        out.push(
+            json!({"id":"gmail_write","label":"Allow Gmail writes","labelZh":"允许 Gmail 写入",
+            "description":"Make approved draft, send and reply tools available.",
+            "descriptionZh":"启用经批准的草稿、发送和回复工具。",
+            "kind":"toggle","value":options.gmail_write_requested()}),
+        );
     }
     out
 }
@@ -277,14 +297,19 @@ fn view(
             AuthorizationStatus::SignedOut=>"signedOut",AuthorizationStatus::Authorized=>"authorized",
             AuthorizationStatus::ReauthorizationRequired=>"expired",AuthorizationStatus::Unavailable=>"unavailable",
         }});
+        let current_receipt=mcp.and_then(guided_receipt).filter(|_| enabled && valid && !guided_stale);
         let mcp_view=if guided.is_some() {
-            json!({"id":plugin.server,"transport":"guided_cli","enabledTools":plugin.tools(options)})
+            let tools=current_receipt
+                .and_then(|_| mcp)
+                .map_or_else(|| plugin.tools(options), |row| row.enabled_tools.clone());
+            json!({"id":plugin.server,"transport":"guided_cli","enabledTools":tools})
         } else {
             json!({"id":plugin.server,"transport":"streamable_http","endpoint":plugin.endpoint,"enabledTools":plugin.tools(options)})
         };
         let guide=guided.map(|state|json!({"cli":"gwscli","state":state,"installUrl":guided_workspace::INSTALL_URL,
             "setupUrl":guided_workspace::SETUP_URL,"loginCommand":guided_workspace::login_command(options),
-            "diagnostic":guided_stale.then_some("guided_auth_changed")}));
+            "diagnostic":guided_stale.then_some("guided_auth_changed"),
+            "writeState":guided_workspace::write_state(options, current_receipt)}));
         json!({"id":plugin.id,"name":plugin.name,"source":"builtin","icon":plugin.icon,"description":plugin.description,
             "descriptionZh":plugin.description_zh,"version":plugin.version,"homepage":plugin.homepage,
             "authKind":plugin.auth,"options":options_view(plugin,options),"localCli":plugin.local_cli,
@@ -532,11 +557,12 @@ fn edit_with(
                 if !plugin.options_valid(&updated) {
                     return Err("invalid_plugin_edit");
                 }
-                let changed = updated != wanted.options;
+                let selected_services_changed =
+                    updated.workspace_services() != wanted.options.workspace_services();
                 wanted.options = updated;
-                // A changed set of services must be explicitly checked. Other
-                // plugin lifecycles and the user's own CLI config are untouched.
-                if changed
+                // Switching services needs a fresh scope check. Toggling writes
+                // merely reprojects the capabilities from the current sealed receipt.
+                if selected_services_changed
                     && plugin.auth == AuthKind::GuidedCli
                     && owned_mcp(&next, plugin).is_some()
                 {
@@ -1517,6 +1543,179 @@ mod tests {
             .unwrap();
         crate::mcp_management::apply(&f.store, &f.version(), add()).unwrap();
     }
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn guided_write_toggles_keep_current_authorization_and_restore_only_proven_tools() {
+        use clew::mcp::McpGuidedCliReceipt;
+        const ISOLATED_AUTH: &str = "CLEW_GUIDED_TEST_AUTH_FIXTURE";
+        // The production metadata check resolves a platform home. Isolate it
+        // in a child so the test does not touch a real account or process env.
+        if std::env::var_os(ISOLATED_AUTH).is_none() {
+            let home = tempfile::tempdir().unwrap();
+            let home_path = home.path().canonicalize().unwrap();
+            #[cfg(windows)]
+            let home_path = dunce::simplified(&home_path).to_path_buf();
+            let auth = if cfg!(windows) {
+                home_path.join("gwscli")
+            } else {
+                home_path.join("Library/Application Support/gwscli")
+            };
+            fs::create_dir_all(&auth).unwrap();
+            for file in ["client_credentials.json", "token.json"] {
+                fs::write(auth.join(file), b"synthetic metadata only").unwrap();
+            }
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "plugin_management::tests::guided_write_toggles_keep_current_authorization_and_restore_only_proven_tools",
+                    "--nocapture",
+                ])
+                .env("HOME", &home_path)
+                .env("APPDATA", &home_path)
+                .env(ISOLATED_AUTH, &auth)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+            return;
+        }
+
+        let f = Fixture::new();
+        let plugin = plugins::by_id("google-workspace").unwrap();
+        f.edit_plugin(plugin.id, Action::Install, None, None)
+            .unwrap();
+        let receipt = |drive, gmail| McpGuidedCliReceipt {
+            executable: f.root.path().join(if cfg!(windows) {
+                "gwscli.exe"
+            } else {
+                "gwscli"
+            }),
+            sha256: "a".repeat(64),
+            auth_fingerprint: Some(McpGuidedCliReceipt::local_auth_fingerprint().unwrap()),
+            can_drive_write: drive,
+            can_gmail_write: gmail,
+        };
+        let adopt = |value| {
+            let base = load(&f.store, None).unwrap();
+            let mut next = document(&base).unwrap().clone();
+            project(&mut next, plugin, Some(McpTransport::GuidedLocalCli(value)));
+            let base = save(&f.store, &base, &next).unwrap();
+            view(&base, &f.root, None, &f.vault).unwrap()
+        };
+        let set = |options| {
+            f.edit_plugin(plugin.id, Action::SetOptions, None, Some(options))
+                .unwrap()
+        };
+        let reads = vec![
+            "search_files",
+            "read_file_content",
+            "search_threads",
+            "get_thread",
+        ];
+        let original = receipt(Some(true), Some(false));
+        let ready = adopt(original.clone());
+        assert_eq!(
+            item(&ready, plugin.id)["guided"]["writeState"],
+            json!({"drive":"readOnly","gmail":"readOnly"})
+        );
+        assert_eq!(item(&ready, plugin.id)["mcp"]["enabledTools"], json!(reads));
+
+        let selected = set(PluginOptions {
+            drive_write: Some(true),
+            gmail_write: Some(true),
+            ..Default::default()
+        });
+        let enabled = item(&selected, plugin.id);
+        assert_eq!(enabled["status"], "ready");
+        assert_eq!(
+            enabled["guided"]["writeState"],
+            json!({"drive":"writable","gmail":"scopeInsufficient"})
+        );
+        assert_eq!(
+            enabled["mcp"]["enabledTools"],
+            json!([
+                "search_files",
+                "read_file_content",
+                "create_file",
+                "upload_file",
+                "search_threads",
+                "get_thread"
+            ])
+        );
+        let effective = effective_mcp(&f.current(), Some(&f.root));
+        assert_eq!(
+            guided_receipt(&effective.servers[plugin.server]),
+            Some(&original)
+        );
+
+        let readonly = set(PluginOptions {
+            drive_write: Some(false),
+            ..Default::default()
+        });
+        assert_eq!(
+            item(&readonly, plugin.id)["mcp"]["enabledTools"],
+            json!(reads)
+        );
+        let legacy = adopt(receipt(None, None));
+        assert_eq!(
+            item(&legacy, plugin.id)["guided"]["writeState"],
+            json!({"drive":"readOnly","gmail":"recheck"})
+        );
+        assert_eq!(
+            item(&legacy, plugin.id)["mcp"]["enabledTools"],
+            json!(reads)
+        );
+        let upgraded = adopt(receipt(Some(true), Some(true)));
+        assert_eq!(
+            item(&upgraded, plugin.id)["guided"]["writeState"],
+            json!({"drive":"readOnly","gmail":"writable"})
+        );
+        assert_eq!(
+            item(&upgraded, plugin.id)["mcp"]["enabledTools"],
+            json!([
+                "search_files",
+                "read_file_content",
+                "search_threads",
+                "get_thread",
+                "create_draft",
+                "send_message",
+                "reply"
+            ])
+        );
+
+        let auth = std::path::PathBuf::from(std::env::var_os(ISOLATED_AUTH).unwrap());
+        fs::rename(auth.join("token.json"), auth.join("previous.json")).unwrap();
+        fs::write(auth.join("token.json"), b"synthetic metadata only").unwrap();
+        assert!(
+            !effective_mcp(&f.current(), Some(&f.root))
+                .servers
+                .contains_key(plugin.server)
+        );
+        let stale = view(&load(&f.store, None).unwrap(), &f.root, None, &f.vault).unwrap();
+        assert_eq!(
+            item(&stale, plugin.id)["guided"]["diagnostic"],
+            "guided_auth_changed"
+        );
+        assert_eq!(
+            item(&stale, plugin.id)["guided"]["writeState"]["gmail"],
+            "recheck"
+        );
+
+        let service_changed = set(PluginOptions {
+            gmail: Some(false),
+            ..Default::default()
+        });
+        assert!(owned_mcp(&f.current(), plugin).is_none());
+        assert_eq!(
+            item(&service_changed, plugin.id)["guided"]["writeState"]["gmail"],
+            "disabled"
+        );
+    }
+
     #[test]
     fn guided_install_mounts_skill_without_process_and_narrows_tools_via_explicit_enrollment() {
         use clew::mcp::McpGuidedCliReceipt;
@@ -1559,6 +1758,8 @@ mod tests {
             }),
             sha256: "a".repeat(64),
             auth_fingerprint: Some("0".repeat(64)),
+            can_drive_write: None,
+            can_gmail_write: None,
         };
         project(
             &mut next,
@@ -1611,10 +1812,7 @@ mod tests {
             .unwrap();
         let visible = item(&changed, plugin.id);
         assert_eq!(visible["status"], "needs_setup");
-        assert_eq!(
-            visible["guided"]["loginCommand"],
-            "gwscli auth login drive --bundle=readonly"
-        );
+        assert_eq!(visible["guided"]["loginCommand"], "gwscli auth login drive");
         assert_eq!(
             visible["mcp"]["enabledTools"],
             json!(["search_files", "read_file_content"])

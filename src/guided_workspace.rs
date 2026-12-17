@@ -11,6 +11,20 @@ use std::{collections::BTreeSet, path::PathBuf};
 
 const DRIVE_READ: &str = "https://www.googleapis.com/auth/drive.readonly";
 const GMAIL_READ: &str = "https://www.googleapis.com/auth/gmail.readonly";
+const GMAIL_MESSAGE_READ_SCOPES: &[&str] = &[
+    "https://www.googleapis.com/auth/gmail.messages.readonly",
+    "https://www.googleapis.com/auth/gmail.messages",
+];
+const DRIVE_FILE: &str = "https://www.googleapis.com/auth/drive.file";
+const DRIVE_FULL: &str = "https://www.googleapis.com/auth/drive";
+const GMAIL_COMPOSE: &str = "https://www.googleapis.com/auth/gmail.compose";
+const GMAIL_MODIFY: &str = "https://www.googleapis.com/auth/gmail.modify";
+const GMAIL_FULL: &str = "https://mail.google.com/";
+const GMAIL_SEND: &str = "https://www.googleapis.com/auth/gmail.send";
+const GMAIL_DRAFT_SCOPES: &[&str] = &[
+    "https://www.googleapis.com/auth/gmail.drafts",
+    "https://www.googleapis.com/auth/gmail.drafts.create",
+];
 pub(crate) const INSTALL_URL: &str =
     "https://developers.google.com/workspace/guides/workspace-cli#manual-install";
 pub(crate) const SETUP_URL: &str =
@@ -27,16 +41,80 @@ pub(crate) enum State {
     Unavailable,
 }
 
-pub(crate) fn login_command(options: &PluginOptions) -> String {
-    let mut cmd = "gwscli auth login".to_owned();
-    if options.drive_enabled() {
-        cmd.push_str(" drive");
+pub(crate) fn login_command(options: &PluginOptions) -> &'static str {
+    match options.workspace_services() {
+        (true, false) => "gwscli auth login drive",
+        (false, true) => "gwscli auth login gmail",
+        (true, true) => "gwscli auth login drive gmail",
+        // Invalid / edited configuration must never show "auth login" alone,
+        // since the official CLI interprets that as authorizing all services.
+        (false, false) => "",
     }
-    if options.gmail_enabled() {
-        cmd.push_str(" gmail");
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum WriteState {
+    Disabled,
+    ReadOnly,
+    Writable,
+    Recheck,
+    ScopeInsufficient,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct WorkspaceWriteState {
+    drive: WriteState,
+    gmail: WriteState,
+}
+
+pub(crate) fn write_state(
+    options: &PluginOptions,
+    current_receipt: Option<&McpGuidedCliReceipt>,
+) -> WorkspaceWriteState {
+    let state = |service, requested, proof| match (service, requested, proof) {
+        (false, _, _) => WriteState::Disabled,
+        (true, false, _) => WriteState::ReadOnly,
+        (true, true, None) => WriteState::Recheck,
+        (true, true, Some(false)) => WriteState::ScopeInsufficient,
+        (true, true, Some(true)) => WriteState::Writable,
+    };
+    WorkspaceWriteState {
+        drive: state(
+            options.drive_enabled(),
+            options.drive_write_requested(),
+            current_receipt.and_then(|receipt| receipt.can_drive_write),
+        ),
+        gmail: state(
+            options.gmail_enabled(),
+            options.gmail_write_requested(),
+            current_receipt.and_then(|receipt| receipt.can_gmail_write),
+        ),
     }
-    cmd.push_str(" --bundle=readonly");
-    cmd
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WriteProof {
+    drive: bool,
+    gmail: bool,
+}
+
+impl WriteProof {
+    fn from_scopes(scopes: &BTreeSet<&str>) -> Self {
+        // These are the scope alternatives advertised by gwscli for the
+        // allowlisted create/upload and draft/send/reply commands. Privilege
+        // for a single Gmail command is not enough for the whole write set.
+        Self {
+            drive: scopes.contains(DRIVE_FILE) || scopes.contains(DRIVE_FULL),
+            gmail: [GMAIL_COMPOSE, GMAIL_MODIFY, GMAIL_FULL]
+                .iter()
+                .any(|scope| scopes.contains(scope))
+                || (scopes.contains(GMAIL_SEND)
+                    && GMAIL_DRAFT_SCOPES
+                        .iter()
+                        .any(|scope| scopes.contains(scope))),
+        }
+    }
 }
 
 fn user_cli_candidates() -> Vec<PathBuf> {
@@ -106,16 +184,13 @@ pub(crate) async fn inspect(
         // when its process completed; absent local authorization is not a risk override.
         return (State::Unavailable, None);
     };
-    let state = if data.success {
-        status(&data.stdout, options)
-    } else if status(&data.stdout, options) == State::NeedsAuthorization {
-        State::NeedsAuthorization
-    } else {
-        State::Unavailable
-    };
-    if state != State::Ready {
-        return (state, None);
+    let (state, proof) = status(&data.stdout, options);
+    if !data.success && state != State::NeedsAuthorization {
+        return (State::Unavailable, None);
     }
+    let Some(proof) = proof else {
+        return (state, None);
+    };
     let current = McpGuidedCliReceipt::local_auth_fingerprint().ok();
     if auth_before.is_none() || current != auth_before {
         // Never attach the scope result to an authorization the user may have
@@ -123,23 +198,30 @@ pub(crate) async fn inspect(
         return (State::NeedsAuthorization, None);
     }
     receipt.auth_fingerprint = current;
+    receipt.can_drive_write = Some(proof.drive);
+    receipt.can_gmail_write = Some(proof.gmail);
     (State::Ready, Some(receipt))
 }
 
-fn status(data: &[u8], options: &PluginOptions) -> State {
+fn status(data: &[u8], options: &PluginOptions) -> (State, Option<WriteProof>) {
     if let Some(scopes) = granted_scopes(data) {
         if scopes.is_empty() {
-            return State::NeedsAuthorization;
+            return (State::NeedsAuthorization, None);
         }
-        if (options.drive_enabled() && !scopes.contains(DRIVE_READ))
-            || (options.gmail_enabled() && !scopes.contains(GMAIL_READ))
-        {
-            return State::ScopeInsufficient;
+        // drive.file limits reads to files the app already has access to;
+        // that alone is not evidence of the Workspace connector's Drive read scope.
+        let read_drive = scopes.contains(DRIVE_READ) || scopes.contains(DRIVE_FULL);
+        let read_gmail = [GMAIL_READ, GMAIL_MODIFY, GMAIL_FULL]
+            .iter()
+            .chain(GMAIL_MESSAGE_READ_SCOPES)
+            .any(|scope| scopes.contains(scope));
+        if (options.drive_enabled() && !read_drive) || (options.gmail_enabled() && !read_gmail) {
+            return (State::ScopeInsufficient, None);
         }
-        return State::Ready;
+        return (State::Ready, Some(WriteProof::from_scopes(&scopes)));
     }
     let Ok(text) = std::str::from_utf8(data) else {
-        return State::Unavailable;
+        return (State::Unavailable, None);
     };
     if text.lines().any(|line| {
         let line = line.trim().to_ascii_lowercase();
@@ -157,9 +239,9 @@ fn status(data: &[u8], options: &PluginOptions) -> State {
         .iter()
         .any(|marker| line.contains(marker))
     }) {
-        State::NeedsAuthorization
+        (State::NeedsAuthorization, None)
     } else {
-        State::Unavailable
+        (State::Unavailable, None)
     }
 }
 
@@ -185,7 +267,7 @@ fn granted_scopes(data: &[u8]) -> Option<BTreeSet<&str>> {
             && text
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b":/._-".contains(&b));
-        if is_scope || matches!(text, "openid" | "profile" | "email") {
+        if is_scope || matches!(text, "openid" | "profile" | "email" | GMAIL_FULL) {
             scopes.insert(text);
         } else {
             section = false;
@@ -197,41 +279,167 @@ fn granted_scopes(data: &[u8]) -> Option<BTreeSet<&str>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn report(scopes: &[&str]) -> String {
+        format!("Granted the following scopes:\n{}", scopes.join("\n"))
+    }
+
     #[test]
-    fn exact_auth_scopes_and_selected_service_never_expand_local_permissions() {
+    fn selected_services_determine_login_command_and_read_setup() {
         let drive = PluginOptions {
             gmail: Some(false),
             ..Default::default()
         };
+        let gmail = PluginOptions {
+            drive: Some(false),
+            ..Default::default()
+        };
         let both = PluginOptions::default();
-        let cached = "OAuth account available\nGranted the following scopes:\n  - https://www.googleapis.com/auth/drive.readonly\nAccount: local fixture";
-        assert_eq!(status(cached.as_bytes(), &drive), State::Ready);
-        assert_eq!(status(cached.as_bytes(), &both), State::ScopeInsufficient);
-        let read_both = "Granted the following scopes:\n  https://www.googleapis.com/auth/drive.readonly\n  https://www.googleapis.com/auth/gmail.readonly";
-        assert_eq!(status(read_both.as_bytes(), &both), State::Ready);
-        let metadata = "Granted the following scopes:\n https://www.googleapis.com/auth/drive.metadata.readonly";
+        assert_eq!(login_command(&drive), "gwscli auth login drive");
+        assert_eq!(login_command(&gmail), "gwscli auth login gmail");
+        assert_eq!(login_command(&both), "gwscli auth login drive gmail");
         assert_eq!(
-            status(metadata.as_bytes(), &drive),
+            login_command(&PluginOptions {
+                drive: Some(false),
+                gmail: Some(false),
+                ..Default::default()
+            }),
+            ""
+        );
+        for gmail_scope in [GMAIL_MODIFY, GMAIL_FULL]
+            .iter()
+            .chain(GMAIL_MESSAGE_READ_SCOPES)
+        {
+            let granted = report(&[DRIVE_FULL, gmail_scope]);
+            assert_eq!(status(granted.as_bytes(), &both).0, State::Ready);
+        }
+        let cached = report(&[DRIVE_READ]);
+        assert_eq!(status(cached.as_bytes(), &drive).0, State::Ready);
+        assert_eq!(status(cached.as_bytes(), &both).0, State::ScopeInsufficient);
+        let read_both = report(&[DRIVE_READ, GMAIL_READ]);
+        assert_eq!(
+            status(read_both.as_bytes(), &both),
+            (
+                State::Ready,
+                Some(WriteProof {
+                    drive: false,
+                    gmail: false
+                })
+            )
+        );
+        let metadata = report(&["https://www.googleapis.com/auth/drive.metadata.readonly"]);
+        assert_eq!(
+            status(metadata.as_bytes(), &drive).0,
             State::ScopeInsufficient
         );
-        let write = "Granted the following scopes:\n https://www.googleapis.com/auth/drive.file";
-        assert_eq!(status(write.as_bytes(), &drive), State::ScopeInsufficient);
+        assert_eq!(
+            status(report(&[DRIVE_FILE]).as_bytes(), &drive).0,
+            State::ScopeInsufficient
+        );
         assert_eq!(
             status(
                 format!("not logged in, run auth login for {DRIVE_READ}").as_bytes(),
                 &drive
             ),
-            State::NeedsAuthorization
-        );
-        let advice = format!("Profile {DRIVE_READ}\nerror on input");
-        assert_eq!(status(advice.as_bytes(), &drive), State::Unavailable);
-        assert_eq!(
-            login_command(&drive),
-            "gwscli auth login drive --bundle=readonly"
+            (State::NeedsAuthorization, None)
         );
         assert_eq!(
-            login_command(&both),
-            "gwscli auth login drive gmail --bundle=readonly"
+            status(
+                format!("Profile {DRIVE_READ}\nerror on input").as_bytes(),
+                &drive
+            ),
+            (State::Unavailable, None)
+        );
+    }
+
+    #[test]
+    fn writes_require_only_recognized_complete_scope_proof_and_never_take_away_reads() {
+        let wants = PluginOptions {
+            drive_write: Some(true),
+            gmail_write: Some(true),
+            ..Default::default()
+        };
+        let old = [DRIVE_READ, GMAIL_READ];
+        let success = |additional: &[&str]| {
+            let mut scopes = old.to_vec();
+            scopes.extend_from_slice(additional);
+            let (state, proof) = status(report(&scopes).as_bytes(), &wants);
+            assert_eq!(state, State::Ready);
+            proof.unwrap()
+        };
+        assert_eq!(
+            success(&[]),
+            WriteProof {
+                drive: false,
+                gmail: false
+            }
+        );
+        assert_eq!(
+            success(&[DRIVE_FILE]),
+            WriteProof {
+                drive: true,
+                gmail: false
+            }
+        );
+        assert_eq!(
+            success(&[GMAIL_COMPOSE]),
+            WriteProof {
+                drive: false,
+                gmail: true
+            }
+        );
+        assert_eq!(
+            success(&[DRIVE_FULL, GMAIL_MODIFY]),
+            WriteProof {
+                drive: true,
+                gmail: true
+            }
+        );
+        assert_eq!(
+            success(&[GMAIL_FULL]),
+            WriteProof {
+                drive: false,
+                gmail: true
+            }
+        );
+        assert_eq!(
+            success(&[GMAIL_SEND]),
+            WriteProof {
+                drive: false,
+                gmail: false
+            }
+        );
+        assert_eq!(
+            success(&[GMAIL_DRAFT_SCOPES[0]]),
+            WriteProof {
+                drive: false,
+                gmail: false
+            }
+        );
+        assert_eq!(
+            success(&[GMAIL_DRAFT_SCOPES[1], GMAIL_SEND]),
+            WriteProof {
+                drive: false,
+                gmail: true
+            }
+        );
+        assert_eq!(
+            success(&[
+                "https://www.googleapis.com/auth/drive.appdata",
+                "https://www.googleapis.com/auth/gmail.compose.extra"
+            ]),
+            WriteProof {
+                drive: false,
+                gmail: false
+            }
+        );
+        let advice = format!("{}\nAccount: fixture\n{DRIVE_FULL}", report(&old));
+        assert_eq!(
+            status(advice.as_bytes(), &wants).1,
+            Some(WriteProof {
+                drive: false,
+                gmail: false
+            })
         );
     }
 }

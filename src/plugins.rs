@@ -189,8 +189,8 @@ pub static CATALOG: &[Builtin] = &[
         name: "Google Workspace",
         icon: "google-workspace",
         version: "1.0.0",
-        description: "Find and read Google Drive files and Gmail threads with your local Google Workspace CLI.",
-        description_zh: "通过本机 Google Workspace CLI 搜索和读取 Drive 文件与 Gmail 邮件。",
+        description: "Access selected Google Drive and Gmail tools through your local Google Workspace CLI. Starts read-only.",
+        description_zh: "通过本机 Google Workspace CLI 使用 Drive 和 Gmail 工具，默认只读。",
         homepage: "https://developers.google.com/workspace/guides/workspace-cli",
         server: "clew_google_workspace",
         endpoint: "",
@@ -208,12 +208,12 @@ pub static CATALOG: &[Builtin] = &[
             ToolGroup {
                 gate: ToolGate::WorkspaceDrive,
                 read: &["search_files", "read_file_content"],
-                write: &[],
+                write: &["create_file", "upload_file"],
             },
             ToolGroup {
                 gate: ToolGate::WorkspaceGmail,
                 read: &["search_threads", "get_thread"],
-                write: &[],
+                write: &["create_draft", "send_message", "reply"],
             },
         ],
     },
@@ -326,6 +326,10 @@ pub struct PluginOptions {
     pub drive: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gmail: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drive_write: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gmail_write: Option<bool>,
 }
 impl PluginOptions {
     pub fn is_empty(&self) -> bool {
@@ -333,12 +337,23 @@ impl PluginOptions {
             && self.toolsets.is_none()
             && self.drive.is_none()
             && self.gmail.is_none()
+            && self.drive_write.is_none()
+            && self.gmail_write.is_none()
     }
     pub fn drive_enabled(&self) -> bool {
         self.drive.unwrap_or(true)
     }
     pub fn gmail_enabled(&self) -> bool {
         self.gmail.unwrap_or(true)
+    }
+    pub fn drive_write_requested(&self) -> bool {
+        self.drive_write == Some(true)
+    }
+    pub fn gmail_write_requested(&self) -> bool {
+        self.gmail_write == Some(true)
+    }
+    pub fn workspace_services(&self) -> (bool, bool) {
+        (self.drive_enabled(), self.gmail_enabled())
     }
     pub fn patch(&mut self, patch: Self) {
         self.readonly = patch.readonly.or(self.readonly);
@@ -347,6 +362,8 @@ impl PluginOptions {
         }
         self.drive = patch.drive.or(self.drive);
         self.gmail = patch.gmail.or(self.gmail);
+        self.drive_write = patch.drive_write.or(self.drive_write);
+        self.gmail_write = patch.gmail_write.or(self.gmail_write);
     }
 }
 const DEFAULT_SETS: &[McpGitHubToolset] = &[
@@ -357,6 +374,11 @@ const DEFAULT_SETS: &[McpGitHubToolset] = &[
 
 impl Builtin {
     pub fn options_valid(&self, options: &PluginOptions) -> bool {
+        if !matches!(self.settings, SettingsKind::WorkspaceServices)
+            && (options.drive_write.is_some() || options.gmail_write.is_some())
+        {
+            return false;
+        }
         match self.settings {
             SettingsKind::None => options.is_empty(),
             SettingsKind::ReadOnly => {
@@ -390,8 +412,16 @@ impl Builtin {
             .collect()
     }
     pub fn tools(&self, options: &PluginOptions) -> Vec<String> {
+        self.tools_with_workspace_write(options, false, false)
+    }
+
+    pub fn tools_with_workspace_write(
+        &self,
+        options: &PluginOptions,
+        can_drive_write: bool,
+        can_gmail_write: bool,
+    ) -> Vec<String> {
         let toolsets = self.toolsets(options);
-        let write = options.readonly == Some(false);
         self.tools
             .iter()
             .filter(|group| match &group.gate {
@@ -401,6 +431,11 @@ impl Builtin {
                 ToolGate::WorkspaceGmail => options.gmail_enabled(),
             })
             .flat_map(|group| {
+                let write = match group.gate {
+                    ToolGate::WorkspaceDrive => can_drive_write && options.drive_write_requested(),
+                    ToolGate::WorkspaceGmail => can_gmail_write && options.gmail_write_requested(),
+                    _ => options.readonly == Some(false),
+                };
                 group
                     .read
                     .iter()

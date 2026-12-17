@@ -15,7 +15,7 @@ const states: Record<GuidedCliSetup["state"], [Badge, Badge, Badge]> = {
   ],
   scopeInsufficient: [
     ["已安装", "positive"],
-    ["只读权限不足", "warning"],
+    ["读取权限不足", "warning"],
     ["未连接"],
   ],
   ready: [
@@ -75,6 +75,9 @@ export function GuidedPluginSetup({
   const inactive = !plugin.installed || !plugin.enabled;
   const canCheck = projectId && !inactive && !pending;
   const [cli, auth, connection] = states[setup.state];
+  const needsWriteScope = Object.values(setup.writeState).includes(
+    "scopeInsufficient",
+  );
   const authChanged = setup.diagnostic === "guided_auth_changed";
   const authState: Badge = authChanged ? ["本机授权已变化", "warning"] : auth;
   const nextAction = !plugin.installed
@@ -89,11 +92,11 @@ export function GuidedPluginSetup({
             ? "先完成第一步，再回来检测。"
             : setup.state === "needsAuthorization" ||
                 setup.state === "scopeInsufficient"
-              ? "完成第二步的只读授权后，再回来检测。"
+              ? "完成第二步的本机授权后，再回来检测。"
               : setup.state === "unavailable"
                 ? "未能完成本机检查。确认原生 CLI 能在终端运行，再回来检测。"
                 : setup.state === "ready" && plugin.mcpStatus === "ready"
-                  ? "已核对本机授权。Clew 仅读所选服务；检测不会读取文件或邮件。"
+                  ? "已核对本机授权。检测不会读取文件或邮件。"
                   : "仅检查本机 CLI 和所选服务的授权。不会安装 CLI 或代你登录。";
   const checkState: Badge = checking
     ? ["检测中…"]
@@ -121,13 +124,13 @@ export function GuidedPluginSetup({
       ),
     },
     {
-      title: "完成本机只读授权",
+      title: "完成本机授权",
       state: authState,
       body: (
         <>
           <p className="cba-settings-row-description">
             {st(
-              "使用自己的 Google Cloud 项目和账号。只为启用的服务申请只读权限。",
+              "使用自己的 Google Cloud 项目和账号，为所选服务完成本机授权。CLI 可能申请比 Clew 默认启用更广的权限。",
             )}
           </p>
           <OfficialGuide url={setup.setupUrl}>
@@ -137,7 +140,7 @@ export function GuidedPluginSetup({
             <code>{setup.loginCommand}</code>
             <CopyText
               text={setup.loginCommand}
-              label={st("复制只读授权命令")}
+              label={st("复制授权命令")}
               compact
             />
           </div>
@@ -150,6 +153,17 @@ export function GuidedPluginSetup({
       body: (
         <>
           <p className="cba-settings-row-description">{st(nextAction)}</p>
+          {!inactive && needsWriteScope && (
+            <p
+              className="cba-settings-row-description"
+              role="status"
+              data-testid="guided-write-scope"
+            >
+              {st(
+                "本机写入权限不足，读取仍可用。请在终端运行第 2 步的授权命令，再重新检测。",
+              )}
+            </p>
+          )}
           <button
             type="button"
             className="cba-settings-secondary"

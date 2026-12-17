@@ -43,7 +43,7 @@ const authLabels = {
   optionalKey: "API Key 可选",
   requiredKey: "需要 PAT",
   oauth: "OAuth 授权",
-  guidedCli: "本机 CLI · 只读",
+  guidedCli: "本机 CLI",
   none: "外部插件",
 } as const;
 const ghLabels = {
@@ -209,9 +209,20 @@ function PluginDetails({
   const credentialName = required ? "PAT" : "API Key";
   const oauth = plugin.authKind === "oauth";
   const guided = plugin.guided;
-  const enabledGuidedServices = plugin.options.filter(
-    (option) => option.kind === "toggle" && option.value,
-  ).length;
+  const guidedEnabled = (service: "drive" | "gmail") =>
+    plugin.options.some(
+      (option) =>
+        option.kind === "toggle" && option.id === service && option.value,
+    );
+  const enabledGuidedServices =
+    Number(guidedEnabled("drive")) + Number(guidedEnabled("gmail"));
+  const writeRows = {
+    disabled: "服务未启用",
+    readOnly: "仅允许读取",
+    writable: "写入已就绪",
+    recheck: "写入待检测",
+    scopeInsufficient: "写入权限不足",
+  } as const;
   const connected =
     (plugin.authorization === "authorized" ||
       (plugin.authorization === undefined && plugin.hasCredential)) &&
@@ -618,9 +629,32 @@ function PluginDetails({
         >
           <h3>{st("插件选项")}</h3>
           <div className="cba-settings-card cba-settings-group">
-            {plugin.options.map((option) =>
-              option.kind === "toggle" ? (
-                <div className="cba-settings-row" key={option.id}>
+            {plugin.options.map((option) => {
+              const service =
+                option.id === "drive_write"
+                  ? "drive"
+                  : option.id === "gmail_write"
+                    ? "gmail"
+                    : undefined;
+              const writeState =
+                guided && service && plugin.enabled
+                  ? guided.writeState[service]
+                  : undefined;
+              const serviceOff =
+                !!guided && !!service && !guidedEnabled(service);
+              const lastService =
+                !!guided &&
+                (option.id === "drive" || option.id === "gmail") &&
+                option.value === true &&
+                enabledGuidedServices < 2;
+              return option.kind === "toggle" ? (
+                <div
+                  className="cba-settings-row"
+                  key={option.id}
+                  data-testid={
+                    guided ? "guided-option-" + option.id : undefined
+                  }
+                >
                   <div className="cba-settings-row-copy">
                     <div className="cba-settings-row-title">
                       {catalogText(option.label, option.labelZh)}
@@ -631,28 +665,44 @@ function PluginDetails({
                       </p>
                     )}
                   </div>
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    className="cba-settings-switch"
-                    aria-label={catalogText(option.label, option.labelZh)}
-                    checked={option.value}
-                    disabled={
-                      pending ||
-                      !plugin.installed ||
-                      (!!guided && option.value && enabledGuidedServices < 2)
-                    }
-                    title={
-                      guided && option.value && enabledGuidedServices < 2
-                        ? st("至少保留一项服务。")
-                        : undefined
-                    }
-                    onChange={(event) =>
-                      void action("set_options", {
-                        [option.id]: event.currentTarget.checked,
-                      })
-                    }
-                  />
+                  <div className="cba-settings-row-control">
+                    {writeState &&
+                      writeState !== "disabled" &&
+                      writeState !== "readOnly" && (
+                        <span role="status">
+                          <Badge
+                            text={writeRows[writeState]}
+                            positive={writeState === "writable"}
+                            warning={writeState === "scopeInsufficient"}
+                          />
+                        </span>
+                      )}
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      className="cba-settings-switch"
+                      aria-label={catalogText(option.label, option.labelZh)}
+                      checked={option.value}
+                      disabled={
+                        pending ||
+                        !plugin.installed ||
+                        lastService ||
+                        serviceOff
+                      }
+                      title={
+                        lastService
+                          ? st("至少保留一项服务。")
+                          : serviceOff
+                            ? st("先启用对应服务。")
+                            : undefined
+                      }
+                      onChange={(event) =>
+                        void action("set_options", {
+                          [option.id]: event.currentTarget.checked,
+                        })
+                      }
+                    />
+                  </div>
                 </div>
               ) : (
                 <fieldset
@@ -685,9 +735,16 @@ function PluginDetails({
                     ))}
                   </div>
                 </fieldset>
-              ),
-            )}
+              );
+            })}
           </div>
+          {guided && (
+            <p className="cba-settings-footnote">
+              {st(
+                "Clew 默认仅允许读取。可按需打开写入开关；写入仍遵循当前会话的权限模式。",
+              )}
+            </p>
+          )}
         </section>
       )}
 

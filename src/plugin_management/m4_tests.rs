@@ -299,6 +299,95 @@ async fn external_probe_and_import_reject_collision_and_stale_review() {
 }
 
 #[tokio::test]
+async fn exact_tools_proof_publishes_only_selected_supported_names_and_is_revocable() {
+    use clew::mcp::{McpProbeCleanup, McpProbeReport, McpProbeStatus, McpProbeTool};
+    let f = Fixture::new();
+    let preview = f.preview(&f.version()).await.unwrap();
+    f.install(&preview).await.unwrap();
+    let proof = McpProbeReport {
+        status: McpProbeStatus::Available,
+        resources: None,
+        code: None,
+        cleanup: McpProbeCleanup::TransportClosed,
+        tools: vec![
+            McpProbeTool {
+                name: "allowed_read".into(),
+                schema_supported: true,
+            },
+            McpProbeTool {
+                name: "unselected_write".into(),
+                schema_supported: true,
+            },
+            McpProbeTool {
+                name: "unsupported_schema".into(),
+                schema_supported: false,
+            },
+        ],
+    };
+    let version = f.version();
+    for bad in ["not_advertised", "unsupported_schema"] {
+        assert_eq!(
+            external::set_probed_tools(
+                &f.store,
+                &f.root,
+                &version,
+                "m4-fixture",
+                "m4_reader",
+                vec![bad.into()],
+                Some(&proof)
+            ),
+            Err("plugin_tools_unavailable")
+        );
+    }
+    assert!(
+        !effective_mcp(&f.config(), Some(&f.root))
+            .servers
+            .contains_key("m4_reader")
+    );
+    external::set_probed_tools(
+        &f.store,
+        &f.root,
+        &version,
+        "m4-fixture",
+        "m4_reader",
+        vec!["allowed_read".into()],
+        Some(&proof),
+    )
+    .unwrap();
+    assert_eq!(
+        effective_mcp(&f.config(), Some(&f.root)).servers["m4_reader"].enabled_tools,
+        vec!["allowed_read"]
+    );
+    assert_eq!(
+        external::set_probed_tools(
+            &f.store,
+            &f.root,
+            &version,
+            "m4-fixture",
+            "m4_reader",
+            vec!["unselected_write".into()],
+            Some(&proof)
+        ),
+        Err("version_conflict")
+    );
+    external::set_probed_tools(
+        &f.store,
+        &f.root,
+        &f.version(),
+        "m4-fixture",
+        "m4_reader",
+        vec![],
+        None,
+    )
+    .unwrap();
+    assert!(
+        !effective_mcp(&f.config(), Some(&f.root))
+            .servers
+            .contains_key("m4_reader")
+    );
+}
+
+#[tokio::test]
 #[ignore = "Explicit auth-free public Context7 tools/list; no tool invocation, no user config"]
 async fn external_explicit_public_probe_and_named_grant_live() {
     let source = Fixture::new();

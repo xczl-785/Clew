@@ -96,11 +96,12 @@ const guide = {
       "https://developers.google.com/workspace/guides/workspace-cli#install",
     setupUrl:
       "https://developers.google.com/workspace/guides/workspace-cli#quick_setup_personal_mode",
-    loginCommand: "gwscli auth login drive gmail --bundle=readonly",
+    loginCommand: "gwscli auth login drive gmail",
+    writeState: { drive: "readOnly", gmail: "readOnly" },
   },
 };
 
-test("guided setup projects only official links, a fixed read-only login suggestion and categorical status", () => {
+test("guided setup projects only official links, an exact service-only login command and categorical write status", () => {
   assert.deepEqual(
     visiblePluginSnapshot({
       version: revision,
@@ -122,6 +123,16 @@ test("guided setup projects only official links, a fixed read-only login suggest
     undefined,
     { ...guide.guided, cli: "gws" },
     { ...guide.guided, state: "anything" },
+    { ...guide.guided, writeState: undefined },
+    {
+      ...guide.guided,
+      writeState: { drive: "writable", gmail: "wrong-status" },
+    },
+    {
+      ...guide.guided,
+      loginCommand: "gwscli auth login drive --bundle=readonly",
+    },
+    { ...guide.guided, loginCommand: "gwscli auth login gmail drive" },
     {
       ...guide.guided,
       setupUrl:
@@ -151,6 +162,28 @@ test("guided setup projects only official links, a fixed read-only login suggest
       /invalid_data_reply/,
     );
   }
+  const receipt = visiblePluginSnapshot({
+    version: revision,
+    items: [
+      {
+        ...guide,
+        guided: {
+          ...guide.guided,
+          state: "ready",
+          writeState: {
+            drive: "scopeInsufficient",
+            gmail: "writable",
+            rawScopes: "secret-scope-data",
+          },
+        },
+      },
+    ],
+  }).items[0].guided;
+  assert.equal(receipt.state, "ready");
+  assert.deepEqual(receipt.writeState, {
+    drive: "scopeInsufficient",
+    gmail: "writable",
+  });
   assert.throws(
     () =>
       visiblePluginSnapshot({

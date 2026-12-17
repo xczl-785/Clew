@@ -70,6 +70,7 @@ pub enum McpError {
     Timeout,
     Protocol,
     RemoteError,
+    ProviderConfirmationRequired,
     ResponseTooLarge,
     OutputTooLarge,
     UnsupportedOutput,
@@ -100,6 +101,7 @@ impl McpError {
             Self::Timeout => "McpTimeout",
             Self::Protocol => "McpProtocolError",
             Self::RemoteError => "McpRemoteError",
+            Self::ProviderConfirmationRequired => "McpProviderConfirmationRequired",
             Self::ResponseTooLarge => "McpResponseTooLarge",
             Self::OutputTooLarge => "McpOutputTooLarge",
             Self::UnsupportedOutput => "McpUnsupportedOutput",
@@ -114,7 +116,9 @@ impl McpError {
     }
 
     fn tool_failure(self, started: bool, result_unconfirmed: bool) -> ToolResult {
-        let message = if result_unconfirmed {
+        let message = if self == Self::ProviderConfirmationRequired {
+            "Google Workspace requested its own confirmation. Clew did not answer or retry; verify status and handle any required confirmation in Google's official CLI."
+        } else if result_unconfirmed {
             "The remote execution result is unconfirmed. The request was not retried."
         } else if started {
             "The selected MCP service did not return a usable result."

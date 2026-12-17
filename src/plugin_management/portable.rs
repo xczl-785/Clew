@@ -264,8 +264,7 @@ pub(crate) fn apply(
                         created.push(builtin);
                     }
                     let changed = next.plugins.installed.get(&id).is_none_or(|p| {
-                        p.options.drive_enabled() != options.drive_enabled()
-                            || p.options.gmail_enabled() != options.gmail_enabled()
+                        p.options.workspace_services() != options.workspace_services()
                     });
                     if changed
                         && next.mcp.servers.get(builtin.server).is_some_and(|r| {

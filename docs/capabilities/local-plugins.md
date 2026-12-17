@@ -10,7 +10,7 @@ are exposed to Desktop and TUI through the same local runtime.
 | Context7 | Optional API Key; anonymous access when no key is saved | The two named documentation tools only |
 | GitHub | Required PAT stored through the protected credential input | Read-only; repositories, issues and pull requests toolsets |
 | Notion | Browser OAuth with PKCE; no manually entered key | Read-only Notion tools |
-| Google Workspace | Explicit setup for your locally installed official `gwscli` | Search/read Drive files and Gmail threads; independent service switches |
+| Google Workspace | Explicit setup for your locally installed official `gwscli` | Search/read Drive files and Gmail threads; optional writes are off by default and controlled per service |
 
 The GitHub toolset picker and read-only switch update a named local tool allowlist
 as well as [GitHub's documented optional request headers](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md#optional-headers). The GitHub CLI status
@@ -43,30 +43,50 @@ platforms supported in [MCP-006](mcp-client.md#mcp-006-http-oauth-显式授权).
    not launch generic scripts or npm download shims; the community `gws` program
    is a different product.
 2. Follow Google's [credential setup](https://developers.google.com/workspace/guides/workspace-cli#personal-mode)
-   in your own project, then sign in yourself with the displayed scoped command,
-   such as `gwscli auth login drive gmail --bundle=readonly`. Use a current
-   [release](https://developers.google.com/workspace/cli/release-notes) that fixes
-   Drive read-only commands; don't grant write access to compensate for an old
-   CLI. Existing authorizations may be broader, but Clew only forwards the
-   built-in read-only commands for the selected services.
-3. Choose **Recheck**. This explicitly checks the native binary and cached scopes
-   in a network-denied process. It doesn't register, log in, refresh, fetch a file
-   or read a message. **Ready** means the local check passed, not that Google APIs
-   or your account have been tested. Changing the services requires a fresh check.
-   If the local CLI authorization changes outside Clew, the old enrollment stops working until the user explicitly rechecks. Only local file metadata is used to detect the change, not the token or client secret. The Skill can give setup guidance without access to the connector.
+   in your own project. Run the displayed command for just the selected services:
+   `gwscli auth login drive`, `gwscli auth login gmail`, or
+   `gwscli auth login drive gmail`. This authorizes the selected services at the
+   CLI level; it does not turn on writing in Clew. Use a current
+   [Google CLI release](https://developers.google.com/workspace/cli/release-notes).
+3. Choose **Recheck**. The local check reads the CLI's readiness and declared
+   scopes under a network-denied policy, without logging in or reading Google
+   documents or messages. **Ready** means a local check passed, not that your
+   Google account or APIs have been tested. Changing the selected services or
+   replacing the CLI binary or authorization files requires a fresh check.
+   The Skill can give setup guidance without access to the connector.
 
-The official CLI does not publish a local MCP server mode. Clew's maintained
-bridge exposes only Drive `search_files` / `read_file_content` and Gmail
-`search_threads` / `get_thread` through the existing MCP approval path; the
-catalog doesn't run the CLI, and an approved action runs the original pinned
-executable once with a bounded, typed command. Changed executable bytes require
-explicit rechecking. There are no local download actions, write/edit/send
-actions, generic arguments, or fallback to unrestricted execution. If the
-terminal CLI needs to renew a session that project policy prevents it from
-updating, complete that step in your terminal and recheck. Clew never stores or
-reads out the Google token and never alters the user's installed CLI or OAuth
-setup. Windows and Mac use the same two-step safety boundary: explicit local
-enrollment, then existing project network and tool permission checks.
+Drive and Gmail initially expose only their read tools. Each service has its
+own write switch. An existing read-only CLI login continues to work for reads.
+If a current check already proved usable write scopes, enabling a service's
+write switch makes those tools available without rerunning terminal login.
+An older check may need **Recheck** to establish scope evidence. If the
+selected service lacks write scopes, the app keeps reads available and shows
+the exact login command to update the CLI's authorization. Claimed authorization
+is still subject to Google and organization policy.
+
+| Service | Read tools | Opt-in write tools |
+| --- | --- | --- |
+| Drive | `search_files`, `read_file_content` | `create_file`, `upload_file` |
+| Gmail | `search_threads`, `get_thread` | `create_draft`, `send_message`, `reply` |
+
+Writes use Clew's existing **Ask / Auto / Full Access** rules, not a separate
+Google approval mechanism. Sending and replying are marked as external,
+irreversible actions; the other writes are not represented as read-only.
+Turning the service's write switch off withdraws those tools from the live
+allowlist. This connector does not offer forwarding, destructive Drive
+operations or changing sharing permissions. Upload accepts one verified
+project-readable file (up to 4 MiB) and passes only that approved file to the
+fixed CLI command. Ordinary project network restrictions still apply.
+
+The official CLI has no published local MCP server mode. The bridge uses
+bounded, typed commands rather than arbitrary flags or a fallback to an
+unrestricted shell. Clew neither reads nor copies the Google token or changes
+local OAuth setup; if the CLI needs a terminal refresh that the restricted tool
+cannot perform, complete it directly and choose **Recheck**. Clew approval
+does not replace any safeguards of the Google service. If Google asks a
+separate interactive verification for a sensitive action, Clew reports that
+requirement and does not consent or retry on the user's behalf.
+
 The portable package includes the Skill; the application-specific guided
 component is not advertised as an independent standard STDIO server.
 

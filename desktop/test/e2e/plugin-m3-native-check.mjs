@@ -51,13 +51,17 @@ try {
       if (snprintf(fixture, sizeof(fixture), "%s/.clew-gws-smoke-mode", home) >= (int)sizeof(fixture)) return 97;
       FILE *m = fopen(fixture, "r");
       if (m) { (void)fgets(mode, sizeof(mode), m); fclose(m); }
-      if (strncmp(mode, "scope", 5) && strncmp(mode, "ready", 5)) {
+      if (strncmp(mode, "scope", 5) && strncmp(mode, "ready", 5) && strncmp(mode, "writable", 8)) {
         puts("Not logged in. Run gwscli auth login.");
         return 1;
       }
       puts("Granted the following scopes:");
       puts("  - https://www.googleapis.com/auth/drive.readonly");
-      if (!strncmp(mode, "ready", 5)) puts("  - https://www.googleapis.com/auth/gmail.readonly");
+      if (!strncmp(mode, "ready", 5) || !strncmp(mode, "writable", 8)) puts("  - https://www.googleapis.com/auth/gmail.readonly");
+      if (!strncmp(mode, "writable", 8)) {
+        puts("  - https://www.googleapis.com/auth/drive.file");
+        puts("  - https://www.googleapis.com/auth/gmail.compose");
+      }
       puts("Profile: synthetic-identity-must-not-leak");
       return 0;
     }
@@ -89,10 +93,30 @@ try {
   ).some(Boolean);
   if (hasRealCli) await rename(compiled, cli);
 
+  const backgroundWindow = process.env.CLEW_QA_BACKGROUND_WINDOW === "1";
+  let entry = desktop;
+  if (backgroundWindow) {
+    // Only the synthetic test process uses this launcher. Keep the real
+    // Electron window hidden, with normal renderer painting and IPC available.
+    entry = path.join(f.root, "background-electron.cjs");
+    const content = [
+      'const { app } = require("electron");',
+      "app.setAppPath(" + JSON.stringify(desktop) + ");",
+      'app.on("will-finish-launching", () => app.setActivationPolicy("accessory"));',
+      'app.on("browser-window-created", (_, window) => {',
+      "  window.show = () => {};",
+      "  window.webContents.setBackgroundThrottling(false);",
+      "});",
+      "require(" +
+        JSON.stringify(path.join(desktop, "dist", "main.cjs")) +
+        ");",
+    ].join("\n");
+    await writeFile(entry, content);
+  }
   app = await _electron.launch({
     executablePath: require("electron"),
     args: [
-      desktop,
+      entry,
       "--user-data-dir=" + f.userData,
       "--disable-renderer-backgrounding",
       "--disable-background-networking",
@@ -156,7 +180,7 @@ try {
     ["context7", "API Key 可选"],
     ["github", "需要 PAT"],
     ["notion", "OAuth 授权"],
-    ["google-workspace", "本机 CLI · 只读"],
+    ["google-workspace", "本机 CLI"],
   ])
     await card(id).getByText(label, { exact: true }).waitFor();
   await screenshot("clew-m3-plugin-list.png");
@@ -202,7 +226,7 @@ try {
   assert.equal(await guide.getByRole("listitem").count(), 3);
   for (const [n, title] of [
     [1, "安装本机 CLI"],
-    [2, "完成本机只读授权"],
+    [2, "完成本机授权"],
     [3, "检测并连接"],
   ])
     await step(n).getByRole("heading", { name: title, exact: true }).waitFor();
@@ -240,15 +264,14 @@ try {
   await writeFile(client, "synthetic-client\n");
   await writeFile(mode, "scope\n");
   await check();
-  await badge(2, "只读权限不足");
+  await badge(2, "读取权限不足");
   assert.equal(await details.getByText("已连接", { exact: true }).count(), 0);
   await guide
-    .getByText("gwscli auth login drive gmail --bundle=readonly", {
+    .getByText("gwscli auth login drive gmail", {
       exact: true,
     })
     .waitFor();
 
-  await screenshot("clew-m3-google-workspace-setup.png");
   // Verify copy without touching the user's actual clipboard.
   await page.evaluate(() => {
     Object.defineProperty(navigator, "clipboard", {
@@ -260,26 +283,34 @@ try {
     });
   });
   await guide
-    .getByRole("button", { name: "复制只读授权命令", exact: true })
+    .getByRole("button", { name: "复制授权命令", exact: true })
     .click();
   assert.equal(
     await page.evaluate(() => window.__m3CopiedCommand),
-    "gwscli auth login drive gmail --bundle=readonly",
+    "gwscli auth login drive gmail",
   );
 
-  const gmail = options.getByRole("switch", { name: /Gmail/ });
-  const drive = options.getByRole("switch", { name: /Drive/ });
+  const guiSwitch = (id) => by("guided-option-" + id).getByRole("switch");
+  const gmail = guiSwitch("gmail");
+  const drive = guiSwitch("drive");
+  const driveWrite = guiSwitch("drive_write");
+  const gmailWrite = guiSwitch("gmail_write");
+  assert.equal(await driveWrite.isChecked(), false);
+  assert.equal(await gmailWrite.isChecked(), false);
+  await options.getByText(/Clew 默认仅允许读取.*当前会话的权限模式/).waitFor();
   await gmail.click();
-  await guide
-    .getByText("gwscli auth login drive --bundle=readonly", { exact: true })
-    .waitFor();
+  await guide.getByText("gwscli auth login drive", { exact: true }).waitFor();
   assert(await drive.isDisabled(), "the active last service cannot be cleared");
+  assert(
+    await gmailWrite.isDisabled(),
+    "a disabled service cannot request writing",
+  );
   await check();
   await badge(3, "本机检查通过");
   assert.equal(await details.getByText("已连接", { exact: true }).count(), 0);
   await gmail.click();
   await guide
-    .getByText("gwscli auth login drive gmail --bundle=readonly", {
+    .getByText("gwscli auth login drive gmail", {
       exact: true,
     })
     .waitFor();
@@ -292,6 +323,75 @@ try {
   await writeFile(mode, "ready\n");
   await check();
   await badge(2, "已授权");
+  await badge(3, "本机检查通过");
+  await driveWrite.click();
+  await by("guided-write-scope").waitFor();
+  assert.match(await by("guided-write-scope").textContent(), /读取仍可用/);
+  await by("guided-option-drive_write")
+    .getByText("写入权限不足", { exact: true })
+    .waitFor();
+  await badge(3, "本机检查通过");
+  assert.equal(await gmailWrite.isChecked(), false);
+  // Native application, actual Rust capability states; zoom only this fixture
+  // dedicated window to fit the connection checklist and all service controls.
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(0.82);
+  });
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  const fit = await by("settings-scroll").evaluate((scroll) => {
+    scroll.scrollTop = 0;
+    const bounds = scroll.getBoundingClientRect();
+    const panel = scroll.querySelector('[data-testid="plugin-option-section"]');
+    const auth = scroll.querySelector('[data-testid="plugin-guided-setup"]');
+    return Boolean(
+      panel &&
+      auth &&
+      auth.getBoundingClientRect().top >= bounds.top &&
+      panel.getBoundingClientRect().bottom <= bounds.bottom + 1,
+    );
+  });
+  assert(fit, "Google options and guidance must be visible in one screenshot");
+  await screenshot("clew-google-workspace-write-settings.png");
+  if (backgroundWindow) {
+    const nativeWindow = await app.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      return { focused: window.isFocused(), visible: window.isVisible() };
+    });
+    assert.deepEqual(nativeWindow, { focused: false, visible: false });
+  }
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1);
+  });
+  // An explicit local re-check sees the fixture's newly granted write scopes.
+  await writeFile(mode, "writable\n");
+  await check();
+  await by("guided-option-drive_write")
+    .getByText("写入已就绪", { exact: true })
+    .waitFor();
+  await by("guided-write-scope").waitFor({ state: "hidden" });
+  await gmailWrite.click();
+  await by("guided-option-gmail_write")
+    .getByText("写入已就绪", { exact: true })
+    .waitFor();
+  await driveWrite.click();
+  await by("guided-option-drive_write")
+    .getByText("写入已就绪", { exact: true })
+    .waitFor({ state: "hidden" });
+  assert.equal(
+    await gmailWrite.isChecked(),
+    true,
+    "the other service keeps its write setting",
+  );
+  await gmailWrite.click();
+  await by("guided-option-gmail_write")
+    .getByText("写入已就绪", { exact: true })
+    .waitFor({ state: "hidden" });
+  await writeFile(mode, "ready\n");
   await badge(3, "本机检查通过");
   await back();
   await tab("MCP 服务").click();
@@ -339,12 +439,17 @@ try {
       {
         nativeElectron: true,
         actualRust: true,
+        backgroundWindow,
         installedCliWasSynthetic: true,
         observedCliMissing: !hasRealCli,
         observedNeedsAuthorization: true,
         observedScopeInsufficient: true,
         scopeSelectionInvalidatesPriorCheck: true,
         observedLocalCheck: true,
+        writeDefaultsOff: true,
+        readRemainsReadyWhenWriteScopeMissing: true,
+        writeScopesRecheckedAndServiceTogglesIndependent: true,
+        disabledServiceCannotRequestWrites: true,
         managedMcpRoute: true,
         authFilesReplacedInvalidateReadinessWithoutProbe: true,
         uninstallPreservesLocalCli: true,
@@ -356,7 +461,7 @@ try {
     ) + "\n",
   );
   console.log(
-    "PASS native M3 list, both Chinese skill descriptions, managed CLI checklist, check/copy/scope/uninstall",
+    "PASS native Google Workspace authorization, defaults, separate missing write scope/read readiness; existing plugin regressions",
   );
 } finally {
   await app?.close();

@@ -177,6 +177,9 @@ impl PortablePlugin {
                     SettingsKind::WorkspaceServices => {
                         options.drive = Some(options.drive_enabled());
                         options.gmail = Some(options.gmail_enabled());
+                        // Portable write intent is never local proof of an authorized scope.
+                        options.drive_write = Some(options.drive_write_requested());
+                        options.gmail_write = Some(options.gmail_write_requested());
                     }
                 }
             }
@@ -200,7 +203,7 @@ impl PortablePlugin {
                 for selection in tools.iter_mut() {
                     if !valid_server_id(&selection.server_id)
                         || looks_like_credential(&selection.server_id)
-                        || !servers.insert(selection.server_id.clone())
+                        || !servers.insert(selection.server_id.to_ascii_lowercase())
                         || selection.enabled_tools.is_empty()
                         || selection.enabled_tools.len() > MAX_TOOLS
                         || selection
@@ -395,7 +398,7 @@ mod tests {
         assert_eq!(
             value,
             json!({"format": FORMAT, "formatVersion": VERSION, "plugins": [
-                {"kind":"builtin","id":"google-workspace","enabled":true,"options":{"drive":false,"gmail":true}},
+                {"kind":"builtin","id":"google-workspace","enabled":true,"options":{"drive":false,"gmail":true,"drive_write":false,"gmail_write":false}},
                 {"kind":"builtin","id":"notion","enabled":false,"options":{"readonly":true}},
                 {"kind":"external","id":"sample-github","enabled":true,
                     "source":{"kind":"github","repository":"https://github.com/demo/example.repo","commit":"fc".repeat(20),"digest":"33".repeat(32)},
@@ -535,6 +538,74 @@ mod tests {
             "options":{"drive":false,"gmail":false}
         }));
         assert_eq!(decode(&workspace), Err("invalid_builtin_options"));
+    }
+
+    #[test]
+    fn old_workspace_files_default_both_write_intents_off_without_receipts() {
+        let old = with_one(json!({
+            "kind":"builtin", "id":"google-workspace", "enabled":true,
+            "options":{"drive":true,"gmail":true}
+        }));
+        let previous = decode(&old).unwrap();
+        let written: Value = serde_json::from_str(&previous.to_json().unwrap()).unwrap();
+        assert_eq!(
+            written["plugins"][0]["options"]["drive_write"],
+            json!(false)
+        );
+        assert_eq!(
+            written["plugins"][0]["options"]["gmail_write"],
+            json!(false)
+        );
+
+        let mut desired = written;
+        desired["plugins"][0]["options"]["gmail_write"] = json!(true);
+        let desired = decode(&desired).unwrap();
+        let PortablePlugin::Builtin { options, .. } = &desired.entries()[0] else {
+            unreachable!("the entry was explicitly a built-in")
+        };
+        assert!(options.gmail_write_requested());
+        assert!(!options.drive_write_requested());
+        let plugin = plugins::by_id("google-workspace").unwrap();
+        assert!(
+            !plugin
+                .tools(options)
+                .iter()
+                .any(|tool| tool == "create_draft")
+        );
+        assert!(
+            plugin
+                .tools_with_workspace_write(options, false, true)
+                .iter()
+                .any(|tool| tool == "create_draft")
+        );
+        assert_eq!(
+            desired.diff(&previous, &BTreeMap::new()).rows[0].disposition,
+            ImportDisposition::Update
+        );
+
+        let other = with_one(json!({
+            "kind":"builtin", "id":"notion", "enabled":true,
+            "options":{"gmail_write":true}
+        }));
+        assert_eq!(decode(&other), Err("invalid_builtin_options"));
+    }
+
+    #[test]
+    fn server_id_case_aliases_cannot_both_appear_in_a_portable_allowlist() {
+        let mut entry = external("example", local());
+        let PortablePlugin::External { tools, .. } = &mut entry else {
+            unreachable!("the entry was explicitly external")
+        };
+        tools.push(PortableToolSelection {
+            server_id: "DEMO_SERVICE".into(),
+            enabled_tools: vec!["find".into()],
+        });
+        let raw = with_one(serde_json::to_value(&entry).unwrap());
+        assert_eq!(decode(&raw), Err("invalid_external_tool_selection"));
+        assert_eq!(
+            PortableFile::new(vec![entry]),
+            Err("invalid_external_tool_selection")
+        );
     }
 
     #[test]

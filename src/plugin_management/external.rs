@@ -684,18 +684,38 @@ pub(crate) async fn set_tools(
     }
     // A second, scope-bound list avoids trusting renderer-supplied probe output,
     // and prevents approval when the server's declaration changes between steps.
-    if !tools.is_empty() {
-        let report = mcp_management::check_external(
-            store,
-            version,
-            id,
-            service_id,
-            repo,
-            root,
-            &TurnCancellation::new(),
+    let report = if tools.is_empty() {
+        None
+    } else {
+        Some(
+            mcp_management::check_external(
+                store,
+                version,
+                id,
+                service_id,
+                repo,
+                root,
+                &TurnCancellation::new(),
+            )
+            .await
+            .map_err(mcp_management::EditError::code)?,
         )
-        .await
-        .map_err(mcp_management::EditError::code)?;
+    };
+    set_probed_tools(store, root, version, id, service_id, tools, report.as_ref())
+}
+
+// A proof comes only from the host-side probe above, never from Desktop IPC.
+pub(super) fn set_probed_tools(
+    store: &ConfigStore,
+    root: &LocalDataRoot,
+    version: &str,
+    id: &str,
+    service_id: &str,
+    tools: Vec<String>,
+    report: Option<&clew::mcp::McpProbeReport>,
+) -> Reply {
+    if !tools.is_empty() {
+        let report = report.ok_or("plugin_tools_unavailable")?;
         if report.status != McpProbeStatus::Available
             || tools.iter().any(|selected| {
                 !report

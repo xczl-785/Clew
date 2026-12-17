@@ -1,4 +1,4 @@
-//! Fixed Google Workspace read operations. Catalog discovery never executes the CLI.
+//! Fixed, typed Google Workspace read and write operations. Catalog discovery never executes the CLI.
 use super::McpError;
 use ring::digest::{Context, SHA256};
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,10 @@ pub struct McpGuidedCliReceipt {
     pub sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_drive_write: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_gmail_write: Option<bool>,
 }
 
 pub struct McpGuidedCliProbe {
@@ -78,6 +82,8 @@ impl McpGuidedCliReceipt {
             executable,
             sha256,
             auth_fingerprint: None,
+            can_drive_write: None,
+            can_gmail_write: None,
         })
     }
 
@@ -310,69 +316,267 @@ fn native_header(header: &[u8; 64], _file: &mut File) -> bool {
 }
 
 #[derive(Clone, Copy)]
+enum Field {
+    Query,
+    Id,
+    Line,
+    Text,
+    Recipients,
+    UploadPath,
+}
+
+impl Field {
+    fn schema(self) -> Value {
+        match self {
+            Self::Recipients => {
+                json!({"type":"array","items":{"type":"string"},"minItems":1,"maxItems":8})
+            }
+            _ => json!({"type":"string"}),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 struct Action {
     name: &'static str,
     service: &'static str,
-    key: &'static str,
+    command: &'static str,
+    fields: &'static [(&'static str, Field)],
+    read_only: bool,
+    irreversible: bool,
     description: &'static str,
 }
 
-const ACTIONS: [Action; 4] = [
+const ACTIONS: [Action; 9] = [
     Action {
         name: "search_files",
         service: "drive",
-        key: "query",
+        command: "search_files",
+        fields: &[("query", Field::Query)],
+        read_only: true,
+        irreversible: false,
         description: "Search Google Drive using a Drive query; returns matching file IDs and metadata.",
     },
     Action {
         name: "read_file_content",
         service: "drive",
-        key: "fileId",
+        command: "read_file_content",
+        fields: &[("fileId", Field::Id)],
+        read_only: true,
+        irreversible: false,
         description: "Read content for an exact Google Drive file ID returned by search or supplied by the user. Does not download a file.",
     },
     Action {
         name: "search_threads",
         service: "gmail",
-        key: "query",
+        command: "search_threads",
+        fields: &[("query", Field::Query)],
+        read_only: true,
+        irreversible: false,
         description: "Find email threads using Gmail search syntax; returns matching thread IDs and snippets.",
     },
     Action {
         name: "get_thread",
         service: "gmail",
-        key: "threadId",
+        command: "get_thread",
+        fields: &[("threadId", Field::Id)],
+        read_only: true,
+        irreversible: false,
         description: "Read the messages in an exact Gmail thread ID returned by search or supplied by the user; does not download attachments.",
+    },
+    Action {
+        name: "create_draft",
+        service: "gmail",
+        command: "create_draft",
+        fields: &[
+            ("to", Field::Recipients),
+            ("subject", Field::Line),
+            ("body", Field::Text),
+        ],
+        read_only: false,
+        irreversible: false,
+        description: "Create a plain-text Gmail draft addressed to the explicitly named recipients without sending it. No attachments.",
+    },
+    Action {
+        name: "send_message",
+        service: "gmail",
+        command: "send_message",
+        fields: &[
+            ("to", Field::Recipients),
+            ("subject", Field::Line),
+            ("body", Field::Text),
+        ],
+        read_only: false,
+        irreversible: true,
+        description: "Send this plain-text Gmail message immediately to the explicitly named recipients. Delivery cannot be undone. No attachments or sending previously saved drafts.",
+    },
+    Action {
+        name: "reply",
+        service: "gmail",
+        command: "reply",
+        fields: &[
+            ("messageId", Field::Id),
+            ("to", Field::Recipients),
+            ("body", Field::Text),
+        ],
+        read_only: false,
+        irreversible: true,
+        description: "Immediately reply to an exact Gmail message ID, to the explicitly named recipients only. Does not reply all or include local attachments.",
+    },
+    Action {
+        name: "create_file",
+        service: "drive",
+        command: "create_file",
+        fields: &[("title", Field::Line), ("textContent", Field::Text)],
+        read_only: false,
+        irreversible: false,
+        description: "Create a new plain-text file in My Drive. Does not modify, share, or overwrite existing files.",
+    },
+    Action {
+        name: "upload_file",
+        service: "drive",
+        command: "create_file",
+        fields: &[("title", Field::Line), ("filePath", Field::UploadPath)],
+        read_only: false,
+        irreversible: false,
+        description: "Upload exactly one regular, repository-relative local file (up to 4 MiB) as a new file in My Drive. Does not modify or share any existing file.",
     },
 ];
 
-pub(super) fn allowed_tool(name: &str) -> bool {
-    ACTIONS.iter().any(|action| action.name == name)
+fn action(name: &str) -> Result<&'static Action, McpError> {
+    ACTIONS
+        .iter()
+        .find(|action| action.name == name)
+        .ok_or(McpError::StaleTool)
+}
+
+pub(super) fn allowed_tool(receipt: &McpGuidedCliReceipt, name: &str) -> bool {
+    action(name).is_ok_and(|a| {
+        a.read_only
+            || match a.service {
+                "drive" => receipt.can_drive_write == Some(true),
+                "gmail" => receipt.can_gmail_write == Some(true),
+                _ => false,
+            }
+    })
+}
+
+fn line(value: &str, max: usize) -> bool {
+    !value.trim().is_empty() && value.len() <= max && !value.chars().any(char::is_control)
+}
+
+fn address(value: &str) -> bool {
+    line(value, 254)
+        && value.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty()
+                && local.len() <= 64
+                && local.split('.').all(|part| !part.is_empty())
+                && local
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".!#$%&'*+-/=?^_`{|}~".contains(&b))
+                && domain.contains('.')
+                && domain.split('.').all(|part| {
+                    !part.is_empty()
+                        && part.len() <= 63
+                        && !part.starts_with('-')
+                        && !part.ends_with('-')
+                        && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+        })
+}
+
+fn is_upload_path(value: &str) -> bool {
+    // The product contract is a literal path relative to the attached
+    // repository. Slash spelling is portable; no device/stream/root paths.
+    line(value, 1024)
+        && !value.contains(['\\', ':'])
+        && value
+            .split('/')
+            .all(|part| !matches!(part, "" | "." | "..") && !part.ends_with(['.', ' ']))
+        && Path::new(value)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
 }
 
 fn argv(name: &str, args: &Map<String, Value>) -> Result<Vec<String>, McpError> {
-    let action = ACTIONS
-        .iter()
-        .find(|action| action.name == name)
-        .ok_or(McpError::StaleTool)?;
-    let value = args
-        .get(action.key)
-        .and_then(Value::as_str)
-        .ok_or(McpError::InvalidArguments)?;
-    if args.len() != 1
-        || value.trim().is_empty()
-        || value.len() > if action.key == "query" { 1024 } else { 128 }
-        || value.chars().any(char::is_control)
-        || (action.key != "query"
-            && !value
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
-    {
+    let action = action(name)?;
+    if args.len() != action.fields.len() {
         return Err(McpError::InvalidArguments);
     }
-    Ok(vec![
-        action.service.into(),
-        action.name.into(),
-        format!("--{}={value}", action.key),
-    ])
+    let mut out = vec![action.service.into(), action.command.into()];
+    for (key, field) in action.fields {
+        let value = args.get(*key).ok_or(McpError::InvalidArguments)?;
+        if matches!(field, Field::Recipients) {
+            let list = value
+                .as_array()
+                .filter(|a| (1..=8).contains(&a.len()))
+                .ok_or(McpError::InvalidArguments)?;
+            let mut seen = std::collections::BTreeSet::new();
+            for recipient in list {
+                let recipient = recipient
+                    .as_str()
+                    .filter(|r| address(r))
+                    .ok_or(McpError::InvalidArguments)?;
+                if !seen.insert(recipient.to_ascii_lowercase()) {
+                    return Err(McpError::InvalidArguments);
+                }
+                out.push(format!("--{key}={recipient}"));
+            }
+            continue;
+        }
+        let value = value
+            .as_str()
+            .filter(|value| match field {
+                Field::Query => line(value, 1024),
+                Field::Line => line(value, 240),
+                Field::Id => {
+                    line(value, 128)
+                        && value
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                }
+                Field::Text => {
+                    !value.trim().is_empty()
+                        && value.len() <= 8 * 1024
+                        && !value
+                            .chars()
+                            .any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t'))
+                }
+                Field::UploadPath => is_upload_path(value),
+                Field::Recipients => false,
+            })
+            .ok_or(McpError::InvalidArguments)?;
+        out.push(format!("--{key}={value}"));
+    }
+    match name {
+        "reply" => out.push("--replyAll=false".into()),
+        "create_file" => out.extend([
+            "--contentMimeType=text/plain".into(),
+            "--disableConversionToGoogleType".into(),
+        ]),
+        "upload_file" => out.push("--disableConversionToGoogleType".into()),
+        _ => {}
+    }
+    Ok(out)
+}
+
+fn tool_definition(action: &Action) -> Value {
+    let properties: Map<_, _> = action
+        .fields
+        .iter()
+        .map(|(name, field)| ((*name).into(), field.schema()))
+        .collect();
+    let required: Vec<_> = action.fields.iter().map(|(name, _)| *name).collect();
+    json!({
+        "name":action.name, "description":action.description,
+        "inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},
+        "annotations":{
+            "readOnlyHint":action.read_only,
+            "destructiveHint":action.irreversible,
+            "idempotentHint":action.read_only,
+            "openWorldHint":true,
+        }
+    })
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -466,10 +670,11 @@ mod native {
             if cursor.is_some() || !self.is_open() {
                 return Err(McpError::Catalog);
             }
-            let tools:Vec<_> = ACTIONS.iter().map(|action| json!({
-                "name":action.name, "description":action.description,
-                "inputSchema":{"type":"object","properties":{(action.key):{"type":"string"}},"required":[action.key],"additionalProperties":false}
-            })).collect();
+            let tools: Vec<_> = ACTIONS
+                .iter()
+                .filter(|action| allowed_tool(&self.receipt, action.name))
+                .map(tool_definition)
+                .collect();
             let text = json!({"tools":tools}).to_string();
             if text.len() > limit {
                 return Err(McpError::ResponseTooLarge);
@@ -510,6 +715,10 @@ mod native {
             args: Map<String, Value>,
             admission: DispatchAdmission,
         ) -> Result<CallToolResult, McpError> {
+            if !allowed_tool(&self.receipt, &name) {
+                return Err(McpError::StaleTool);
+            }
+            let expect_provider_confirmation = !action(&name)?.read_only;
             let args = argv(&name, &args)?;
             let admit = admission.ok_or(McpError::LaunchDenied)?;
             if !self.is_open() {
@@ -525,10 +734,51 @@ mod native {
             let output = tokio::task::spawn_blocking(move || {
                 let _worker = active;
                 receipt.verify()?;
-                let request = request(&receipt, args, &permissions)?;
+                let mut args = args;
+                let upload = if name == "upload_file" {
+                    // Bind authorization before the host reads even one file.
+                    admit()?;
+                    receipt.verify_auth()?;
+                    let arg = args
+                        .iter_mut()
+                        .find(|a| a.starts_with("--filePath="))
+                        .ok_or(McpError::InvalidArguments)?;
+                    let source = arg
+                        .strip_prefix("--filePath=")
+                        .ok_or(McpError::InvalidArguments)?;
+                    let snapshot = snapshot_upload(source, &permissions)?;
+                    *arg = format!(
+                        "--filePath={}",
+                        snapshot.file.to_str().ok_or(McpError::InvalidArguments)?
+                    );
+                    Some(snapshot)
+                } else {
+                    None
+                };
+                let mut request = request(&receipt, args, &permissions)?;
+                if let Some(upload) = &upload {
+                    request.filesystem.readonly.push(
+                        upload
+                            .file
+                            .to_str()
+                            .ok_or(McpError::InvalidArguments)?
+                            .into(),
+                    );
+                    request.filesystem.readonly.sort();
+                    request.filesystem.readonly.dedup();
+                }
+                // Recheck after snapshot I/O, immediately prior to starting.
                 admit()?;
                 receipt.verify_auth()?;
-                execute(request, &stop, &sent, &reclaimed)
+                let result = execute(
+                    request,
+                    &stop,
+                    &sent,
+                    &reclaimed,
+                    expect_provider_confirmation,
+                );
+                drop(upload);
+                result
             })
             .await
             .map_err(|_| McpError::CleanupUnconfirmed)??;
@@ -564,6 +814,150 @@ mod native {
         fn drop(&mut self) {
             self.0.send_replace(false);
         }
+    }
+
+    const MAX_UPLOAD: u64 = 4 * 1024 * 1024;
+
+    struct UploadSnapshot {
+        _dir: tempfile::TempDir,
+        file: PathBuf,
+    }
+
+    fn snapshot_upload(
+        source: &str,
+        permissions: &EffectivePermissions,
+    ) -> Result<UploadSnapshot, McpError> {
+        if !is_upload_path(source) {
+            return Err(McpError::InvalidArguments);
+        }
+        let logical = permissions.workspace().join(source);
+        if !permissions.can_read_with_repository_tool(&logical)
+            || canonical(&logical).ok().as_deref() != Some(logical.as_path())
+        {
+            return Err(McpError::AccessDenied);
+        }
+        // No special files/aliases. Verify the actual open handle, not only a
+        // path checked before open, so a renamed parent cannot select a new target.
+        let info = std::fs::symlink_metadata(&logical).map_err(|_| McpError::InvalidArguments)?;
+        if !info.is_file() || redirected(&info) || info.len() > MAX_UPLOAD {
+            return Err(McpError::InvalidArguments);
+        }
+        let mut input = open_upload(&logical)?;
+        let opened = input.metadata().map_err(|_| McpError::AccessDenied)?;
+        if !opened.is_file()
+            || redirected(&opened)
+            || opened.len() != info.len()
+            || opened.modified().ok() != info.modified().ok()
+        {
+            return Err(McpError::AccessDenied);
+        }
+        let tmp = canonical(&std::env::temp_dir()).map_err(|_| McpError::Unavailable)?;
+        let dir = tempfile::Builder::new()
+            .prefix("clew-gws-upload-")
+            .tempdir_in(&tmp)
+            .map_err(|_| McpError::Unavailable)?;
+        let file = dir
+            .path()
+            .join(logical.file_name().ok_or(McpError::InvalidArguments)?);
+        if !permissions.can_read(&file) {
+            return Err(McpError::AccessDenied);
+        }
+        let mut output = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&file)
+            .map_err(|_| McpError::Unavailable)?;
+        let bytes = std::io::copy(&mut (&mut input).take(MAX_UPLOAD + 1), &mut output)
+            .map_err(|_| McpError::Unavailable)?;
+        let finished = input.metadata().map_err(|_| McpError::AccessDenied)?;
+        if bytes > MAX_UPLOAD
+            || bytes != opened.len()
+            || finished.modified().ok() != opened.modified().ok()
+            || finished.len() != opened.len()
+        {
+            return Err(McpError::AccessDenied);
+        }
+        Ok(UploadSnapshot { _dir: dir, file })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn open_upload(path: &Path) -> Result<File, McpError> {
+        use std::{
+            ffi::CStr,
+            os::{
+                fd::AsRawFd,
+                unix::{
+                    ffi::OsStrExt,
+                    fs::{MetadataExt, OpenOptionsExt},
+                },
+            },
+        };
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+            .map_err(|_| McpError::AccessDenied)?;
+        let mut resolved = [0 as libc::c_char; libc::PATH_MAX as usize];
+        // F_GETPATH writes at most PATH_MAX bytes to this owned buffer.
+        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, resolved.as_mut_ptr()) } != 0
+            || resolved.last().copied() != Some(0)
+        {
+            return Err(McpError::AccessDenied);
+        }
+        // The fixed buffer is nul-terminated, checked above even on OS failure.
+        let resolved = unsafe { CStr::from_ptr(resolved.as_ptr()) }.to_bytes();
+        if resolved != path.as_os_str().as_bytes()
+            || file.metadata().map_err(|_| McpError::AccessDenied)?.nlink() != 1
+        {
+            return Err(McpError::AccessDenied);
+        }
+        Ok(file)
+    }
+
+    #[cfg(windows)]
+    fn open_upload(path: &Path) -> Result<File, McpError> {
+        use std::{
+            ffi::OsString,
+            os::windows::{ffi::OsStringExt, fs::OpenOptionsExt, io::AsRawHandle},
+        };
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, GetFileInformationByHandle,
+            GetFinalPathNameByHandleW,
+        };
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+            .map_err(|_| McpError::AccessDenied)?;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // Read only the fixed-size metadata for the live file handle.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0
+            || info.nNumberOfLinks != 1
+            || info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)
+                != 0
+        {
+            return Err(McpError::AccessDenied);
+        }
+        let mut resolved = vec![0; 32768];
+        // OS returns the canonical normalized volume name for this live handle.
+        let length = unsafe {
+            GetFinalPathNameByHandleW(
+                file.as_raw_handle(),
+                resolved.as_mut_ptr(),
+                resolved.len() as u32,
+                0,
+            )
+        } as usize;
+        if length == 0
+            || length >= resolved.len()
+            || dunce::simplified(Path::new(&OsString::from_wide(&resolved[..length])))
+                != dunce::simplified(path)
+        {
+            return Err(McpError::AccessDenied);
+        }
+        Ok(file)
     }
 
     fn request(
@@ -638,6 +1032,7 @@ mod native {
                 &cancellation,
                 &AtomicBool::new(false),
                 &AtomicBool::new(true),
+                false,
             )
         })
         .await
@@ -654,11 +1049,33 @@ mod native {
             .ok_or(McpError::UnsupportedPlatform);
     }
 
+    // Official CLI form elicitation is written to stderr. Never pass its raw
+    // text or supply stdin. Recognize only the documented, bounded prompt shape.
+    fn provider_confirmation_observed(stderr: &[u8]) -> bool {
+        std::str::from_utf8(stderr).is_ok_and(|text| {
+            let mut lines = text.lines().map(str::trim);
+            while let Some(line) = lines.next() {
+                if line == "approval_choice"
+                    && lines.next().is_some_and(|options| {
+                        options.starts_with("(Options:")
+                            && options.contains("Allow once")
+                            && options.contains("Don't allow")
+                            && options.ends_with("):")
+                    })
+                {
+                    return true;
+                }
+            }
+            false
+        })
+    }
+
     fn execute(
         request: crate::restricted_execution::ExecutionRequest,
         stop: &TurnCancellation,
         sent: &AtomicBool,
         reclaimed: &AtomicBool,
+        expect_provider_confirmation: bool,
     ) -> Result<McpGuidedCliProbe, McpError> {
         if stop.is_cancelled() {
             return Err(McpError::Cancelled);
@@ -694,12 +1111,23 @@ mod native {
                 .map_err(|_| McpError::CleanupUnconfirmed)?;
             if snapshot.resources_reclaimed {
                 reclaimed.store(true, Ordering::SeqCst);
+                let provider_prompt = expect_provider_confirmation
+                    && !snapshot.stderr.truncated
+                    && !snapshot.stderr.read_failed
+                    && provider_confirmation_observed(&snapshot.stderr.bytes);
                 if let Some((_, reason)) = stopping {
-                    return Err(reason);
+                    return Err(if reason == McpError::Timeout && provider_prompt {
+                        McpError::ProviderConfirmationRequired
+                    } else {
+                        reason
+                    });
                 }
                 let ExecutionFact::RootExited(code) = snapshot.fact else {
                     return Err(McpError::Unavailable);
                 };
+                if code != 0 && provider_prompt {
+                    return Err(McpError::ProviderConfirmationRequired);
+                }
                 if snapshot.stop_reason != Some(StopReason::Completed) {
                     return Err(McpError::Unavailable);
                 }
@@ -799,6 +1227,86 @@ mod tests {
             ("search_threads", json!({"query":"x".repeat(1025)})),
         ] {
             assert!(argv(name, args.as_object().unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn guided_writes_bind_fixed_arguments_and_do_not_inherit_other_actions() {
+        let draft = json!({"to":["a@example.test","b@example.test"],"subject":"line","body":"line 1\nline 2"});
+        assert_eq!(
+            argv("create_draft", draft.as_object().unwrap()).unwrap(),
+            [
+                "gmail",
+                "create_draft",
+                "--to=a@example.test",
+                "--to=b@example.test",
+                "--subject=line",
+                "--body=line 1\nline 2"
+            ]
+        );
+        let reply = json!({"messageId":"a1f", "to":["a@example.test"],"body":"reply"});
+        assert_eq!(
+            argv("reply", reply.as_object().unwrap()).unwrap(),
+            [
+                "gmail",
+                "reply",
+                "--messageId=a1f",
+                "--to=a@example.test",
+                "--body=reply",
+                "--replyAll=false"
+            ]
+        );
+        for (name, args) in [
+            (
+                "send_message",
+                json!({"draftId":"hidden-recipients","to":["a@example.test"],"body":"x"}),
+            ),
+            (
+                "send_message",
+                json!({"to":["a@example.test,another@example.test"],"subject":"x","body":"y"}),
+            ),
+            (
+                "send_message",
+                json!({"to":["a@example.test","A@example.test"],"subject":"x","body":"y"}),
+            ),
+            (
+                "send_message",
+                json!({"to":["a@example.test"],"subject":"x\ny","body":"z"}),
+            ),
+            (
+                "reply",
+                json!({"messageId":"abc","body":"implicit recipients"}),
+            ),
+            (
+                "upload_file",
+                json!({"title":"x","filePath":"../secret.txt"}),
+            ),
+            (
+                "upload_file",
+                json!({"title":"x","filePath":"C:/private.txt"}),
+            ),
+            (
+                "upload_file",
+                json!({"title":"x","filePath":"/private.txt"}),
+            ),
+            (
+                "upload_file",
+                json!({"title":"x","filePath":"src/data.txt:alternate"}),
+            ),
+            (
+                "create_file",
+                json!({"title":"x","textContent":"too long".repeat(2048)}),
+            ),
+            (
+                "forward",
+                json!({"messageId":"abc","to":["a@example.test"]}),
+            ),
+        ] {
+            assert_eq!(
+                argv(name, args.as_object().unwrap()).is_err(),
+                true,
+                "{name}: {args}"
+            );
         }
     }
 }

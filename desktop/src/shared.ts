@@ -511,6 +511,8 @@ export type PluginOption = {
       choices: { id: string; label: string; labelZh?: string }[];
     }
 );
+export type GuidedWriteState =
+  "disabled" | "readOnly" | "writable" | "recheck" | "scopeInsufficient";
 export type GuidedCliSetup = {
   cli: "gwscli";
   state:
@@ -523,6 +525,7 @@ export type GuidedCliSetup = {
   installUrl: string;
   setupUrl: string;
   loginCommand: string;
+  writeState: { drive: GuidedWriteState; gmail: GuidedWriteState };
   diagnostic?: string;
 };
 export type ExternalSourceKind = "github" | "registry" | "local";

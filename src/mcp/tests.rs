@@ -2388,6 +2388,8 @@ fn guided_cli_config_requires_the_exact_managed_plugin_and_no_generic_launch_fie
         ("sha256", json!("no")),
         ("executable", json!("gwscli")),
         ("enabled_tools", json!(["send_email"])),
+        ("enabled_tools", json!(["send_message"])),
+        ("enabled_tools", json!(["create_file"])),
     ] {
         let mut bad = row.clone();
         bad[key] = value;
@@ -2395,6 +2397,17 @@ fn guided_cli_config_requires_the_exact_managed_plugin_and_no_generic_launch_fie
             serde_json::from_value(json!({"servers":{"clew_google_workspace":bad}})).unwrap();
         assert!(doc.validate().is_err());
     }
+    let mut with_write = row.clone();
+    with_write["can_drive_write"] = json!(true);
+    with_write["can_gmail_write"] = json!(false);
+    with_write["enabled_tools"] = json!(["search_files", "upload_file"]);
+    let chosen: McpConfig =
+        serde_json::from_value(json!({"servers":{"clew_google_workspace":with_write}})).unwrap();
+    assert!(chosen.validate().is_ok());
+    assert_eq!(
+        serde_json::to_value(&chosen).unwrap()["servers"]["clew_google_workspace"],
+        with_write
+    );
     for (key, value) in [
         ("env_vars", json!(["GWSCLI_OAUTH_TOKEN"])),
         ("command", json!("fake")),
@@ -2449,6 +2462,29 @@ async fn guided_cli_native_fixture_is_fixed_bounded_and_never_launches_on_discov
             if (!telemetry || strcmp(telemetry,"0") || getenv("GWSCLI_OAUTH_TOKEN")) return 99;
             if (argc==2 && strcmp(argv[1],"version")==0) {puts("fixture 0");return 0;}
             if (argc==3 && strcmp(argv[1],"auth")==0 && strcmp(argv[2],"status")==0) {puts("Not signed in");return 17;}
+            if (argc==6 && !strcmp(argv[1],"gmail") && !strcmp(argv[2],"send_message")) {
+                if (!strcmp(argv[5],"--body=provider confirmation")) {
+                    fputs("Allow this app to use send_message?\napproval_choice\n(Options: Allow once, Don't allow):\nprotected note",stderr);
+                    return 1;
+                }
+                if (strcmp(argv[3],"--to=review@example.test") || strcmp(argv[4],"--subject=Fixture") ||
+                    strcmp(argv[5],"--body=plain synthetic body")) return 90;
+                puts("{\"id\":\"synthetic-message\"}");
+                return 0;
+            }
+            if (argc==6 && !strcmp(argv[1],"drive") && !strcmp(argv[2],"create_file")) {
+                if (strcmp(argv[3],"--title=Fixture Upload") || strncmp(argv[4],"--filePath=",11) ||
+                    !strstr(argv[4],"clew-gws-upload-") ||
+                    strcmp(argv[5],"--disableConversionToGoogleType")) return 89;
+                FILE *file=fopen(argv[4]+11,"rb");
+                if (!file) return 88;
+                char bytes[32]={0};
+                fread(bytes,1,sizeof(bytes)-1,file);
+                fclose(file);
+                if (strcmp(bytes,"purely synthetic payload")) return 87;
+                puts("{\"id\":\"synthetic-upload\"}");
+                return 0;
+            }
             if (argc!=4 || strcmp(argv[1],"drive") || strcmp(argv[2],"search_files")) return 97;
             if (!strcmp(argv[3],"--query=slow")) { sleep(30); return 0; }
             if (!strcmp(argv[3],"--query=error")) { puts("{\"isError\":true,\"raw\":\"private diagnostic fixture\"}"); return 0; }
@@ -2476,6 +2512,11 @@ async fn guided_cli_native_fixture_is_fixed_bounded_and_never_launches_on_discov
         "bare fingerprint must never authorize calls"
     );
     receipt.auth_fingerprint = Some(McpGuidedCliReceipt::local_auth_fingerprint().unwrap());
+    receipt.can_drive_write = Some(true);
+    receipt.can_gmail_write = Some(true);
+    std::fs::write(workspace.join("payload.txt"), b"purely synthetic payload").unwrap();
+    std::fs::write(root.join("outside.txt"), b"unshared fixture").unwrap();
+    std::os::unix::fs::symlink(root.join("outside.txt"), workspace.join("linked.txt")).unwrap();
     let cancel = TurnCancellation::new();
     let permissions = EffectivePermissions::repository_read_only(workspace)
         .with_action_grants(&[], true)
@@ -2503,7 +2544,11 @@ async fn guided_cli_native_fixture_is_fixed_bounded_and_never_launches_on_discov
                 enabled: true,
                 transport: McpTransport::GuidedLocalCli(receipt),
                 url: String::new(),
-                enabled_tools: vec!["search_files".into()],
+                enabled_tools: vec![
+                    "search_files".into(),
+                    "send_message".into(),
+                    "upload_file".into(),
+                ],
                 plugin_headers: None,
                 allow_resources: false,
             },
@@ -2533,6 +2578,37 @@ async fn guided_cli_native_fixture_is_fixed_bounded_and_never_launches_on_discov
         .await;
     assert!(!actual.is_error(), "{}", actual.content());
     assert!(actual.content().contains("fixture-only"));
+    assert!(
+        !offered.requires_approval(),
+        "explicit reads no longer request MCP approval"
+    );
+    let send = owner
+        .resolve("mcp__clew_google_workspace__send_message")
+        .unwrap();
+    let upload = owner
+        .resolve("mcp__clew_google_workspace__upload_file")
+        .unwrap();
+    assert!(send.requires_approval() && upload.requires_approval());
+    let sent = owner
+        .call_with_saved_binding(
+            &send,
+            r#"{"to":["review@example.test"],"subject":"Fixture","body":"plain synthetic body"}"#,
+            &cancel,
+            Some(&source),
+        )
+        .await;
+    assert!(!sent.is_error(), "{}", sent.content());
+    assert!(sent.content().contains("synthetic-message"));
+    let uploaded = owner
+        .call_with_saved_binding(
+            &upload,
+            r#"{"title":"Fixture Upload","filePath":"payload.txt"}"#,
+            &cancel,
+            Some(&source),
+        )
+        .await;
+    assert!(!uploaded.is_error(), "{}", uploaded.content());
+    assert!(uploaded.content().contains("synthetic-upload"));
     let too_large = owner
         .call_with_saved_binding(&offered, r#"{"query":"over"}"#, &cancel, Some(&source))
         .await;
@@ -2544,6 +2620,43 @@ async fn guided_cli_native_fixture_is_fixed_bounded_and_never_launches_on_discov
             .with_action_grants(&[], true)
             .unwrap()
     };
+    let blocked_session =
+        McpSession::new_with_permissions(source().unwrap(), scoped_permissions()).unwrap();
+    blocked_session.discover(&cancel).await.unwrap();
+    let send = blocked_session
+        .resolve("mcp__clew_google_workspace__send_message")
+        .unwrap();
+    let blocked = blocked_session
+        .call_with_saved_binding(
+            &send,
+            r#"{"to":["review@example.test"],"subject":"Fixture","body":"provider confirmation"}"#,
+            &cancel,
+            Some(&source),
+        )
+        .await;
+    assert_mcp_failure(&blocked, "McpProviderConfirmationRequired", true, true);
+    assert!(!blocked.content().contains("protected note"));
+    blocked_session.shutdown().await;
+
+    let escape_session =
+        McpSession::new_with_permissions(source().unwrap(), scoped_permissions()).unwrap();
+    escape_session.discover(&cancel).await.unwrap();
+    let upload = escape_session
+        .resolve("mcp__clew_google_workspace__upload_file")
+        .unwrap();
+    let escaped = escape_session
+        .call_with_saved_binding(
+            &upload,
+            r#"{"title":"Fixture Upload","filePath":"linked.txt"}"#,
+            &cancel,
+            Some(&source),
+        )
+        .await;
+    assert!(escaped.is_error());
+    assert!(!escaped.content().contains("unshared fixture"));
+    assert_mcp_failure(&escaped, "McpAccessDenied", false, false);
+    escape_session.shutdown().await;
+
     let paused = McpSession::new_with_permissions(source().unwrap(), scoped_permissions()).unwrap();
     paused.discover(&cancel).await.unwrap();
     let slow = paused
