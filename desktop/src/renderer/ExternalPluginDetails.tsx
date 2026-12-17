@@ -5,6 +5,7 @@ import {
 } from "./ProtectedKeyField";
 import { PluginStatusBadge as Badge } from "./PluginStatusBadge";
 import { settingsText as st } from "./settings-locales";
+import { pluginNetworkFailure } from "./plugin-ux-surface";
 import {
   ExternalPane,
   PackageFacts,
@@ -27,6 +28,7 @@ export function ExternalDetails({
   restore,
   problem,
   pluginStatus,
+  initialUninstall = false,
   installed,
   enabled,
   cleanupPending,
@@ -41,6 +43,7 @@ export function ExternalDetails({
   projectId?: string;
   version: string;
   pluginStatus: string;
+  initialUninstall?: boolean;
   openPolicy?: () => void;
   policyDenied?: boolean;
   completion?: string;
@@ -54,7 +57,7 @@ export function ExternalDetails({
   onWorking: (working: boolean) => void;
   problem: (error: unknown) => void;
 }) {
-  const [remove, setRemove] = useState(false);
+  const [remove, setRemove] = useState(initialUninstall);
   const [working, setWorking] = useState(false);
   const [busyId, setBusyId] = useState("");
   const [busyOperation, setBusyOperation] = useState<"probe" | "save">();
@@ -143,14 +146,17 @@ export function ExternalDetails({
       )[result.status];
       setNotice(
         st(
-          message ??
+          pluginNetworkFailure(result.diagnostic) ??
+            message ??
             (result.tools.length
               ? "已发现工具。未启用任何新工具。"
               : "服务没有返回可用工具。"),
         ),
       );
     } catch (error) {
+      const connectionFailure = pluginNetworkFailure(error);
       if (isExternalPolicyDenied(error)) setPolicyId(server.id);
+      else if (connectionFailure) setNotice(st(connectionFailure));
       else problem(error);
     } finally {
       setWorking(false);
@@ -243,7 +249,11 @@ export function ExternalDetails({
       )
         setNotice(st("已取消授权。"));
       else if (isExternalPolicyDenied(error)) setPolicyId(service);
-      else problem(error);
+      else {
+        const connectionFailure = pluginNetworkFailure(error);
+        if (connectionFailure) setNotice(st(connectionFailure));
+        else problem(error);
+      }
     } finally {
       setWorking(false);
       onWorking(false);

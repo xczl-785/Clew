@@ -11,6 +11,26 @@ export function isPluginNetworkDenied(error: unknown) {
   );
 }
 
+export function pluginNetworkFailure(error: unknown) {
+  const value =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "";
+  if (/\b(?:McpNetworkDns|oauth_network_dns)\b/.test(value))
+    return "无法解析服务域名。请检查 DNS 设置后重试。";
+  if (/\b(?:McpNetworkPublicDns|oauth_network_public_dns)\b/.test(value))
+    return "DNS 未返回可校验的公网地址，未连接服务。请检查代理的 DNS 设置。";
+  if (/\b(?:McpNetworkProxy|oauth_network_proxy)\b/.test(value))
+    return "未能通过代理连接服务。请检查代理设置和兼容性后重试。";
+  if (/\b(?:McpTimeout|oauth_timeout|plugin_fetch_timeout)\b/.test(value))
+    return "连接或请求超时。请检查网络后重试。";
+  if (/\bplugin_fetch_connection\b/.test(value))
+    return "无法连接到 GitHub。请检查网络或代理后重试。";
+  return undefined;
+}
+
 type Overview = { text: string; tone?: "positive" | "warning" };
 const overview: Record<Plugin["status"], Overview> = {
   not_installed: { text: "未安装" },

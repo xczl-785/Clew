@@ -79,6 +79,14 @@ try {
   page.setDefaultTimeout(14000);
   const by = (name) => page.getByTestId(name);
   const area = by("extension-settings");
+  const workflow = async (name) => {
+    await by("plugin-manage-menu").click();
+    await by("plugin-workflow-" + name).click();
+  };
+  const workspaceAction = async (label) => {
+    await by("plugin-more-workspace-notes").click();
+    await area.getByRole("menuitem", { name: label, exact: true }).click();
+  };
   const button = (name) => area.getByRole("button", { name, exact: true });
   const take = async (name) => {
     await by("settings-scroll").evaluate((node) => {
@@ -115,7 +123,7 @@ try {
   const confirmations = await observeConfirmations(app, {
     accept: ({ message }) => {
       if (message === "安装此外部插件？") return ++installConfirmations > 1;
-      return message === "应用已预览的插件期望状态？";
+      return message === "导入并应用这些插件配置？";
     },
   });
 
@@ -136,7 +144,7 @@ try {
   for (const id of ["context7", "github", "notion", "google-workspace"])
     await by("plugin-catalog-" + id).waitFor();
 
-  await by("plugin-workflow-install").click();
+  await workflow("install");
   await button("本地目录").click();
   await button("选择目录并预览").click();
   await by("external-install-preview").waitFor();
@@ -230,11 +238,13 @@ try {
   await button("返回插件").click();
   await area.getByRole("tab", { name: "插件", exact: true }).click();
 
-  await by("plugin-workflow-export").click();
+  await workflow("export");
   await by("external-export-state").waitFor();
   await take("clew-m4-export-state.png");
   await button("保存 JSON 文件").click();
-  await area.getByText("期望状态已保存为 JSON。", { exact: true }).waitFor();
+  await area
+    .getByText("插件配置已保存为 JSON 文件。", { exact: true })
+    .waitFor();
   const saved = await readFile(exported, "utf8");
   assert.ok(saved.includes("workspace-notes"));
   assert.doesNotMatch(
@@ -244,30 +254,26 @@ try {
   assert.ok(!saved.includes(f.root));
   await button("返回插件").click();
 
-  await area
-    .getByRole("switch", { name: "启用 workspace-notes", exact: true })
-    .click();
+  await workspaceAction("停用");
   await area
     .getByText(/插件已停用/)
     .first()
     .waitFor();
-  await by("plugin-workflow-import").click();
+  await workflow("import");
   await button("选择 JSON 文件").click();
   const diff = by("external-import-preview");
   await diff.getByText("更新", { exact: true }).waitFor();
   await take("clew-m4-import-preview.png");
   await button("确认并应用").click();
-  await area.getByText("插件期望状态已导入。", { exact: true }).waitFor();
+  await area.getByText("已导入插件配置。", { exact: true }).waitFor();
+  await button("返回插件").click();
+  await by("plugin-more-workspace-notes").click();
   assert.ok(
-    await area
-      .getByRole("switch", { name: "启用 workspace-notes", exact: true })
-      .isChecked(),
+    await area.getByRole("menuitem", { name: "停用", exact: true }).isVisible(),
   );
+  await page.keyboard.press("Escape");
   assert.ok(confirmations.records().length >= 3);
-  const row = area
-    .locator(".clew-plugin-row")
-    .filter({ has: page.getByText("workspace-notes", { exact: true }) });
-  await row.getByRole("button", { name: "配置", exact: true }).click();
+  await workspaceAction("设置");
   await button("卸载插件").click();
   await button("确认卸载").click();
   await area.getByText("插件已卸载。", { exact: true }).waitFor();
@@ -281,14 +287,15 @@ try {
   );
   // The same exported file simulates a second device with no plugin package.
   // Recreate nothing until explicit local rebind of the original digest.
-  await by("plugin-workflow-import").click();
+  await workflow("import");
   await button("选择 JSON 文件").click();
   await by("external-import-preview")
     .getByText("新增", { exact: true })
     .waitFor();
   await button("确认并应用").click();
-  await area.getByText("插件期望状态已导入。", { exact: true }).waitFor();
-  await row.getByRole("button", { name: "配置", exact: true }).click();
+  await area.getByText("已导入插件配置。", { exact: true }).waitFor();
+  await button("返回插件").click();
+  await workspaceAction("设置");
   await button("恢复插件包").waitFor();
   assert.equal(
     await access(target).then(

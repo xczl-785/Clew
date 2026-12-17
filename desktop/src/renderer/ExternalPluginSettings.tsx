@@ -494,10 +494,10 @@ function PortableChanges({ details }: { details: PluginPortableDetail[] }) {
             )}
           </dt>
           <dd>
-            <small>{st("本机现状")} </small>
+            <small>{st("当前设置")} </small>
             <DetailValue value={detail.before} />
             <span aria-hidden="true"> → </span>
-            <small>{st("应用后")} </small>
+            <small>{st("导入后")} </small>
             <DetailValue value={detail.after} />
           </dd>
         </div>
@@ -533,8 +533,8 @@ export function TransferPlugins({
   } as const;
   return (
     <ExternalPane
-      title={st(mode === "import" ? "导入期望状态" : "导出期望状态")}
-      intro={st("期望状态不包含密钥、令牌、本机路径或登录记录。")}
+      title={st(mode === "import" ? "导入插件配置" : "导出插件配置")}
+      intro={st("配置文件不含密钥、令牌、本机路径或登录记录。")}
       pending={pending}
       back={back}
     >
@@ -546,9 +546,7 @@ export function TransferPlugins({
           <h3>{st("导出内容")}</h3>
           <div className="cba-settings-card clew-plugin-external-facts">
             <p className="cba-settings-row-description">
-              {st(
-                "保存为 JSON，包括插件、来源与锁定版本、启用状态、非敏感选项和已确认的工具白名单。",
-              )}
+              {st("保存插件及其来源、版本、开启状态、选项和已允许的工具。")}
             </p>
           </div>
           <div className="clew-plugin-actions">
@@ -575,7 +573,7 @@ export function TransferPlugins({
           className="cba-settings-area"
           data-testid="external-import-preview"
         >
-          <h3>{st("导入差异")}</h3>
+          <h3>{st("将更改的设置")}</h3>
           <p className="cba-settings-footnote">
             {st(
               "不会覆盖手动配置的 MCP 服务。工具能否使用仍取决于本机授权和凭证。",

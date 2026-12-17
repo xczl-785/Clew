@@ -1303,7 +1303,7 @@ function routes() {
     },
     readPortable: async () => {
       const picked = await dialog.showOpenDialog(modelSettingsWindow(), {
-        title: "导入插件期望状态",
+        title: "导入插件配置",
         properties: ["openFile", "noResolveAliases"],
         filters: [{ name: "JSON", extensions: ["json"] }],
       });
@@ -1355,7 +1355,7 @@ function routes() {
     savePortable: async (document, content) => {
       const owner = modelSettingsWindow();
       const picked = await dialog.showSaveDialog(owner, {
-        title: "导出插件期望状态",
+        title: "导出插件配置",
         defaultPath: "clew-plugins.json",
         filters: [{ name: "JSON", extensions: ["json"] }],
       });
@@ -1383,7 +1383,7 @@ function routes() {
         install: { action: "确认安装", message: "安装此外部插件？", detail },
         import: {
           action: "应用更改",
-          message: "应用已预览的插件期望状态？",
+          message: "导入并应用这些插件配置？",
           detail: `将尝试应用 ${detail} 项更改。不会导入凭证或覆盖手动 MCP 服务。`,
         },
         tools: {

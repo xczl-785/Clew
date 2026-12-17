@@ -14,6 +14,7 @@ export function Skills({
   sessionId,
   onWriting,
   onPlugin,
+  surface = "dialog",
 }: {
   pid: string;
   sessionId?: string;
@@ -21,7 +22,9 @@ export function Skills({
   insert?: (text: string) => boolean;
   onWriting?: (writing: boolean) => void;
   onPlugin?: (id: string, origin: HTMLElement) => void;
+  surface?: "dialog" | "settings";
 }) {
+  const inSettings = surface === "settings";
   const t = useI18n();
   const [pending, setPending] = useState(false),
     [notice, setNotice] = useState("");
@@ -94,7 +97,11 @@ export function Skills({
     }
   }
   return (
-    <div className="ext-body ext-surface">
+    <div
+      className={
+        "ext-body ext-surface" + (inSettings ? " clew-skills-settings" : "")
+      }
+    >
       <div className="ext-toolbar">
         <label className="search-box">
           <Icon n="search" size={16} />
@@ -188,104 +195,155 @@ export function Skills({
                 : st("没有发现已配置的技能。")}
             </p>
           ) : (
-            <ul className="ext-list">
-              {rows.map(({ skill: s, description }) => (
-                <li key={s.id}>
-                  <div className="ext-item">
-                    <strong>{s.name}</strong>
-                    <div className="ext-tags">
-                      <span>
-                        {s.pluginOrigin === "external"
-                          ? st("外部插件")
-                          : skillSourceLabel(s.source)}
-                      </span>
-                      <span>
-                        {!s.enabled
-                          ? st("已禁用")
-                          : s.implicit
-                            ? st("允许自动使用")
-                            : st("仅显式调用")}
-                      </span>
+            <ul
+              className={
+                inSettings
+                  ? "cba-settings-card cba-settings-group clew-skills-list"
+                  : "ext-list"
+              }
+              role="list"
+            >
+              {rows.map(({ skill: s, description }) => {
+                const source =
+                  s.pluginOrigin === "external"
+                    ? st("外部插件")
+                    : skillSourceLabel(s.source);
+                const invocation = st(
+                  !s.enabled
+                    ? "已禁用"
+                    : s.implicit
+                      ? "允许自动使用"
+                      : "仅显式调用",
+                );
+                const switchLabel =
+                  st("启用 ") +
+                  s.name +
+                  "（" +
+                  skillSourceLabel(s.source) +
+                  "）";
+                const setEnabled = (enabled: boolean) =>
+                  void act(async () => {
+                    const result = await window.clew.setSkillEnabled(
+                      pid,
+                      s.id,
+                      enabled,
+                      data.version,
+                      sessionId,
+                    );
+                    setNotice(
+                      result.sessionUpdate === "unavailable"
+                        ? t(
+                            "技能启停已保存，但当前会话未采用。请释放并重新连接此会话后核对。",
+                            "Skill policy saved, but this session did not adopt it. Release and reconnect this conversation to apply it.",
+                            "技能啟停已儲存，但目前工作階段未採用。請釋放並重新連接此對話後核對。",
+                          )
+                        : result.sessionUpdate === "applied"
+                          ? t(
+                              "技能启停已保存，当前会话将在安全边界刷新。",
+                              "Skill policy saved; the current session will refresh at its safe boundary.",
+                              "技能啟停已儲存，目前工作階段將在安全邊界重新整理。",
+                            )
+                          : t(
+                              "技能启停已保存，新会话会使用此设置。",
+                              "Skill policy saved. New sessions will use this setting.",
+                              "技能啟停已儲存，新工作階段會使用此設定。",
+                            ),
+                    );
+                  }, "");
+                const metadata = (
+                  <>
+                    <span>{source}</span>
+                    <span>{invocation}</span>
+                  </>
+                );
+                const manage =
+                  s.source === "plugin" && onPlugin && s.pluginId ? (
+                    <button
+                      type="button"
+                      className={
+                        inSettings
+                          ? "cba-settings-secondary clew-skill-action"
+                          : "link"
+                      }
+                      onClick={(event) =>
+                        onPlugin(s.pluginId!, event.currentTarget)
+                      }
+                    >
+                      {st("管理插件")}
+                    </button>
+                  ) : null;
+                return inSettings ? (
+                  <li key={s.id} className="cba-settings-row clew-skill-row">
+                    <div className="cba-settings-row-copy">
+                      <strong className="cba-settings-row-title">
+                        {s.name}
+                      </strong>
+                      {description && (
+                        <p className="cba-settings-row-description">
+                          {description}
+                        </p>
+                      )}
+                    </div>
+                    <div className="cba-settings-row-control clew-skill-controls">
+                      <div className="clew-skill-tags">{metadata}</div>
                       {s.source === "plugin" ? (
-                        s.pluginId &&
-                        onPlugin && (
+                        manage
+                      ) : (
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          className="cba-settings-switch clew-skill-action"
+                          checked={s.enabled}
+                          aria-label={switchLabel}
+                          disabled={pending || !data.version}
+                          onChange={(event) =>
+                            setEnabled(event.currentTarget.checked)
+                          }
+                        />
+                      )}
+                    </div>
+                  </li>
+                ) : (
+                  <li key={s.id}>
+                    <div className="ext-item">
+                      <strong>{s.name}</strong>
+                      <div className="ext-tags">
+                        {metadata}
+                        {s.source === "plugin" ? (
+                          manage
+                        ) : (
                           <button
                             type="button"
                             className="link"
-                            onClick={(event) =>
-                              onPlugin(s.pluginId!, event.currentTarget)
+                            role="switch"
+                            aria-checked={s.enabled}
+                            aria-label={switchLabel}
+                            disabled={pending || !data.version}
+                            onClick={() => setEnabled(!s.enabled)}
+                          >
+                            {s.enabled
+                              ? t("禁用", "Disable", "停用")
+                              : t("启用", "Enable", "啟用")}
+                          </button>
+                        )}
+                        {canInsert(s) && (
+                          <button
+                            className="link ext-skill-insert"
+                            type="button"
+                            aria-label={st("插入 $") + s.name}
+                            onClick={() =>
+                              setInsertProblem(!insert?.("$" + s.name))
                             }
                           >
-                            {st("管理插件")}
+                            {st("插入")}
                           </button>
-                        )
-                      ) : (
-                        <button
-                          type="button"
-                          className="link"
-                          role="switch"
-                          aria-checked={s.enabled}
-                          aria-label={
-                            st("启用 ") +
-                            s.name +
-                            "（" +
-                            skillSourceLabel(s.source) +
-                            "）"
-                          }
-                          disabled={pending || !data.version}
-                          onClick={() =>
-                            void act(async () => {
-                              const result = await window.clew.setSkillEnabled(
-                                pid,
-                                s.id,
-                                !s.enabled,
-                                data.version,
-                                sessionId,
-                              );
-                              setNotice(
-                                result.sessionUpdate === "unavailable"
-                                  ? t(
-                                      "技能启停已保存，但当前会话未采用。请释放并重新连接此会话后核对。",
-                                      "Skill policy saved, but this session did not adopt it. Release and reconnect this conversation to apply it.",
-                                      "技能啟停已儲存，但目前工作階段未採用。請釋放並重新連接此對話後核對。",
-                                    )
-                                  : result.sessionUpdate === "applied"
-                                    ? t(
-                                        "技能启停已保存，当前会话将在安全边界刷新。",
-                                        "Skill policy saved; the current session will refresh at its safe boundary.",
-                                        "技能啟停已儲存，目前工作階段將在安全邊界重新整理。",
-                                      )
-                                    : t(
-                                        "技能启停已保存，新会话会使用此设置。",
-                                        "Skill policy saved. New sessions will use this setting.",
-                                        "技能啟停已儲存，新工作階段會使用此設定。",
-                                      ),
-                              );
-                            }, "")
-                          }
-                        >
-                          {s.enabled
-                            ? t("禁用", "Disable", "停用")
-                            : t("启用", "Enable", "啟用")}
-                        </button>
-                      )}
-                      {canInsert(s) && (
-                        <button
-                          className="link ext-skill-insert"
-                          type="button"
-                          aria-label={st("插入 $") + s.name}
-                          onClick={() =>
-                            setInsertProblem(!insert?.("$" + s.name))
-                          }
-                        >
-                          {st("插入")}
-                        </button>
-                      )}
+                        )}
+                      </div>
                     </div>
-                  </div>
-                  {description && <p>{description}</p>}
-                </li>
-              ))}
+                    {description && <p>{description}</p>}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </>

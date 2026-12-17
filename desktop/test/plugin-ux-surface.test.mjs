@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   isPluginNetworkDenied,
+  pluginNetworkFailure,
   pluginOverview,
   pluginGroups,
 } from "../src/renderer/plugin-ux-surface.ts";
@@ -118,4 +119,27 @@ test("all and installed filters have unique entries, explicit empty causes and s
     ).catalog.map((p) => p.id),
     ["translated"],
   );
+});
+
+test("network diagnostic copy is categorical, safe and distinct from explicit project policy", () => {
+  assert.match(pluginNetworkFailure("McpNetworkDns"), /解析服务域名/);
+  assert.match(pluginNetworkFailure("oauth_network_public_dns"), /未连接服务/);
+  assert.match(
+    pluginNetworkFailure(
+      new Error("IPC failure oauth_network_proxy private://do-not-show"),
+    ),
+    /通过代理/,
+  );
+  assert.doesNotMatch(
+    pluginNetworkFailure(
+      new Error("IPC failure oauth_network_proxy private://do-not-show"),
+    ),
+    /private|do-not-show/,
+  );
+  assert.match(pluginNetworkFailure("McpTimeout"), /超时/);
+  assert.match(pluginNetworkFailure("plugin_fetch_timeout"), /超时/);
+  assert.match(pluginNetworkFailure("plugin_fetch_connection"), /GitHub/);
+  assert.equal(pluginNetworkFailure("plugin_network_denied"), undefined);
+  assert.equal(pluginNetworkFailure("McpUnavailable"), undefined);
+  assert.equal(pluginNetworkFailure("unsupported_McpNetworkProxy"), undefined);
 });

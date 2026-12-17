@@ -1,6 +1,49 @@
 // Authored settings UI only. Never translate provider data, names, paths or diagnostics.
 import { translate } from "./i18n";
 export const settingsCatalog: Record<string, [string, string]> = {
+  免配置查阅最新官方文档和代码示例: [
+    "Latest official docs and code examples, no setup needed",
+    "免設定即可查閱最新官方文件和程式碼範例",
+  ],
+  "查看仓库、议题和拉取请求": [
+    "Review repositories, issues, and pull requests",
+    "查看儲存庫、議題和提取要求",
+  ],
+  "搜索和读取 Notion 工作区": [
+    "Search and read your Notion workspace",
+    "搜尋與閱讀 Notion 工作區",
+  ],
+  "搜索和读取 Drive 文件与 Gmail 邮件": [
+    "Search and read Drive files and Gmail",
+    "搜尋與閱讀 Drive 檔案和 Gmail 郵件",
+  ],
+  "无法解析服务域名。请检查 DNS 设置后重试。": [
+    "The service’s hostname could not be resolved. Check your DNS settings and try again.",
+    "無法解析服務網域。請檢查 DNS 設定後再試。",
+  ],
+  "DNS 未返回可校验的公网地址，未连接服务。请检查代理的 DNS 设置。": [
+    "DNS did not return a verifiable public address. The service was not contacted. Check your proxy’s DNS settings.",
+    "DNS 未傳回可驗證的公用位址，未連線至服務。請檢查代理伺服器的 DNS 設定。",
+  ],
+  "未能通过代理连接服务。请检查代理设置和兼容性后重试。": [
+    "Could not reach the service through the proxy. Check your proxy settings and compatibility, then try again.",
+    "無法透過代理伺服器連線至服務。請檢查代理設定及相容性後再試。",
+  ],
+  "连接或请求超时。请检查网络后重试。": [
+    "The connection or request timed out. Check your network and try again.",
+    "連線或要求逾時。請檢查網路後再試。",
+  ],
+  "无法连接到 GitHub。请检查网络或代理后重试。": [
+    "Could not connect to GitHub. Check your network or proxy and try again.",
+    "無法連線至 GitHub。請檢查網路或代理伺服器後再試。",
+  ],
+  停用: ["Disable", "停用"],
+  设置: ["Settings", "設定"],
+  卸载: ["Uninstall", "解除安裝"],
+  管理: ["Manage", "管理"],
+  插件操作: ["Plugin actions", "外掛程式操作"],
+  "更多插件操作：": ["More actions: ", "更多外掛程式操作："],
+  "查看插件：": ["View plugin: ", "查看外掛程式："],
   "当前项目禁止联网。未发起授权。": [
     "Networking is blocked for this project. Authorization was not started.",
     "目前的專案禁止連網。未開始授權。",
@@ -140,7 +183,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "須在本機完成 OAuth 授權。",
   ],
   无记录: ["None", "無記錄"],
-  应用后: ["After applying", "套用後"],
   本机待恢复: ["Needs restoring on this device", "本機待恢復"],
   本机已安装: ["Installed on this device", "本機已安裝"],
   "恢复后才能查看此插件声明的组件。": [
@@ -200,26 +242,27 @@ export const settingsCatalog: Record<string, [string, string]> = {
   "GitHub 索引 URL": ["GitHub catalog URL", "GitHub 索引 URL"],
   选择目录并预览: ["Choose folder and preview", "選擇資料夾並預覽"],
   读取并预览: ["Read and preview", "讀取並預覽"],
-  导入期望状态: ["Import desired state", "匯入預期狀態"],
-  导出期望状态: ["Export desired state", "匯出預期狀態"],
-  "期望状态不包含密钥、令牌、本机路径或登录记录。": [
-    "Desired state excludes secrets, tokens, local paths, and sign-in records.",
-    "預期狀態不含密鑰、權杖、本機路徑或登入記錄。",
+  导入配置: ["Import configuration", "匯入設定"],
+  导出配置: ["Export configuration", "匯出設定"],
+  导入插件配置: ["Import plugin configuration", "匯入外掛程式設定"],
+  导出插件配置: ["Export plugin configuration", "匯出外掛程式設定"],
+  "配置文件不含密钥、令牌、本机路径或登录记录。": [
+    "The configuration file does not include keys, tokens, local paths, or sign-in records.",
+    "設定檔不含密鑰、權杖、本機路徑或登入記錄。",
   ],
   导出内容: ["Included in the export", "匯出的內容"],
-  "保存为 JSON，包括插件、来源与锁定版本、启用状态、非敏感选项和已确认的工具白名单。":
-    [
-      "The JSON includes plugins, sources and locked versions, enabled status, non-sensitive options, and confirmed tool allowlists.",
-      "儲存為 JSON，包括外掛程式、來源與鎖定版本、啟用狀態、非敏感選項和已確認的工具允許清單。",
-    ],
+  "保存插件及其来源、版本、开启状态、选项和已允许的工具。": [
+    "Saves plugins, their sources and versions, which are enabled, options, and allowed tools.",
+    "儲存外掛程式及其來源、版本、啟用狀態、選項和已允許的工具。",
+  ],
   "保存 JSON 文件": ["Save JSON file", "儲存 JSON 檔案"],
-  导入差异: ["Import changes", "匯入差異"],
+  将更改的设置: ["Settings that will change", "將變更的設定"],
   "不会覆盖手动配置的 MCP 服务。工具能否使用仍取决于本机授权和凭证。": [
     "Manual MCP services will not be overwritten. Tool availability still depends on local authorization and credentials.",
     "不會覆寫手動設定的 MCP 服務。工具是否可用仍取決於本機授權與憑證。",
   ],
-  本机现状: ["Current on this device", "本機現況"],
-  文件中的期望状态: ["Desired state in the file", "檔案中的預期狀態"],
+  当前设置: ["Current settings", "目前設定"],
+  导入后: ["After import", "匯入後"],
   "没有需要应用的更改。": ["No changes to apply.", "沒有需要套用的變更。"],
   "选择其他 JSON 文件": ["Choose another JSON file", "選擇其他 JSON 檔案"],
   确认并应用: ["Confirm and apply", "確認並套用"],
@@ -281,13 +324,13 @@ export const settingsCatalog: Record<string, [string, string]> = {
   配置服务认证: ["Configure service authentication", "設定服務驗證"],
   "输入 Bearer 令牌": ["Enter bearer token", "輸入 Bearer 權杖"],
   清除凭证: ["Clear credential", "清除憑證"],
-  "插件期望状态已导入。": [
-    "Plugin desired state imported.",
-    "已匯入外掛程式預期狀態。",
+  "已导入插件配置。": [
+    "Plugin configuration imported.",
+    "已匯入外掛程式設定。",
   ],
-  "期望状态已保存为 JSON。": [
-    "Desired state saved as JSON.",
-    "預期狀態已儲存為 JSON。",
+  "插件配置已保存为 JSON 文件。": [
+    "Plugin configuration saved to a JSON file.",
+    "外掛程式設定已儲存為 JSON 檔案。",
   ],
   "此预览已过期，请重新读取。": [
     "This preview has expired. Preview it again.",

@@ -166,8 +166,7 @@ int main(int argc, char **argv) {
   );
   await observeConfirmations(app, {
     accept: ({ message }) =>
-      message === "安装此外部插件？" ||
-      message === "应用已预览的插件期望状态？",
+      message === "安装此外部插件？" || message === "导入并应用这些插件配置？",
   });
   await page.evaluate(() => {
     Object.defineProperty(navigator, "clipboard", {
@@ -187,6 +186,14 @@ int main(int argc, char **argv) {
       name,
       exact: typeof name === "string",
     });
+  const workflow = async (name) => {
+    await by("plugin-manage-menu").click();
+    await by("plugin-workflow-" + name).click();
+  };
+  const configure = async (id) => {
+    await by("plugin-more-" + id).click();
+    await by("plugin-configure-" + id).click();
+  };
   const main = (name, within = area) =>
     button(name, within).and(within.locator(".cba-settings-primary"));
   const secondary = (name, within = area) =>
@@ -277,7 +284,13 @@ int main(int argc, char **argv) {
   await visible(by("plugin-empty-search"), "没有匹配的插件。");
   assert.equal(await by("plugin-catalog-notion").count(), 0);
   await query.clear();
-  await visible(by("plugin-catalog-notion"), "查看插件");
+  await by("plugin-catalog-notion")
+    .getByText("Notion", { exact: true })
+    .waitFor();
+  assert.match(
+    (await by("plugin-catalog-notion").getAttribute("aria-label")) ?? "",
+    /查看插件/,
+  );
   await screenshot("clew-polish-06-plugin-catalog.png");
 
   for (const id of ["notion", "context7", "github", "google-workspace"]) {
@@ -382,10 +395,11 @@ int main(int argc, char **argv) {
       }[id],
     );
     await installed.waitFor();
-    assert.equal(await installed.locator(".clew-plugin-badge").count(), 1);
+    assert((await installed.locator(".clew-plugin-status-dot").count()) <= 1);
+    assert.equal(await installed.getByRole("switch").count(), 0);
   }
 
-  await by("plugin-workflow-install").click();
+  await workflow("install");
   await button("本地目录").click();
   await button("选择目录并预览").click();
   await by("external-install-preview").waitFor();
@@ -413,12 +427,12 @@ int main(int argc, char **argv) {
   await noAuthEscape();
   await back();
 
-  await by("plugin-workflow-export").click();
+  await workflow("export");
   await by("external-export-state").waitFor();
   const save = await principal("保存 JSON 文件");
   await screenshot("clew-polish-03b-export-primary.png");
   await save.click();
-  await visible(area, "期望状态已保存为 JSON。");
+  await visible(area, "插件配置已保存为 JSON 文件。");
   const saved = await readFile(exportPath, "utf8");
   assert(!saved.includes(f.root));
   assert.doesNotMatch(saved, /bearer_ref|refresh_token|isolated token fixture/);
@@ -449,7 +463,7 @@ int main(int argc, char **argv) {
   await back();
 
   const before = await readFile(config, "utf8");
-  await by("plugin-workflow-import").click();
+  await workflow("import");
   await button("选择 JSON 文件").click();
   const diff = by("external-import-preview");
   await diff.waitFor();
@@ -467,7 +481,7 @@ int main(int argc, char **argv) {
     const values = (await changed.locator("dd").innerText())
       .replace(/\s+/g, " ")
       .trim();
-    assert.equal(values, "本机现状 " + oldValue + " → 应用后 " + newValue);
+    assert.equal(values, "当前设置 " + oldValue + " → 导入后 " + newValue);
   };
   await beforeAfter("github", /只读/, "开启", "关闭");
   await beforeAfter(
@@ -498,7 +512,7 @@ int main(int argc, char **argv) {
   );
   await screenshot("clew-polish-01-import-permissions.png", 0.78);
   await apply.click();
-  await visible(area, "插件期望状态已导入。");
+  await visible(area, "已导入插件配置。");
   await back();
   const applied = await native();
   assert.equal(applied.plugins.installed.github.options.readonly, false);
@@ -518,9 +532,7 @@ int main(int argc, char **argv) {
   assert.notEqual(applied.mcp.servers.project_reader?.enabled, true);
   assert.equal(applied.plugins.external["portable-notes"].materialized, false);
 
-  await row("portable-notes")
-    .getByRole("button", { name: "配置", exact: true })
-    .click();
+  await configure("portable-notes");
   const restored = by("external-plugin-detail");
   await restored.waitFor();
   await visible(restored, "本机待恢复");
