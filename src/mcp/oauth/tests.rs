@@ -429,6 +429,7 @@ async fn saved_anonymous_check_classifies_actual_bearer_only_without_login_or_to
         ("/absent", McpProbeStatus::Unavailable),
     ] {
         let config = McpServerConfig {
+            owner: crate::mcp::McpOwner::Manual,
             enabled: false,
             transport: McpTransport::StreamableHttp,
             url: format!("{}{}", peer.url, path),

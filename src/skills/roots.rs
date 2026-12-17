@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 pub enum SkillSource {
     User,
     Application,
+    Plugin,
     System,
     Project,
     Extra,
@@ -63,6 +64,10 @@ pub fn discover_roots(
             break;
         }
     }
+    roots.push(SkillRoot {
+        path: crate::plugins::skill_root(application),
+        source: SkillSource::Plugin,
+    });
     roots.extend(extra.iter().cloned().map(|path| SkillRoot {
         path,
         source: SkillSource::Extra,

@@ -72,3 +72,11 @@
 本轮 TUI 改造效果未获用户接受，实验实现不合入主线，停止继续调整。原始 [23 界面 HTML 设计稿](design/tui/clew_tui_23.html)及[样式评阅稿](design/tui/clew_tui_review.html)已保存到文档；用途和编辑入口见[设计稿说明](design/tui/README.md)。这些是待修改的设计输入，不是当前能力或已验收规范。
 
 重启条件：用户完成设计稿修改并确认后，再确定实现范围和验收标准。主线继续使用现有 TUI，不自动重启旧计划或沿用本轮试验结果。
+
+## 插件体系后续阶段
+
+M0+M1 已提供 Context7 本机插件闭环，见 [本机扩展与插件](capabilities/local-plugins.md)。以下阶段仅登记，用户明确开启后再实施：
+
+- **M2**：通用 Auth Driver、NeedsSetup/AuthExpired 恢复流、MCP OAuth 的 CIMD 优先升级、插件权限选项、GitHub PAT/gh CLI 探测和 Linear/Notion OAuth 接入。
+- **M3**：Google Drive/Gmail 等高门槛服务的本地 CLI 检测及分步配置。
+- **M4**：远端 GitHub Registry、安装任意 Agent Plugins 1.0 仓库、跨设备导入/导出期望状态。

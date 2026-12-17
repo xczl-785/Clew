@@ -10,7 +10,9 @@ use std::{
 };
 use url::{Host, Url};
 
-pub(super) const MAX_SERVERS: usize = 8;
+pub(super) const MAX_MANUAL_SERVERS: usize = 8;
+const MAX_MANAGED_SERVERS: usize = 1;
+const MAX_SERVERS: usize = MAX_MANUAL_SERVERS + MAX_MANAGED_SERVERS;
 pub(super) const MAX_ALLOWLIST: usize = 32;
 
 /// Only the application configuration owner supplies this value. It does not grant permission.
@@ -21,8 +23,45 @@ pub struct McpConfig {
     pub servers: BTreeMap<String, McpServerConfig>,
 }
 
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum McpOwner {
+    #[default]
+    Manual,
+    Plugin(String),
+}
+
+impl McpOwner {
+    pub fn is_manual(&self) -> bool {
+        *self == Self::Manual
+    }
+}
+
+impl TryFrom<String> for McpOwner {
+    type Error = &'static str;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value == "manual" {
+            return Ok(Self::Manual);
+        }
+        let id = value.strip_prefix("plugin:").ok_or("invalid MCP owner")?;
+        if !valid_name(id, 32) || id.bytes().any(|b| b.is_ascii_uppercase() || b == b'_') {
+            return Err("invalid MCP plugin identity");
+        }
+        Ok(Self::Plugin(id.to_owned()))
+    }
+}
+impl From<McpOwner> for String {
+    fn from(value: McpOwner) -> Self {
+        match value {
+            McpOwner::Manual => "manual".into(),
+            McpOwner::Plugin(id) => format!("plugin:{id}"),
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct McpServerConfig {
+    pub owner: McpOwner,
     pub enabled: bool,
     pub transport: McpTransport,
     /// W1 endpoint field. Empty for the STDIO variant; never sent in its YAML.
@@ -46,13 +85,14 @@ impl fmt::Debug for McpServerConfig {
 pub enum McpTransport {
     StreamableHttp,
     OAuthHttp(OAuthConfig),
+    BearerHttp(String),
     Stdio(McpStdioConfig),
 }
 
 impl McpTransport {
     pub fn name(&self) -> &'static str {
         match self {
-            Self::StreamableHttp | Self::OAuthHttp(_) => "streamable_http",
+            Self::StreamableHttp | Self::OAuthHttp(_) | Self::BearerHttp(_) => "streamable_http",
             Self::Stdio(_) => "stdio",
         }
     }
@@ -86,12 +126,17 @@ enum ServerInput {
         enabled: bool,
         url: String,
         oauth: Option<OAuthConfig>,
+        bearer_ref: Option<String>,
+        #[serde(default)]
+        owner: McpOwner,
         #[serde(default)]
         enabled_tools: Vec<String>,
         #[serde(default)]
         allow_resources: bool,
     },
     Stdio {
+        #[serde(default)]
+        owner: McpOwner,
         #[serde(default)]
         enabled: bool,
         command: String,
@@ -114,18 +159,25 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 enabled,
                 url,
                 oauth,
+                bearer_ref,
+                owner,
                 enabled_tools,
                 allow_resources,
             } => Self {
+                owner,
                 enabled,
-                transport: oauth
-                    .map(McpTransport::OAuthHttp)
-                    .unwrap_or(McpTransport::StreamableHttp),
+                transport: match (oauth, bearer_ref) {
+                    (Some(config), None) => McpTransport::OAuthHttp(config),
+                    (None, Some(reference)) => McpTransport::BearerHttp(reference),
+                    (None, None) => McpTransport::StreamableHttp,
+                    _ => return Err(serde::de::Error::custom("MCP auth methods are exclusive")),
+                },
                 url,
                 enabled_tools,
                 allow_resources,
             },
             ServerInput::Stdio {
+                owner,
                 enabled,
                 command,
                 args,
@@ -134,6 +186,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 enabled_tools,
                 allow_resources,
             } => Self {
+                owner,
                 enabled,
                 transport: McpTransport::Stdio(McpStdioConfig {
                     command,
@@ -154,9 +207,16 @@ impl Serialize for McpServerConfig {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(None)?;
         map.serialize_entry("enabled", &self.enabled)?;
+        if self.owner != McpOwner::Manual {
+            map.serialize_entry("owner", &self.owner)?;
+        }
         map.serialize_entry("transport", &self.transport)?;
         match &self.transport {
             McpTransport::StreamableHttp => map.serialize_entry("url", &self.url)?,
+            McpTransport::BearerHttp(reference) => {
+                map.serialize_entry("url", &self.url)?;
+                map.serialize_entry("bearer_ref", reference)?;
+            }
             McpTransport::OAuthHttp(config) => {
                 map.serialize_entry("url", &self.url)?;
                 map.serialize_entry("oauth", config)?;
@@ -190,13 +250,24 @@ impl Serialize for McpServerConfig {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Target {
     Http(Url),
-    OAuthHttp { url: Url, binding: OAuthBinding },
+    OAuthHttp {
+        url: Url,
+        binding: OAuthBinding,
+    },
+    BearerHttp {
+        url: Url,
+        id: String,
+        reference: String,
+    },
     Stdio(McpStdioConfig),
 }
 
 impl Target {
     pub(super) fn is_http(&self) -> bool {
-        matches!(self, Self::Http(_) | Self::OAuthHttp { .. })
+        matches!(
+            self,
+            Self::Http(_) | Self::OAuthHttp { .. } | Self::BearerHttp { .. }
+        )
     }
 
     pub(super) fn stdio_executable(&self) -> Option<std::path::PathBuf> {
@@ -231,13 +302,22 @@ fn unique_servers<'de, D: Deserializer<'de>>(
             self,
             mut map: A,
         ) -> Result<Self::Value, A::Error> {
-            let mut result = BTreeMap::new();
+            let mut result = BTreeMap::<String, McpServerConfig>::new();
             while let Some((key, value)) = map.next_entry()? {
                 if result.len() >= MAX_SERVERS || result.insert(key, value).is_some() {
                     return Err(serde::de::Error::custom(
                         "duplicate or too many MCP server identities",
                     ));
                 }
+            }
+            let manual = result
+                .values()
+                .filter(|s| s.owner == McpOwner::Manual)
+                .count();
+            if manual > MAX_MANUAL_SERVERS || result.len() - manual > MAX_MANAGED_SERVERS {
+                return Err(serde::de::Error::custom(
+                    "too many MCP services for their owner kind",
+                ));
             }
             Ok(result)
         }
@@ -413,7 +493,9 @@ impl McpServerConfig {
     pub(super) fn endpoint(&self, id: &str) -> Result<Endpoint, McpError> {
         if !valid_name(id, 32)
             || self.enabled_tools.len() > MAX_ALLOWLIST
-            || (self.enabled && self.enabled_tools.is_empty() && !self.allow_resources)
+            || (self.enabled
+                && self.enabled_tools.is_empty()
+                && (!self.allow_resources || self.owner != McpOwner::Manual))
             || self.enabled_tools.iter().any(|name| !valid_tool_name(name))
         {
             return Err(McpError::InvalidConfig);
@@ -424,6 +506,20 @@ impl McpServerConfig {
         }
         let target = match &self.transport {
             McpTransport::StreamableHttp => Target::Http(endpoint(&self.url)?),
+            McpTransport::BearerHttp(reference) => {
+                let url = endpoint(&self.url)?;
+                if !reference.starts_with("mcp-bearer-")
+                    || !valid_name(reference, 128)
+                    || (url.scheme() != "https" && !cfg!(test))
+                {
+                    return Err(McpError::InvalidConfig);
+                }
+                Target::BearerHttp {
+                    url,
+                    id: id.into(),
+                    reference: reference.clone(),
+                }
+            }
             McpTransport::OAuthHttp(config) => {
                 let url = endpoint(&self.url)?;
                 let binding =
@@ -457,7 +553,12 @@ impl McpConfig {
     }
 
     pub(super) fn endpoints(&self) -> Result<Vec<Endpoint>, McpError> {
-        if self.servers.len() > MAX_SERVERS {
+        let manual = self
+            .servers
+            .values()
+            .filter(|s| s.owner == McpOwner::Manual)
+            .count();
+        if manual > MAX_MANUAL_SERVERS || self.servers.len() - manual > MAX_MANAGED_SERVERS {
             return Err(McpError::InvalidConfig);
         }
         let mut endpoints = Vec::new();

@@ -23,12 +23,14 @@ mod model;
 #[doc(hidden)]
 pub mod model_reference;
 pub mod permissions;
+pub mod plugins;
 pub mod project_instructions;
 mod repository;
 #[cfg(any(windows, target_os = "macos"))]
 pub mod restricted_execution;
 pub mod siwc_auth;
 pub mod skills;
+
 mod state_files;
 pub mod subagent_catalog;
 pub mod subagent_context;

@@ -2,7 +2,13 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+const BEARER_PREFIX: &str = "mcp-bearer-";
+
 pub(crate) fn valid_reference(reference: &str) -> bool {
+    valid_native_reference(reference) && !reference.starts_with(BEARER_PREFIX)
+}
+
+fn valid_native_reference(reference: &str) -> bool {
     !reference.is_empty()
         && reference.len() <= 128
         && reference
@@ -28,6 +34,18 @@ impl SystemCredentials {
     pub(crate) const fn supported() -> bool {
         cfg!(any(windows, target_os = "macos"))
     }
+
+    pub(crate) fn create_mcp_bearer(&self, secret: &str) -> Result<String, String> {
+        #[cfg(any(windows, target_os = "macos"))]
+        {
+            self.create_with_reference(format!("{BEARER_PREFIX}{}", fresh_reference()), secret)
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            let _ = secret;
+            Err("protected local credentials are not supported".into())
+        }
+    }
 }
 
 fn fresh_reference() -> String {
@@ -50,7 +68,7 @@ mod platform {
     use windows_sys::Win32::Security::Credentials::*;
 
     fn target(reference: &str) -> Result<Vec<u16>, String> {
-        if !valid_reference(reference) {
+        if !valid_native_reference(reference) {
             return Err("invalid local credential reference".to_owned());
         }
         Ok(format!("Clew/{reference}")
@@ -92,12 +110,31 @@ mod platform {
         }
 
         fn create(&self, secret: &str) -> Result<String, String> {
+            self.create_with_reference(fresh_reference(), secret)
+        }
+
+        fn delete(&self, reference: &str) -> Result<(), String> {
+            let target = target(reference)?;
+            if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) } == 0
+                && std::io::Error::last_os_error().raw_os_error() != Some(ERROR_NOT_FOUND as i32)
+            {
+                return Err("cannot delete protected local credential".to_owned());
+            }
+            Ok(())
+        }
+    }
+
+    impl SystemCredentials {
+        pub(super) fn create_with_reference(
+            &self,
+            reference: String,
+            secret: &str,
+        ) -> Result<String, String> {
             if secret.trim().is_empty() || secret.len() > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
                 return Err(
                     "local credential must be nonempty and fit the platform limit".to_owned(),
                 );
             }
-            let reference = fresh_reference();
             if self.read(&reference)?.is_some() {
                 return Err("new local credential reference already exists".to_owned());
             }
@@ -117,16 +154,6 @@ mod platform {
                 return Err("cannot save protected local credential".to_owned());
             }
             Ok(reference)
-        }
-
-        fn delete(&self, reference: &str) -> Result<(), String> {
-            let target = target(reference)?;
-            if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) } == 0
-                && std::io::Error::last_os_error().raw_os_error() != Some(ERROR_NOT_FOUND as i32)
-            {
-                return Err("cannot delete protected local credential".to_owned());
-            }
-            Ok(())
         }
     }
 }
@@ -257,7 +284,7 @@ mod macos {
     }
 
     fn validate_ref(reference: &str) -> Result<(), String> {
-        valid_reference(reference)
+        valid_native_reference(reference)
             .then_some(())
             .ok_or_else(|| "invalid local credential reference".to_owned())
     }
@@ -300,21 +327,30 @@ mod macos {
         }
 
         fn create(&self, secret: &str) -> Result<String, String> {
+            self.create_with_reference(fresh_reference(), secret)
+        }
+
+        fn delete(&self, reference: &str) -> Result<(), String> {
+            validate_ref(reference)?;
+            without_prompt(|| delete_exact(&user_keychain()?, reference))
+        }
+    }
+
+    impl SystemCredentials {
+        pub(super) fn create_with_reference(
+            &self,
+            reference: String,
+            secret: &str,
+        ) -> Result<String, String> {
             if secret.trim().is_empty() || secret.len() > MAX_BYTES {
                 return Err(
                     "local credential must be nonempty and fit the platform limit".to_owned(),
                 );
             }
             without_prompt(|| {
-                let reference = fresh_reference();
                 insert_exact(&user_keychain()?, &reference, secret)?;
                 Ok(reference)
             })
-        }
-
-        fn delete(&self, reference: &str) -> Result<(), String> {
-            validate_ref(reference)?;
-            without_prompt(|| delete_exact(&user_keychain()?, reference))
         }
     }
 

@@ -75,8 +75,8 @@ fn skills_in(root: &LocalDataRoot, repo: &RepositoryBinding, home: &Path) -> Rep
             "displayName":p.display_name().chars().take(128).collect::<String>(),
             "shortDescription":p.short_description().chars().take(480).collect::<String>(),
             "description":p.short_description().chars().take(480).collect::<String>(),
-            "source":match entry.source {SkillSource::System=>"system",SkillSource::User=>"user",SkillSource::Application=>"application",SkillSource::Project=>"project",SkillSource::Extra=>"extra"},
-            "origin":origin,"enabled":entry.enabled,"implicit":p.allows_implicit_invocation()})
+            "source":match entry.source {SkillSource::System=>"system",SkillSource::User=>"user",SkillSource::Application=>"application",SkillSource::Plugin=>"plugin",SkillSource::Project=>"project",SkillSource::Extra=>"extra"},
+            "origin":origin,"pluginId":(entry.source==SkillSource::Plugin).then_some(clew::plugins::CONTEXT7),"enabled":entry.enabled,"implicit":p.allows_implicit_invocation()})
     }).collect();
     items.sort_by(|a, b| {
         a["name"]

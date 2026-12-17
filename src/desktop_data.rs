@@ -204,6 +204,23 @@ enum Query {
         profile: String,
         version: String,
     },
+    PluginsSettings {
+        repo: Option<PathBuf>,
+    },
+    PluginsWrite {
+        repo: Option<PathBuf>,
+        version: String,
+        #[serde(rename = "pluginId")]
+        plugin_id: String,
+        action: crate::plugin_management::Action,
+        secret: Option<String>,
+    },
+    PluginsCheck {
+        repo: PathBuf,
+        version: String,
+        #[serde(rename = "pluginId")]
+        plugin_id: String,
+    },
     McpSettings {
         repo: Option<PathBuf>,
     },
@@ -1000,6 +1017,36 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             repo.as_deref(),
             Some((Setting::Profile(profile), version)),
         ),
+        Query::PluginsSettings { repo } => {
+            let store = config_store(root, repo.as_deref())?;
+            crate::plugin_management::list(&store, root)
+        }
+        Query::PluginsWrite {
+            repo,
+            version,
+            plugin_id,
+            action,
+            secret,
+        } => {
+            let store = config_store(root, repo.as_deref())?;
+            crate::plugin_management::edit(
+                &store,
+                root,
+                &version,
+                &plugin_id,
+                action,
+                secret.as_deref(),
+            )
+        }
+        Query::PluginsCheck {
+            repo,
+            version,
+            plugin_id,
+        } => {
+            let repository = exact_binding(&repo)?;
+            let store = config_store(root, Some(repository.root()))?;
+            crate::plugin_management::check(&store, root, &repository, &version, &plugin_id).await
+        }
         Query::McpSettings { repo } => {
             let store = config_store(root, repo.as_deref())?;
             let auth = McpAuthVault::system(root, &store);

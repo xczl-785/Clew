@@ -631,6 +631,7 @@ impl SessionFactory {
                     &environment.application,
                     &config,
                 ));
+                let application = environment.application.clone();
                 let source = std::sync::Arc::new(move || {
                     use clew::mcp::McpError;
                     config
@@ -640,9 +641,12 @@ impl SessionFactory {
                         .load_unobserved()
                         .map_err(|_| McpError::Unavailable)?
                         .document
-                        .map(|doc| doc.mcp)
+                        .map(|doc| {
+                            crate::plugin_management::effective_mcp(&doc, Some(&application))
+                        })
                         .map_err(|_| McpError::InvalidConfig)
                 });
+                let mcp = source().unwrap_or(mcp);
                 tools.with_mcp_config_source(mcp, Some(auth), source)
             } else if mcp.has_enabled_servers() {
                 tools.with_mcp_config(mcp)

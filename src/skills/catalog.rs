@@ -61,6 +61,9 @@ impl SkillCatalog {
                 catalog.problem(&root.path, SkillError::UnsupportedPath, true);
                 continue;
             }
+            if root.source == SkillSource::Plugin && !crate::plugins::skill_enabled(&root.path) {
+                continue;
+            }
             if root.source == SkillSource::System {
                 if let Err(error) = super::system::install_at(&root.path) {
                     // A broken managed cache must not hide ordinary local skills.

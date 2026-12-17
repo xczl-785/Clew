@@ -168,6 +168,7 @@ mod tests {
         let saved = Snapshot {
             version: "fixture-version".into(),
             servers: vec![ServerSummary {
+                owner: clew::mcp::McpOwner::Manual,
                 id: "fixture".into(),
                 transport: "streamable_http",
                 enabled: true,

@@ -319,7 +319,9 @@ impl SkillPopup {
             let source = locale.format(&match row.source {
                 SkillSource::System => messages::skills_source_system(),
                 SkillSource::User => messages::skills_source_user(),
-                SkillSource::Application => messages::skills_source_application(),
+                SkillSource::Application | SkillSource::Plugin => {
+                    messages::skills_source_application()
+                }
                 SkillSource::Project => messages::skills_source_project(),
                 SkillSource::Extra => messages::skills_source_extra(),
             });

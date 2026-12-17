@@ -45,6 +45,7 @@ mod model_runtime;
 mod models_dev;
 mod peer_thread_desktop;
 mod peer_thread_journal;
+mod plugin_management;
 // The binary shares the library’s file mechanics, but only imports atomic replacement.
 mod peer_threads;
 mod runtime_entry;

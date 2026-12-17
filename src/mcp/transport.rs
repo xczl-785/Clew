@@ -60,8 +60,16 @@ struct AuthTransport {
     context: Arc<dyn OAuthAuthContext>,
 }
 
+#[derive(Clone)]
+struct BearerTransport {
+    id: String,
+    reference: String,
+    context: Arc<dyn OAuthAuthContext>,
+}
+
 pub(super) struct Connection {
     auth: Option<AuthTransport>,
+    bearer: Option<BearerTransport>,
     observe_probe_challenge: bool,
     observe_resource_changes: bool,
     client: Client,
@@ -105,6 +113,7 @@ impl Connection {
     ) -> Self {
         Self {
             auth: None,
+            bearer: None,
             observe_probe_challenge: false,
             observe_resource_changes,
             client,
@@ -130,7 +139,28 @@ impl Connection {
         transport
     }
 
+    pub(super) fn new_bearer(
+        client: Client,
+        url: Url,
+        handle: Handle,
+        id: String,
+        reference: String,
+        context: Arc<dyn OAuthAuthContext>,
+        observe_resource_changes: bool,
+    ) -> Self {
+        let mut connection = Self::new(client, url, handle, observe_resource_changes);
+        connection.bearer = Some(BearerTransport {
+            id,
+            reference,
+            context,
+        });
+        connection
+    }
+
     pub(super) async fn auth_current(&self) -> bool {
+        if self.bearer.is_some() {
+            return self.authorized_access().await.is_ok();
+        }
         let Some(auth) = &self.auth else { return true };
         let epoch = self
             .wire
@@ -154,6 +184,15 @@ impl Connection {
     }
 
     async fn authorized_access(&self) -> Result<Option<OAuthAccess>, McpError> {
+        if let Some(bearer) = &self.bearer {
+            return bearer
+                .context
+                .protected_bearer(&bearer.id, &self.url, &bearer.reference)
+                .await
+                .map_err(auth_error)?
+                .map(Some)
+                .ok_or(McpError::AuthRequired);
+        }
         let Some(auth) = &self.auth else {
             return Ok(None);
         };
@@ -198,6 +237,7 @@ impl Connection {
     fn response_error(&self, response: &Response) -> McpError {
         if response.status() == StatusCode::UNAUTHORIZED
             && (self.auth.is_some()
+                || self.bearer.is_some()
                 || (self.observe_probe_challenge
                     && oauth::has_bearer_challenge(response.headers())))
         {
@@ -407,6 +447,7 @@ impl Connection {
         let url = self.url.clone();
         let revoked = self.revoked.clone();
         let auth = self.auth.clone();
+        let bearer = self.bearer.clone();
         let completed = Closed(self.closed.clone());
         self.handle.spawn(
             async move {
@@ -414,6 +455,17 @@ impl Connection {
                 let cleanup = async {
                     if let Some(auth) = &auth
                         && !cleanup_current(auth, state.access.as_ref()).await
+                    {
+                        return;
+                    }
+                    if let Some(bearer) = &bearer
+                        && !matches!(
+                            bearer
+                                .context
+                                .protected_bearer(&bearer.id, &url, &bearer.reference)
+                                .await,
+                            Ok(Some(_))
+                        )
                     {
                         return;
                     }
@@ -437,6 +489,17 @@ impl Connection {
                     if state.session.is_some() {
                         if let Some(auth) = &auth
                             && !cleanup_current(auth, state.access.as_ref()).await
+                        {
+                            return;
+                        }
+                        if let Some(bearer) = &bearer
+                            && !matches!(
+                                bearer
+                                    .context
+                                    .protected_bearer(&bearer.id, &url, &bearer.reference)
+                                    .await,
+                                Ok(Some(_))
+                            )
                         {
                             return;
                         }

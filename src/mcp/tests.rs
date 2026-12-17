@@ -8,6 +8,7 @@ fn validates_only_explicit_anonymous_endpoints() {
     config.servers.insert(
         "fixture".into(),
         McpServerConfig {
+            owner: crate::mcp::McpOwner::Manual,
             enabled: true,
             transport: McpTransport::StreamableHttp,
             url: String::new(),
@@ -209,6 +210,7 @@ async fn fixture(
         servers: BTreeMap::from([(
             "fixture".into(),
             McpServerConfig {
+                owner: crate::mcp::McpOwner::Manual,
                 enabled: true,
                 transport: McpTransport::StreamableHttp,
                 url: format!("http://{address}/mcp"),
@@ -1864,4 +1866,73 @@ async fn queued_dispatch_rechecks_saved_binding_after_getting_the_mcp_owner() {
     server.abort();
     assert_eq!(called, 1);
     assert!(!changed_binding_sent);
+}
+
+#[tokio::test]
+async fn protected_http_bearer_uses_the_saved_reference_and_only_exposes_the_allowlist() {
+    struct Host;
+    impl oauth::OAuthAuthContext for Host {
+        fn access<'a>(
+            &'a self,
+            _: &'a oauth::OAuthBinding,
+            _: &'a TurnCancellation,
+        ) -> futures::future::BoxFuture<'a, Result<Option<oauth::OAuthAccess>, oauth::OAuthError>>
+        {
+            unreachable!("not OAuth")
+        }
+        fn current<'a>(
+            &'a self,
+            _: &'a oauth::OAuthBinding,
+            _: u64,
+        ) -> futures::future::BoxFuture<'a, Result<bool, oauth::OAuthError>> {
+            unreachable!("not OAuth")
+        }
+        fn protected_bearer<'a>(
+            &'a self,
+            id: &'a str,
+            _: &'a url::Url,
+            reference: &'a str,
+        ) -> futures::future::BoxFuture<'a, Result<Option<oauth::OAuthAccess>, oauth::OAuthError>>
+        {
+            assert_eq!(id, "fixture");
+            assert_eq!(reference, "mcp-bearer-fixture");
+            Box::pin(async { oauth::OAuthAccess::new("ctx7sk-synthetic", 0).map(Some) })
+        }
+    }
+    let handler = |request: &Request| {
+        assert!(
+            request
+                .headers
+                .contains("authorization: bearer ctx7sk-synthetic")
+        );
+        if request.method == "DELETE" {
+            return Some(response("204 No Content", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_response(request),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "tools/list" => json_response(
+                request,
+                json!({"tools":[definition("lookup"),definition("not_allowed")]}),
+            ),
+            unexpected => panic!("unexpected MCC request {unexpected}"),
+        })
+    };
+    let (mut config, mut wire, server) = fixture(handler).await;
+    let row = config.servers.get_mut("fixture").unwrap();
+    row.transport = McpTransport::BearerHttp("mcp-bearer-fixture".into());
+    row.owner = McpOwner::Plugin("fixture".into());
+    let stored = serde_json::to_string(&config).unwrap();
+    assert!(!stored.contains("ctx7sk-synthetic"));
+    assert_eq!(serde_json::from_str::<McpConfig>(&stored).unwrap(), config);
+    let permissions = EffectivePermissions::repository_read_only(std::env::current_dir().unwrap())
+        .with_action_grants(&[], true)
+        .unwrap();
+    let owner = McpSession::new_with_auth(config, permissions, Arc::new(Host)).unwrap();
+    owner.discover(&TurnCancellation::new()).await.unwrap();
+    assert_eq!(owner.specifications().len(), 1);
+    for _ in 0..3 {
+        recv(&mut wire).await;
+    }
+    server.abort();
 }

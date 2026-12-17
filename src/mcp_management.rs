@@ -25,6 +25,8 @@ pub(crate) struct Snapshot {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ServerSummary {
     pub id: String,
+    #[serde(skip_serializing_if = "clew::mcp::McpOwner::is_manual")]
+    pub owner: clew::mcp::McpOwner,
     pub transport: &'static str,
     pub enabled: bool,
     pub enabled_tools: Vec<String>,
@@ -135,6 +137,7 @@ pub(crate) enum EditError {
     ProtectedPath,
     WriteFailed,
     AlreadyExists,
+    PluginManaged,
     NotFound,
     ToolsRequired,
     StopBeforeRevoking,
@@ -154,6 +157,7 @@ impl EditError {
             Self::Busy => "busy",
             Self::ProtectedPath => "protected_path",
             Self::WriteFailed => "write_failed",
+            Self::PluginManaged => "mcp_plugin_managed",
             Self::AlreadyExists => "mcp_server_exists",
             Self::NotFound => "mcp_server_not_found",
             Self::ToolsRequired => "mcp_tools_required",
@@ -192,7 +196,9 @@ fn view(base: &ConfigSnapshot, vault: Option<&McpAuthVault>) -> Result<Snapshot,
         .iter()
         .map(|(id, entry)| {
             let http_origin = match &entry.transport {
-                McpTransport::StreamableHttp | McpTransport::OAuthHttp(_) => Some(
+                McpTransport::StreamableHttp
+                | McpTransport::OAuthHttp(_)
+                | McpTransport::BearerHttp(_) => Some(
                     Url::parse(&entry.url)
                         .map_err(|_| EditError::InvalidConfiguration)?
                         .origin()
@@ -202,6 +208,7 @@ fn view(base: &ConfigSnapshot, vault: Option<&McpAuthVault>) -> Result<Snapshot,
             };
             Ok(ServerSummary {
                 id: id.clone(),
+                owner: entry.owner.clone(),
                 transport: entry.transport.name(),
                 enabled: entry.enabled,
                 enabled_tools: entry.enabled_tools.clone(),
@@ -269,6 +276,14 @@ pub(crate) fn apply_with_auth(
     };
     let base = load_expected(store, expected_version)?;
     let original = document(&base)?;
+    if original
+        .mcp
+        .servers
+        .get(&target_id)
+        .is_some_and(|server| server.owner != clew::mcp::McpOwner::Manual)
+    {
+        return Err(EditError::PluginManaged);
+    }
     let mut next = original.clone();
     let servers = &mut next.mcp.servers;
     match edit {
@@ -280,6 +295,7 @@ pub(crate) fn apply_with_auth(
             servers.insert(
                 id,
                 McpServerConfig {
+                    owner: clew::mcp::McpOwner::Manual,
                     enabled: false,
                     transport,
                     url,

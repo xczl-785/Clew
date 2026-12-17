@@ -13,7 +13,7 @@ mod schema;
 mod stdio;
 mod transport;
 
-pub use config::{McpConfig, McpServerConfig, McpStdioConfig, McpTransport};
+pub use config::{McpConfig, McpOwner, McpServerConfig, McpStdioConfig, McpTransport};
 pub use probe::{
     McpProbeCleanup, McpProbeReport, McpProbeStatus, McpProbeTool, McpResourceCapability,
 };
@@ -382,7 +382,7 @@ impl McpSession {
             .0
             .endpoints
             .iter()
-            .any(|endpoint| matches!(endpoint.target, Target::Http(_)))
+            .any(|endpoint| matches!(endpoint.target, Target::Http(_) | Target::BearerHttp { .. }))
             .then(transport::build_client)
             .and_then(Result::ok);
         let oauth_client = self

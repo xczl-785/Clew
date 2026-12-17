@@ -40,6 +40,8 @@ ratatui = { version = "0.30.2", default-features = false, features = ["crossterm
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "system-proxy", "socks"] }
 rmcp = { version = "=3.8.0", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "reqwest"] }
 sse-stream = "0.2.6"
+tempfile = "3"
+
 ring = "0.17.14"
 serde = { version = "1", features = ["derive"] }
 # Preserve application JSON semantics independently of protocol-library features.
@@ -87,4 +89,3 @@ unic-langid = "0.9"
 
 [dev-dependencies]
 fluent-syntax = "0.12"
-tempfile = "3"

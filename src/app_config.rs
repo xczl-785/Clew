@@ -33,6 +33,8 @@ pub(crate) struct ConfigFile {
     pub subagents: SubagentSettings,
     pub models: ModelSettings,
     pub skills: SkillSettings,
+    #[serde(skip_serializing_if = "clew::plugins::PluginSettings::is_empty")]
+    pub plugins: clew::plugins::PluginSettings,
     #[serde(skip_serializing_if = "empty_mcp")]
     pub mcp: clew::mcp::McpConfig,
     pub permissions: clew::permissions::PermissionSettings,
@@ -1402,13 +1404,14 @@ impl AppConfig {
         {
             return Err(messages::config_default_reference().into());
         }
+        let mcp = crate::plugin_management::effective_mcp(&file, None);
         Ok(Self {
             parallel_tools,
             execution_capacity,
             max_subagents: file.subagents.max_agents,
             models: file.models,
             skills: file.skills,
-            mcp: file.mcp,
+            mcp,
             permissions: file.permissions,
             project_instructions: file.project_instructions,
         })

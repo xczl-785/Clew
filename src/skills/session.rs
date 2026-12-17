@@ -616,6 +616,13 @@ fn invalidate(state: &mut State) {
 
 fn watch_roots(state: &State) -> Vec<PathBuf> {
     let mut roots: Vec<_> = state.roots.iter().map(|root| root.path.clone()).collect();
+    roots.extend(
+        state
+            .roots
+            .iter()
+            .filter(|root| root.source == super::SkillSource::Plugin)
+            .filter_map(|root| crate::plugins::skill_config(&root.path)),
+    );
     if let Some(catalog) = &state.last_complete_catalog {
         roots.extend(
             catalog

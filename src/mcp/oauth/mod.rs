@@ -171,6 +171,15 @@ impl OAuthAccess {
 }
 
 pub trait OAuthAuthContext: Send + Sync {
+    /// Load the currently bound static MCP bearer without exposing it to configuration or wire DTOs.
+    fn protected_bearer<'a>(
+        &'a self,
+        _id: &'a str,
+        _url: &'a Url,
+        _reference: &'a str,
+    ) -> BoxFuture<'a, Result<Option<OAuthAccess>, OAuthError>> {
+        Box::pin(async { Ok(None) })
+    }
     /// Load or proactively refresh the actual grant. This is not a login action.
     fn access<'a>(
         &'a self,

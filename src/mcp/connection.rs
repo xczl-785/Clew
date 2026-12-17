@@ -69,6 +69,20 @@ impl Connection {
                     observe_resource_changes,
                 )))
             }
+            Target::BearerHttp { url, id, reference } => {
+                if permissions.is_none_or(|p| p.network() != NetworkPermission::Allow) {
+                    return Err(McpError::AccessDenied);
+                }
+                Ok(Self::Http(transport::Connection::new_bearer(
+                    http.ok_or(McpError::Unavailable)?.clone(),
+                    url.clone(),
+                    handle.clone(),
+                    id.clone(),
+                    reference.clone(),
+                    auth.ok_or(McpError::AuthRequired)?.clone(),
+                    observe_resource_changes,
+                )))
+            }
             Target::OAuthHttp { url, binding } => {
                 if permissions.is_none_or(|p| p.network() != NetworkPermission::Allow) {
                     return Err(McpError::AccessDenied);

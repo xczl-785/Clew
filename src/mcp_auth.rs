@@ -1,7 +1,10 @@
 //! Local authorization owner. The platform vault stores one bounded opaque
 //! record per (data root, configuration, server). Coordination files contain
 //! no keys, native account identifiers, endpoint data, codes, or tokens.
-use crate::config_store::ConfigStore;
+use crate::{
+    config_store::ConfigStore,
+    credentials::{CredentialStore, SystemCredentials},
+};
 use clew::{
     TurnCancellation,
     local_data_root::LocalDataRoot,
@@ -232,6 +235,83 @@ impl McpAuthVault {
             .map(|b| format!("{b:02x}"))
             .collect()
     }
+    fn bearer_binding(&self, id: &str, endpoint: &str) -> String {
+        self.label("protected-static-bearer-v1", &format!("{id}\0{endpoint}"))
+    }
+
+    pub(crate) fn create_bearer(
+        &self,
+        id: &str,
+        endpoint: &str,
+        secret: &str,
+    ) -> Result<String, OAuthError> {
+        OAuthAccess::new(secret, 0)?;
+        SystemCredentials
+            .create_mcp_bearer(&format!("{}:{secret}", self.bearer_binding(id, endpoint)))
+            .map_err(|_| OAuthError::Storage)
+    }
+    pub(crate) fn clear_bearer(
+        &self,
+        id: &str,
+        endpoint: &str,
+        reference: &str,
+    ) -> Result<(), OAuthError> {
+        if !reference.starts_with("mcp-bearer-") {
+            return Err(OAuthError::InvalidConfiguration);
+        }
+        let Some(secret) = SystemCredentials
+            .read(reference)
+            .map_err(|_| OAuthError::Storage)?
+        else {
+            return Ok(());
+        };
+        if !secret
+            .split_once(':')
+            .is_some_and(|(scope, _)| scope == self.bearer_binding(id, endpoint))
+        {
+            return Err(OAuthError::BindingChanged);
+        }
+        SystemCredentials
+            .delete(reference)
+            .map_err(|_| OAuthError::Storage)
+    }
+
+    fn resolve_bearer(
+        &self,
+        id: &str,
+        url: &url::Url,
+        reference: &str,
+    ) -> Result<Option<OAuthAccess>, OAuthError> {
+        use clew::mcp::McpTransport;
+        if !reference.starts_with("mcp-bearer-") {
+            return Err(OAuthError::InvalidConfiguration);
+        }
+        let store = ConfigStore::new(self.config.clone(), None).map_err(|_| OAuthError::Storage)?;
+        let snap = store.load_unobserved().map_err(|_| OAuthError::Storage)?;
+        let doc = snap.document.map_err(|_| OAuthError::Storage)?;
+        let current = doc.mcp.servers.get(id).is_some_and(|server| {
+            server.enabled
+                && matches!(&server.transport,McpTransport::BearerHttp(saved) if saved == reference)
+                && url::Url::parse(&server.url).is_ok_and(|saved| &saved == url)
+        });
+        if !current {
+            return Err(OAuthError::BindingChanged);
+        }
+        let Some(secret) = SystemCredentials
+            .read(reference)
+            .map_err(|_| OAuthError::Storage)?
+        else {
+            return Ok(None);
+        };
+        let Some((scope, token)) = secret.split_once(':') else {
+            return Err(OAuthError::Storage);
+        };
+        if scope != self.bearer_binding(id, url.as_str()) {
+            return Err(OAuthError::BindingChanged);
+        }
+        OAuthAccess::new(token, 0).map(Some)
+    }
+
     fn record_name(&self, id: &str) -> String {
         self.label("protected-record-v1", id)
     }
@@ -685,6 +765,19 @@ impl McpAuthVault {
 }
 
 impl OAuthAuthContext for McpAuthVault {
+    fn protected_bearer<'a>(
+        &'a self,
+        id: &'a str,
+        url: &'a url::Url,
+        reference: &'a str,
+    ) -> BoxFuture<'a, Result<Option<OAuthAccess>, OAuthError>> {
+        let owner = self.clone();
+        let (id, url, reference) = (id.to_owned(), url.clone(), reference.to_owned());
+        Box::pin(blocking(move || {
+            owner.resolve_bearer(&id, &url, &reference)
+        }))
+    }
+
     fn access<'a>(
         &'a self,
         binding: &'a OAuthBinding,
