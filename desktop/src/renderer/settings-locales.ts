@@ -1,6 +1,165 @@
 // Authored settings UI only. Never translate provider data, names, paths or diagnostics.
 import { translate } from "./i18n";
 export const settingsCatalog: Record<string, [string, string]> = {
+  返回插件: ["Back to plugins", "返回外掛程式"],
+  来源与锁定版本: ["Source and locked version", "來源與鎖定版本"],
+  "GitHub 仓库": ["GitHub repository", "GitHub 儲存庫"],
+  "GitHub 索引": ["GitHub catalog", "GitHub 索引"],
+  本地目录: ["Local folder", "本機資料夾"],
+  锁定提交: ["Pinned commit", "鎖定提交"],
+  内容摘要: ["Content digest", "內容摘要"],
+  插件版本: ["Plugin version", "外掛程式版本"],
+  声明能力: ["Declared capabilities", "宣告的功能"],
+  连接时检查认证: ["Authentication checked on connection", "連線時檢查驗證"],
+  不会运行本机命令: ["Local commands not executed", "不會執行本機命令"],
+  "不支持旧版 SSE": ["Legacy SSE unsupported", "不支援舊版 SSE"],
+  "仅支持 HTTPS 端点": ["HTTPS endpoints only", "僅支援 HTTPS 端點"],
+  不加载包内自定义请求头: [
+    "Package headers not loaded",
+    "不載入套件的自訂標頭",
+  ],
+  不会启用: ["Will not be enabled", "不會啟用"],
+  外部技能: ["External skill", "外部技能"],
+  外部插件: ["External plugin", "外部外掛程式"],
+  "未声明 MCP 服务或技能。": [
+    "No MCP services or skills declared.",
+    "未宣告 MCP 服務或技能。",
+  ],
+  安装外部插件: ["Install external plugin", "安裝外部外掛程式"],
+  "先核对来源和声明的能力。预览不会安装插件或启用任何工具。": [
+    "Review the source and its capabilities before installation. Preview installs nothing and enables no tools.",
+    "先確認來源和宣告的功能。預覽不會安裝外掛程式或啟用任何工具。",
+  ],
+  "插件脚本不会运行。安装后须另行确认允许的 MCP 工具。": [
+    "Plugin scripts are not run. Select and confirm allowed MCP tools separately after installing.",
+    "不會執行外掛程式指令碼。安裝後須另行確認允許的 MCP 工具。",
+  ],
+  确认并安装: ["Confirm and install", "確認並安裝"],
+  索引中的插件: ["Plugins in catalog", "索引中的外掛程式"],
+  "索引中没有插件。": ["No plugins in this catalog.", "索引中沒有外掛程式。"],
+  预览所选插件: ["Preview selected plugin", "預覽選取的外掛程式"],
+  选择来源: ["Choose a source", "選擇來源"],
+  "请选择包含 plugin.json 的目录。安装时复制受支持的插件内容。": [
+    "Choose a folder containing plugin.json. Supported plugin files are copied during installation.",
+    "請選擇含有 plugin.json 的資料夾。安裝時會複製支援的外掛程式內容。",
+  ],
+  "GitHub 仓库 URL": ["GitHub repository URL", "GitHub 儲存庫 URL"],
+  "GitHub 索引 URL": ["GitHub catalog URL", "GitHub 索引 URL"],
+  选择目录并预览: ["Choose folder and preview", "選擇資料夾並預覽"],
+  读取并预览: ["Read and preview", "讀取並預覽"],
+  导入期望状态: ["Import desired state", "匯入預期狀態"],
+  导出期望状态: ["Export desired state", "匯出預期狀態"],
+  "期望状态不包含密钥、令牌、本机路径或登录记录。": [
+    "Desired state excludes secrets, tokens, local paths, and sign-in records.",
+    "預期狀態不含密鑰、權杖、本機路徑或登入記錄。",
+  ],
+  导出内容: ["Included in the export", "匯出的內容"],
+  "保存为 JSON，包括插件、来源与锁定版本、启用状态、非敏感选项和已确认的工具白名单。":
+    [
+      "The JSON includes plugins, sources and locked versions, enabled status, non-sensitive options, and confirmed tool allowlists.",
+      "儲存為 JSON，包括外掛程式、來源與鎖定版本、啟用狀態、非敏感選項和已確認的工具允許清單。",
+    ],
+  "保存 JSON 文件": ["Save JSON file", "儲存 JSON 檔案"],
+  导入差异: ["Import changes", "匯入差異"],
+  "不会覆盖手动配置的 MCP 服务。依赖本机凭证的插件需重新配置。": [
+    "Manual MCP services will not be overwritten. Plugins that need local credentials require setup.",
+    "不會覆寫手動設定的 MCP 服務。需本機憑證的外掛程式必須重新設定。",
+  ],
+  本机现状: ["Current on this device", "本機現況"],
+  文件中的期望状态: ["Desired state in the file", "檔案中的預期狀態"],
+  "没有需要应用的更改。": ["No changes to apply.", "沒有需要套用的變更。"],
+  "选择其他 JSON 文件": ["Choose another JSON file", "選擇其他 JSON 檔案"],
+  确认并应用: ["Confirm and apply", "確認並套用"],
+  "读取文件后先核对差异，不会立即更改本机设置。": [
+    "Review the changes after selecting the file. Nothing is applied immediately.",
+    "讀取檔案後先核對差異，不會立即變更本機設定。",
+  ],
+  "选择 JSON 文件": ["Choose a JSON file", "選擇 JSON 檔案"],
+  恢复插件包: ["Restore plugin package", "還原外掛程式套件"],
+  "此设备尚无与锁定版本相符的插件包。": [
+    "The locked plugin package is not on this device.",
+    "此裝置上沒有符合鎖定版本的外掛程式套件。",
+  ],
+  "将移除此插件及它自己的工具和技能。手动配置不受影响。": [
+    "Removes this plugin and its tools and skills. Manual settings are unaffected.",
+    "會移除此外掛程式及它的工具和技能。手動設定不受影響。",
+  ],
+  "尚未允许任何工具。发现工具不会启用它们。": [
+    "No tools allowed. Discovering tools does not enable them.",
+    "尚未允許任何工具。探索工具不會啟用它們。",
+  ],
+  "上次确认过，当前尚未启用：": [
+    "Previously confirmed, not enabled here:",
+    "先前已確認，但目前尚未啟用：",
+  ],
+  选择允许的工具: ["Select allowed tools", "選擇允許的工具"],
+  发现工具: ["Discover tools", "探索工具"],
+  保存工具白名单: ["Save tool allowlist", "儲存工具允許清單"],
+  清除工具白名单: ["Clear tool allowlist", "清除工具允許清單"],
+  "工具白名单已保存。": ["Tool allowlist saved.", "已儲存工具允許清單。"],
+  "已发现工具。未启用任何新工具。": [
+    "Tools discovered. No new tools enabled.",
+    "已探索工具。未啟用任何新工具。",
+  ],
+  "服务没有返回可用工具。": [
+    "The service did not return usable tools.",
+    "服務未傳回可用工具。",
+  ],
+  "当前项目禁止联网。未发出请求。": [
+    "Network access is disabled for this project. No request was sent.",
+    "目前專案禁止連線。沒有送出請求。",
+  ],
+  "此服务需要认证。认证后重新发现工具。": [
+    "This service needs authentication. Discover tools again after signing in.",
+    "此服務需要驗證。完成驗證後請重新探索工具。",
+  ],
+  "当前授权范围不足，未启用新工具。": [
+    "The current authorization lacks the required scope. No new tools enabled.",
+    "目前授權範圍不足，未啟用新工具。",
+  ],
+  "未返回工具。请检查服务连接与认证。": [
+    "No tools returned. Check the service connection and authentication.",
+    "未傳回工具。請檢查服務連線與驗證。",
+  ],
+  "打开一个项目后可以连接外部 MCP 服务。": [
+    "Open a project before connecting to an external MCP service.",
+    "開啟專案後即可連線至外部 MCP 服務。",
+  ],
+  配置服务认证: ["Configure service authentication", "設定服務驗證"],
+  "输入 Bearer 令牌": ["Enter bearer token", "輸入 Bearer 權杖"],
+  清除凭证: ["Clear credential", "清除憑證"],
+  "插件期望状态已导入。": [
+    "Plugin desired state imported.",
+    "已匯入外掛程式預期狀態。",
+  ],
+  "期望状态已保存为 JSON。": [
+    "Desired state saved as JSON.",
+    "預期狀態已儲存為 JSON。",
+  ],
+  "此预览已过期，请重新读取。": [
+    "This preview has expired. Preview it again.",
+    "此預覽已過期。請重新預覽。",
+  ],
+  "文件已存在。请另选一个文件名。": [
+    "The file already exists. Choose a different name.",
+    "檔案已存在。請選擇其他名稱。",
+  ],
+  "JSON 文件超过允许大小。": [
+    "The JSON file exceeds the size limit.",
+    "JSON 檔案超過大小限制。",
+  ],
+  "插件或服务的标识冲突。未覆盖现有设置。": [
+    "A plugin or service ID conflicts with existing settings. Nothing was overwritten.",
+    "外掛程式或服務識別碼與現有設定衝突。沒有覆寫設定。",
+  ],
+  "无法使用此文件或插件来源。请核对格式与锁定版本。": [
+    "This file or plugin source cannot be used. Check its format and locked version.",
+    "無法使用此檔案或外掛程式來源。請檢查格式與鎖定版本。",
+  ],
+  "未能完成此操作，请重试。": [
+    "Could not finish this action. Try again.",
+    "無法完成此操作。請再試一次。",
+  ],
   图片输入: ["Image input", "圖片輸入"],
   "自动（优先 Responses）": [
     "Automatic (prefer Responses)",

@@ -8,10 +8,14 @@ window.addEventListener("DOMContentLoaded", () => {
   const info = document.querySelector<HTMLElement>("#credential-error");
   if (!form || !key || !info) return;
   const pat = location.hash === "#inline-pat";
-  if (pat || location.hash === "#inline") {
+  const bearer = location.hash === "#inline-bearer";
+  if (pat || bearer || location.hash === "#inline") {
     key.required = false;
-    key.placeholder = pat ? "PAT" : "sk-...";
-    key.setAttribute("aria-label", pat ? "PAT" : "API Key");
+    key.placeholder = bearer ? "Bearer token" : pat ? "PAT" : "sk-...";
+    key.setAttribute(
+      "aria-label",
+      bearer ? "Bearer token" : pat ? "PAT" : "API Key",
+    );
     let last = false;
     const report = () => {
       const next = key.value.trim().length > 0;

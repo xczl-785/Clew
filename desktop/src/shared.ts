@@ -525,6 +525,67 @@ export type GuidedCliSetup = {
   loginCommand: string;
   diagnostic?: string;
 };
+export type ExternalSourceKind = "github" | "registry" | "local";
+export type ExternalSource =
+  | { kind: "github"; repository: string; commit: string }
+  | { kind: "local"; path?: string };
+export type ExternalSkill = { name: string; description?: string };
+export type ExternalService = {
+  id: string;
+  transport: string;
+  endpoint?: string;
+  auth: "discover_at_connection" | "not_applicable";
+  blockedReason?: string;
+  status?: string;
+  hasCredential?: boolean;
+  authMode?: "none" | "bearer" | "oauth";
+  authorization?: "signedOut" | "authorized" | "expired" | "unavailable";
+  enabledTools: string[];
+  desiredTools?: string[];
+};
+export type ExternalPackage = {
+  id: string;
+  name: string;
+  description?: string;
+  version?: string;
+  source?: ExternalSource;
+  digest?: string;
+  packageReady?: boolean;
+  skills: ExternalSkill[];
+  services: ExternalService[];
+};
+export type ExternalRegistryChoice = { id: string; name: string };
+export type ExternalInstallPreview =
+  | { kind: "package"; ticket: string; package: ExternalPackage }
+  | { kind: "registry"; ticket: string; entries: ExternalRegistryChoice[] };
+export type PluginPortableFacts = {
+  enabled: boolean;
+  options?: {
+    readonly?: boolean;
+    drive?: boolean;
+    gmail?: boolean;
+    toolsets?: string[];
+  };
+  source?:
+    | { kind: "local"; digest: string }
+    | { kind: "github"; repository: string; commit: string; digest: string };
+  tools?: { serverId: string; enabledTools: string[] }[];
+};
+export type PluginImportPreview = {
+  ticket: string;
+  changes: {
+    id: string;
+    kind: "add" | "update" | "skip" | "conflict";
+    reason?: string;
+    desired?: PluginPortableFacts;
+    previous?: PluginPortableFacts;
+  }[];
+};
+export type ExternalProbe = {
+  status: string;
+  diagnostic?: string;
+  tools: { name: string; description?: string }[];
+};
 export type PluginSettings = {
   version: string;
   items: {
@@ -536,7 +597,8 @@ export type PluginSettings = {
     homepage?: string;
     icon: string;
     localCli?: boolean;
-    authKind: "optionalKey" | "requiredKey" | "oauth" | "guidedCli";
+    authKind: "optionalKey" | "requiredKey" | "oauth" | "guidedCli" | "none";
+    external?: ExternalPackage;
     guided?: GuidedCliSetup;
     ghStatus?: PluginGhStatus;
     authorization?: "signedOut" | "authorized" | "expired" | "unavailable";
@@ -563,9 +625,10 @@ export type PluginSettings = {
       | "disabled"
       | "needs_setup"
       | "auth_expired";
-    skillStatus: "mounted" | "disabled" | "not_installed" | "error";
+    skillStatus:
+      "mounted" | "disabled" | "not_installed" | "unavailable" | "error";
     diagnostic?: string;
-    mcp: {
+    mcp?: {
       id: string;
       enabledTools: string[];
     } & (
@@ -938,6 +1001,7 @@ export interface DesktopAPI {
       description: string;
       source: string;
       pluginId?: string;
+      pluginOrigin?: "builtin" | "external";
       origin: string | null;
       enabled: boolean;
       implicit: boolean;
@@ -982,6 +1046,69 @@ export interface DesktopAPI {
     limit?: number,
   ): Promise<History>;
   chooseReference(projectId: string): Promise<string | null>;
+  pluginsExternalPreview(
+    projectId: string | undefined,
+    version: string,
+    kind: ExternalSourceKind,
+    url?: string,
+  ): Promise<ExternalInstallPreview | null>;
+  pluginsExternalChoose(
+    projectId: string | undefined,
+    ticket: string,
+    entryId: string,
+  ): Promise<ExternalInstallPreview>;
+  pluginsExternalInstall(
+    projectId: string | undefined,
+    ticket: string,
+  ): Promise<PluginSettings | null>;
+  pluginsExternalAuth(
+    projectId: string | undefined,
+    version: string,
+    pluginId: string,
+    serverId: string,
+    action: "oauth_disconnect" | "bearer_save" | "clear",
+  ): Promise<PluginSettings>;
+  pluginsExternalKeyMount(
+    projectId: string | undefined,
+    version: string,
+    pluginId: string,
+    serverId: string,
+    fieldId: string,
+    bounds: { x: number; y: number; width: number; height: number },
+  ): Promise<{ ready: boolean; hasValue: boolean }>;
+  pluginsExternalOAuthStart(
+    projectId: string,
+    version: string,
+    pluginId: string,
+    serverId: string,
+    attempt: string,
+  ): Promise<PluginSettings>;
+  pluginsExternalOAuthCancel(attempt: string): Promise<void>;
+  pluginsExternalProbe(
+    projectId: string,
+    version: string,
+    pluginId: string,
+    serverId: string,
+  ): Promise<ExternalProbe>;
+  pluginsExternalSetTools(
+    projectId: string,
+    version: string,
+    pluginId: string,
+    serverId: string,
+    enabledTools: string[],
+  ): Promise<PluginSettings>;
+  pluginsPortableExport(
+    projectId: string | undefined,
+    version: string,
+  ): Promise<boolean>;
+  pluginsPortablePreview(
+    projectId: string | undefined,
+    version: string,
+  ): Promise<PluginImportPreview | null>;
+  pluginsPortableImport(
+    projectId: string | undefined,
+    ticket: string,
+  ): Promise<PluginSettings | null>;
   pluginsSettings(projectId?: string): Promise<PluginSettings>;
   pluginsWrite(
     projectId: string | undefined,

@@ -1281,9 +1281,11 @@ export function McpSettingsPane({
       ? snapshot?.servers.find((server) => server.id === editor.id)
       : undefined;
   const working = !!pending;
+  const pluginOwner = (owner?: string) =>
+    /^(?:external-)?plugin:(.+)$/.exec(owner ?? "")?.[1];
   const fullManualBudget =
-    (snapshot?.servers.filter((server) => !server.owner?.startsWith("plugin:"))
-      .length ?? 0) >= manualServerLimit;
+    (snapshot?.servers.filter((server) => !pluginOwner(server.owner)).length ??
+      0) >= manualServerLimit;
   const open = (value: Editor) => {
     setProblem("");
     setNotice("");
@@ -1435,7 +1437,7 @@ export function McpSettingsPane({
                     <span id={description}>{summaryParts.join(" · ")}</span>
                   </div>
                   <div className="cba-mcp-controls">
-                    {server.owner?.startsWith("plugin:") ? (
+                    {pluginOwner(server.owner) ? (
                       <>
                         <span className="cba-mcp-pill">{st("由插件托管")}</span>
                         {onPlugin && (
@@ -1445,7 +1447,7 @@ export function McpSettingsPane({
                             disabled={working}
                             onClick={(event) =>
                               onPlugin(
-                                server.owner!.slice("plugin:".length),
+                                pluginOwner(server.owner)!,
                                 event.currentTarget,
                               )
                             }

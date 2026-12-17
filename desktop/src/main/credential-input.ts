@@ -135,7 +135,7 @@ export class ProtectedKeyInput {
     scope: string,
     fieldId: unknown,
     bounds: unknown,
-    presentation: "apiKey" | "pat" = "apiKey",
+    presentation: "apiKey" | "pat" | "bearer" = "apiKey",
   ): Promise<ProtectedKeyStatus> {
     if (this.disposed || this.parent.isDestroyed())
       throw Error("credential_input_unavailable");
@@ -151,7 +151,10 @@ export class ProtectedKeyInput {
       path.join(__dirname, "renderer", "credential.html"),
     ).href;
     const page =
-      documentUrl + (presentation === "pat" ? "#inline-pat" : "#inline");
+      documentUrl +
+      { apiKey: "#inline", pat: "#inline-pat", bearer: "#inline-bearer" }[
+        presentation
+      ];
     const view = new WebContentsView({
       webPreferences: {
         preload: path.join(__dirname, "credential-preload.cjs"),

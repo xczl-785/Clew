@@ -35,7 +35,8 @@ import {
 } from "electron";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { realpath, stat } from "node:fs/promises";
+import { lstat, open, realpath, stat, writeFile } from "node:fs/promises";
+import { constants as fsFlags } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { askProtectedSecret } from "./credential-prompt.ts";
 import type { LanguageState } from "../desktop-language.ts";
@@ -47,7 +48,14 @@ import {
 } from "./chatgpt-login.ts";
 import { createModelSetupHandlers } from "./model-settings.ts";
 import { createMcpSettingsHandlers } from "./mcp-settings.ts";
-import { createPluginSettingsHandlers } from "./plugin-settings.ts";
+import {
+  createPluginSettingsHandlers,
+  visiblePluginSnapshot,
+} from "./plugin-settings.ts";
+import {
+  createExternalPluginHandlers,
+  MAX_PORTABLE_BYTES,
+} from "./external-plugin-settings.ts";
 import { checkedWebLink } from "./web-link.ts";
 import { sameProject } from "./identity.ts";
 import { Peer, query, startMcpLogin, startMcpProbe } from "./transport.ts";
@@ -1272,6 +1280,124 @@ function routes() {
     protectedInput: () =>
       (protectedKeyInput ??= new ProtectedKeyInput(modelSettingsWindow())),
   });
+  const reviewedPlugins = createExternalPluginHandlers({
+    owner: () => {
+      const owner = modelSettingsWindow();
+      if (!readyWorkbenchWindow(owner)) throw Error("confirmation_cancelled");
+      return workbenchDocument;
+    },
+    resolveRepo: modelSettingsRepo,
+    checkRepo: mcpRegisteredRepo,
+    query: (request) => query(bin, request),
+    snapshot: visiblePluginSnapshot,
+    protectedInput: () =>
+      (protectedKeyInput ??= new ProtectedKeyInput(modelSettingsWindow())),
+    oauth: mcp.startExternalPluginLogin,
+    cancelOAuth: mcp.routes.mcpCancelLogin,
+    selectDirectory: async () => {
+      const picked = await dialog.showOpenDialog(modelSettingsWindow(), {
+        title: "选择 Agent Plugins 目录",
+        properties: ["openDirectory", "noResolveAliases"],
+      });
+      return picked.canceled ? null : (picked.filePaths[0] ?? null);
+    },
+    readPortable: async () => {
+      const picked = await dialog.showOpenDialog(modelSettingsWindow(), {
+        title: "导入插件期望状态",
+        properties: ["openFile", "noResolveAliases"],
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      const file = picked.canceled ? undefined : picked.filePaths[0];
+      if (!file) return null;
+      const selected = await lstat(file);
+      if (!selected.isFile() || selected.isSymbolicLink())
+        throw Error("plugin_import_invalid_file");
+      if (selected.size > MAX_PORTABLE_BYTES)
+        throw Error("plugin_import_too_large");
+      const handle = await open(
+        file,
+        fsFlags.O_RDONLY | (fsFlags.O_NOFOLLOW ?? 0),
+      );
+      try {
+        const opened = await handle.stat();
+        if (
+          !opened.isFile() ||
+          selected.dev !== opened.dev ||
+          selected.ino !== opened.ino
+        )
+          throw Error("plugin_import_invalid_file");
+        if (opened.size > MAX_PORTABLE_BYTES)
+          throw Error("plugin_import_too_large");
+        const bytes = Buffer.alloc(MAX_PORTABLE_BYTES + 1);
+        let size = 0;
+        while (size < bytes.length) {
+          const next = await handle.read(
+            bytes,
+            size,
+            bytes.length - size,
+            size,
+          );
+          if (!next.bytesRead) break;
+          size += next.bytesRead;
+        }
+        if (size > MAX_PORTABLE_BYTES) throw Error("plugin_import_too_large");
+        try {
+          return new TextDecoder("utf-8", { fatal: true }).decode(
+            bytes.subarray(0, size),
+          );
+        } finally {
+          bytes.fill(0);
+        }
+      } finally {
+        await handle.close();
+      }
+    },
+    savePortable: async (document, content) => {
+      const owner = modelSettingsWindow();
+      const picked = await dialog.showSaveDialog(owner, {
+        title: "导出插件期望状态",
+        defaultPath: "clew-plugins.json",
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (picked.canceled || !picked.filePath) return false;
+      if (document !== workbenchDocument || !readyWorkbenchWindow(owner))
+        throw Error("confirmation_cancelled");
+      try {
+        await writeFile(picked.filePath, content, {
+          flag: "wx",
+          mode: 0o600,
+        });
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "EEXIST"
+        )
+          throw Error("plugin_export_exists");
+        throw Error("plugin_export_failed");
+      }
+      return true;
+    },
+    confirm: async (_document, action, detail) => {
+      const copy = {
+        install: { action: "确认安装", message: "安装此外部插件？", detail },
+        import: {
+          action: "应用更改",
+          message: "应用已预览的插件期望状态？",
+          detail: `将尝试应用 ${detail} 项更改。不会导入凭证或覆盖手动 MCP 服务。`,
+        },
+        tools: {
+          action: "确认工具范围",
+          message: "保存此外部服务的工具白名单？",
+          detail,
+        },
+      };
+      return confirmAction(modelSettingsWindow(), {
+        ...copy[action],
+        warning: true,
+      });
+    },
+  });
   const account = createChatgptLoginHandlers({
     platform: process.platform,
     repo: modelSettingsRepo,
@@ -1294,6 +1420,7 @@ function routes() {
     ...account.routes,
     ...mcp.routes,
     ...plugins,
+    ...reviewedPlugins,
     ...createWorkspaceFileRoutes({
       projectPath: (id) => project(id).path,
       text,

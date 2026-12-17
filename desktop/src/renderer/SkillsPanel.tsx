@@ -37,7 +37,9 @@ export function Skills({
         .map((skill) => ({
           skill,
           description:
-            onPlugin && skill.source === "plugin"
+            onPlugin &&
+            skill.source === "plugin" &&
+            skill.pluginOrigin !== "external"
               ? builtinPluginSkillDescription(
                   skill,
                   skill.pluginId,
@@ -192,7 +194,11 @@ export function Skills({
                   <div className="ext-item">
                     <strong>{s.name}</strong>
                     <div className="ext-tags">
-                      <span>{skillSourceLabel(s.source)}</span>
+                      <span>
+                        {s.pluginOrigin === "external"
+                          ? st("外部插件")
+                          : skillSourceLabel(s.source)}
+                      </span>
                       <span>
                         {!s.enabled
                           ? st("已禁用")

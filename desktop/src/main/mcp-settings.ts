@@ -31,6 +31,10 @@ type Dependencies = {
 };
 
 const invalid = () => Error("invalid_mcp_edit");
+const externalManaged = (owner: string | undefined) =>
+  !!owner?.startsWith("external-plugin:");
+const managed = (owner: string | undefined) =>
+  !!owner?.startsWith("plugin:") || externalManaged(owner);
 const control = /[\p{Cc}\p{Cf}]/u;
 function record(raw: unknown, keys?: readonly string[]): Obj {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw invalid();
@@ -197,7 +201,10 @@ function visibleSnapshot(raw: unknown): McpSettings {
         };
         if (row.owner !== undefined) {
           const owner = literal(row.owner, 128);
-          if (owner !== "manual" && !/^plugin:[a-z0-9][a-z0-9_-]*$/.test(owner))
+          if (
+            owner !== "manual" &&
+            !/^(?:external-)?plugin:[a-z0-9][a-z0-9_.-]*$/.test(owner)
+          )
             throw invalid();
           out.owner = owner;
         }
@@ -364,6 +371,7 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
     rawVersion: unknown,
     rawId: unknown,
     pluginId?: string,
+    expectedOwner?: string,
   ) {
     if (typeof rawProject !== "string") throw Error("mcp_project_required");
     const projectId = rawProject;
@@ -388,9 +396,7 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
       const owned = async () => {
         const state = await saved(repo, version, id);
         if (
-          pluginId
-            ? state.owner !== "plugin:" + pluginId
-            : state.owner?.startsWith("plugin:")
+          expectedOwner ? state.owner !== expectedOwner : managed(state.owner)
         )
           throw Error("mcp_plugin_owner_mismatch");
         return state;
@@ -516,7 +522,7 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
       const version = revision(rawVersion),
         id = name(rawId);
       const state = await saved(repo, version, id);
-      if (state.owner?.startsWith("plugin:")) throw Error("mcp_plugin_managed");
+      if (managed(state.owner)) throw Error("mcp_plugin_managed");
       if (!state.authorization) throw Error("oauth_invalid_configuration");
       assertOwner(owner);
       // Login completion is separately fenced by the authoritative local vault.
@@ -549,7 +555,8 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
         current();
         const state = await saved(repo, version, id);
         current();
-        if (state.transport === "guided_cli") throw Error("mcp_plugin_managed");
+        if (state.transport === "guided_cli" || externalManaged(state.owner))
+          throw Error("mcp_plugin_managed");
         if (state.transport === "stdio") await ask(owner, "check", state.id);
         if (repo !== (await deps.checkRepo(projectId)))
           throw Error("mcp_project_required");
@@ -587,7 +594,17 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
       server: string,
       pluginId: string,
     ) {
-      return loginServer(project, version, server, name(pluginId, 96));
+      const id = name(pluginId, 96);
+      return loginServer(project, version, server, id, "plugin:" + id);
+    },
+    startExternalPluginLogin(
+      project: string,
+      version: string,
+      server: string,
+      pluginId: string,
+    ) {
+      const id = name(pluginId, 96);
+      return loginServer(project, version, server, id, "external-plugin:" + id);
     },
   };
 }

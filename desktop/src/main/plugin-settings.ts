@@ -1,3 +1,4 @@
+import { visibleExternalPackage } from "./external-plugin-settings.ts";
 import type {
   GuidedCliSetup,
   PluginAction,
@@ -67,8 +68,20 @@ const mcpStates = [
   "needs_setup",
   "auth_expired",
 ] as const;
-const skillStates = ["mounted", "disabled", "not_installed", "error"] as const;
-const authKinds = ["optionalKey", "requiredKey", "oauth", "guidedCli"] as const;
+const skillStates = [
+  "mounted",
+  "disabled",
+  "not_installed",
+  "unavailable",
+  "error",
+] as const;
+const authKinds = [
+  "optionalKey",
+  "requiredKey",
+  "oauth",
+  "guidedCli",
+  "none",
+] as const;
 const guidedStates = [
   "notChecked",
   "cliMissing",
@@ -112,7 +125,7 @@ function text(value: unknown, limit: number) {
 
 function id(value: unknown) {
   const result = text(value, 96);
-  if (!/^[a-z0-9][a-z0-9_-]*$/.test(result)) throw invalid();
+  if (!/^[a-z0-9][a-z0-9_.-]*$/.test(result)) throw invalid();
   return result;
 }
 
@@ -253,14 +266,43 @@ const usesProtectedKey = (kind: PluginSettings["items"][number]["authKind"]) =>
 export function visiblePluginSnapshot(raw: unknown): PluginSettings {
   try {
     const value = record(raw);
-    if (!Array.isArray(value.items) || value.items.length > 32) throw invalid();
+    if (!Array.isArray(value.items) || value.items.length > 64) throw invalid();
     return {
       version: text(value.version, 256),
       items: value.items.map((entry) => {
         const item = record(entry),
-          mcp = record(item.mcp),
           skill = item.skill == null ? null : record(item.skill);
         const authKind = state(item.authKind, authKinds);
+        if (item.source === "external") {
+          if (authKind !== "none" || item.mcp || item.skill) throw invalid();
+          const external = visibleExternalPackage(item, true);
+          return {
+            id: external.id,
+            name: external.name,
+            description: external.description ?? "",
+            version: external.version ?? "",
+            icon: "plug",
+            authKind,
+            external,
+            options: [],
+            ...(item.cleanupPending === undefined
+              ? {}
+              : { cleanupPending: flag(item.cleanupPending) }),
+            installed: flag(item.installed),
+            enabled: flag(item.enabled),
+            hasCredential: flag(item.hasCredential),
+            status: state(item.status, status),
+            mcpStatus: state(item.mcpStatus, mcpStates),
+            skillStatus: state(item.skillStatus, skillStates),
+            ...pluginDiagnostic(item.diagnostic),
+          };
+        }
+        if (
+          authKind === "none" ||
+          (item.source !== undefined && item.source !== "builtin")
+        )
+          throw invalid();
+        const mcp = record(item.mcp);
         const guided = authKind === "guidedCli";
         if (
           mcp.transport !== (guided ? "guided_cli" : "streamable_http") ||
@@ -474,6 +516,7 @@ export function createPluginSettingsHandlers(deps: Options) {
         const item = await installed(owner, repo, version, pluginId);
         if (
           item.authKind !== "oauth" ||
+          !item.mcp ||
           !item.enabled ||
           (item.authorization !== "signedOut" &&
             item.authorization !== "expired")

@@ -10,6 +10,9 @@ import {
 } from "react";
 import type {
   PluginAction,
+  ExternalInstallPreview,
+  ExternalSourceKind,
+  PluginImportPreview,
   PluginGhStatus,
   PluginOptionValue,
   PluginSettings,
@@ -23,6 +26,8 @@ import { McpSettingsPane } from "./McpSettingsPane";
 import { ProtectedKeyField } from "./ProtectedKeyField";
 import { Skills } from "./SkillsPanel";
 import { builtinPluginSkillDescription } from "./builtin-plugin-skill-copy";
+import { InstallExternal, TransferPlugins } from "./ExternalPluginSettings";
+import { ExternalDetails } from "./ExternalPluginDetails";
 import "./extension-settings.css";
 
 const tabs = [
@@ -39,6 +44,7 @@ const authLabels = {
   requiredKey: "需要 PAT",
   oauth: "OAuth 授权",
   guidedCli: "本机 CLI · 只读",
+  none: "外部插件",
 } as const;
 const ghLabels = {
   notChecked: "尚未检查",
@@ -112,6 +118,7 @@ const mcpStates = {
   auth_expired: "授权已失效",
 } as const;
 const skillStates = {
+  unavailable: "不可用",
   mounted: "已加载",
   disabled: "已停用",
   not_installed: "未安装",
@@ -181,7 +188,7 @@ function PluginDetails({
   authorizing,
   back,
 }: {
-  plugin: Plugin;
+  plugin: Plugin & { mcp: NonNullable<Plugin["mcp"]> };
   version: string;
   projectId?: string;
   pending: boolean;
@@ -780,6 +787,10 @@ export function ExtensionSettings({
   const [query, setQuery] = useState("");
   const [installedOnly, setInstalledOnly] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [workflow, setWorkflow] = useState<"install" | "import" | "export">();
+  const [externalPreview, setExternalPreview] =
+    useState<ExternalInstallPreview>();
+  const [portablePreview, setPortablePreview] = useState<PluginImportPreview>();
 
   useEffect(() => {
     let active = true;
@@ -822,16 +833,19 @@ export function ExtensionSettings({
     setMessage("");
   }
   function closeDetail() {
-    if (busy.current) return;
+    if (busy.current || childBusy) return;
     selected.current = undefined;
     restoring.current = true;
     setSelectedId(undefined);
+    setWorkflow(undefined);
+    setExternalPreview(undefined);
+    setPortablePreview(undefined);
     setMessage("");
     setError("");
   }
   useLayoutEffect(() => {
     const scroll = pane.current?.closest(".cba-settings-main");
-    if (selectedId) {
+    if (selectedId || workflow) {
       scroll?.scrollTo({ top: 0, behavior: "instant" });
       return;
     }
@@ -849,9 +863,9 @@ export function ExtensionSettings({
         '[role="tab"][aria-selected="true"]',
       )
     )?.focus({ preventScroll: true });
-  }, [selectedId, tab]);
+  }, [selectedId, workflow, tab]);
   useEffect(() => {
-    if (!selectedId) return;
+    if (!selectedId && !workflow) return;
     const escape = (event: globalThis.KeyboardEvent) => {
       if (
         event.key !== "Escape" ||
@@ -866,7 +880,123 @@ export function ExtensionSettings({
     };
     window.addEventListener("keydown", escape, true);
     return () => window.removeEventListener("keydown", escape, true);
-  }, [selectedId]);
+  }, [selectedId, workflow, childBusy]);
+
+  function openWorkflow(
+    next: "install" | "import" | "export",
+    origin: HTMLElement,
+  ) {
+    if (busy.current || childBusy) return;
+    source.current = origin.dataset.testid;
+    normalScroll.current =
+      pane.current?.closest(".cba-settings-main")?.scrollTop ?? 0;
+    setSelectedId(undefined);
+    selected.current = undefined;
+    setWorkflow(next);
+    setExternalPreview(undefined);
+    setPortablePreview(undefined);
+    setError("");
+    setMessage("");
+  }
+
+  function externalProblem(problem: unknown) {
+    const code = problem instanceof Error ? problem.message : "";
+    if (code.includes("confirmation_cancelled")) return;
+    if (code.includes("version_conflict")) {
+      setExternalPreview(undefined);
+      setPortablePreview(undefined);
+      void api.pluginsSettings(projectId).then(setState, () => {});
+      setError(messageFor(problem, false));
+      return;
+    }
+    const copy: [RegExp, string][] = [
+      [
+        /McpAccessDenied|mcp_access_denied|network_denied|network_disabled/i,
+        "当前项目禁止联网。未发出请求。",
+      ],
+      [/plugin_review_expired/, "此预览已过期，请重新读取。"],
+      [/plugin_export_exists/, "文件已存在。请另选一个文件名。"],
+      [/plugin_import_too_large/, "JSON 文件超过允许大小。"],
+      [/mcp_project_required/, "打开一个项目后可以连接外部 MCP 服务。"],
+      [
+        /owner_conflict|collision|mcp_server_exists/,
+        "插件或服务的标识冲突。未覆盖现有设置。",
+      ],
+      [
+        /invalid|unsupported|digest|manifest|source_changed/,
+        "无法使用此文件或插件来源。请核对格式与锁定版本。",
+      ],
+    ];
+    setError(
+      st(
+        copy.find(([match]) => match.test(code))?.[1] ??
+          "未能完成此操作，请重试。",
+      ),
+    );
+  }
+
+  async function runExternal<T>(
+    request: () => Promise<T>,
+    receive: (result: T) => void,
+  ) {
+    if (!state || busy.current || childBusy) return;
+    busy.current = true;
+    setPending(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await request();
+      busy.current = false;
+      receive(result);
+    } catch (problem) {
+      externalProblem(problem);
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  }
+
+  function inspect(kind: ExternalSourceKind, url?: string) {
+    if (kind !== "local" && !projectId) {
+      setError(st("打开一个项目后可以连接外部 MCP 服务。"));
+      return;
+    }
+    setExternalPreview(undefined);
+    void runExternal(
+      () =>
+        api.pluginsExternalPreview(
+          projectId,
+          state!.version,
+          kind,
+          kind === "local" ? undefined : url,
+        ),
+      (result) => {
+        if (result) setExternalPreview(result);
+      },
+    );
+  }
+
+  function pickPortable() {
+    void runExternal(
+      () => api.pluginsPortablePreview(projectId, state!.version),
+      (result) => {
+        if (result) setPortablePreview(result);
+      },
+    );
+  }
+
+  function restorePlugin() {
+    const origin = plugin?.external?.source;
+    if (!origin) return;
+    setWorkflow("install");
+    setExternalPreview(undefined);
+    if (origin.kind === "local") inspect("local");
+    else
+      inspect(
+        "github",
+        origin.repository.replace(/\/$/, "") + "/tree/" + origin.commit,
+      );
+  }
 
   async function change(
     item: Plugin,
@@ -1035,12 +1165,18 @@ export function ExtensionSettings({
     return (
       (!installedOnly || item.installed) &&
       (!needle ||
-        [item.name, item.description, pluginCopy(item), item.mcp.id].some(
-          (value) => value.toLocaleLowerCase().includes(needle),
-        ))
+        [
+          item.name,
+          item.description,
+          pluginCopy(item),
+          item.mcp?.id ?? "",
+          ...(item.external?.services.map((service) => service.id) ?? []),
+        ].some((value) => value.toLocaleLowerCase().includes(needle)))
     );
   });
-  const installed = visible.filter((item) => item.installed);
+  const installed = visible.filter(
+    (item) => item.installed || (item.external && item.cleanupPending),
+  );
 
   return (
     <div
@@ -1048,7 +1184,74 @@ export function ExtensionSettings({
       className="clew-extension-settings"
       data-testid="extension-settings"
     >
-      {!plugin ? (
+      {workflow && state ? (
+        workflow === "install" ? (
+          <InstallExternal
+            preview={externalPreview}
+            pending={pending}
+            back={closeDetail}
+            inspect={inspect}
+            choose={(entry) => {
+              if (!externalPreview) return;
+              void runExternal(
+                () =>
+                  api.pluginsExternalChoose(
+                    projectId,
+                    externalPreview.ticket,
+                    entry,
+                  ),
+                setExternalPreview,
+              );
+            }}
+            apply={() => {
+              if (externalPreview?.kind !== "package") return;
+              void runExternal(
+                () =>
+                  api.pluginsExternalInstall(projectId, externalPreview.ticket),
+                (next) => {
+                  if (!next) return;
+                  setState(next);
+                  setWorkflow(undefined);
+                  setExternalPreview(undefined);
+                  const id = externalPreview.package.id;
+                  if (next.items.some((item) => item.id === id)) openDetail(id);
+                  setMessage(st("插件已安装。"));
+                },
+              );
+            }}
+          />
+        ) : (
+          <TransferPlugins
+            key={workflow}
+            mode={workflow}
+            preview={portablePreview}
+            pending={pending}
+            back={closeDetail}
+            choose={pickPortable}
+            apply={() => {
+              if (!portablePreview) return;
+              void runExternal(
+                () =>
+                  api.pluginsPortableImport(projectId, portablePreview.ticket),
+                (next) => {
+                  if (!next) return;
+                  setState(next);
+                  closeDetail();
+                  setMessage(st("插件期望状态已导入。"));
+                },
+              );
+            }}
+            save={() =>
+              void runExternal(
+                () => api.pluginsPortableExport(projectId, state.version),
+                (saved) => {
+                  if (saved) setMessage(st("期望状态已保存为 JSON。"));
+                },
+              )
+            }
+          />
+        )
+      ) : !plugin ? (
         <>
           <header className="cba-settings-heading">
             <h2>{st("扩展与插件")}</h2>
@@ -1133,6 +1336,28 @@ export function ExtensionSettings({
                   </button>
                 ) : (
                   <>
+                    <div className="clew-plugin-external-panes">
+                      {(
+                        [
+                          ["install", "安装外部插件"],
+                          ["export", "导出期望状态"],
+                          ["import", "导入期望状态"],
+                        ] as const
+                      ).map(([kind, label]) => (
+                        <button
+                          key={kind}
+                          type="button"
+                          className="cba-settings-secondary"
+                          disabled={pending}
+                          data-testid={"plugin-workflow-" + kind}
+                          onClick={(event) =>
+                            openWorkflow(kind, event.currentTarget)
+                          }
+                        >
+                          {st(label)}
+                        </button>
+                      ))}
+                    </div>
                     {installed.length > 0 && (
                       <section className="cba-settings-area">
                         <h3>{st("已安装")}</h3>
@@ -1155,7 +1380,9 @@ export function ExtensionSettings({
                                   <span className="clew-plugin-title">
                                     <strong>{item.name}</strong>
                                     <PluginBadge value={item} />
-                                    <Badge text={authLabels[item.authKind]} />
+                                    <Badge
+                                      text={st(authLabels[item.authKind])}
+                                    />
                                   </span>
                                   <span className="cba-settings-row-description">
                                     {pluginCopy(item)}
@@ -1197,42 +1424,44 @@ export function ExtensionSettings({
                       <section className="cba-settings-area">
                         <h3>{st("内置目录")}</h3>
                         <div className="clew-plugin-catalog">
-                          {visible.map((item) => (
-                            <button
-                              type="button"
-                              className="cba-settings-card clew-plugin-catalog-card"
-                              data-testid={"plugin-catalog-" + item.id}
-                              key={item.id}
-                              disabled={pending}
-                              onClick={(event) =>
-                                openDetail(item.id, event.currentTarget)
-                              }
-                            >
-                              <span className="clew-plugin-card-ident">
-                                <PluginIcon name={item.icon} />
-                                <span>
-                                  <strong>{item.name}</strong>
-                                  <small>
-                                    {item.skill ? "1 MCP · 1 Skill" : "1 MCP"}
-                                  </small>
+                          {visible
+                            .filter((item) => !item.external)
+                            .map((item) => (
+                              <button
+                                type="button"
+                                className="cba-settings-card clew-plugin-catalog-card"
+                                data-testid={"plugin-catalog-" + item.id}
+                                key={item.id}
+                                disabled={pending}
+                                onClick={(event) =>
+                                  openDetail(item.id, event.currentTarget)
+                                }
+                              >
+                                <span className="clew-plugin-card-ident">
+                                  <PluginIcon name={item.icon} />
+                                  <span>
+                                    <strong>{item.name}</strong>
+                                    <small>
+                                      {item.skill ? "1 MCP · 1 Skill" : "1 MCP"}
+                                    </small>
+                                  </span>
+                                  <span className="clew-plugin-card-action">
+                                    {item.cleanupPending || item.installed ? (
+                                      <PluginBadge value={item} />
+                                    ) : (
+                                      st("安装")
+                                    )}
+                                  </span>
                                 </span>
-                                <span className="clew-plugin-card-action">
-                                  {item.cleanupPending || item.installed ? (
-                                    <PluginBadge value={item} />
-                                  ) : (
-                                    st("安装")
-                                  )}
+                                <span className="cba-settings-row-description">
+                                  {pluginCopy(item)}
                                 </span>
-                              </span>
-                              <span className="cba-settings-row-description">
-                                {pluginCopy(item)}
-                              </span>
-                              <span className="clew-plugin-card-foot">
-                                <Badge text={authLabels[item.authKind]} />
-                                <span>v{item.version}</span>
-                              </span>
-                            </button>
-                          ))}
+                                <span className="clew-plugin-card-foot">
+                                  <Badge text={st(authLabels[item.authKind])} />
+                                  <span>v{item.version}</span>
+                                </span>
+                              </button>
+                            ))}
                         </div>
                       </section>
                     )}
@@ -1258,6 +1487,38 @@ export function ExtensionSettings({
                   <p className="cba-settings-footnote">
                     {st("打开一个项目后可以查看该项目的技能目录。")}
                   </p>
+                  {state?.items.flatMap((item) =>
+                    item.installed
+                      ? (item.external?.skills ?? []).map((skill) => (
+                          <div
+                            key={item.id + ":" + skill.name}
+                            className="cba-settings-card cba-settings-row"
+                          >
+                            <div className="cba-settings-row-copy">
+                              <strong>{skill.name}</strong>{" "}
+                              <Badge text="外部插件" />
+                              {skill.description && (
+                                <p className="cba-settings-row-description">
+                                  {skill.description}
+                                </p>
+                              )}
+                              <span className="cba-settings-row-description">
+                                {st(item.enabled ? "仅显式调用" : "已禁用")}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              className="cba-settings-secondary"
+                              onClick={(event) =>
+                                openDetail(item.id, event.currentTarget)
+                              }
+                            >
+                              {st("管理插件")}
+                            </button>
+                          </div>
+                        ))
+                      : [],
+                  )}
                   {state?.items
                     .filter((item) => item.installed && item.skill)
                     .map((item) => (
@@ -1300,25 +1561,46 @@ export function ExtensionSettings({
           </div>
         </>
       ) : (
-        state && (
-          <PluginDetails
+        state &&
+        (plugin.external ? (
+          <ExternalDetails
             key={plugin.id}
-            plugin={plugin}
+            item={plugin.external}
             version={state.version}
             projectId={projectId}
             pending={pending}
-            checking={checking}
-            action={(kind, options) => change(plugin, kind, options)}
-            authorize={() => void startAuthorization(plugin)}
-            cancelAuthorization={() => void cancelAuthorization()}
-            disconnectAuthorization={() =>
-              void change(plugin, "oauth_disconnect")
-            }
-            authorizing={authorizing}
-            check={() => change(plugin, "check")}
+            installed={plugin.installed}
+            enabled={plugin.enabled}
+            cleanupPending={plugin.cleanupPending}
+            pluginStatus={plugin.status}
+            problem={externalProblem}
+            update={setState}
+            restore={restorePlugin}
+            action={(kind) => change(plugin, kind)}
             back={closeDetail}
+            onWorking={setChildBusy}
           />
-        )
+        ) : (
+          plugin.mcp && (
+            <PluginDetails
+              key={plugin.id}
+              plugin={{ ...plugin, mcp: plugin.mcp }}
+              version={state.version}
+              projectId={projectId}
+              pending={pending}
+              checking={checking}
+              action={(kind, options) => change(plugin, kind, options)}
+              authorize={() => void startAuthorization(plugin)}
+              cancelAuthorization={() => void cancelAuthorization()}
+              disconnectAuthorization={() =>
+                void change(plugin, "oauth_disconnect")
+              }
+              authorizing={authorizing}
+              check={() => change(plugin, "check")}
+              back={closeDetail}
+            />
+          )
+        ))
       )}
       {pending && (
         <p className="cba-settings-footnote" role="status">

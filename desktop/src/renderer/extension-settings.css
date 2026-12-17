@@ -362,3 +362,115 @@
     grid-column: 2;
   }
 }
+
+.clew-plugin-external-panes,
+.clew-plugin-external-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--desk-8);
+  flex-wrap: wrap;
+}
+.clew-plugin-external-panes {
+  justify-content: flex-end;
+  margin-bottom: var(--desk-12);
+}
+.clew-plugin-external-pane .clew-plugin-actions {
+  margin-top: var(--desk-12);
+}
+.clew-plugin-external-facts {
+  display: grid;
+  margin: 0;
+  padding: var(--desk-12);
+  gap: var(--desk-8);
+}
+.clew-plugin-external-fact {
+  display: grid;
+  grid-template-columns: minmax(92px, 24%) minmax(0, 1fr);
+  gap: var(--desk-8);
+}
+.clew-plugin-external-fact dt {
+  color: var(--settings-row-muted);
+}
+.clew-plugin-external-fact dd {
+  display: grid;
+  margin: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.clew-plugin-external-fact + .clew-plugin-external-fact {
+  border-top: 1px solid var(--settings-row-line);
+  padding-top: var(--desk-8);
+}
+.clew-plugin-external-input,
+.clew-plugin-external-url {
+  display: grid;
+  gap: var(--desk-8);
+}
+.clew-plugin-external-url input {
+  min-width: 0;
+  padding: var(--desk-8);
+  border: 1px solid var(--settings-row-line);
+  background: var(--settings-page-fill);
+  color: var(--settings-row-ink);
+  border-radius: var(--desk-radius);
+}
+.clew-plugin-external-empty {
+  margin: var(--desk-12);
+}
+
+.clew-plugin-external-tools {
+  display: grid;
+  gap: var(--desk-8);
+  margin-top: var(--desk-8);
+}
+.clew-plugin-external-tools label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--desk-8);
+}
+.clew-plugin-external-tools span {
+  min-width: 0;
+  display: grid;
+  overflow-wrap: anywhere;
+}
+.clew-plugin-external-tools small {
+  color: var(--settings-row-muted);
+}
+.clew-plugin-tool-tokens {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  padding: 0;
+  margin: 0;
+  gap: var(--desk-8);
+}
+.clew-plugin-tool-tokens code {
+  overflow-wrap: anywhere;
+}
+
+.clew-plugin-portable-facts,
+.clew-plugin-portable-diff,
+.clew-plugin-external-auth {
+  display: grid;
+  gap: var(--desk-4);
+  overflow-wrap: anywhere;
+}
+.clew-plugin-portable-diff {
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  margin-top: var(--desk-4);
+}
+.clew-plugin-portable-diff small {
+  color: var(--settings-row-muted);
+}
+
+.clew-plugin-external-fact summary {
+  width: fit-content;
+  max-width: 100%;
+  cursor: pointer;
+}
+.clew-plugin-full-origin {
+  display: block;
+  margin-top: var(--desk-4);
+  color: var(--settings-row-muted);
+}
