@@ -1,5 +1,6 @@
 import { settingsText as st } from "./settings-locales";
-import { useI18n } from "./i18n";
+import { languageState, useI18n } from "./i18n";
+import { builtinPluginSkillDescription } from "./builtin-plugin-skill-copy";
 import { useState } from "react";
 import { Icon } from "./parts";
 import { useLoad, Pending, Refresh, skillSourceLabel } from "./Extensions";
@@ -32,9 +33,28 @@ export function Skills({
   const data = "value" in res ? res.value : null,
     needle = q.trim().toLocaleLowerCase(),
     rows =
-      data?.items.filter((s) =>
-        (s.name + " " + s.description).toLocaleLowerCase().includes(needle),
-      ) ?? [];
+      data?.items
+        .map((skill) => ({
+          skill,
+          description:
+            onPlugin && skill.source === "plugin"
+              ? builtinPluginSkillDescription(
+                  skill,
+                  skill.pluginId,
+                  languageState().locale,
+                )
+              : skill.description,
+        }))
+        .filter(({ skill, description }) =>
+          (
+            skill.name +
+            " " +
+            skill.description +
+            (description === skill.description ? "" : " " + description)
+          )
+            .toLocaleLowerCase()
+            .includes(needle),
+        ) ?? [];
   // Use the full result, not the search subset. A projected 180-character
   // name may have been truncated by desktop-data, so it cannot be inserted.
   const nameCounts = new Map<string, number>();
@@ -167,7 +187,7 @@ export function Skills({
             </p>
           ) : (
             <ul className="ext-list">
-              {rows.map((s, i) => (
+              {rows.map(({ skill: s, description }) => (
                 <li key={s.id}>
                   <div className="ext-item">
                     <strong>{s.name}</strong>
@@ -257,7 +277,7 @@ export function Skills({
                       )}
                     </div>
                   </div>
-                  {s.description && <p>{s.description}</p>}
+                  {description && <p>{description}</p>}
                 </li>
               ))}
             </ul>

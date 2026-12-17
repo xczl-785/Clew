@@ -285,7 +285,80 @@
   align-items: center;
 }
 @media (min-width: 1030px) {
-  .clew-plugin-catalog {
+  .clew-plugin-catalog:not(:has(> :nth-child(4):last-child)) {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.clew-plugin-guide-steps {
+  list-style: none;
+  margin: 0;
+}
+.cba-settings-page .clew-plugin-guide .clew-plugin-guide-step {
+  display: grid;
+  grid-template-columns: min-content minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--desk-12);
+}
+.clew-plugin-guide-index {
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  width: var(--desk-24);
+  height: var(--desk-24);
+  color: var(--settings-row-muted);
+  background: var(--settings-control-fill);
+  font: var(--desk-secondary-font);
+  font-weight: 600;
+}
+.clew-plugin-guide-step-content {
+  display: grid;
+  justify-items: start;
+  gap: var(--desk-4);
+}
+.clew-plugin-guide-step-content h4 {
+  margin: 0;
+}
+.clew-plugin-guide-status {
+  margin-top: 2px;
+}
+.clew-plugin-guide-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--accent-text);
+  text-align: left;
+}
+.clew-plugin-guide-link:hover {
+  text-decoration: underline;
+}
+.clew-plugin-guide-command,
+.clew-plugin-guide-copy {
+  max-width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  gap: var(--desk-8);
+  align-items: center;
+}
+.clew-plugin-guide-command {
+  margin-top: var(--desk-4);
+  padding: var(--desk-4) var(--desk-8);
+  overflow-wrap: anywhere;
+  border-radius: var(--desk-radius);
+  background: var(--settings-control-fill);
+}
+.clew-plugin-guide-command code {
+  min-width: 0;
+}
+.clew-plugin-guide-command button,
+.clew-plugin-guide-copy button {
+  flex: none;
+}
+@media (max-width: 670px) {
+  .cba-settings-page .clew-plugin-guide .clew-plugin-guide-step {
+    grid-template-columns: min-content minmax(0, 1fr);
+  }
+  .clew-plugin-guide-status {
+    grid-column: 2;
   }
 }

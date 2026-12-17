@@ -1145,6 +1145,93 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "OAuth sign-in is not supported on this platform",
     "目前平台不支援 OAuth 登入",
   ],
+  "本机 CLI · 只读": ["Local CLI · Read-only", "本機 CLI · 唯讀"],
+  本机命令行: ["Local command line", "本機命令列"],
+  连接向导: ["Connection setup", "連線精靈"],
+  "安装本机 CLI": ["Install the local CLI", "安裝本機 CLI"],
+  "按系统选择 Google 官方原生安装方式：": [
+    "Choose Google's native installation method for your OS:",
+    "依作業系統選擇 Google 官方原生安裝方式：",
+  ],
+  查看官方安装指南: ["Official installation guide", "查看官方安裝指南"],
+  完成本机只读授权: ["Authorize read-only access locally", "完成本機唯讀授權"],
+  "使用自己的 Google Cloud 项目和账号。只为启用的服务申请只读权限。": [
+    "Use your own Google Cloud project and account. Request read-only access only for the enabled services.",
+    "使用自己的 Google Cloud 專案與帳戶。只為啟用的服務申請唯讀權限。",
+  ],
+  查看个人项目设置指南: [
+    "Personal project setup guide",
+    "查看個人專案設定指南",
+  ],
+  复制只读授权命令: ["Copy read-only sign-in command", "複製唯讀授權命令"],
+  检测并连接: ["Check and connect", "檢查並連線"],
+  尚未检测: ["Not checked", "尚未檢查"],
+  待检测: ["Awaiting check", "待檢查"],
+  未连接: ["Not connected", "未連線"],
+  "未找到 CLI": ["CLI not found", "找不到 CLI"],
+  待授权: ["Authorization needed", "待授權"],
+  只读权限不足: ["Missing read-only permissions", "唯讀權限不足"],
+  本机检查通过: ["Local check passed", "本機檢查通過"],
+  待确认: ["Pending check", "待確認"],
+  检测未通过: ["Check failed", "檢查未通過"],
+  "检测中…": ["Checking…", "檢查中…"],
+  重新检测: ["Check again", "重新檢查"],
+  "安装插件后，可在这里检测。": [
+    "Install the plugin to run a check here.",
+    "安裝外掛後，可在此檢查。",
+  ],
+  "启用插件后，可在这里检测。": [
+    "Enable the plugin to run a check here.",
+    "啟用外掛後，可在此檢查。",
+  ],
+  "打开一个项目后可检测。": [
+    "Open a project to run a check.",
+    "開啟專案後即可檢查。",
+  ],
+  "先完成第一步，再回来检测。": [
+    "Complete step 1, then check again.",
+    "先完成第一步，再回來檢查。",
+  ],
+  "完成第二步的只读授权后，再回来检测。": [
+    "Complete the read-only authorization in step 2, then check again.",
+    "完成第二步的唯讀授權後，再回來檢查。",
+  ],
+  "已核对本机授权。Clew 仅读所选服务；检测不会读取文件或邮件。": [
+    "Local authorization checked. Clew uses only read-only tools; the check did not read files or messages.",
+    "已核對本機授權。Clew 只使用所選服務的唯讀工具；檢查不會讀取檔案或郵件。",
+  ],
+  "仅检查本机 CLI 和所选服务的授权。不会安装 CLI 或代你登录。": [
+    "Only checks the local CLI and authorization for the enabled services. Does not install the CLI or sign in on your behalf.",
+    "只檢查本機 CLI 和所選服務的授權。不會安裝 CLI 或代你登入。",
+  ],
+  已就绪: ["Ready", "已就緒"],
+  "无法打开文档。": ["Could not open the guide.", "無法開啟指南。"],
+  复制文档地址: ["Copy guide link", "複製指南連結"],
+  "未能完成本机检查。确认原生 CLI 能在终端运行，再回来检测。": [
+    "The local check did not finish. Make sure the native CLI runs in your terminal, then check again.",
+    "未能完成本機檢查。確認原生 CLI 能在終端機執行，再回來檢查。",
+  ],
+  本机授权已变化: ["Local authorization changed", "本機授權已變更"],
+  "本机 CLI 授权发生变化。确认当前账号后重新检测。": [
+    "The local CLI authorization changed. Verify the current account, then check again.",
+    "本機 CLI 授權已變更。確認目前帳戶後再檢查。",
+  ],
+  "至少保留一项服务。": [
+    "Keep at least one service enabled.",
+    "至少保留一項服務。",
+  ],
+  "将移除插件及其托管能力。不会更改本机 CLI 的授权。": [
+    "Remove the plugin and its managed capabilities. The CLI's local authorization is not changed.",
+    "將移除外掛及其託管功能。不會變更本機 CLI 的授權。",
+  ],
+  "插件已停用。本机 CLI 的授权未更改。": [
+    "Plugin disabled. The CLI's local authorization is unchanged.",
+    "外掛已停用。本機 CLI 的授權未變更。",
+  ],
+  "尚未完成本机设置，配套技能仍可使用。": [
+    "Local setup is incomplete. The companion skill is still available.",
+    "尚未完成本機設定，但配套技能仍可使用。",
+  ],
 };
 export function settingsText(key: string) {
   const value = settingsCatalog[key];

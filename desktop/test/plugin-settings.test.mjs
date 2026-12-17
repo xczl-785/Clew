@@ -78,6 +78,120 @@ function setup() {
   };
 }
 
+const guide = {
+  ...item,
+  id: "google-workspace",
+  name: "Google Workspace",
+  authKind: "guidedCli",
+  hasCredential: false,
+  mcp: {
+    id: "clew_google_workspace",
+    transport: "guided_cli",
+    enabledTools: ["search_drive"],
+  },
+  guided: {
+    cli: "gwscli",
+    state: "needsAuthorization",
+    installUrl:
+      "https://developers.google.com/workspace/guides/workspace-cli#install",
+    setupUrl:
+      "https://developers.google.com/workspace/guides/workspace-cli#quick_setup_personal_mode",
+    loginCommand: "gwscli auth login drive gmail --bundle=readonly",
+  },
+};
+
+test("guided setup projects only official links, a fixed read-only login suggestion and categorical status", () => {
+  assert.deepEqual(
+    visiblePluginSnapshot({
+      version: revision,
+      items: [
+        {
+          ...guide,
+          guided: {
+            ...guide.guided,
+            privateOutput: "must-not-leak",
+            diagnostic: "signed-in@example.invalid",
+          },
+          mcp: { ...guide.mcp, endpoint: "https://example.invalid" },
+        },
+      ],
+    }).items[0],
+    guide,
+  );
+  for (const guided of [
+    undefined,
+    { ...guide.guided, cli: "gws" },
+    { ...guide.guided, state: "anything" },
+    {
+      ...guide.guided,
+      setupUrl:
+        "https://developers.google.com.evil.invalid/workspace/guides/workspace-cli",
+    },
+    {
+      ...guide.guided,
+      installUrl:
+        "https://developers.google.com/workspace/guides/workspace-cli?token=bad",
+    },
+    { ...guide.guided, loginCommand: "gwscli auth login" },
+    {
+      ...guide.guided,
+      loginCommand: "gwscli auth login gmail gmail --bundle=readonly",
+    },
+    {
+      ...guide.guided,
+      loginCommand: "gwscli auth login drive --bundle=readonly; echo bad",
+    },
+  ]) {
+    assert.throws(
+      () =>
+        visiblePluginSnapshot({
+          version: revision,
+          items: [{ ...guide, guided }],
+        }),
+      /invalid_data_reply/,
+    );
+  }
+  assert.throws(
+    () =>
+      visiblePluginSnapshot({
+        version: revision,
+        items: [{ ...guide, authKind: "oauth" }],
+      }),
+    /invalid_data_reply/,
+  );
+});
+
+test("guided CLI never opens the private key field or consumes a key; its check uses the real registered project route", async () => {
+  const { routes, update, calls } = setup();
+  update({ version: revision, items: [guide] });
+  await assert.rejects(
+    routes.pluginProtectedKeyMount(
+      "project",
+      revision,
+      guide.id,
+      "private",
+      {},
+    ),
+    /invalid_plugin_request/,
+  );
+  await assert.rejects(
+    routes.pluginsWrite("project", revision, guide.id, "credential_save"),
+    /invalid_plugin_request/,
+  );
+  assert(!calls.some((call) => ["mount", "pluginsWrite"].includes(call.op)));
+  assert.equal(
+    (await routes.pluginsCheck("project", revision, guide.id)).items[0].guided
+      .state,
+    "needsAuthorization",
+  );
+  assert.deepEqual(calls.at(-1), {
+    op: "pluginsCheck",
+    repo: "/registered",
+    version: revision,
+    pluginId: guide.id,
+  });
+});
+
 test("only known safe fields go back to ordinary renderer", () => {
   const data = visiblePluginSnapshot({
     ...snapshot,

@@ -511,6 +511,20 @@ export type PluginOption = {
       choices: { id: string; label: string; labelZh?: string }[];
     }
 );
+export type GuidedCliSetup = {
+  cli: "gwscli";
+  state:
+    | "notChecked"
+    | "cliMissing"
+    | "needsAuthorization"
+    | "scopeInsufficient"
+    | "ready"
+    | "unavailable";
+  installUrl: string;
+  setupUrl: string;
+  loginCommand: string;
+  diagnostic?: string;
+};
 export type PluginSettings = {
   version: string;
   items: {
@@ -522,7 +536,8 @@ export type PluginSettings = {
     homepage?: string;
     icon: string;
     localCli?: boolean;
-    authKind: "optionalKey" | "requiredKey" | "oauth";
+    authKind: "optionalKey" | "requiredKey" | "oauth" | "guidedCli";
+    guided?: GuidedCliSetup;
     ghStatus?: PluginGhStatus;
     authorization?: "signedOut" | "authorized" | "expired" | "unavailable";
     options: PluginOption[];
@@ -534,6 +549,7 @@ export type PluginSettings = {
       | "not_installed"
       | "enabled"
       | "connected"
+      | "ready"
       | "disabled"
       | "error"
       | "needs_setup"
@@ -542,6 +558,7 @@ export type PluginSettings = {
       | "unavailable"
       | "not_checked"
       | "connected"
+      | "ready"
       | "error"
       | "disabled"
       | "needs_setup"
@@ -550,10 +567,11 @@ export type PluginSettings = {
     diagnostic?: string;
     mcp: {
       id: string;
-      transport: "streamable_http";
-      endpoint: string;
       enabledTools: string[];
-    };
+    } & (
+      | { transport: "streamable_http"; endpoint: string }
+      | { transport: "guided_cli" }
+    );
     skill?: { name: string; description: string };
   }[];
 };
@@ -561,7 +579,7 @@ export type McpSettings = {
   version: string;
   servers: {
     id: string;
-    transport: McpTransport;
+    transport: McpTransport | "guided_cli";
     enabled: boolean;
     enabledTools: string[];
     allowResources: boolean;

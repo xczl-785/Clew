@@ -1,4 +1,5 @@
 import type {
+  GuidedCliSetup,
   PluginAction,
   PluginOption,
   PluginOptionValue,
@@ -50,6 +51,7 @@ const status = [
   "not_installed",
   "enabled",
   "connected",
+  "ready",
   "disabled",
   "error",
   "needs_setup",
@@ -59,13 +61,22 @@ const mcpStates = [
   "unavailable",
   "not_checked",
   "connected",
+  "ready",
   "error",
   "disabled",
   "needs_setup",
   "auth_expired",
 ] as const;
 const skillStates = ["mounted", "disabled", "not_installed", "error"] as const;
-const authKinds = ["optionalKey", "requiredKey", "oauth"] as const;
+const authKinds = ["optionalKey", "requiredKey", "oauth", "guidedCli"] as const;
+const guidedStates = [
+  "notChecked",
+  "cliMissing",
+  "needsAuthorization",
+  "scopeInsufficient",
+  "ready",
+  "unavailable",
+] as const;
 const ghStates = [
   "notChecked",
   "notInstalled",
@@ -194,6 +205,51 @@ function optionsDraft(raw: unknown, catalog: PluginOption[]) {
   return Object.fromEntries(values);
 }
 
+function pluginDiagnostic(value: unknown) {
+  return typeof value === "string" &&
+    /^[a-zA-Z][a-zA-Z0-9_-]{0,96}$/.test(value)
+    ? { diagnostic: value }
+    : {};
+}
+
+function guidedDocsLink(value: unknown): string {
+  const url = new URL(text(value, 2048));
+  if (
+    url.origin !== "https://developers.google.com" ||
+    url.pathname !== "/workspace/guides/workspace-cli" ||
+    url.search ||
+    url.username ||
+    url.password ||
+    (url.hash && !/^#[a-z0-9_:-]+$/i.test(url.hash))
+  )
+    throw invalid();
+  return url.href;
+}
+
+function visibleGuidedSetup(value: unknown): GuidedCliSetup {
+  const setup = record(value);
+  const cli = state(setup.cli, ["gwscli"]);
+  const loginCommand = text(setup.loginCommand, 100);
+  // The renderer may only present and copy this fixed CLI invocation. It never runs it.
+  if (
+    !/^gwscli auth login (?:drive(?: gmail)?|gmail(?: drive)?) --bundle=readonly$/.test(
+      loginCommand,
+    )
+  )
+    throw invalid();
+  return {
+    cli,
+    state: state(setup.state, guidedStates),
+    installUrl: guidedDocsLink(setup.installUrl),
+    setupUrl: guidedDocsLink(setup.setupUrl),
+    loginCommand,
+    ...pluginDiagnostic(setup.diagnostic),
+  };
+}
+
+const usesProtectedKey = (kind: PluginSettings["items"][number]["authKind"]) =>
+  kind === "optionalKey" || kind === "requiredKey";
+
 export function visiblePluginSnapshot(raw: unknown): PluginSettings {
   try {
     const value = record(raw);
@@ -204,8 +260,11 @@ export function visiblePluginSnapshot(raw: unknown): PluginSettings {
         const item = record(entry),
           mcp = record(item.mcp),
           skill = item.skill == null ? null : record(item.skill);
+        const authKind = state(item.authKind, authKinds);
+        const guided = authKind === "guidedCli";
         if (
-          mcp.transport !== "streamable_http" ||
+          mcp.transport !== (guided ? "guided_cli" : "streamable_http") ||
+          (!guided && item.guided != null) ||
           !Array.isArray(mcp.enabledTools) ||
           mcp.enabledTools.length > 32
         )
@@ -223,7 +282,8 @@ export function visiblePluginSnapshot(raw: unknown): PluginSettings {
           version: text(item.version, 64),
           ...(item.homepage ? { homepage: https(item.homepage) } : {}),
           icon: item.icon ? id(item.icon) : "plug",
-          authKind: state(item.authKind, authKinds),
+          authKind,
+          ...(guided ? { guided: visibleGuidedSetup(item.guided) } : {}),
           options: visibleOptions(item.options),
           ...(item.ghStatus == null
             ? {}
@@ -243,15 +303,16 @@ export function visiblePluginSnapshot(raw: unknown): PluginSettings {
           mcpStatus: state(item.mcpStatus, mcpStates),
           skillStatus: state(item.skillStatus, skillStates),
           // Keep returned diagnostics categorical; never bridge free text from a server.
-          ...(typeof item.diagnostic === "string" &&
-          /^[a-zA-Z][a-zA-Z0-9_-]{0,96}$/.test(item.diagnostic)
-            ? { diagnostic: item.diagnostic }
-            : {}),
+          ...pluginDiagnostic(item.diagnostic),
           mcp: {
             id: id(mcp.id),
-            transport: "streamable_http" as const,
-            endpoint: https(mcp.endpoint),
             enabledTools: mcp.enabledTools.map((tool) => text(tool, 128)),
+            ...(guided
+              ? { transport: "guided_cli" as const }
+              : {
+                  transport: "streamable_http" as const,
+                  endpoint: https(mcp.endpoint),
+                }),
           },
           ...(skill
             ? {
@@ -334,7 +395,7 @@ export function createPluginSettingsHandlers(deps: Options) {
         return result;
       }
       const item = await installed(owner, repo, version, pluginId);
-      if (item.authKind === "oauth") throw invalid();
+      if (!usesProtectedKey(item.authKind)) throw invalid();
       const field = deps.protectedInput(),
         target = scope(repo, version, pluginId);
       let saved = false;
@@ -452,7 +513,7 @@ export function createPluginSettingsHandlers(deps: Options) {
         version = text(revision, 256),
         pluginId = id(rawId);
       const item = await installed(owner, repo, version, pluginId);
-      if (item.authKind === "oauth") throw invalid();
+      if (!usesProtectedKey(item.authKind)) throw invalid();
       // The existing native WebContents validates field identity and viewport bounds.
       return deps
         .protectedInput()

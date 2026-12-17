@@ -159,6 +159,40 @@ test("renderer MCP edit accepts only bounded saved-settings DTOs, not launch aut
     assert.throws(() => checkedMcpEdit(attempt), /invalid_mcp_edit/);
 });
 
+test("guided CLI is visible only as a plugin-owned MCP and cannot reach the manual transport controls", async () => {
+  const f = fixture();
+  const guided = {
+    ...local,
+    transport: "guided_cli",
+    id: "clew_google_workspace",
+    owner: "plugin:google-workspace",
+  };
+  f.settings({ version, servers: [guided] });
+  assert.deepEqual(await f.routes.mcpSettings("registered"), {
+    version,
+    servers: [guided],
+  });
+  await assert.rejects(
+    f.routes.mcpCheck("registered", version, guided.id),
+    /mcp_plugin_managed/,
+  );
+  assert(!f.calls.some(([op]) => op === "probe" || op === "confirm"));
+  assert.throws(
+    () =>
+      checkedMcpEdit({
+        action: "add",
+        id: "manual",
+        destination: { transport: "guided_cli" },
+      }),
+    /invalid_mcp_edit/,
+  );
+  f.settings({ version, servers: [{ ...guided, owner: "manual" }] });
+  await assert.rejects(
+    f.routes.mcpSettings("registered"),
+    /invalid_data_reply/,
+  );
+});
+
 test("global and historical-scope inventory/saves are passive and project paths are never caller-controlled", async () => {
   const f = fixture();
   f.settings({

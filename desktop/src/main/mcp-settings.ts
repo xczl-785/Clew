@@ -182,7 +182,11 @@ function visibleSnapshot(raw: unknown): McpSettings {
       // This is a DTO bound, not the manual-service budget. Rust owns that limit.
       servers: list(v.servers, 32, (entry) => {
         const row = record(entry);
-        if (row.transport !== "stdio" && row.transport !== "streamable_http")
+        if (
+          row.transport !== "stdio" &&
+          row.transport !== "streamable_http" &&
+          row.transport !== "guided_cli"
+        )
           throw invalid();
         const out: McpSettings["servers"][number] = {
           id: name(row.id),
@@ -197,6 +201,8 @@ function visibleSnapshot(raw: unknown): McpSettings {
             throw invalid();
           out.owner = owner;
         }
+        if (row.transport === "guided_cli" && !out.owner?.startsWith("plugin:"))
+          throw invalid();
         if (row.transport === "streamable_http") {
           const origin = literal(row.httpOrigin, 2048);
           const url = new URL(origin);
@@ -543,6 +549,7 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
         current();
         const state = await saved(repo, version, id);
         current();
+        if (state.transport === "guided_cli") throw Error("mcp_plugin_managed");
         if (state.transport === "stdio") await ask(owner, "check", state.id);
         if (repo !== (await deps.checkRepo(projectId)))
           throw Error("mcp_project_required");

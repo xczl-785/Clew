@@ -17,9 +17,12 @@ import type {
 import { languageState, useI18n } from "./i18n";
 import { settingsText as st } from "./settings-locales";
 import { Icon } from "./parts";
+import { GuidedPluginSetup } from "./GuidedPluginSetup";
+import { PluginStatusBadge as Badge } from "./PluginStatusBadge";
 import { McpSettingsPane } from "./McpSettingsPane";
 import { ProtectedKeyField } from "./ProtectedKeyField";
 import { Skills } from "./SkillsPanel";
+import { builtinPluginSkillDescription } from "./builtin-plugin-skill-copy";
 import "./extension-settings.css";
 
 const tabs = [
@@ -35,6 +38,7 @@ const authLabels = {
   optionalKey: "API Key 可选",
   requiredKey: "需要 PAT",
   oauth: "OAuth 授权",
+  guidedCli: "本机 CLI · 只读",
 } as const;
 const ghLabels = {
   notChecked: "尚未检查",
@@ -73,6 +77,8 @@ function PluginIcon({ name }: { name: string }) {
             <rect x="4" y="4" width="16" height="16" rx="2" />
             <path d="M9 16V8l6 8V8" />
           </>
+        ) : name === "google-workspace" ? (
+          <path d="M4 4h7v7H4zm9 0h7v7h-7zm-9 9h7v7H4zm9 0h7v7h-7z" />
         ) : name === "documentation" ||
           name === "book" ||
           name === "context7" ? (
@@ -89,6 +95,7 @@ const pluginStates = {
   not_installed: "未安装",
   enabled: "已启用",
   connected: "已连接",
+  ready: "已就绪",
   disabled: "已停用",
   error: "连接有问题",
   needs_setup: "待配置",
@@ -98,6 +105,7 @@ const mcpStates = {
   unavailable: "不可用",
   not_checked: "尚未测试",
   connected: "已连接",
+  ready: "已就绪",
   error: "连接失败",
   disabled: "已停用",
   needs_setup: "待配置",
@@ -110,27 +118,6 @@ const skillStates = {
   error: "加载失败",
 } as const;
 
-function Badge({
-  text,
-  positive,
-  warning,
-}: {
-  text: string;
-  positive?: boolean;
-  warning?: boolean;
-}) {
-  return (
-    <span
-      className={
-        "clew-plugin-badge" +
-        (positive ? " positive" : warning ? " warning" : "")
-      }
-    >
-      {st(text)}
-    </span>
-  );
-}
-
 function PluginBadge({ value }: { value: Plugin }) {
   return (
     <Badge
@@ -139,7 +126,7 @@ function PluginBadge({ value }: { value: Plugin }) {
           ? "清理未完成"
           : pluginStates[value.status]
       }
-      positive={value.status === "connected" || value.status === "enabled"}
+      positive={["connected", "ready", "enabled"].includes(value.status)}
       warning={
         value.cleanupPending ||
         ["error", "needs_setup", "auth_expired"].includes(value.status)
@@ -151,6 +138,12 @@ function PluginBadge({ value }: { value: Plugin }) {
 const networkDenied =
   "当前项目禁止联网。未发送测试请求。请开启项目的网络访问后重试。";
 function checkMessage(plugin?: Plugin) {
+  if (plugin?.guided) {
+    if (plugin.diagnostic === "plugin_mcp_owner_conflict")
+      return st("同名的手动 MCP 服务仍在使用。没有修改该服务。");
+    if (plugin.diagnostic === "McpAccessDenied") return st(networkDenied);
+    return ""; // The checklist projects the classified results in their own rows.
+  }
   if (plugin?.mcpStatus === "connected") return st("连接测试通过。");
   if (plugin?.status === "needs_setup") return st("请先完成鉴权，再测试连接。");
   if (plugin?.status === "auth_expired") return st("授权已失效，请重新授权。");
@@ -179,6 +172,7 @@ function PluginDetails({
   version,
   projectId,
   pending,
+  checking,
   action,
   check,
   authorize,
@@ -191,6 +185,7 @@ function PluginDetails({
   version: string;
   projectId?: string;
   pending: boolean;
+  checking: boolean;
   action: (
     kind: DetailAction,
     options?: Record<string, PluginOptionValue>,
@@ -206,6 +201,10 @@ function PluginDetails({
   const required = plugin.authKind === "requiredKey";
   const credentialName = required ? "PAT" : "API Key";
   const oauth = plugin.authKind === "oauth";
+  const guided = plugin.guided;
+  const enabledGuidedServices = plugin.options.filter(
+    (option) => option.kind === "toggle" && option.value,
+  ).length;
   const connected =
     (plugin.authorization === "authorized" ||
       (plugin.authorization === undefined && plugin.hasCredential)) &&
@@ -280,6 +279,16 @@ function PluginDetails({
           <Icon n="back" size={15} />
           {st("返回扩展与插件")}
         </button>
+        {guided && !plugin.installed && !plugin.cleanupPending && (
+          <button
+            type="button"
+            className="cba-settings-primary"
+            disabled={pending}
+            onClick={() => void action("install")}
+          >
+            {st("安装插件")}
+          </button>
+        )}
         {(plugin.installed || plugin.cleanupPending) && (
           <button
             type="button"
@@ -314,7 +323,9 @@ function PluginDetails({
           <h3>{st("确认卸载插件")}</h3>
           <p>
             {st(
-              "将移除插件、托管的 MCP 服务、配套技能和已保存的凭证。手动配置不受影响。",
+              guided
+                ? "将移除插件及其托管能力。不会更改本机 CLI 的授权。"
+                : "将移除插件、托管的 MCP 服务、配套技能和已保存的凭证。手动配置不受影响。",
             )}
           </p>
           <div className="clew-plugin-actions">
@@ -338,6 +349,17 @@ function PluginDetails({
         </section>
       )}
 
+      {guided && (
+        <GuidedPluginSetup
+          plugin={plugin}
+          setup={guided}
+          projectId={projectId}
+          pending={pending}
+          checking={checking}
+          onCheck={() => void check()}
+        />
+      )}
+
       <section className="cba-settings-area">
         <h3>{st("包含能力")}</h3>
         <div className="cba-settings-card cba-settings-group">
@@ -347,12 +369,14 @@ function PluginDetails({
                 MCP · <code>{plugin.mcp.id}</code>
               </div>
               <p className="cba-settings-row-description clew-plugin-endpoint">
-                Streamable HTTP · {plugin.mcp.endpoint}
+                {plugin.mcp.transport === "streamable_http"
+                  ? "Streamable HTTP · " + plugin.mcp.endpoint
+                  : st("本机命令行") + (guided ? " · " + guided.cli : "")}
               </p>
             </div>
             <Badge
               text={plugin.installed ? mcpStates[plugin.mcpStatus] : "未安装"}
-              positive={plugin.mcpStatus === "connected"}
+              positive={["connected", "ready"].includes(plugin.mcpStatus)}
               warning={["error", "needs_setup", "auth_expired"].includes(
                 plugin.mcpStatus,
               )}
@@ -365,7 +389,11 @@ function PluginDetails({
                   Skill · <code>{"$" + plugin.skill.name}</code>
                 </div>
                 <p className="cba-settings-row-description">
-                  {plugin.skill.description}
+                  {builtinPluginSkillDescription(
+                    plugin.skill,
+                    plugin.id,
+                    languageState().locale,
+                  )}
                 </p>
               </div>
               <Badge
@@ -391,12 +419,16 @@ function PluginDetails({
           ["error", "needs_setup", "auth_expired"].includes(plugin.mcpStatus) &&
           plugin.skillStatus === "mounted" && (
             <p className="cba-settings-footnote">
-              {st("MCP 未连接，配套技能仍可使用。")}
+              {st(
+                guided
+                  ? "尚未完成本机设置，配套技能仍可使用。"
+                  : "MCP 未连接，配套技能仍可使用。",
+              )}
             </p>
           )}
       </section>
 
-      {!oauth && (
+      {!oauth && !guided && (
         <section className="cba-settings-area" data-testid="plugin-key-section">
           <h3>{st(required ? "个人访问令牌（PAT）" : "API Key（可选）")}</h3>
           <div className="cba-settings-card cba-settings-group">
@@ -598,7 +630,16 @@ function PluginDetails({
                     className="cba-settings-switch"
                     aria-label={catalogText(option.label, option.labelZh)}
                     checked={option.value}
-                    disabled={pending || !plugin.installed}
+                    disabled={
+                      pending ||
+                      !plugin.installed ||
+                      (!!guided && option.value && enabledGuidedServices < 2)
+                    }
+                    title={
+                      guided && option.value && enabledGuidedServices < 2
+                        ? st("至少保留一项服务。")
+                        : undefined
+                    }
                     onChange={(event) =>
                       void action("set_options", {
                         [option.id]: event.currentTarget.checked,
@@ -656,13 +697,13 @@ function PluginDetails({
         </div>
       </section>
 
-      {plugin.enabled && !projectId && (
+      {plugin.enabled && !projectId && !guided && (
         <p className="cba-settings-footnote">
           {st("打开一个项目后可以测试连接。")}
         </p>
       )}
       <div className="clew-plugin-footer">
-        {plugin.enabled && (
+        {plugin.enabled && !guided && (
           <button
             type="button"
             className="cba-settings-secondary"
@@ -672,7 +713,7 @@ function PluginDetails({
             {st("测试连接")}
           </button>
         )}
-        {plugin.cleanupPending &&
+        {(plugin.cleanupPending || guided) &&
         !plugin.installed ? null : !plugin.installed ? (
           <button
             type="button"
@@ -720,6 +761,7 @@ export function ExtensionSettings({
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [authorizing, setAuthorizing] = useState(false);
   const oauthAttempt = useRef<{ id: string; cancelled: boolean } | undefined>(
     undefined,
@@ -835,6 +877,7 @@ export function ExtensionSettings({
       return false;
     busy.current = true;
     setPending(true);
+    setChecking(kind === "check");
     setError("");
     setMessage("");
     try {
@@ -877,7 +920,9 @@ export function ExtensionSettings({
             {
               install: "插件已安装并启用。",
               enable: "插件已启用。",
-              disable: "插件已停用。保存的凭证已保留。",
+              disable: item.guided
+                ? "插件已停用。本机 CLI 的授权未更改。"
+                : "插件已停用。保存的凭证已保留。",
               uninstall: "插件已卸载。",
               credential_save:
                 item.authKind === "requiredKey"
@@ -907,6 +952,7 @@ export function ExtensionSettings({
     } finally {
       busy.current = false;
       setPending(false);
+      setChecking(false);
     }
   }
 
@@ -1213,7 +1259,7 @@ export function ExtensionSettings({
                     {st("打开一个项目后可以查看该项目的技能目录。")}
                   </p>
                   {state?.items
-                    .filter((item) => item.installed)
+                    .filter((item) => item.installed && item.skill)
                     .map((item) => (
                       <div
                         key={item.id}
@@ -1221,7 +1267,14 @@ export function ExtensionSettings({
                       >
                         <div className="cba-settings-row-copy">
                           <strong>{item.skill?.name}</strong>
-                          <p>{item.skill?.description}</p>
+                          <p>
+                            {item.skill &&
+                              builtinPluginSkillDescription(
+                                item.skill,
+                                item.id,
+                                languageState().locale,
+                              )}
+                          </p>
                         </div>
                         <button
                           type="button"
@@ -1254,6 +1307,7 @@ export function ExtensionSettings({
             version={state.version}
             projectId={projectId}
             pending={pending}
+            checking={checking}
             action={(kind, options) => change(plugin, kind, options)}
             authorize={() => void startAuthorization(plugin)}
             cancelAuthorization={() => void cancelAuthorization()}

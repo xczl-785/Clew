@@ -40,8 +40,12 @@ type AuthorizationActions = {
 
 const toolLimit = 32;
 const manualServerLimit = 8;
-const transportName = (t: Transport) =>
-  t === "stdio" ? "STDIO" : "Streamable HTTP";
+const transportName = (t: Server["transport"]) =>
+  t === "guided_cli"
+    ? st("本机命令行")
+    : t === "stdio"
+      ? "STDIO"
+      : "Streamable HTTP";
 const errorHas = (error: unknown, code: string) =>
   error instanceof Error && error.message.split(/[^A-Za-z_]+/).includes(code);
 
@@ -293,7 +297,7 @@ function DestinationForm({
   const heading = useId();
   const [name, setName] = useState("");
   const [transport, setTransport] = useState<Transport>(
-    server?.transport ?? "stdio",
+    server?.transport === "streamable_http" ? "streamable_http" : "stdio",
   );
   const [url, setUrl] = useState("");
   const [httpAuth, setHttpAuth] = useState<"none" | "oauth">(
