@@ -13,8 +13,8 @@ use std::{
 use url::{Host, Url};
 
 pub(super) const MAX_MANUAL_SERVERS: usize = 8;
-const MAX_MANAGED_SERVERS: usize = plugins::CATALOG.len();
-const MAX_SERVERS: usize = MAX_MANUAL_SERVERS + MAX_MANAGED_SERVERS;
+const MAX_BUILTIN_SERVERS: usize = plugins::CATALOG.len();
+const MAX_SERVERS: usize = MAX_MANUAL_SERVERS + MAX_BUILTIN_SERVERS + plugins::MAX_EXTERNAL_SERVERS;
 pub(super) const MAX_ALLOWLIST: usize = 32;
 
 /// Only the application configuration owner supplies this value. It does not grant permission.
@@ -31,6 +31,7 @@ pub enum McpOwner {
     #[default]
     Manual,
     Plugin(String),
+    ExternalPlugin(String),
 }
 
 impl McpOwner {
@@ -45,6 +46,11 @@ impl TryFrom<String> for McpOwner {
         if value == "manual" {
             return Ok(Self::Manual);
         }
+        if let Some(id) = value.strip_prefix("external-plugin:") {
+            return plugins::external::valid_id(id)
+                .then(|| Self::ExternalPlugin(id.to_owned()))
+                .ok_or("invalid external MCP plugin identity");
+        }
         let id = value.strip_prefix("plugin:").ok_or("invalid MCP owner")?;
         if !valid_name(id, 32) || id.bytes().any(|b| b.is_ascii_uppercase() || b == b'_') {
             return Err("invalid MCP plugin identity");
@@ -57,6 +63,7 @@ impl From<McpOwner> for String {
         match value {
             McpOwner::Manual => "manual".into(),
             McpOwner::Plugin(id) => format!("plugin:{id}"),
+            McpOwner::ExternalPlugin(id) => format!("external-plugin:{id}"),
         }
     }
 }
@@ -337,7 +344,7 @@ impl Serialize for McpServerConfig {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Target {
-    Http(Url, Option<McpPluginHeaders>),
+    Http(Url, Option<McpPluginHeaders>, bool),
     OAuthHttp {
         url: Url,
         binding: OAuthBinding,
@@ -349,6 +356,7 @@ pub(super) enum Target {
         reference: String,
         headers: Option<McpPluginHeaders>,
         managed: bool,
+        public_only: bool,
     },
     GuidedLocalCli(McpGuidedCliReceipt),
     Stdio(McpStdioConfig),
@@ -405,11 +413,7 @@ fn unique_servers<'de, D: Deserializer<'de>>(
                     ));
                 }
             }
-            let manual = result
-                .values()
-                .filter(|s| s.owner == McpOwner::Manual)
-                .count();
-            if manual > MAX_MANUAL_SERVERS || result.len() - manual > MAX_MANAGED_SERVERS {
+            if !within_owner_quotas(&result) {
                 return Err(serde::de::Error::custom(
                     "too many MCP services for their owner kind",
                 ));
@@ -418,6 +422,20 @@ fn unique_servers<'de, D: Deserializer<'de>>(
         }
     }
     deserializer.deserialize_map(Unique)
+}
+
+fn within_owner_quotas(rows: &BTreeMap<String, McpServerConfig>) -> bool {
+    let (mut manual, mut builtin, mut external) = (0usize, 0usize, 0usize);
+    for row in rows.values() {
+        match row.owner {
+            McpOwner::Manual => manual += 1,
+            McpOwner::Plugin(_) => builtin += 1,
+            McpOwner::ExternalPlugin(_) => external += 1,
+        }
+    }
+    manual <= MAX_MANUAL_SERVERS
+        && builtin <= MAX_BUILTIN_SERVERS
+        && external <= plugins::MAX_EXTERNAL_SERVERS
 }
 
 fn valid_name(value: &str, max: usize) -> bool {
@@ -613,12 +631,32 @@ impl McpServerConfig {
                 return Err(McpError::InvalidConfig);
             }
         }
+        let external = matches!(self.owner, McpOwner::ExternalPlugin(_));
+        if external
+            && (self.allow_resources
+                || self.plugin_headers.is_some()
+                || !matches!(
+                    self.transport,
+                    McpTransport::StreamableHttp
+                        | McpTransport::BearerHttp(_)
+                        | McpTransport::OAuthHttp(_)
+                ))
+        {
+            return Err(McpError::InvalidConfig);
+        }
+        let remote_url = || {
+            let url = endpoint(&self.url)?;
+            if external {
+                super::oauth::strict_endpoint(&self.url).map_err(|_| McpError::InvalidConfig)?;
+            }
+            Ok(url)
+        };
         let target = match &self.transport {
             McpTransport::StreamableHttp => {
-                Target::Http(endpoint(&self.url)?, self.plugin_headers.clone())
+                Target::Http(remote_url()?, self.plugin_headers.clone(), external)
             }
             McpTransport::BearerHttp(reference) => {
-                let url = endpoint(&self.url)?;
+                let url = remote_url()?;
                 if !reference.starts_with("mcp-bearer-")
                     || !valid_name(reference, 128)
                     || (url.scheme() != "https" && !cfg!(test))
@@ -631,10 +669,14 @@ impl McpServerConfig {
                     reference: reference.clone(),
                     headers: self.plugin_headers.clone(),
                     managed: !self.owner.is_manual(),
+                    public_only: external,
                 }
             }
             McpTransport::OAuthHttp(config) => {
-                let url = endpoint(&self.url)?;
+                if external && *config != OAuthConfig::default() {
+                    return Err(McpError::InvalidConfig);
+                }
+                let url = remote_url()?;
                 let binding =
                     OAuthBinding::new(id, &url, config).map_err(|_| McpError::InvalidConfig)?;
                 Target::OAuthHttp {
@@ -686,12 +728,7 @@ impl McpConfig {
     }
 
     pub(super) fn endpoints(&self) -> Result<Vec<Endpoint>, McpError> {
-        let manual = self
-            .servers
-            .values()
-            .filter(|s| s.owner == McpOwner::Manual)
-            .count();
-        if manual > MAX_MANUAL_SERVERS || self.servers.len() - manual > MAX_MANAGED_SERVERS {
+        if !within_owner_quotas(&self.servers) {
             return Err(McpError::InvalidConfig);
         }
         let mut endpoints = Vec::new();

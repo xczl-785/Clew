@@ -1,0 +1,240 @@
+//! External package identities, durable intent, and the shared Skill mount boundary.
+use super::{PluginSettings, direct_file};
+use crate::{
+    external_plugin_package::{Package, PackageOrigin, read_installed},
+    local_data_root::LocalDataRoot,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+};
+
+pub const MAX_EXTERNAL_PLUGINS: usize = 16;
+pub const MAX_EXTERNAL_SERVERS: usize = 16;
+pub const MAX_EXTERNAL_TOOLS: usize = 32;
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ExternalOrigin {
+    Github {
+        repository: String,
+        commit: String,
+    },
+    Local {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        path: Option<PathBuf>,
+    },
+}
+impl ExternalOrigin {
+    pub fn from_package(source: &PackageOrigin) -> Self {
+        match source {
+            PackageOrigin::Github { repository, commit } => Self::Github {
+                repository: repository.clone(),
+                commit: commit.clone(),
+            },
+            PackageOrigin::Local { path } => Self::Local {
+                path: Some(path.clone()),
+            },
+        }
+    }
+
+    fn package_origin(&self) -> Option<PackageOrigin> {
+        Some(match self {
+            Self::Github { repository, commit } => PackageOrigin::Github {
+                repository: repository.clone(),
+                commit: commit.clone(),
+            },
+            Self::Local { path } => PackageOrigin::Local {
+                path: path.clone()?,
+            },
+        })
+    }
+
+    pub fn same_publisher(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Github { repository: a, .. }, Self::Github { repository: b, .. }) => a == b,
+            (Self::Local { path: a }, Self::Local { path: b }) => a == b,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExternalInstall {
+    pub origin: ExternalOrigin,
+    pub digest: String,
+    pub enabled: bool,
+    #[serde(default)]
+    pub materialized: bool,
+    /// Saved desired state survives export/import. It is not an execution grant.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub wanted_tools: BTreeMap<String, Vec<String>>,
+    /// Only populated by the local probe + explicit approval action.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub granted_tools: BTreeMap<String, Vec<String>>,
+}
+impl ExternalInstall {
+    pub fn well_formed(&self) -> bool {
+        let valid_portable_origin = match &self.origin {
+            ExternalOrigin::Github { repository, commit } => {
+                crate::external_plugin_package::validate_repository(repository)
+                    && crate::external_plugin_package::valid_commit(commit)
+            }
+            ExternalOrigin::Local { path } => path
+                .as_ref()
+                .is_none_or(|p| p.is_absolute() && p.as_os_str().len() <= 4096),
+        };
+        valid_portable_origin
+            && valid_digest(&self.digest)
+            && (!self.materialized || !matches!(&self.origin, ExternalOrigin::Local { path: None }))
+            && (self.materialized || self.granted_tools.is_empty())
+            && valid_map(&self.wanted_tools)
+            && valid_map(&self.granted_tools)
+            && self.granted_tools.iter().all(|(key, grants)| {
+                self.wanted_tools
+                    .get(key)
+                    .is_some_and(|wanted| grants.iter().all(|name| wanted.contains(name)))
+            })
+    }
+
+    pub fn package(&self, root: &LocalDataRoot, id: &str) -> Option<Package> {
+        if !self.materialized || !valid_id(id) || !valid_digest(&self.digest) {
+            return None;
+        }
+        let snapshot = read_installed(
+            &external_directory(root, id, &self.digest),
+            self.origin.package_origin()?,
+        )
+        .ok()?;
+        (snapshot.digest == self.digest && snapshot.id == id).then_some(snapshot)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ExternalCredential {
+    Bearer {
+        server_id: String,
+        endpoint: String,
+        reference: String,
+    },
+    OAuth {
+        server_id: String,
+        endpoint: String,
+    },
+}
+impl ExternalCredential {
+    pub fn server_id(&self) -> &str {
+        match self {
+            Self::Bearer { server_id, .. } | Self::OAuth { server_id, .. } => server_id,
+        }
+    }
+}
+
+fn valid_map(map: &BTreeMap<String, Vec<String>>) -> bool {
+    map.len() <= MAX_EXTERNAL_SERVERS
+        && map.iter().all(|(id, tools)| {
+            crate::external_plugin_package::valid_server_id(id)
+                && tools.len() <= MAX_EXTERNAL_TOOLS
+                && tools.iter().collect::<BTreeSet<_>>().len() == tools.len()
+                && tools.iter().all(|name| valid_tool(name))
+        })
+}
+
+pub fn valid_tool(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 128
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(b))
+}
+
+pub fn valid_digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+pub fn valid_id(value: &str) -> bool {
+    crate::external_plugin_package::valid_plugin_id(value)
+}
+
+pub fn external_directory(root: &LocalDataRoot, id: &str, digest: &str) -> PathBuf {
+    root.path().join("plugins/external").join(id).join(digest)
+}
+
+fn settings(root: &Path) -> Option<PluginSettings> {
+    #[derive(Deserialize)]
+    struct Config {
+        #[serde(default)]
+        plugins: PluginSettings,
+    }
+    let p = root.join("config.json");
+    if !direct_file(&p, 4 * 1024 * 1024) {
+        return None;
+    }
+    serde_json::from_slice::<Config>(&fs::read(p).ok()?)
+        .ok()
+        .map(|x| x.plugins)
+}
+
+pub fn external_skill_identity(path: &Path) -> Option<(&str, &Path)> {
+    let id = path.ancestors().nth(3)?.file_name()?.to_str()?;
+    let digest = path.ancestors().nth(2)?.file_name()?.to_str()?;
+    (valid_id(id)
+        && valid_digest(digest)
+        && path.parent()?.file_name()?.to_str()? == "skills"
+        && path.ancestors().nth(4)?.file_name()?.to_str()? == "external"
+        && path.ancestors().nth(5)?.file_name()?.to_str()? == "plugins")
+        .then_some((id, path.ancestors().nth(6)?))
+}
+
+pub(crate) fn external_skill_snapshot(path: &Path) -> Option<Package> {
+    let (id, root) = external_skill_identity(path)?;
+    let cfg = settings(root)?;
+    let wanted = cfg.external.get(id)?;
+    let digest = path.ancestors().nth(2)?.file_name()?.to_str()?;
+    if !wanted.enabled || wanted.digest != digest {
+        return None;
+    }
+    let package = wanted.package(&LocalDataRoot::new(root), id)?;
+    let name = path.file_name()?.to_str()?;
+    package
+        .skills
+        .iter()
+        .any(|skill| skill.name == name)
+        .then_some(package)
+}
+
+pub fn external_skill_enabled(path: &Path) -> bool {
+    external_skill_snapshot(path).is_some()
+}
+
+pub fn external_skill_roots(root: &LocalDataRoot) -> Vec<PathBuf> {
+    let Some(settings) = settings(root.path()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (id, wanted) in settings
+        .external
+        .iter()
+        .filter(|(_, wanted)| wanted.enabled)
+    {
+        if let Some(package) = wanted.package(root, id) {
+            let directory = external_directory(root, id, &wanted.digest).join("skills");
+            out.extend(
+                package
+                    .skills
+                    .into_iter()
+                    .map(|skill| directory.join(skill.name)),
+            );
+        }
+    }
+    out
+}

@@ -146,6 +146,9 @@ pub(crate) struct McpAuthVault {
     root_identity: PathBuf,
     config: PathBuf,
     storage: Arc<dyn ProtectedRecords>,
+    // Temporary explicit discovery/authentication of one saved, versioned
+    // external service. The ordinary runtime vault never has this grant.
+    external_probe: Option<(String, String)>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -259,7 +262,36 @@ impl McpAuthVault {
             root_identity,
             config: store.path().to_owned(),
             storage,
+            external_probe: None,
         }
+    }
+
+    pub(crate) fn for_external_probe(mut self, id: &str, revision: &str) -> Self {
+        self.external_probe = Some((id.into(), revision.into()));
+        self
+    }
+
+    fn external_authorized(
+        &self,
+        snapshot: &crate::config_store::ConfigSnapshot,
+        doc: &crate::app_config::ConfigFile,
+        id: &str,
+        owner: &str,
+        row: &McpServerConfig,
+    ) -> bool {
+        let permitted = match &self.external_probe {
+            Some((expected, revision)) => {
+                id == expected && snapshot.desktop_revision() == *revision
+            }
+            None => row.enabled,
+        };
+        permitted
+            && crate::plugin_management::external_mcp_authority(
+                doc,
+                &LocalDataRoot::new(&self.root),
+                owner,
+                id,
+            ) == Some(row)
     }
 
     fn label(&self, kind: &str, id: &str) -> String {
@@ -337,21 +369,29 @@ impl McpAuthVault {
         }
         let store = ConfigStore::new(self.config.clone(), None).map_err(|_| OAuthError::Storage)?;
         let snap = store.load_unobserved().map_err(|_| OAuthError::Storage)?;
-        let doc = snap.document.map_err(|_| OAuthError::Storage)?;
+        let doc = snap.document.as_ref().map_err(|_| OAuthError::Storage)?;
         let current = doc
             .mcp
             .servers
             .get(id)
             .filter(|server| {
-                server.enabled
+                let admitted = match &server.owner {
+                    McpOwner::ExternalPlugin(owner) => {
+                        self.external_authorized(&snap, doc, id, owner, server)
+                    }
+                    _ => self.external_probe.is_none() && server.enabled,
+                };
+                admitted
                     && matches!(&server.transport,McpTransport::BearerHttp(saved) if saved == reference)
                     && url::Url::parse(&server.url).is_ok_and(|saved| &saved == url)
             })
             .ok_or(OAuthError::BindingChanged)?;
-        if plugins::by_server(id).is_some_and(|plugin| {
-            matches!(plugin.auth, AuthKind::OptionalKey | AuthKind::RequiredKey)
-                && matches!(&current.owner, McpOwner::Plugin(owner) if owner == plugin.id)
-        }) && self.is_bearer_rejected(id, url.as_str(), reference)?
+        if (matches!(&current.owner, McpOwner::ExternalPlugin(_))
+            || plugins::by_server(id).is_some_and(|plugin| {
+                matches!(plugin.auth, AuthKind::OptionalKey | AuthKind::RequiredKey)
+                    && matches!(&current.owner, McpOwner::Plugin(owner) if owner == plugin.id)
+            }))
+            && self.is_bearer_rejected(id, url.as_str(), reference)?
         {
             return Err(OAuthError::Required);
         }
@@ -392,24 +432,43 @@ impl McpAuthVault {
             .unwrap_or(false)
     }
 
-    fn managed_server(&self, id: &str, kind: AuthKind) -> Result<McpServerConfig, OAuthError> {
-        let plugin = plugins::by_server(id)
-            .filter(|plugin| plugin.auth == kind)
-            .ok_or(OAuthError::BindingChanged)?;
+    fn managed_server(&self, id: &str, oauth: bool) -> Result<McpServerConfig, OAuthError> {
         let store = ConfigStore::new(&self.config, None).map_err(|_| OAuthError::Storage)?;
         let snapshot = store.load_unobserved().map_err(|_| OAuthError::Storage)?;
-        let doc = snapshot.document.map_err(|_| OAuthError::Storage)?;
-        let row = doc
-            .mcp
-            .servers
-            .get(id)
-            .filter(|row| {
-                doc.plugins.enabled(plugin.id)
-                    && row.enabled
-                    && matches!(&row.owner, McpOwner::Plugin(owner) if owner == plugin.id)
-                    && row.url == plugin.endpoint
-            })
-            .ok_or(OAuthError::BindingChanged)?;
+        let doc = snapshot
+            .document
+            .as_ref()
+            .map_err(|_| OAuthError::Storage)?;
+        let row = doc.mcp.servers.get(id).ok_or(OAuthError::BindingChanged)?;
+        let admitted = match &row.owner {
+            McpOwner::ExternalPlugin(owner) => {
+                self.external_authorized(&snapshot, doc, id, owner, row)
+            }
+            McpOwner::Plugin(owner) => {
+                self.external_probe.is_none()
+                    && plugins::by_server(id).is_some_and(|plugin| {
+                        plugin.id == owner
+                            && doc.plugins.enabled(owner)
+                            && row.enabled
+                            && row.url == plugin.endpoint
+                            && if oauth {
+                                plugin.auth == AuthKind::Oauth
+                            } else {
+                                matches!(plugin.auth, AuthKind::OptionalKey | AuthKind::RequiredKey)
+                            }
+                    })
+            }
+            McpOwner::Manual => false,
+        };
+        if !admitted
+            || if oauth {
+                !matches!(&row.transport, McpTransport::OAuthHttp(_))
+            } else {
+                !matches!(&row.transport, McpTransport::BearerHttp(_))
+            }
+        {
+            return Err(OAuthError::BindingChanged);
+        }
         Ok(row.clone())
     }
 
@@ -419,12 +478,8 @@ impl McpAuthVault {
         url: &url::Url,
         reference: &str,
     ) -> Result<(), OAuthError> {
-        let auth = plugins::by_server(id)
-            .map(|plugin| plugin.auth)
-            .filter(|auth| matches!(auth, AuthKind::OptionalKey | AuthKind::RequiredKey))
-            .ok_or(OAuthError::BindingChanged)?;
         let _state = self.lock(id, "state-lock-v1")?.ok_or(OAuthError::Storage)?;
-        let row = self.managed_server(id, auth)?;
+        let row = self.managed_server(id, false)?;
         if row.url != url.as_str()
             || !matches!(&row.transport, McpTransport::BearerHttp(current) if current == reference)
             || !reference.starts_with("mcp-bearer-")
@@ -450,7 +505,7 @@ impl McpAuthVault {
     ) -> Result<(), OAuthError> {
         let id = binding.server_id();
         let _state = self.lock(id, "state-lock-v1")?.ok_or(OAuthError::Storage)?;
-        let row = self.managed_server(id, AuthKind::Oauth)?;
+        let row = self.managed_server(id, true)?;
         if OAuthBinding::for_server(id, &row)?.as_ref() != Some(binding) {
             return Err(OAuthError::BindingChanged);
         }
@@ -716,6 +771,39 @@ impl McpAuthVault {
         if self.revision_hash()? != revision_fingerprint(expected) {
             return Err(OAuthError::BindingChanged);
         }
+        self.prepare_destination_locked(id, expected, lock)
+    }
+
+    /// Changing an external HTTP service away from OAuth requires its exact
+    /// grant to have been disconnected first. Check/erase under the same
+    /// authorization lane held through the caller's config CAS.
+    pub(crate) fn prepare_external_destination(
+        &self,
+        binding: &OAuthBinding,
+        revision: &str,
+    ) -> Result<DestinationChange<'_>, OAuthError> {
+        let id = binding.server_id();
+        self.require_external_scope(id, revision)?;
+        let lock = self.state_lock(id)?;
+        self.validate(binding, Some(revision))?;
+        let fence = self.fence(id)?;
+        if fence.protected_present {
+            return Err(OAuthError::Required);
+        }
+        if fence.registration != 0 && Self::supported() {
+            // A previous native delete may have failed after logical retirement.
+            // Do not publish a new authentication mode until that lane is clean.
+            self.storage.clear(&self.record_name(id))?;
+        }
+        self.prepare_destination_locked(id, revision, lock)
+    }
+
+    fn prepare_destination_locked(
+        &self,
+        id: &str,
+        expected: &str,
+        lock: AuthorizationLock,
+    ) -> Result<DestinationChange<'_>, OAuthError> {
         let original = self.fence(id)?;
         if original.registration == u32::MAX {
             return Err(OAuthError::Storage);
@@ -735,7 +823,7 @@ impl McpAuthVault {
         })
     }
 
-    fn retire_binding(&self, id: &str, old: Fence) -> Result<(), OAuthError> {
+    fn advance_retirement(&self, id: &str, old: Fence) -> Result<(), OAuthError> {
         self.set_fence(
             id,
             Fence {
@@ -744,7 +832,11 @@ impl McpAuthVault {
                 pending: None,
                 rejected_bearer: None,
             },
-        )?;
+        )
+    }
+
+    fn retire_binding(&self, id: &str, old: Fence) -> Result<(), OAuthError> {
+        self.advance_retirement(id, old)?;
         // Logical authorization is already retired even if the private store
         // has become inaccessible. Never advertise remote revocation or a
         // guaranteed physical erase on native errors.
@@ -815,7 +907,15 @@ impl McpAuthVault {
             .servers
             .get(binding.server_id())
             .ok_or(OAuthError::BindingChanged)?;
-        if OAuthBinding::for_server(binding.server_id(), server)?.as_ref() != Some(binding) {
+        let admitted = match &server.owner {
+            McpOwner::ExternalPlugin(owner) => {
+                self.external_authorized(&snapshot, doc, binding.server_id(), owner, server)
+            }
+            _ => self.external_probe.is_none(),
+        };
+        if !admitted
+            || OAuthBinding::for_server(binding.server_id(), server)?.as_ref() != Some(binding)
+        {
             return Err(OAuthError::BindingChanged);
         }
         Ok(())
@@ -952,12 +1052,72 @@ impl McpAuthVault {
         self.retire_binding(id, fence)
     }
 
+    /// Explicit disconnect of a saved external OAuth service. A native
+    /// deletion failure is visible and retriable even after logical retirement.
+    pub(crate) fn disconnect_external_oauth(
+        &self,
+        binding: &OAuthBinding,
+        revision: &str,
+    ) -> Result<(), OAuthError> {
+        let id = binding.server_id();
+        self.require_external_scope(id, revision)?;
+        // Same writer lane: recover a previously abandoned config fence only
+        // after its owner has released the state lock.
+        let _state = self.state_lock(id)?;
+        self.validate(binding, Some(revision))?;
+        let fence = self.fence(id)?;
+        if fence.protected_present {
+            let record = self.read(id)?;
+            if Self::record_binding(&record).is_some_and(|old| old != binding) {
+                return Err(OAuthError::BindingChanged);
+            }
+            self.advance_retirement(id, fence)?;
+        }
+        if (fence.protected_present || fence.registration != 0) && Self::supported() {
+            self.storage.clear(&self.record_name(id))?;
+        }
+        Ok(())
+    }
+
+    fn require_external_scope(&self, id: &str, revision: &str) -> Result<(), OAuthError> {
+        self.external_probe
+            .as_ref()
+            .filter(|(expected, at)| expected == id && at == revision)
+            .map(|_| ())
+            .ok_or(OAuthError::BindingChanged)
+    }
+
+    fn record_binding(record: &Record) -> Option<&OAuthBinding> {
+        match &record.phase {
+            Phase::Ready { grant } => Some(grant.binding()),
+            Phase::Refreshing { binding } | Phase::Reauthorization { binding } => Some(binding),
+            Phase::SignedOut | Phase::PendingLogin => None,
+        }
+    }
+
     /// Finish local cleanup only after the owning plugin has removed its
     /// saved MCP row. Never clear a new/manual row using the same ID.
     pub(crate) fn purge_retired_plugin_oauth(&self, id: &str) -> Result<(), OAuthError> {
         if !plugins::by_server(id).is_some_and(|plugin| plugin.auth == AuthKind::Oauth) {
             return Err(OAuthError::InvalidConfiguration);
         }
+        self.purge_unbound_oauth(id, None)
+    }
+
+    pub(crate) fn purge_external_plugin_oauth(
+        &self,
+        plugin_id: &str,
+        id: &str,
+        endpoint: &str,
+    ) -> Result<(), OAuthError> {
+        self.purge_unbound_oauth(id, Some((plugin_id, endpoint)))
+    }
+
+    fn purge_unbound_oauth(
+        &self,
+        id: &str,
+        external: Option<(&str, &str)>,
+    ) -> Result<(), OAuthError> {
         // Check the current row before the pending-fence recovery in
         // state_lock: that recovery can itself retire an authorization.
         let _state = self.lock(id, "state-lock-v1")?.ok_or(OAuthError::Storage)?;
@@ -967,20 +1127,31 @@ impl McpAuthVault {
         if doc.mcp.servers.contains_key(id) {
             return Err(OAuthError::BindingChanged);
         }
+        if let Some((plugin_id, endpoint)) = external
+            && !doc.plugins.cleanup.get(plugin_id).is_some_and(|pending| {
+                pending.external_credentials.iter().any(|credential| {
+                    matches!(credential, plugins::ExternalCredential::OAuth { server_id, endpoint: retired }
+                        if server_id == id && retired == endpoint)
+                })
+            })
+        {
+            return Err(OAuthError::BindingChanged);
+        }
         let prior = self.fence(id)?;
+        // With a protected record present, confirm the credential itself is
+        // not attached to a different endpoint. The signed-out/no-record
+        // retry still attempts exact deletion after an earlier fence advance.
+        if let Some((_, endpoint)) = external
+            && prior.protected_present
+            && prior.pending.is_none()
+        {
+            let record = self.read(id)?;
+            if Self::record_binding(&record).is_some_and(|binding| binding.resource() != endpoint) {
+                return Err(OAuthError::BindingChanged);
+            }
+        }
         if prior.protected_present || prior.pending.is_some() {
-            self.set_fence(
-                id,
-                Fence {
-                    registration: prior
-                        .registration
-                        .checked_add(1)
-                        .ok_or(OAuthError::Storage)?,
-                    protected_present: false,
-                    pending: None,
-                    rejected_bearer: None,
-                },
-            )?;
+            self.advance_retirement(id, prior)?;
         }
         // Retry exact deletion even if an earlier attempt already advanced the
         // fence. Uninstallation must not confuse logical retirement with erase.

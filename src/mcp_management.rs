@@ -6,7 +6,7 @@ use crate::mcp_auth::{AuthorizationStatus, McpAuthVault, ReserveError};
 use clew::approvals::ApprovalMode;
 use clew::local_data_root::LocalDataRoot;
 use clew::mcp::{
-    McpProbeReport, McpServerConfig, McpSession, McpStdioConfig, McpTransport,
+    McpOwner, McpProbeReport, McpServerConfig, McpSession, McpStdioConfig, McpTransport,
     oauth::{OAuthBinding, OAuthClient, OAuthConfig, OAuthError},
 };
 use clew::{RepositoryBinding, TurnCancellation};
@@ -288,17 +288,34 @@ pub(crate) fn apply_with_auth(
     {
         return Err(EditError::PluginManaged);
     }
+    let pending_external = original.plugins.cleanup.values().any(|pending| {
+        pending
+            .external_credentials
+            .iter()
+            .any(|entry| entry.server_id().eq_ignore_ascii_case(&target_id))
+    });
+    let reserved_external = original
+        .plugins
+        .external
+        .keys()
+        .any(|id| id.eq_ignore_ascii_case(&target_id))
+        || original.mcp.servers.iter().any(|(id, row)| {
+            id.eq_ignore_ascii_case(&target_id)
+                && matches!(row.owner, clew::mcp::McpOwner::ExternalPlugin(_))
+        });
     if matches!(edit, Edit::Add { .. })
-        && clew::plugins::by_server(&target_id).is_some_and(|plugin| {
-            original
-                .plugins
-                .cleanup
-                .get(plugin.id)
-                .is_some_and(|pending| pending.retire_oauth)
-        })
+        && (pending_external
+            || reserved_external
+            || clew::plugins::by_server(&target_id).is_some_and(|plugin| {
+                original
+                    .plugins
+                    .cleanup
+                    .get(plugin.id)
+                    .is_some_and(|pending| pending.retire_oauth)
+            }))
     {
-        // The old plugin owns an exact protected record until the persisted cleanup is settled.
-        // A new manual binding may not occupy that lane while the purge is in progress.
+        // A retired plugin retains the per-ID vault lane until exact cleanup
+        // is settled. A newly created manual record cannot share that lane.
         return Err(EditError::PluginManaged);
     }
     let mut next = original.clone();
@@ -451,6 +468,53 @@ pub(crate) async fn check(
     Ok(report)
 }
 
+/// Explicit discovery uses the saved, revalidated external package's exact
+/// service. Lack of an approved tool is not a reason to publish a runtime
+/// endpoint; this temporary transport can only initialize and list schemas.
+pub(crate) async fn check_external(
+    store: &ConfigStore,
+    expected: &str,
+    plugin_id: &str,
+    id: &str,
+    repository: &RepositoryBinding,
+    root: &LocalDataRoot,
+    cancellation: &TurnCancellation,
+) -> Result<McpProbeReport, EditError> {
+    let base = load_expected(store, expected)?;
+    let doc = document(&base)?;
+    let saved = crate::plugin_management::external_mcp_authority(doc, root, plugin_id, id)
+        .ok_or(EditError::PluginManaged)?;
+    let permissions = restricted_scope(store, doc, repository, Some(root))?;
+    let vault = Arc::new(McpAuthVault::system(root, store).for_external_probe(id, expected));
+    let report =
+        McpSession::probe_saved_with_auth(id, saved, &permissions, vault, cancellation).await;
+
+    let current = load_expected(store, expected)?;
+    if crate::plugin_management::external_mcp_authority(document(&current)?, root, plugin_id, id)
+        != Some(saved)
+    {
+        return Err(EditError::VersionConflict);
+    }
+    Ok(report)
+}
+
+pub(crate) fn check_external_oauth_claim(
+    store: &ConfigStore,
+    root: &LocalDataRoot,
+    expected: &str,
+    plugin_id: &str,
+    id: &str,
+) -> Result<(), EditError> {
+    let base = load_expected(store, expected)?;
+    let saved =
+        crate::plugin_management::external_mcp_authority(document(&base)?, root, plugin_id, id)
+            .ok_or(EditError::PluginManaged)?;
+    if !matches!(saved.transport, McpTransport::OAuthHttp(_)) {
+        return Err(EditError::PluginManaged);
+    }
+    Ok(())
+}
+
 pub(crate) fn restricted_scope(
     store: &ConfigStore,
     document: &ConfigFile,
@@ -507,18 +571,32 @@ where
     let snapshot = load_expected(store, expected)?;
     let doc = document(&snapshot)?;
     let binding = saved_oauth(doc, id)?;
-    if !doc.mcp.servers[id].owner.is_manual()
-        && !crate::plugin_management::effective_mcp(doc, Some(root))
-            .servers
-            .contains_key(id)
-    {
-        return Err(EditError::PluginManaged);
-    }
+    let external_owner = match &doc.mcp.servers[id].owner {
+        McpOwner::Manual => None,
+        McpOwner::Plugin(_) => {
+            if !crate::plugin_management::effective_mcp(doc, Some(root))
+                .servers
+                .contains_key(id)
+            {
+                return Err(EditError::PluginManaged);
+            }
+            None
+        }
+        McpOwner::ExternalPlugin(owner) => {
+            check_external_oauth_claim(store, root, expected, owner, id)?;
+            Some(owner.as_str())
+        }
+    };
     let permissions = restricted_scope(store, doc, repository, Some(root))?;
     if permissions.network() != clew::permissions::NetworkPermission::Allow {
         return Err(EditError::Authorization(OAuthError::PolicyDenied));
     }
     let vault = McpAuthVault::system(root, store);
+    let vault = if external_owner.is_some() {
+        vault.for_external_probe(id, expected)
+    } else {
+        vault
+    };
     let ticket = vault
         .reserve(binding.clone(), expected)
         .map_err(|error| match error {
@@ -530,6 +608,10 @@ where
         let attempt = client.begin_login(binding, cancel).await?;
         if cancel.is_cancelled() {
             return Err(OAuthError::Cancelled);
+        }
+        if let Some(owner) = external_owner {
+            check_external_oauth_claim(store, root, expected, owner, id)
+                .map_err(|_| OAuthError::BindingChanged)?;
         }
         launch(attempt.authorization_url().into()).await?;
         let candidate = attempt.complete(cancel).await?;

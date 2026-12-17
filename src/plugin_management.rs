@@ -23,6 +23,17 @@ use std::{
     time::Duration,
 };
 
+mod external;
+mod portable;
+pub(crate) use external::{
+    AuthAction as ExternalAuthAction, authority as external_mcp_authority,
+    edit_auth as external_edit_auth, install as external_install, preview as external_preview,
+    probe as external_probe, registry as external_registry, set_tools as external_set_tools,
+};
+pub(crate) use portable::{
+    apply as portable_apply, export as portable_export, preview as portable_preview,
+};
+
 type Reply = Result<Value, &'static str>;
 
 #[derive(Clone, Copy, Deserialize)]
@@ -154,6 +165,9 @@ pub(crate) fn effective_mcp(doc: &ConfigFile, root: Option<&LocalDataRoot>) -> M
                     && root.is_none_or(|root| plugin.mcp_present(root))
             })
     });
+    if let Some(root) = root {
+        external::admit(doc, root, &mut out);
+    }
     out
 }
 fn options_view(plugin: &Builtin, options: &PluginOptions) -> Vec<Value> {
@@ -208,7 +222,7 @@ fn view(
     vault: &impl PluginCredentials,
 ) -> Reply {
     let doc = document(base)?;
-    let items:Vec<_>=plugins::CATALOG.iter().map(|plugin| {
+    let mut items:Vec<_>=plugins::CATALOG.iter().map(|plugin| {
         let cleanup=doc.plugins.cleanup.get(plugin.id).filter(|item|!item.is_empty());
         let installed=doc.plugins.installed.get(plugin.id);
         let enabled=installed.is_some_and(|item|item.enabled);
@@ -271,7 +285,7 @@ fn view(
         let guide=guided.map(|state|json!({"cli":"gwscli","state":state,"installUrl":guided_workspace::INSTALL_URL,
             "setupUrl":guided_workspace::SETUP_URL,"loginCommand":guided_workspace::login_command(options),
             "diagnostic":guided_stale.then_some("guided_auth_changed")}));
-        json!({"id":plugin.id,"name":plugin.name,"icon":plugin.icon,"description":plugin.description,
+        json!({"id":plugin.id,"name":plugin.name,"source":"builtin","icon":plugin.icon,"description":plugin.description,
             "descriptionZh":plugin.description_zh,"version":plugin.version,"homepage":plugin.homepage,
             "authKind":plugin.auth,"options":options_view(plugin,options),"localCli":plugin.local_cli,
             "status":status,"installed":installed.is_some(),"enabled":enabled,"hasCredential":has_bearer
@@ -282,6 +296,7 @@ fn view(
             "mcp":mcp_view,"guided":guide,
             "skill":{"name":plugin.skill,"description":plugin.skill_description}})
     }).collect();
+    items.extend(external::items(base, root)?);
     Ok(json!({"version":base.desktop_revision(),"items":items}))
 }
 pub(crate) fn list(store: &ConfigStore, root: &LocalDataRoot) -> Reply {
@@ -409,6 +424,12 @@ pub(crate) fn edit(
     secret: Option<&str>,
     options: Option<PluginOptions>,
 ) -> Reply {
+    if plugins::by_id(id).is_none() {
+        if secret.is_some() || options.is_some() {
+            return Err("invalid_plugin_edit");
+        }
+        return external::edit(store, root, version, id, action);
+    }
     let vault = McpAuthVault::system(root, store);
     if matches!(action, Action::OAuthDisconnect) {
         if secret.is_some() || options.is_some() {
@@ -640,6 +661,12 @@ pub(crate) fn verify_oauth_claim(
     plugin_id: &str,
     server_id: &str,
 ) -> Result<(), &'static str> {
+    if plugins::by_id(plugin_id).is_none() {
+        return crate::mcp_management::check_external_oauth_claim(
+            store, root, version, plugin_id, server_id,
+        )
+        .map_err(crate::mcp_management::EditError::code);
+    }
     let plugin = plugins::by_id(plugin_id)
         .filter(|p| p.auth == AuthKind::Oauth && p.server == server_id)
         .ok_or("invalid_plugin_edit")?;
@@ -652,6 +679,22 @@ pub(crate) fn verify_oauth_claim(
     Ok(())
 }
 
+pub(crate) fn verify_manual_oauth(
+    store: &ConfigStore,
+    version: &str,
+    server_id: &str,
+) -> Result<(), &'static str> {
+    let snap = load(store, Some(version))?;
+    if document(&snap)?
+        .mcp
+        .servers
+        .get(server_id)
+        .is_some_and(|r| !r.owner.is_manual())
+    {
+        return Err("plugin_mcp_owner_conflict");
+    }
+    Ok(())
+}
 pub(crate) async fn check(
     store: &ConfigStore,
     root: &LocalDataRoot,
@@ -1588,3 +1631,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod m4_tests;

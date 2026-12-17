@@ -175,7 +175,7 @@ fn parse_endpoint(raw: &str) -> Result<Url, OAuthError> {
     Ok(url)
 }
 
-pub(super) fn strict_endpoint(raw: &str) -> Result<Url, OAuthError> {
+pub(in crate::mcp) fn strict_endpoint(raw: &str) -> Result<Url, OAuthError> {
     let url = parse_endpoint(raw)?;
     if url.scheme() != "https" {
         return Err(OAuthError::PolicyDenied);

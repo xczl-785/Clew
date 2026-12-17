@@ -228,6 +228,66 @@ enum Query {
         #[serde(rename = "pluginId")]
         plugin_id: String,
     },
+    PluginsExternalRegistry {
+        repo: Option<PathBuf>,
+        url: String,
+    },
+    PluginsExternalPreview {
+        repo: Option<PathBuf>,
+        version: String,
+        source: clew::external_plugin_package::PackageSource,
+    },
+    PluginsExternalInstall {
+        repo: Option<PathBuf>,
+        version: String,
+        source: clew::external_plugin_package::PackageSource,
+        #[serde(rename = "expectedId")]
+        expected_id: String,
+        #[serde(rename = "expectedDigest")]
+        expected_digest: String,
+    },
+    PluginsExternalProbe {
+        repo: PathBuf,
+        version: String,
+        #[serde(rename = "pluginId")]
+        plugin_id: String,
+        #[serde(rename = "serverId")]
+        server_id: String,
+    },
+    PluginsExternalSetTools {
+        repo: PathBuf,
+        version: String,
+        #[serde(rename = "pluginId")]
+        plugin_id: String,
+        #[serde(rename = "serverId")]
+        server_id: String,
+        #[serde(rename = "enabledTools")]
+        enabled_tools: Vec<String>,
+    },
+    PluginsExternalAuth {
+        repo: Option<PathBuf>,
+        version: String,
+        #[serde(rename = "pluginId")]
+        plugin_id: String,
+        #[serde(rename = "serverId")]
+        server_id: String,
+        action: crate::plugin_management::ExternalAuthAction,
+        secret: Option<String>,
+    },
+    PluginsPortableExport {
+        repo: Option<PathBuf>,
+        version: String,
+    },
+    PluginsPortablePreview {
+        repo: Option<PathBuf>,
+        version: String,
+        content: String,
+    },
+    PluginsPortableImport {
+        repo: Option<PathBuf>,
+        version: String,
+        content: String,
+    },
     McpSettings {
         repo: Option<PathBuf>,
     },
@@ -398,6 +458,8 @@ pub(crate) async fn run_mcp_login(root: Option<&LocalDataRoot>) -> ExitCode {
         let store = config_store(root, Some(repository.root()))?;
         if let Some(plugin_id) = plugin_id.as_deref() {
             crate::plugin_management::verify_oauth_claim(&store, root, &version, plugin_id, &id)?;
+        } else {
+            crate::plugin_management::verify_manual_oauth(&store, &version, &id)?;
         }
         let outcome = mcp_management::login(
             &store,
@@ -1077,6 +1139,119 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             let repository = exact_binding(&repo)?;
             let store = config_store(root, Some(repository.root()))?;
             crate::plugin_management::check(&store, root, &repository, &version, &plugin_id).await
+        }
+        Query::PluginsExternalRegistry { repo, url } => {
+            let repo = repo.as_deref().map(exact_binding).transpose()?;
+            let store = config_store(root, repo.as_ref().map(RepositoryBinding::root))?;
+            crate::plugin_management::external_registry(&store, root, repo.as_ref(), &url).await
+        }
+        Query::PluginsExternalPreview {
+            repo,
+            version,
+            source,
+        } => {
+            let repo = repo.as_deref().map(exact_binding).transpose()?;
+            let store = config_store(root, repo.as_ref().map(RepositoryBinding::root))?;
+            crate::plugin_management::external_preview(
+                &store,
+                root,
+                repo.as_ref(),
+                &version,
+                &source,
+            )
+            .await
+        }
+        Query::PluginsExternalInstall {
+            repo,
+            version,
+            source,
+            expected_id,
+            expected_digest,
+        } => {
+            let repo = repo.as_deref().map(exact_binding).transpose()?;
+            let store = config_store(root, repo.as_ref().map(RepositoryBinding::root))?;
+            crate::plugin_management::external_install(
+                &store,
+                root,
+                repo.as_ref(),
+                &version,
+                &source,
+                &expected_id,
+                &expected_digest,
+            )
+            .await
+        }
+        Query::PluginsExternalProbe {
+            repo,
+            version,
+            plugin_id,
+            server_id,
+        } => {
+            let repo = exact_binding(&repo)?;
+            let store = config_store(root, Some(repo.root()))?;
+            crate::plugin_management::external_probe(
+                &store, root, &repo, &version, &plugin_id, &server_id,
+            )
+            .await
+        }
+        Query::PluginsExternalSetTools {
+            repo,
+            version,
+            plugin_id,
+            server_id,
+            enabled_tools,
+        } => {
+            let repo = exact_binding(&repo)?;
+            let store = config_store(root, Some(repo.root()))?;
+            crate::plugin_management::external_set_tools(
+                &store,
+                root,
+                &repo,
+                &version,
+                &plugin_id,
+                &server_id,
+                enabled_tools,
+            )
+            .await
+        }
+        Query::PluginsExternalAuth {
+            repo,
+            version,
+            plugin_id,
+            server_id,
+            action,
+            secret,
+        } => {
+            let store = config_store(root, repo.as_deref())?;
+            crate::plugin_management::external_edit_auth(
+                &store,
+                root,
+                &version,
+                &plugin_id,
+                &server_id,
+                action,
+                secret.as_deref(),
+            )
+        }
+        Query::PluginsPortableExport { repo, version } => {
+            let store = config_store(root, repo.as_deref())?;
+            crate::plugin_management::portable_export(&store, &version)
+        }
+        Query::PluginsPortablePreview {
+            repo,
+            version,
+            content,
+        } => {
+            let store = config_store(root, repo.as_deref())?;
+            crate::plugin_management::portable_preview(&store, &version, &content)
+        }
+        Query::PluginsPortableImport {
+            repo,
+            version,
+            content,
+        } => {
+            let store = config_store(root, repo.as_deref())?;
+            crate::plugin_management::portable_apply(&store, root, &version, &content)
         }
         Query::McpSettings { repo } => {
             let store = config_store(root, repo.as_deref())?;

@@ -70,14 +70,74 @@ enrollment, then existing project network and tool permission checks.
 The portable package includes the Skill; the application-specific guided
 component is not advertised as an independent standard STDIO server.
 
+## External packages
+
+Choose **Install external plugin** in the Plugins section. Open a local package
+directory (including a directory copied from another machine), enter a GitHub
+repository URL optionally pinned to a ref or full commit, or pick an entry from
+a static GitHub registry. The registry is a small JSON file with
+`{"version":1,"plugins":[{"id":"example","repository":"https://github.com/acme/example","reference":"v1"}]}`.
+Public GitHub URLs are read only during an explicit operation under the current
+project's network policy. The repository root is the package; a GitHub
+`/tree/…` URL names a ref, not a monorepo subdirectory. The preview identifies
+the source, resolved commit/content digest, service declarations, and Skills
+before anything is installed. Confirmation rechecks the exact package identity.
+There is no automatic update, clone hook, package installation command, or
+registry-driven trust. Private repositories are not fetched with host tokens.
+
+Clew accepts the supported subset of the
+[Agent Plugins 1.0.0 format](https://github.com/agentplugins/agent-plugins-spec/blob/main/spec/1.0.0.md):
+a manifest, optional `mcp.json`, and optional Skill directories. External
+Skills are chosen explicitly by the user (such as with `$`), and do not gain
+implicit activation or tool approval from package metadata. Only the accepted
+text snapshot is mounted: no scripts, executable packages, symlink escapes,
+or reading resources that were not part of the accepted snapshot. The Skill
+can be used even while the plugin's connector has not been configured.
+
+Only public HTTPS Streamable HTTP MCP declarations are eligible for external
+runtime use. The preview identifies unsupported local STDIO, legacy SSE, or
+unsupported custom headers; no package command, environment expansion, or
+credential-bearing header is executed or forwarded. Authentication requirements
+for a supported endpoint are determined during connection. Test Connection only
+negotiates and lists tools. Select and confirm individual tools before any enter
+the runtime; a tool list is never granted by the package itself. The application
+keeps credentials in the protected local path; for endpoints that require it,
+choose the existing OAuth browser flow or provide a token in the protected
+credential input. Neither setup nor a plugin allowlist bypasses per-project
+network and per-call tool permission. Disable or uninstall applies to the
+plugin's own services and Skill mounts, not to matching manual entries.
+
+## Move desired state between devices
+
+**Export desired state** writes a versioned JSON file with installed plugin
+identities, enabled settings, closed non-sensitive options and named tool
+selections. GitHub packages preserve their repository and pinned commit plus
+digest. Local packages preserve only their content digest, not the source
+path. API keys, PATs, OAuth tokens, credential references, file paths and CLI
+check receipts do not travel with it.
+
+**Import desired state** previews additions, updates, unchanged entries and
+conflicts. Confirm to merge the same preview against the configuration
+revision. It neither removes missing entries nor overwrites a manual MCP service.
+A new device may need package restoration, protected credential setup, or
+explicit local CLI checks. Imported external tool selections are a proposed
+allowlist: they do not become locally authorized tools without discovery and
+confirmation. For a local package, select the copied directory with the matching
+digest; for a GitHub package, restore the locked commit explicitly. Import
+itself never contacts the network. No account, cloud synchronization or
+background updates are required.
+
 ## Ownership and storage
 
 The compiled [catalog](../../src/plugins.rs) declares the package identities,
 capabilities and closed option types. Agent Plugins 1.0.0 manifest, service definition and Skill bytes are packaged under the corresponding built-in
-identity in the local application root's `plugins/` directory. The shared
-config CAS commits desired state and managed MCP projection together. Manual
-MCP/Skill writes keep their existing path; earlier ownerless MCP records read
-as manual. The eight manual MCP slots are independent of the built-in catalog.
+identity in the local application root's `plugins/` directory. External
+snapshots use `plugins/external/<id>/<digest>/`; their cutoff is 16 external
+packages and 16 external MCP services. The shared configuration compare-and-swap
+commits desired state and managed MCP projection; only per-plugin cleanup can
+retire that plugin's package or credential. Manual MCP/Skill writes keep their
+existing path; earlier ownerless MCP records read as manual. The eight manual
+MCP slots are independent of both the four built-in slots and external quota.
 
 Secrets never enter plugin files, options, config, renderer snapshots, or
 non-sensitive header options. The native vault owns credential material and

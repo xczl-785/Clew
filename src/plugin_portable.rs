@@ -1,0 +1,615 @@
+//! The portable wire shape is an allowlisted projection, never a serialized AppConfig.
+//! No disk, network, credential store, or installation authority is reachable here.
+
+use clew::{
+    external_plugin_package::{
+        valid_commit, valid_digest, valid_plugin_id, valid_server_id, valid_tool,
+        validate_repository,
+    },
+    plugins::{self, PluginOptions, SettingsKind},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+const FORMAT: &str = "clew-plugin-desired-state";
+const VERSION: u32 = 1;
+// The Desktop query frame also carries the JSON as an escaped string.
+pub(crate) const MAX_PORTABLE_BYTES: usize = 32 * 1024;
+const MAX_PLUGINS: usize = 32;
+const MAX_TOOL_SERVERS: usize = 16;
+const MAX_TOOLS: usize = 32;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PortableFile {
+    format: String,
+    format_version: u32,
+    plugins: Vec<PortablePlugin>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub(crate) enum PortablePlugin {
+    Builtin {
+        id: String,
+        enabled: bool,
+        #[serde(default, skip_serializing_if = "PluginOptions::is_empty")]
+        options: PluginOptions,
+    },
+    External {
+        id: String,
+        enabled: bool,
+        source: PortableSource,
+        tools: Vec<PortableToolSelection>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub(crate) enum PortableSource {
+    Github {
+        repository: String,
+        commit: String,
+        digest: String,
+    },
+    Local {
+        digest: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PortableToolSelection {
+    pub server_id: String,
+    pub enabled_tools: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ImportDisposition {
+    Add,
+    Update,
+    Skip,
+    Conflict,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ImportPlan {
+    pub rows: Vec<ImportRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ImportRow {
+    pub id: String,
+    pub disposition: ImportDisposition,
+    pub desired: PortablePlugin,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous: Option<PortablePlugin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
+}
+
+fn looks_like_credential(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    // Prevent common credential formats from masquerading as a package identity.
+    // This is not a secret scanner: structural projection is the security boundary.
+    [
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
+        "sk-",
+        "xoxb-",
+        "xoxp-",
+        "ya29.",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
+        || value.starts_with("eyJ") && value.bytes().filter(|&b| b == b'.').count() == 2
+}
+
+impl PortableSource {
+    pub(crate) fn digest(&self) -> &str {
+        match self {
+            Self::Github { digest, .. } | Self::Local { digest } => digest,
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        if !valid_digest(self.digest()) {
+            return false;
+        }
+        match self {
+            Self::Github {
+                repository, commit, ..
+            } => {
+                validate_repository(repository)
+                    && valid_commit(commit)
+                    && repository
+                        .trim_start_matches("https://github.com/")
+                        .split('/')
+                        .all(|part| !looks_like_credential(part))
+            }
+            Self::Local { .. } => true,
+        }
+    }
+}
+
+impl PortablePlugin {
+    pub(crate) fn id(&self) -> &str {
+        match self {
+            Self::Builtin { id, .. } | Self::External { id, .. } => id,
+        }
+    }
+
+    fn validate_and_normalize(&mut self) -> Result<(), &'static str> {
+        match self {
+            Self::Builtin { id, options, .. } => {
+                let builtin = plugins::by_id(id).ok_or("unknown_builtin_plugin")?;
+                if !builtin.options_valid(options) {
+                    return Err("invalid_builtin_options");
+                }
+                // Freeze effective, closed options; omitted defaults and their explicit
+                // equivalents should not create a spurious change in an import preview.
+                match builtin.settings {
+                    SettingsKind::None => {}
+                    SettingsKind::ReadOnly => {
+                        options.readonly = Some(options.readonly.unwrap_or(true));
+                    }
+                    SettingsKind::GitHub => {
+                        options.readonly = Some(options.readonly.unwrap_or(true));
+                        options.toolsets = Some(builtin.toolsets(options));
+                    }
+                    SettingsKind::WorkspaceServices => {
+                        options.drive = Some(options.drive_enabled());
+                        options.gmail = Some(options.gmail_enabled());
+                    }
+                }
+            }
+            Self::External {
+                id, source, tools, ..
+            } => {
+                if !valid_plugin_id(id)
+                    || looks_like_credential(id)
+                    || plugins::by_id(id).is_some()
+                    || plugins::by_server(id).is_some()
+                {
+                    return Err("invalid_external_plugin_id");
+                }
+                if !source.is_valid() {
+                    return Err("invalid_external_plugin_source");
+                }
+                if tools.len() > MAX_TOOL_SERVERS {
+                    return Err("invalid_external_tool_selection");
+                }
+                let mut servers = BTreeSet::new();
+                for selection in tools.iter_mut() {
+                    if !valid_server_id(&selection.server_id)
+                        || looks_like_credential(&selection.server_id)
+                        || !servers.insert(selection.server_id.clone())
+                        || selection.enabled_tools.is_empty()
+                        || selection.enabled_tools.len() > MAX_TOOLS
+                        || selection
+                            .enabled_tools
+                            .iter()
+                            .any(|tool| !valid_tool(tool) || looks_like_credential(tool))
+                    {
+                        return Err("invalid_external_tool_selection");
+                    }
+                    selection.enabled_tools.sort_unstable();
+                    if selection
+                        .enabled_tools
+                        .windows(2)
+                        .any(|pair| pair[0] == pair[1])
+                    {
+                        return Err("invalid_external_tool_selection");
+                    }
+                }
+                tools.sort_unstable_by(|a, b| a.server_id.cmp(&b.server_id));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl PortableFile {
+    pub(crate) fn new(plugins: Vec<PortablePlugin>) -> Result<Self, &'static str> {
+        Self {
+            format: FORMAT.into(),
+            format_version: VERSION,
+            plugins,
+        }
+        .validate_and_normalize()
+    }
+
+    pub(crate) fn parse(bytes: &[u8]) -> Result<Self, &'static str> {
+        if bytes.len() > MAX_PORTABLE_BYTES {
+            return Err("plugin_state_too_large");
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Input {
+            format: String,
+            format_version: u32,
+            plugins: Vec<PortablePlugin>,
+        }
+        let input: Input = serde_json::from_slice(bytes).map_err(|_| "invalid_plugin_state")?;
+        Self {
+            format: input.format,
+            format_version: input.format_version,
+            plugins: input.plugins,
+        }
+        .validate_and_normalize()
+    }
+
+    fn validate_and_normalize(mut self) -> Result<Self, &'static str> {
+        if self.format != FORMAT || self.format_version != VERSION {
+            return Err("unsupported_plugin_state_format");
+        }
+        if self.plugins.len() > MAX_PLUGINS {
+            return Err("too_many_plugins");
+        }
+        let mut ids = BTreeSet::new();
+        for entry in &mut self.plugins {
+            entry.validate_and_normalize()?;
+            if !ids.insert(entry.id().to_owned()) {
+                return Err("duplicate_plugin_id");
+            }
+        }
+        self.plugins.sort_unstable_by(|a, b| a.id().cmp(b.id()));
+        Ok(self)
+    }
+
+    pub(crate) fn to_json(&self) -> Result<String, &'static str> {
+        // Use the same byte bound in both directions, including formatting overhead.
+        let mut json =
+            serde_json::to_string_pretty(self).map_err(|_| "plugin_state_write_failed")?;
+        json.push('\n');
+        if json.len() > MAX_PORTABLE_BYTES {
+            return Err("plugin_state_too_large");
+        }
+        Ok(json)
+    }
+
+    pub(crate) fn entries(&self) -> &[PortablePlugin] {
+        &self.plugins
+    }
+
+    /// Only incoming records receive rows: an absent entry never means removal.
+    /// `blocked` carries read-only occupancy facts from the one authoritative config snapshot.
+    pub(crate) fn diff(
+        &self,
+        current: &Self,
+        blocked: &BTreeMap<String, &'static str>,
+    ) -> ImportPlan {
+        let current: BTreeMap<_, _> = current
+            .entries()
+            .iter()
+            .map(|entry| (entry.id(), entry))
+            .collect();
+        let rows = self
+            .entries()
+            .iter()
+            .map(|entry| {
+                let previous = current.get(entry.id()).copied();
+                let (disposition, reason) = match (blocked.get(entry.id()), previous) {
+                    (Some(reason), _) => (ImportDisposition::Conflict, Some(*reason)),
+                    (None, Some(old)) if old == entry => (ImportDisposition::Skip, None),
+                    (None, Some(_)) => (ImportDisposition::Update, None),
+                    (None, None) => (ImportDisposition::Add, None),
+                };
+                ImportRow {
+                    id: entry.id().to_owned(),
+                    disposition,
+                    desired: entry.clone(),
+                    previous: previous.cloned(),
+                    reason,
+                }
+            })
+            .collect();
+        ImportPlan { rows }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn builtin(id: &str, enabled: bool) -> PortablePlugin {
+        PortablePlugin::Builtin {
+            id: id.into(),
+            enabled,
+            options: PluginOptions::default(),
+        }
+    }
+
+    fn external(id: &str, source: PortableSource) -> PortablePlugin {
+        PortablePlugin::External {
+            id: id.into(),
+            enabled: true,
+            source,
+            tools: vec![PortableToolSelection {
+                server_id: "demo_service".into(),
+                enabled_tools: vec!["search".into(), "get.doc".into()],
+            }],
+        }
+    }
+
+    fn local() -> PortableSource {
+        PortableSource::Local {
+            digest: "ab".repeat(32),
+        }
+    }
+
+    fn github() -> PortableSource {
+        PortableSource::Github {
+            repository: "https://github.com/demo/example.repo".into(),
+            commit: "fc".repeat(20),
+            digest: "33".repeat(32),
+        }
+    }
+
+    fn with_one(entry: Value) -> Value {
+        json!({"format": FORMAT, "formatVersion": VERSION, "plugins": [entry]})
+    }
+
+    fn decode(value: &Value) -> Result<PortableFile, &'static str> {
+        PortableFile::parse(&serde_json::to_vec(value).unwrap())
+    }
+
+    #[test]
+    fn egress_is_a_closed_projection_and_reimports_normalized() {
+        let google = PortablePlugin::Builtin {
+            id: "google-workspace".into(),
+            enabled: true,
+            options: PluginOptions {
+                drive: Some(false),
+                gmail: Some(true),
+                ..PluginOptions::default()
+            },
+        };
+        let file = PortableFile::new(vec![
+            builtin("notion", false),
+            google,
+            external("sample-local", local()),
+            external("sample-github", github()),
+        ])
+        .unwrap();
+        let json = file.to_json().unwrap();
+        let value: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            value,
+            json!({"format": FORMAT, "formatVersion": VERSION, "plugins": [
+                {"kind":"builtin","id":"google-workspace","enabled":true,"options":{"drive":false,"gmail":true}},
+                {"kind":"builtin","id":"notion","enabled":false,"options":{"readonly":true}},
+                {"kind":"external","id":"sample-github","enabled":true,
+                    "source":{"kind":"github","repository":"https://github.com/demo/example.repo","commit":"fc".repeat(20),"digest":"33".repeat(32)},
+                    "tools":[{"serverId":"demo_service","enabledTools":["get.doc","search"]}]},
+                {"kind":"external","id":"sample-local","enabled":true,"source":{"kind":"local","digest":"ab".repeat(32)},
+                    "tools":[{"serverId":"demo_service","enabledTools":["get.doc","search"]}]}
+            ]})
+        );
+        for forbidden in [
+            "token",
+            "bearer",
+            "credential",
+            "apiKey",
+            "authReceipt",
+            "endpoint",
+            "/Users/",
+            "C:\\",
+        ] {
+            assert!(
+                !json.contains(forbidden),
+                "unexpected portable field {forbidden}"
+            );
+        }
+        assert_eq!(PortableFile::parse(json.as_bytes()).unwrap(), file);
+    }
+
+    #[test]
+    fn strict_input_rejects_secret_fields_wrong_types_and_versions() {
+        let source = serde_json::to_value(local()).unwrap();
+        let entry =
+            json!({"kind":"external","id":"demo","enabled":true,"source":source,"tools":[]});
+        for forbidden in [
+            "api_key",
+            "pat",
+            "access_token",
+            "refresh_token",
+            "bearer_ref",
+            "path",
+            "authReceipt",
+        ] {
+            let mut payload = entry.clone();
+            payload[forbidden] = json!("not-exportable");
+            assert_eq!(decode(&with_one(payload)), Err("invalid_plugin_state"));
+        }
+        let mut absolute = entry.clone();
+        absolute["source"]["path"] = json!("/Users/example/local-plugin");
+        assert_eq!(decode(&with_one(absolute)), Err("invalid_plugin_state"));
+        let mut cross_owner = entry;
+        cross_owner["source"] = json!({"kind":"github","repository":"https://alice:token@evil.test/example",
+            "commit":"10".repeat(20),"digest":"10".repeat(32)});
+        assert_eq!(
+            decode(&with_one(cross_owner)),
+            Err("invalid_external_plugin_source")
+        );
+        let mut future = with_one(json!({"kind":"builtin","id":"github","enabled":true}));
+        future["formatVersion"] = json!(2);
+        assert_eq!(decode(&future), Err("unsupported_plugin_state_format"));
+        future["formatVersion"] = json!("1");
+        assert_eq!(decode(&future), Err("invalid_plugin_state"));
+        assert_eq!(
+            PortableFile::parse(br#"{"format":"clew-plugin-desired-state","formatVersion":1,"formatVersion":1,"plugins":[]}"#),
+            Err("invalid_plugin_state")
+        );
+        assert_eq!(
+            PortableFile::parse(&vec![b' '; MAX_PORTABLE_BYTES + 1]),
+            Err("plugin_state_too_large")
+        );
+    }
+
+    #[test]
+    fn names_lock_and_allowlists_never_accept_paths_wildcards_or_duplicates() {
+        for id in [
+            "../demo",
+            "CONTEXT7",
+            "context7",
+            "clew_github",
+            "ghp_credential",
+        ] {
+            assert_eq!(
+                PortableFile::new(vec![external(id, local())]),
+                Err("invalid_external_plugin_id")
+            );
+        }
+        let mut entry = external("example", github());
+        let PortablePlugin::External { source, .. } = &mut entry else {
+            unreachable!()
+        };
+        let PortableSource::Github { commit, .. } = source else {
+            unreachable!()
+        };
+        *commit = "refs/heads/main".into();
+        assert_eq!(
+            PortableFile::new(vec![entry]),
+            Err("invalid_external_plugin_source")
+        );
+        for values in [
+            vec!["*"],
+            vec!["get.*"],
+            vec!["read", "read"],
+            vec!["C:/Users/pat"],
+            vec!["github_pat_credential"],
+        ] {
+            let mut entry = external("example", local());
+            let PortablePlugin::External { tools, .. } = &mut entry else {
+                unreachable!()
+            };
+            tools[0].enabled_tools = values.into_iter().map(str::to_owned).collect();
+            assert_eq!(
+                PortableFile::new(vec![entry]),
+                Err("invalid_external_tool_selection")
+            );
+        }
+        assert_eq!(
+            PortableFile::new(vec![builtin("github", true), builtin("github", false)]),
+            Err("duplicate_plugin_id")
+        );
+    }
+
+    #[test]
+    fn closed_builtin_options_keep_existing_presets_and_ignore_implicit_default_differences() {
+        let defaults = PortableFile::new(vec![builtin("github", true)]).unwrap();
+        let mut declared = with_one(json!({
+            "kind":"builtin", "id":"github", "enabled":true,
+            "options":{"readonly":true,"toolsets":["pull_requests","issues","repos"]}
+        }));
+        let explicit = decode(&declared).unwrap();
+        assert_eq!(defaults, explicit);
+        assert_eq!(
+            explicit.diff(&defaults, &BTreeMap::new()).rows[0].disposition,
+            ImportDisposition::Skip
+        );
+        declared["plugins"][0]["options"]["token"] = json!("do-not-import");
+        assert_eq!(decode(&declared), Err("invalid_plugin_state"));
+
+        let workspace = with_one(json!({
+            "kind":"builtin", "id":"google-workspace", "enabled":true,
+            "options":{"drive":false,"gmail":false}
+        }));
+        assert_eq!(decode(&workspace), Err("invalid_builtin_options"));
+    }
+
+    #[test]
+    fn github_location_is_not_an_open_url_or_plaintext_token_channel() {
+        for repository in [
+            "https://github.com/example/project/",
+            "https://github.com/example/project.git",
+            "https://github.com/example/project?api_key=secret",
+            "https://github.com/example/project#token",
+            "https://example@github.com/example/project",
+            "https://github.com/example/project/../../",
+            "https://github.com/example/github_pat_credential",
+        ] {
+            assert_eq!(
+                PortableFile::new(vec![external(
+                    "external",
+                    PortableSource::Github {
+                        repository: repository.into(),
+                        commit: "ba".repeat(20),
+                        digest: "af".repeat(32),
+                    }
+                )]),
+                Err("invalid_external_plugin_source")
+            );
+        }
+    }
+
+    #[test]
+    fn preview_does_not_remove_or_modify_current_and_explains_all_dispositions() {
+        let current = PortableFile::new(vec![
+            builtin("github", false),
+            builtin("notion", true),
+            builtin("context7", true),
+        ])
+        .unwrap();
+        let incoming = PortableFile::new(vec![
+            builtin("github", true),
+            builtin("notion", true),
+            external("local-copy", local()),
+            external("remote-copy", github()),
+        ])
+        .unwrap();
+        let blocked = BTreeMap::from([("remote-copy".into(), "manual_mcp_conflict")]);
+        let plan = incoming.diff(&current, &blocked);
+        assert_eq!(
+            plan.rows
+                .iter()
+                .map(|row| (row.id.as_str(), row.disposition, row.reason))
+                .collect::<Vec<_>>(),
+            [
+                ("github", ImportDisposition::Update, None),
+                ("local-copy", ImportDisposition::Add, None),
+                ("notion", ImportDisposition::Skip, None),
+                (
+                    "remote-copy",
+                    ImportDisposition::Conflict,
+                    Some("manual_mcp_conflict")
+                )
+            ]
+        );
+        assert_eq!(
+            plan.rows[0].previous.as_ref(),
+            current
+                .entries()
+                .iter()
+                .find(|entry| entry.id() == "github")
+        );
+        assert_eq!(
+            &plan.rows[0].desired,
+            incoming
+                .entries()
+                .iter()
+                .find(|entry| entry.id() == "github")
+                .unwrap()
+        );
+        assert_eq!(current.entries()[0], builtin("context7", true));
+    }
+}

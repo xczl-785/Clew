@@ -132,8 +132,8 @@ impl McpSession {
             if permissions.network() != NetworkPermission::Allow {
                 return McpProbeReport::failed(McpError::AccessDenied, McpProbeCleanup::NotStarted);
             }
-            let http = if matches!(endpoint.target, Target::OAuthHttp { .. }) {
-                if auth.is_none() {
+            let http = if endpoint.target.needs_public_client() {
+                if matches!(endpoint.target, Target::OAuthHttp { .. }) && auth.is_none() {
                     return McpProbeReport::failed(
                         McpError::AuthRequired,
                         McpProbeCleanup::NotStarted,
@@ -218,5 +218,41 @@ impl McpSession {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod external_tests {
+    use super::*;
+    use crate::mcp::{McpOwner, McpTransport};
+
+    #[test]
+    fn external_destination_is_https_public_by_construction_even_for_a_disabled_probe() {
+        let mut row = McpServerConfig {
+            owner: McpOwner::ExternalPlugin("catalog-reader".into()),
+            enabled: false,
+            transport: McpTransport::StreamableHttp,
+            url: "https://api.example.test/mcp".into(),
+            enabled_tools: vec![],
+            plugin_headers: None,
+            allow_resources: false,
+        };
+        let endpoint = row.endpoint("reader").unwrap();
+        assert!(endpoint.target.needs_public_client());
+        for endpoint in [
+            "http://127.0.0.1/mcp",
+            "https://127.0.0.1/mcp",
+            "https://mcp.local/api",
+        ] {
+            row.url = endpoint.into();
+            assert!(row.endpoint("reader").is_err());
+        }
+
+        row.url = "https://api.example.test/mcp".into();
+        row.transport = McpTransport::BearerHttp("mcp-bearer-fixture".into());
+        assert!(row.endpoint("reader").unwrap().target.needs_public_client());
+        // The same client hardening is not retrofitted onto unrelated manual services.
+        row.owner = McpOwner::Manual;
+        assert!(!row.endpoint("reader").unwrap().target.needs_public_client());
     }
 }

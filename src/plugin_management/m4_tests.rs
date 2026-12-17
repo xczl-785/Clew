@@ -1,0 +1,401 @@
+use super::*;
+use clew::{
+    RepositoryBinding,
+    external_plugin_package::PackageSource,
+    local_data_root::LocalDataRoot,
+    mcp::{McpOwner, McpServerConfig, McpTransport},
+};
+use serde_json::Value;
+use tempfile::TempDir;
+
+struct Fixture {
+    _temp: TempDir,
+    root: LocalDataRoot,
+    store: ConfigStore,
+    repository: RepositoryBinding,
+    source: std::path::PathBuf,
+}
+impl Fixture {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().canonicalize().unwrap();
+        let root = LocalDataRoot::new(path.join("app"));
+        std::fs::create_dir(root.path()).unwrap();
+        let repository_path = path.join("repository");
+        std::fs::create_dir(&repository_path).unwrap();
+        let repository = RepositoryBinding::new(&repository_path).unwrap();
+        let store = ConfigStore::new(root.config_path(), Some(repository.root())).unwrap();
+        let source = path.join("external-source");
+        std::fs::create_dir_all(source.join("skills/m4-docs")).unwrap();
+        std::fs::write(source.join("plugin.json"), r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"m4-fixture","version":"1.0.0"}"#).unwrap();
+        std::fs::write(source.join("mcp.json"), r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"m4_reader":{"type":"streamable-http","url":"https://documentation.example.com/mcp"}}}"#).unwrap();
+        std::fs::write(
+            source.join("skills/m4-docs/SKILL.md"),
+            "# malformed to be finalized\n",
+        )
+        .unwrap();
+        let fixture = Self {
+            _temp: temp,
+            root,
+            store,
+            repository,
+            source,
+        };
+        fixture.skill("Original fixture");
+        fixture
+    }
+    fn skill(&self, body: &str) {
+        std::fs::write(
+            self.source.join("skills/m4-docs/SKILL.md"),
+            format!("---\nname: m4-docs\ndescription: Local inert fixture.\n---\n\n{body}\n"),
+        )
+        .unwrap();
+    }
+    fn local(&self) -> PackageSource {
+        PackageSource::Local {
+            path: self.source.clone(),
+        }
+    }
+    fn snap(&self) -> ConfigSnapshot {
+        load(&self.store, None).unwrap()
+    }
+    fn version(&self) -> String {
+        self.snap().desktop_revision()
+    }
+    fn config(&self) -> ConfigFile {
+        document(&self.snap()).unwrap().clone()
+    }
+    async fn preview(&self, version: &str) -> Result<Value, &'static str> {
+        external_preview(&self.store, &self.root, None, version, &self.local()).await
+    }
+    async fn install(&self, preview: &Value) -> Reply {
+        external_install(
+            &self.store,
+            &self.root,
+            None,
+            preview["version"].as_str().unwrap(),
+            &self.local(),
+            preview["package"]["id"].as_str().unwrap(),
+            preview["package"]["digest"].as_str().unwrap(),
+        )
+        .await
+    }
+    fn add_manual(&self, id: &str) {
+        let base = self.snap();
+        let mut doc = document(&base).unwrap().clone();
+        doc.mcp.servers.insert(
+            id.into(),
+            McpServerConfig {
+                owner: McpOwner::Manual,
+                transport: McpTransport::StreamableHttp,
+                enabled: false,
+                url: "https://manual.example.com/mcp".into(),
+                enabled_tools: vec![],
+                allow_resources: false,
+                plugin_headers: None,
+            },
+        );
+        save(&self.store, &base, &doc).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn exact_preview_confirm_keeps_tools_off_then_revokes_mount_and_owned_row() {
+    let f = Fixture::new();
+    let version = f.version();
+    let preview = f.preview(&version).await.unwrap();
+    assert_eq!(
+        preview["package"]["services"][0]["endpoint"],
+        "https://documentation.example.com/mcp"
+    );
+    assert_eq!(preview["package"]["skills"][0]["name"], "m4-docs");
+    assert!(!f.root.path().join("plugins").exists());
+    f.skill("Changed after preview");
+    assert_eq!(f.install(&preview).await, Err("plugin_source_changed"));
+    assert!(!f.root.path().join("plugins").exists());
+    f.skill("Original fixture");
+    let installed = f.install(&preview).await.unwrap();
+    let row = installed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "m4-fixture")
+        .unwrap();
+    assert_eq!(row["source"], "external");
+    assert_eq!(row["services"][0]["enabledTools"], json!([]));
+    let config = f.config();
+    assert!(external_mcp_authority(&config, &f.root, "m4-fixture", "m4_reader").is_some());
+    assert!(
+        !effective_mcp(&config, Some(&f.root))
+            .servers
+            .contains_key("m4_reader")
+    );
+    assert_eq!(plugins::external_skill_roots(&f.root).len(), 1);
+    assert_eq!(
+        external_set_tools(
+            &f.store,
+            &f.root,
+            &f.repository,
+            &f.version(),
+            "m4-fixture",
+            "m4_reader",
+            vec!["*".into()]
+        )
+        .await,
+        Err("invalid_external_tool_selection")
+    );
+    let denied = external_probe(
+        &f.store,
+        &f.root,
+        &f.repository,
+        &f.version(),
+        "m4-fixture",
+        "m4_reader",
+    )
+    .await
+    .unwrap();
+    assert_eq!(denied["status"], "policy_denied");
+    assert_eq!(denied["tools"], json!([]));
+    let digest = config.plugins.external["m4-fixture"].digest.as_str();
+    let path = plugins::external_directory(&f.root, "m4-fixture", digest);
+    edit(
+        &f.store,
+        &f.root,
+        &f.version(),
+        "m4-fixture",
+        Action::Disable,
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(plugins::external_skill_roots(&f.root).is_empty());
+    assert!(external_mcp_authority(&f.config(), &f.root, "m4-fixture", "m4_reader").is_none());
+    edit(
+        &f.store,
+        &f.root,
+        &f.version(),
+        "m4-fixture",
+        Action::Enable,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(plugins::external_skill_roots(&f.root).len(), 1);
+    edit(
+        &f.store,
+        &f.root,
+        &f.version(),
+        "m4-fixture",
+        Action::Uninstall,
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(!path.exists());
+    assert!(!f.config().mcp.servers.contains_key("m4_reader"));
+}
+
+#[tokio::test]
+async fn portable_merge_has_no_network_credentials_or_manual_overwrite() {
+    let source = Fixture::new();
+    let confirmation = source.preview(&source.version()).await.unwrap();
+    source.install(&confirmation).await.unwrap();
+    // M3 closed options have no CLI receipts on a fresh machine.
+    for id in ["github", "notion", "google-workspace"] {
+        edit(
+            &source.store,
+            &source.root,
+            &source.version(),
+            id,
+            Action::Install,
+            None,
+            None,
+        )
+        .unwrap();
+    }
+    let exported = portable_export(&source.store, &source.version()).unwrap();
+    let content = exported["content"].as_str().unwrap().to_owned();
+    assert!(content.contains("m4-fixture"));
+    assert!(content.contains("google-workspace"));
+    for forbidden in [
+        "external-source",
+        "bearer_ref",
+        "token",
+        "receipt",
+        "documentation.example.com",
+    ] {
+        assert!(!content.contains(forbidden), "{forbidden}");
+    }
+
+    let target = Fixture::new();
+    target.add_manual("user_server");
+    let start = target.version();
+    let expected = portable_preview(&target.store, &start, &content).unwrap();
+    let changes = expected["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 4);
+    assert!(changes.iter().all(|row| row["kind"] == "add"));
+    assert!(target.config().plugins.is_empty());
+    target.add_manual("later_server");
+    assert_eq!(
+        portable_apply(&target.store, &target.root, &start, &content),
+        Err("version_conflict")
+    );
+    let imported =
+        portable_apply(&target.store, &target.root, &target.version(), &content).unwrap();
+    let rows = imported["items"].as_array().unwrap();
+    for id in ["m4-fixture", "github", "notion", "google-workspace"] {
+        assert_eq!(
+            rows.iter().find(|x| x["id"] == id).unwrap()["status"],
+            "needs_setup",
+            "{id}"
+        );
+    }
+    let cfg = target.config();
+    assert!(!cfg.plugins.external["m4-fixture"].materialized);
+    assert!(cfg.mcp.servers["user_server"].owner.is_manual());
+    assert!(cfg.mcp.servers["later_server"].owner.is_manual());
+    assert!(!cfg.mcp.servers.contains_key("m4_reader"));
+    assert!(plugins::external_skill_roots(&target.root).is_empty());
+    let rebound = target.preview(&target.version()).await.unwrap();
+    target.install(&rebound).await.unwrap();
+    assert_eq!(plugins::external_skill_roots(&target.root).len(), 1);
+    assert!(
+        effective_mcp(&target.config(), Some(&target.root))
+            .servers
+            .get("m4_reader")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn external_probe_and_import_reject_collision_and_stale_review() {
+    let f = Fixture::new();
+    let preview = f.preview(&f.version()).await.unwrap();
+    f.add_manual("M4_READER");
+    assert_eq!(f.install(&preview).await, Err("version_conflict"));
+    assert_eq!(
+        f.preview(&f.version()).await,
+        Err("plugin_mcp_owner_conflict")
+    );
+    let digest = preview["package"]["digest"].as_str().unwrap();
+    let input = json!({"format":"clew-plugin-desired-state","formatVersion":1,"plugins":[
+      {"kind":"external","id":"m4-fixture","enabled":true,"source":{"kind":"local","digest":digest},
+      "tools":[{"serverId":"m4_reader","enabledTools":["lookup"]}]}
+    ]})
+    .to_string();
+    let preview = portable_preview(&f.store, &f.version(), &input).unwrap();
+    assert_eq!(preview["changes"][0]["kind"], "conflict");
+    portable_apply(&f.store, &f.root, &f.version(), &input).unwrap();
+    assert!(
+        f.config()
+            .mcp
+            .servers
+            .get("M4_READER")
+            .unwrap()
+            .owner
+            .is_manual()
+    );
+    assert!(f.config().plugins.external.is_empty());
+}
+
+#[tokio::test]
+#[ignore = "Explicit auth-free public Context7 tools/list; no tool invocation, no user config"]
+async fn external_explicit_public_probe_and_named_grant_live() {
+    let source = Fixture::new();
+    let file = source.source.join("mcp.json");
+    let previous = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        previous.replace(
+            "https://documentation.example.com/mcp",
+            "https://mcp.context7.com/mcp",
+        ),
+    )
+    .unwrap();
+    let base = source.snap();
+    let mut config = document(&base).unwrap().clone();
+    config.permissions.network = clew::permissions::NetworkPermission::Allow;
+    save(&source.store, &base, &config).unwrap();
+    let preview = source.preview(&source.version()).await.unwrap();
+    source.install(&preview).await.unwrap();
+    let version = source.version();
+    let probe = external_probe(
+        &source.store,
+        &source.root,
+        &source.repository,
+        &version,
+        "m4-fixture",
+        "m4_reader",
+    )
+    .await
+    .unwrap();
+    assert_eq!(probe["status"], "available", "{probe}");
+    assert!(
+        probe["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "resolve-library-id")
+    );
+    assert!(
+        !effective_mcp(&source.config(), Some(&source.root))
+            .servers
+            .contains_key("m4_reader")
+    );
+    external_set_tools(
+        &source.store,
+        &source.root,
+        &source.repository,
+        &version,
+        "m4-fixture",
+        "m4_reader",
+        vec!["resolve-library-id".into()],
+    )
+    .await
+    .unwrap();
+    let current = effective_mcp(&source.config(), Some(&source.root));
+    assert_eq!(
+        current.servers["m4_reader"].enabled_tools,
+        vec!["resolve-library-id"]
+    );
+    let content = portable_export(&source.store, &source.version()).unwrap()["content"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // It travels as desired state, with no grant on the receiving device.
+    let target = Fixture::new();
+    std::fs::copy(file, target.source.join("mcp.json")).unwrap();
+    portable_apply(&target.store, &target.root, &target.version(), &content).unwrap();
+    let persisted = target.config();
+    assert_eq!(
+        persisted.plugins.external["m4-fixture"].wanted_tools["m4_reader"],
+        vec!["resolve-library-id"]
+    );
+    assert!(
+        persisted.plugins.external["m4-fixture"]
+            .granted_tools
+            .is_empty()
+    );
+    let restore = target.preview(&target.version()).await.unwrap();
+    target.install(&restore).await.unwrap();
+    assert!(
+        !effective_mcp(&target.config(), Some(&target.root))
+            .servers
+            .contains_key("m4_reader")
+    );
+    edit(
+        &source.store,
+        &source.root,
+        &source.version(),
+        "m4-fixture",
+        Action::Disable,
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(
+        !effective_mcp(&source.config(), Some(&source.root))
+            .servers
+            .contains_key("m4_reader")
+    );
+}

@@ -621,7 +621,11 @@ fn watch_roots(state: &State) -> Vec<PathBuf> {
             .roots
             .iter()
             .filter(|root| root.source == super::SkillSource::Plugin)
-            .filter_map(|root| crate::plugins::skill_config(&root.path)),
+            .filter_map(|root| {
+                roots::external_pool(&root.path)
+                    .map(|application| application.join("config.json"))
+                    .or_else(|| crate::plugins::skill_config(&root.path))
+            }),
     );
     if let Some(catalog) = &state.last_complete_catalog {
         roots.extend(
@@ -771,11 +775,7 @@ fn availability(state: &State, id: &Path) -> Result<(), SkillError> {
         .iter()
         .find(|entry| entry.package.id().path() == id)
     {
-        return if entry.enabled {
-            Ok(())
-        } else {
-            Err(SkillError::Disabled)
-        };
+        return catalog::check_access(entry, SkillAccess::Explicit);
     }
     if let Some(diagnostic) = catalog.diagnostics().iter().find(|d| d.path == id) {
         return Err(if diagnostic.error == SkillError::NotFound {
@@ -845,6 +845,161 @@ mod tests {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
+    #[test]
+    fn external_skill_follows_approved_snapshot_independently_of_mcp() {
+        use crate::external_plugin_package::{PackageOrigin, read_installed};
+
+        let fixture = Fixture::new();
+        let base = fixture.0.canonicalize().unwrap();
+        let app = base.join("app");
+        let cancel = TurnCancellation::new();
+        let pool = app.join("plugins/external");
+        let config = app.join("config.json");
+        // The real root derivation serves both Desktop and TUI. Its managed
+        // boundary already exists in the session before installing any package.
+        let repo = crate::RepositoryBinding::new(&base).unwrap();
+        let app_root = crate::local_data_root::LocalDataRoot::new(&app);
+        let roots = super::discover_roots(&repo, &base, &base, &app_root, &[]).unwrap();
+        let managed: Vec<_> = roots.into_iter().filter(|root| root.path == pool).collect();
+        assert_eq!(managed.len(), 1);
+        assert_eq!(managed[0].source, SkillSource::Plugin);
+        let session = SkillsSession::new(managed, vec![], SkillLimits::default()).unwrap();
+        assert!(watch_roots(&session.state.read().unwrap()).contains(&config));
+        session.install_catalog(session.discover(&cancel).unwrap());
+        assert!(session.catalog().unwrap().entries().is_empty());
+
+        let staging = base.join("approved-snapshot");
+        let skill = "m4-fixture";
+        let main_rel = format!("skills/{skill}/SKILL.md");
+        let resource_rel = format!("skills/{skill}/references/notes.md");
+        fs::create_dir_all(staging.join(&resource_rel).parent().unwrap()).unwrap();
+        fs::write(
+            staging.join("plugin.json"),
+            r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"fixture-plugin"}"#,
+        )
+        .unwrap();
+        let original = "---
+name: m4-fixture
+description: A test method
+---
+Approved content";
+        fs::write(staging.join(&main_rel), original).unwrap();
+        fs::write(staging.join(&resource_rel), "Approved notes").unwrap();
+        let origin = PackageOrigin::Local {
+            path: staging.clone(),
+        };
+        let package = read_installed(&staging, origin).unwrap();
+        let destination = pool.join("fixture-plugin").join(&package.digest);
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        fs::rename(&staging, &destination).unwrap();
+        // Merely placing a valid snapshot in the managed directory has no effect.
+        session.request_refresh();
+        session.install_catalog(session.discover(&cancel).unwrap());
+        assert!(session.catalog().unwrap().entries().is_empty());
+
+        let write_intent = |enabled| {
+            let value = serde_json::json!({"plugins":{"external":{"fixture-plugin":{
+                "origin":{"kind":"local","path":fixture.0},
+                "digest":package.digest,"enabled":enabled,"materialized":true
+            }}}});
+            fs::write(&config, value.to_string()).unwrap();
+        };
+        write_intent(true);
+        session.request_refresh();
+        session.install_catalog(session.discover(&cancel).unwrap());
+        let catalog = session.catalog().unwrap();
+        assert_eq!(catalog.entries().len(), 1);
+        let entry = &catalog.entries()[0];
+        let id = entry.package.id().path().to_owned();
+        assert_eq!(entry.source, SkillSource::Plugin);
+        assert!(!entry.package.allows_implicit_invocation());
+        assert!(!session.render_catalog().unwrap().contains("m4-fixture"));
+        assert_eq!(
+            session.read_main(&id, &cancel).unwrap_err(),
+            SkillError::ExplicitOnly
+        );
+
+        // Mixed casing never converts a managed Skill into an ordinary
+        // implicit Skill, including where the OS treats it as the same path.
+        let alias = app
+            .join("PLUGINS/EXTERNAL/FIXTURE-PLUGIN")
+            .join(package.digest.to_ascii_uppercase())
+            .join(&main_rel);
+        assert_eq!(
+            super::package::read_package(&alias, &SkillLimits::default()).unwrap_err(),
+            SkillError::SelectionChanged
+        );
+
+        // Only the explicitly selected Turn receives content; resources follow
+        // the same trust decision and are not loaded by this discovery.
+        let selection = session.resolve_mentions("$m4-fixture").unwrap();
+        let prepared = session.prepare_explicit(&selection, &cancel).unwrap();
+        session.accept_explicit(&prepared).unwrap();
+        assert!(
+            session
+                .read_main(&id, &cancel)
+                .unwrap()
+                .content
+                .contains("Approved content")
+        );
+        let relative = Path::new("references/notes.md");
+        assert_eq!(
+            session
+                .read_resource(&id, relative, 1, 1, &cancel)
+                .unwrap()
+                .content(),
+            "Approved notes"
+        );
+
+        // Unretained files do not contribute to the accepted digest, and must
+        // not become readable merely by appearing in the installed directory.
+        let ignored = destination.join(format!("skills/{skill}/references/unapproved.py"));
+        fs::write(&ignored, "Never part of the approved package").unwrap();
+        assert_eq!(
+            session
+                .read_resource(&id, Path::new("references/unapproved.py"), 1, 1, &cancel)
+                .unwrap_err(),
+            SkillError::NotFound
+        );
+        let host_config = destination.join(format!("skills/{skill}/agents/openai.yaml"));
+        fs::create_dir_all(host_config.parent().unwrap()).unwrap();
+        fs::write(&host_config, "interface: {display_name: Unapproved}").unwrap();
+        assert_eq!(
+            super::package::read_package(&id, &SkillLimits::default())
+                .unwrap()
+                .package()
+                .display_name(),
+            skill
+        );
+
+        // Fail closed without waiting for the asynchronously coalesced watcher.
+        let notes = destination.join(&resource_rel);
+        fs::write(&notes, "Unapproved notes").unwrap();
+        assert_eq!(
+            session
+                .read_resource(&id, relative, 1, 1, &cancel)
+                .unwrap_err(),
+            SkillError::SelectionChanged
+        );
+        assert_eq!(
+            session.validate_selections(&selection),
+            Err(SkillError::SelectionChanged)
+        );
+        fs::write(&notes, "Approved notes").unwrap();
+        write_intent(false);
+        assert_eq!(
+            session.read_main(&id, &cancel).unwrap_err(),
+            SkillError::SelectionChanged
+        );
+        assert_eq!(
+            session.validate_selections(&selection),
+            Err(SkillError::SelectionChanged)
+        );
+        session.request_refresh();
+        session.install_catalog(session.discover(&cancel).unwrap());
+        assert!(session.catalog().unwrap().entries().is_empty());
+    }
+
     #[test]
     fn display_refresh_preserves_selection_and_invalid_interface_recovers() {
         let f = Fixture::new();

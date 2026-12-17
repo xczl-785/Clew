@@ -70,13 +70,18 @@ fn skills_in(root: &LocalDataRoot, repo: &RepositoryBinding, home: &Path) -> Rep
         let origin = p.root().file_name().and_then(|name| name.to_str()).map(|name| {
             name.chars().filter(|ch| !ch.is_control()).take(100).collect::<String>()
         });
+        let external = clew::plugins::external_skill_identity(p.root());
+        let plugin_id = (entry.source == SkillSource::Plugin)
+            .then(|| external.map(|(id, _)| id).or_else(|| clew::plugins::skill_identity(p.root()).map(|(plugin, _)| plugin.id)))
+            .flatten();
         json!({"id":SkillSelection::from_entry(entry).reference_id(),
             "name":p.name().chars().take(180).collect::<String>(),
             "displayName":p.display_name().chars().take(128).collect::<String>(),
             "shortDescription":p.short_description().chars().take(480).collect::<String>(),
             "description":p.short_description().chars().take(480).collect::<String>(),
             "source":match entry.source {SkillSource::System=>"system",SkillSource::User=>"user",SkillSource::Application=>"application",SkillSource::Plugin=>"plugin",SkillSource::Project=>"project",SkillSource::Extra=>"extra"},
-            "origin":origin,"pluginId":(entry.source==SkillSource::Plugin).then(|| clew::plugins::skill_identity(p.root()).map(|(plugin, _)|plugin.id)).flatten(),"enabled":entry.enabled,"implicit":p.allows_implicit_invocation()})
+            "origin":origin,"pluginId":plugin_id,"pluginOrigin":plugin_id.map(|_| if external.is_some() {"external"} else {"builtin"}),
+            "enabled":entry.enabled,"implicit":p.allows_implicit_invocation()})
     }).collect();
     items.sort_by(|a, b| {
         a["name"]
@@ -278,6 +283,65 @@ mod tests {
                 .contains(&f.base.to_string_lossy().to_string())
         );
     }
+    #[test]
+    fn external_skill_settings_report_owner_without_exposing_body_or_source_path() {
+        use clew::external_plugin_package::{PackageOrigin, read_installed};
+
+        let f = Fixture::new();
+        let root = LocalDataRoot::new(f.root.path().canonicalize().unwrap());
+        let source = f.base.join("fixture-original");
+        let main = source.join("skills/external-guide/SKILL.md");
+        fs::create_dir_all(main.parent().unwrap()).unwrap();
+        fs::write(
+            source.join("plugin.json"),
+            r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"fixture-owner"}"#,
+        )
+        .unwrap();
+        fs::write(
+            &main,
+            "---
+name: external-guide
+description: External method
+---
+BODY NOT IN SETTINGS",
+        )
+        .unwrap();
+        let source = source.canonicalize().unwrap();
+        let package = read_installed(
+            &source,
+            PackageOrigin::Local {
+                path: source.clone(),
+            },
+        )
+        .unwrap();
+        let destination = clew::plugins::external_directory(&root, &package.id, &package.digest);
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        fs::rename(source, destination).unwrap();
+        fs::write(
+            root.config_path(),
+            json!({"plugins":{"external":{"fixture-owner":{
+                "origin":{"kind":"local","path":f.base.join("PRIVATE SOURCE DIRECTORY")},
+                "enabled":true,"materialized":true,"digest":package.digest
+            }}}})
+            .to_string(),
+        )
+        .unwrap();
+        let result = skills_in(&root, &f.repo, &f.home).unwrap();
+        let skill = result["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|skill| skill["name"] == "external-guide")
+            .unwrap();
+        assert_eq!(skill["source"], "plugin");
+        assert_eq!(skill["pluginOrigin"], "external");
+        assert_eq!(skill["pluginId"], "fixture-owner");
+        assert_eq!(skill["implicit"], false);
+        assert_eq!(skill["enabled"], true);
+        assert!(!result.to_string().contains("BODY NOT IN SETTINGS"));
+        assert!(!result.to_string().contains("PRIVATE SOURCE DIRECTORY"));
+    }
+
     #[test]
     fn skill_toggle_uses_exact_identity_and_rejects_stale_version() {
         let f = Fixture::new();

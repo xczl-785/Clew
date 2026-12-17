@@ -10,6 +10,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) mod external;
+pub(crate) use external::external_skill_snapshot;
+pub use external::{
+    ExternalCredential, ExternalInstall, ExternalOrigin, MAX_EXTERNAL_PLUGINS,
+    MAX_EXTERNAL_SERVERS, external_directory, external_skill_enabled, external_skill_identity,
+    external_skill_roots,
+};
+
 const MANIFEST: &str = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
 const MCP_SCHEMA: &str = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
 
@@ -226,16 +234,26 @@ pub struct Cleanup {
     pub retired_bearers: Vec<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub retire_oauth: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub external_credentials: Vec<ExternalCredential>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub external_digests: Vec<String>,
 }
 impl Cleanup {
     pub fn is_empty(&self) -> bool {
-        !self.remove_package && self.retired_bearers.is_empty() && !self.retire_oauth
+        !self.remove_package
+            && self.retired_bearers.is_empty()
+            && !self.retire_oauth
+            && self.external_credentials.is_empty()
+            && self.external_digests.is_empty()
     }
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct PluginSettings {
     pub installed: BTreeMap<String, PluginInstall>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub external: BTreeMap<String, ExternalInstall>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub cleanup: BTreeMap<String, Cleanup>,
 }
@@ -245,6 +263,7 @@ impl<'de> Deserialize<'de> for PluginSettings {
         #[serde(default, deny_unknown_fields)]
         struct Stored {
             installed: BTreeMap<String, PluginInstall>,
+            external: BTreeMap<String, ExternalInstall>,
             cleanup: BTreeMap<String, Cleanup>,
             // Read the shipped M1 single-plugin shape once; never write it again.
             retired_credentials: Vec<String>,
@@ -252,6 +271,7 @@ impl<'de> Deserialize<'de> for PluginSettings {
         }
         let Stored {
             installed,
+            external,
             mut cleanup,
             retired_credentials,
             cleanup_pending,
@@ -263,12 +283,23 @@ impl<'de> Deserialize<'de> for PluginSettings {
             old.retired_bearers.sort();
             old.retired_bearers.dedup();
         }
-        Ok(Self { installed, cleanup })
+        if external.len() > MAX_EXTERNAL_PLUGINS
+            || external.iter().any(|(id, item)| {
+                by_id(id).is_some() || !external::valid_id(id) || !item.well_formed()
+            })
+        {
+            return Err(serde::de::Error::custom("invalid external plugin state"));
+        }
+        Ok(Self {
+            installed,
+            external,
+            cleanup,
+        })
     }
 }
 impl PluginSettings {
     pub fn is_empty(&self) -> bool {
-        self.installed.is_empty() && self.cleanup.is_empty()
+        self.installed.is_empty() && self.external.is_empty() && self.cleanup.is_empty()
     }
     pub fn enabled(&self, id: &str) -> bool {
         self.installed.get(id).is_some_and(|x| x.enabled)

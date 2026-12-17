@@ -18,6 +18,15 @@ pub struct SkillRoot {
     pub source: SkillSource,
 }
 
+/// A stable managed boundary, not a discoverable directory tree. Installed package
+/// roots are projected from the current approved configuration at each discovery.
+pub(super) fn external_pool(path: &Path) -> Option<&Path> {
+    (path.file_name()?.to_str()? == "external"
+        && path.parent()?.file_name()?.to_str()? == "plugins")
+        .then(|| path.parent()?.parent())
+        .flatten()
+}
+
 /// Derive roots without creating them. Project ancestry stops at the bound repository.
 pub fn discover_roots(
     repository: &RepositoryBinding,
@@ -68,6 +77,10 @@ pub fn discover_roots(
         path: plugin.skill_root(application),
         source: SkillSource::Plugin,
     }));
+    roots.push(SkillRoot {
+        path: application.path().join("plugins/external"),
+        source: SkillSource::Plugin,
+    });
     roots.extend(extra.iter().cloned().map(|path| SkillRoot {
         path,
         source: SkillSource::Extra,

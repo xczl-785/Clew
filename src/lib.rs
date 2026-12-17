@@ -10,6 +10,7 @@ pub mod command_activity;
 mod compaction;
 mod conversation_catalog;
 pub mod desktop_display;
+pub mod external_plugin_package;
 pub mod file_search;
 mod history;
 mod http_client;

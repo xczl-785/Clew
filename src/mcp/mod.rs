@@ -389,19 +389,14 @@ impl McpSession {
             .0
             .endpoints
             .iter()
-            .any(|endpoint| {
-                matches!(
-                    endpoint.target,
-                    Target::Http(..) | Target::BearerHttp { .. }
-                )
-            })
+            .any(|endpoint| endpoint.target.is_http() && !endpoint.target.needs_public_client())
             .then(transport::build_client)
             .and_then(Result::ok);
         let oauth_client = self
             .0
             .endpoints
             .iter()
-            .any(|endpoint| matches!(endpoint.target, Target::OAuthHttp { .. }))
+            .any(|endpoint| endpoint.target.needs_public_client())
             .then(oauth::build_resource_client)
             .and_then(Result::ok);
         #[cfg(test)]
@@ -430,7 +425,7 @@ impl McpSession {
             let connection = match Connection::open(
                 &endpoint.target,
                 self.0.permissions.as_ref(),
-                if matches!(endpoint.target, Target::OAuthHttp { .. }) {
+                if endpoint.target.needs_public_client() {
                     oauth_client.as_ref()
                 } else {
                     client.as_ref()

@@ -256,7 +256,7 @@ impl Connection {
             && (self.auth.is_some()
                 || self.bearer.is_some()
                 || (self.observe_probe_challenge
-                    && oauth::has_bearer_challenge(response.headers())))
+                    && (self.managed || oauth::has_bearer_challenge(response.headers()))))
         {
             return McpError::AuthRequired;
         }
@@ -905,4 +905,42 @@ fn redact_image_duplicates(value: &mut Value, raw: &HashSet<&str>) {
 #[cfg(test)]
 pub(super) fn test_response_error(json: &str, id: &RequestId) -> McpError {
     message_result::<Value>(json.as_bytes(), id, false).unwrap_err()
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn explicit_external_probe_distinguishes_bare_401_from_forbidden() {
+    let new_connection = || {
+        Connection::new(
+            build_client().unwrap(),
+            Url::parse("https://reader.example.test/mcp").unwrap(),
+            Handle::current(),
+            false,
+        )
+    };
+    let response = |status| {
+        Response::from(
+            http::Response::builder()
+                .status(status)
+                .body(reqwest::Body::from(""))
+                .unwrap(),
+        )
+    };
+
+    let mut external = new_connection().with_managed(true);
+    external.observe_probe_challenge();
+    assert_eq!(
+        external.response_error(&response(StatusCode::UNAUTHORIZED)),
+        McpError::AuthRequired
+    );
+    assert_eq!(
+        external.response_error(&response(StatusCode::FORBIDDEN)),
+        McpError::AccessDenied
+    );
+    let mut manual = new_connection();
+    manual.observe_probe_challenge();
+    assert_eq!(
+        manual.response_error(&response(StatusCode::UNAUTHORIZED)),
+        McpError::AccessDenied
+    );
 }

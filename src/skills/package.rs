@@ -41,33 +41,75 @@ pub(crate) fn parse_metadata(text: &str) -> Result<(String, String), SkillError>
     Ok((field("name")?, field("description")?))
 }
 
+/// Treat alternate casing of the reserved layout as managed, never as an
+/// ordinary untrusted-source exemption. Canonicalization alone can preserve
+/// alternate names on case-insensitive filesystems.
+fn resembles_external_layout(root: &Path) -> bool {
+    let name = |depth| root.ancestors().nth(depth)?.file_name()?.to_str();
+    name(1).is_some_and(|n| n.eq_ignore_ascii_case("skills"))
+        && name(2).is_some_and(|n| n.len() == 64 && n.bytes().all(|b| b.is_ascii_hexdigit()))
+        && name(3).is_some_and(|n| {
+            n.len() <= 64
+                && crate::external_plugin_package::valid_plugin_id(&n.to_ascii_lowercase())
+        })
+        && name(4).is_some_and(|n| n.eq_ignore_ascii_case("external"))
+        && name(5).is_some_and(|n| n.eq_ignore_ascii_case("plugins"))
+}
+
+pub(super) fn ensure_current_external(root: &Path) -> Result<(), SkillError> {
+    if resembles_external_layout(root) && !crate::plugins::external_skill_enabled(root) {
+        return Err(SkillError::SelectionChanged);
+    }
+    Ok(())
+}
+
 pub(crate) fn read_package(path: &Path, limits: &SkillLimits) -> Result<SkillDocument, SkillError> {
     limits.validate()?;
     if path.file_name().is_none_or(|name| name != "SKILL.md") {
         return Err(SkillError::InvalidPackage);
     }
-    // Canonicalize the directory separately: a linked package directory is an
-    // explicit package root, while an individual SKILL.md cannot enlarge it.
-    let root = path
+    let declared_root = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
-        .canonicalize()
-        .map_err(io_error)?;
+        .unwrap_or_else(|| Path::new("."));
+    // An ordinary linked package can be explicitly configured, but an already
+    // managed package path must not silently switch owners through a link.
+    let declared_external = resembles_external_layout(declared_root);
+    if declared_external
+        && (crate::plugins::external_skill_identity(declared_root).is_none()
+            || !crate::plugins::is_direct(declared_root))
+    {
+        return Err(SkillError::SelectionChanged);
+    }
+    let root = declared_root.canonicalize().map_err(io_error)?;
     let identity = path.canonicalize().map_err(io_error)?;
     if !identity.starts_with(&root) {
         return Err(SkillError::PathEscapesPackage);
     }
-    let content = read_text(&identity, limits.max_package_bytes)?;
+    let external = resembles_external_layout(&root);
+    if declared_external && !external {
+        return Err(SkillError::SelectionChanged);
+    }
+    let content = if external {
+        // Read exactly the bytes approved by intake, never an extra on-disk
+        // file or the untrusted publisher's host UI/activation settings.
+        read_external_text(&root, Path::new("SKILL.md"), limits.max_package_bytes)?
+    } else {
+        read_text(&identity, limits.max_package_bytes)?
+    };
     let (name, description) = parse_metadata(&content)?;
-    let metadata = read_host_metadata(&root, limits)?;
+    let metadata = if external {
+        HostMetadata::default()
+    } else {
+        read_host_metadata(&root, limits)?
+    };
     Ok(SkillDocument {
         package: SkillPackage {
             id: SkillId(identity),
             root,
             name,
             description,
-            allow_implicit_invocation: metadata.allow_implicit_invocation,
+            allow_implicit_invocation: !external && metadata.allow_implicit_invocation,
             display_name: metadata.display_name,
             short_description: metadata.short_description,
         },
@@ -100,15 +142,19 @@ pub(crate) fn read_resource(
     if relative_text.is_empty() || relative_text.contains([':', '\0']) {
         return Err(SkillError::UnsupportedPath);
     }
-    let path = package
-        .root
-        .join(relative)
-        .canonicalize()
-        .map_err(io_error)?;
-    if !path.starts_with(&package.root) {
-        return Err(SkillError::PathEscapesPackage);
-    }
-    let text = read_text(&path, limits.max_resource_file_bytes)?;
+    let text = if resembles_external_layout(&package.root) {
+        read_external_text(&package.root, relative, limits.max_resource_file_bytes)?
+    } else {
+        let path = package
+            .root
+            .join(relative)
+            .canonicalize()
+            .map_err(io_error)?;
+        if !path.starts_with(&package.root) {
+            return Err(SkillError::PathEscapesPackage);
+        }
+        read_text(&path, limits.max_resource_file_bytes)?
+    };
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     if start > lines.len() {
         return Err(SkillError::LineOutOfBounds);
@@ -147,6 +193,28 @@ pub(crate) fn read_resource(
     })
 }
 
+fn read_external_text(root: &Path, relative: &Path, limit: u64) -> Result<String, SkillError> {
+    let mut snapshot =
+        crate::plugins::external_skill_snapshot(root).ok_or(SkillError::SelectionChanged)?;
+    let name = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(SkillError::UnsupportedPath)?;
+    let mut key = format!("skills/{name}");
+    for part in relative.components() {
+        if let Component::Normal(part) = part {
+            key.push('/');
+            key.push_str(part.to_str().ok_or(SkillError::UnsupportedPath)?);
+        } else {
+            return Err(SkillError::UnsupportedPath);
+        }
+    }
+    decode_text(
+        snapshot.files.remove(&key).ok_or(SkillError::NotFound)?,
+        limit,
+    )
+}
+
 fn io_error(error: io::Error) -> SkillError {
     match error.kind() {
         io::ErrorKind::NotFound => SkillError::NotFound,
@@ -166,6 +234,10 @@ fn read_text(path: &Path, limit: u64) -> Result<String, SkillError> {
     file.take(limit.checked_add(1).ok_or(SkillError::InvalidLimits)?)
         .read_to_end(&mut bytes)
         .map_err(io_error)?;
+    decode_text(bytes, limit)
+}
+
+fn decode_text(bytes: Vec<u8>, limit: u64) -> Result<String, SkillError> {
     if bytes.len() as u64 > limit {
         return Err(SkillError::FileTooLarge);
     }

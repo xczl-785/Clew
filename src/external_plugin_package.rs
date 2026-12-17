@@ -1,0 +1,1295 @@
+//! Inert, bounded Agent Plugins 1.0 snapshots; never grants runtime authority.
+use reqwest::{Client, Url};
+use ring::digest::{Context, SHA1_FOR_LEGACY_USE_ONLY, SHA256};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File, Metadata},
+    io::Read,
+    path::{Component, Path, PathBuf},
+    time::Duration,
+};
+use unicode_normalization::UnicodeNormalization;
+
+const MANIFEST: &str = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
+const MCP: &str = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
+const FILE: usize = 64 * 1024;
+const RESOURCE: usize = 256 * 1024;
+const BUNDLE: usize = 4 * 1024 * 1024;
+const ENTRIES: usize = 128;
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum PackageSource {
+    Local {
+        path: PathBuf,
+    },
+    Github {
+        repository: String,
+        #[serde(default)]
+        reference: Option<String>,
+    },
+}
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum PackageOrigin {
+    Local { path: PathBuf },
+    Github { repository: String, commit: String },
+}
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RegistryEntry {
+    pub id: String,
+    pub repository: String,
+    #[serde(default)]
+    pub reference: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum IntakeError {
+    InvalidSource,
+    InvalidRegistry,
+    InvalidPackage,
+    UnsafePath,
+    PackageTooLarge,
+    NetworkDenied,
+    FetchFailed,
+    SourceChanged,
+    LocalUnavailable,
+}
+impl IntakeError {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::InvalidSource => "invalid_plugin_source",
+            Self::InvalidRegistry => "invalid_plugin_registry",
+            Self::InvalidPackage => "invalid_plugin_package",
+            Self::UnsafePath => "unsafe_plugin_path",
+            Self::PackageTooLarge => "plugin_package_too_large",
+            Self::NetworkDenied => "mcp_access_denied",
+            Self::FetchFailed => "plugin_fetch_failed",
+            Self::SourceChanged => "plugin_source_changed",
+            Self::LocalUnavailable => "plugin_source_unavailable",
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeclaredSkill {
+    pub name: String,
+    pub description: String,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DeclaredAuth {
+    DiscoverAtConnection,
+    NotApplicable,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeclaredTransport {
+    StreamableHttp,
+    Sse,
+    Stdio,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BlockedReason {
+    LocalCommand,
+    LegacyTransport,
+    InsecureEndpoint,
+    CustomHeaders,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeclaredServer {
+    pub id: String,
+    pub transport: DeclaredTransport,
+    pub endpoint: Option<String>,
+    pub auth: DeclaredAuth,
+    pub blocked_reason: Option<BlockedReason>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Package {
+    pub id: String,
+    pub version: Option<String>,
+    pub description: Option<String>,
+    pub origin: PackageOrigin,
+    pub digest: String,
+    pub servers: Vec<DeclaredServer>,
+    pub skills: Vec<DeclaredSkill>,
+    pub files: BTreeMap<String, Vec<u8>>,
+}
+
+pub async fn inspect(
+    source: &PackageSource,
+    network_allowed: bool,
+) -> Result<Package, IntakeError> {
+    inspect_with_network_gate(source, || network_allowed).await
+}
+
+pub async fn inspect_with_network_gate(
+    source: &PackageSource,
+    network_allowed: impl Fn() -> bool + Send + Sync,
+) -> Result<Package, IntakeError> {
+    match source {
+        PackageSource::Local { path } => {
+            let path = path.clone();
+            tokio::task::spawn_blocking(move || {
+                let root = local_root(&path)?;
+                parse_package(
+                    PackageOrigin::Local { path: root.clone() },
+                    read_local_files(&root)?,
+                    false,
+                )
+            })
+            .await
+            .map_err(|_| IntakeError::LocalUnavailable)?
+        }
+        PackageSource::Github {
+            repository,
+            reference,
+        } => {
+            network_gate(network_allowed())?;
+            let (repository, reference) = github_source(repository, reference.as_deref())?;
+            tokio::time::timeout(
+                Duration::from_secs(40),
+                github_package(repository, &reference, &network_allowed),
+            )
+            .await
+            .map_err(|_| IntakeError::FetchFailed)?
+        }
+    }
+}
+pub fn read_installed(path: &Path, origin: PackageOrigin) -> Result<Package, IntakeError> {
+    let root = local_root(path)?;
+    parse_package(origin, read_local_files(&root)?, true)
+}
+pub async fn registry(url: &str, network_allowed: bool) -> Result<Vec<RegistryEntry>, IntakeError> {
+    registry_with_network_gate(url, || network_allowed).await
+}
+pub async fn registry_with_network_gate(
+    url: &str,
+    network_allowed: impl Fn() -> bool + Send + Sync,
+) -> Result<Vec<RegistryEntry>, IntakeError> {
+    network_gate(network_allowed())?;
+    let data = fetch(
+        &github_client()?,
+        registry_url(url)?,
+        FILE,
+        &network_allowed,
+    )
+    .await?;
+    parse_registry(&data)
+}
+fn network_gate(allowed: bool) -> Result<(), IntakeError> {
+    if allowed {
+        Ok(())
+    } else {
+        Err(IntakeError::NetworkDenied)
+    }
+}
+fn github_client() -> Result<Client, IntakeError> {
+    Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .user_agent("Clew-Agent-Plugins")
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|_| IntakeError::FetchFailed)
+}
+async fn fetch(
+    client: &Client,
+    url: Url,
+    limit: usize,
+    network_allowed: &(impl Fn() -> bool + Sync),
+) -> Result<Vec<u8>, IntakeError> {
+    network_gate(network_allowed())?;
+    let mut response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|_| IntakeError::FetchFailed)?;
+    if !response.status().is_success() {
+        return Err(IntakeError::FetchFailed);
+    }
+    if response
+        .content_length()
+        .is_some_and(|len| len > limit as u64)
+    {
+        return Err(IntakeError::PackageTooLarge);
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| IntakeError::FetchFailed)?
+    {
+        if chunk.len() > limit - body.len() {
+            return Err(IntakeError::PackageTooLarge);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+#[derive(Debug)]
+struct GithubRepository {
+    owner: String,
+    name: String,
+}
+impl GithubRepository {
+    fn canonical(&self) -> String {
+        format!("https://github.com/{}/{}", self.owner, self.name)
+    }
+    fn api(&self, parts: &[&str]) -> Url {
+        fixed_url(
+            "api.github.com",
+            ["repos", &self.owner, &self.name]
+                .into_iter()
+                .chain(parts.iter().copied()),
+        )
+    }
+    fn raw(&self, reference: &str, parts: impl IntoIterator<Item = impl AsRef<str>>) -> Url {
+        let mut url = fixed_url(
+            "raw.githubusercontent.com",
+            [&self.owner, &self.name, reference],
+        );
+        url.path_segments_mut()
+            .expect("fixed HTTPS URL")
+            .extend(parts);
+        url
+    }
+}
+fn fixed_url<'a>(host: &str, parts: impl IntoIterator<Item = &'a str>) -> Url {
+    let mut url = Url::parse(&format!("https://{host}")).expect("fixed HTTPS host");
+    url.path_segments_mut()
+        .expect("fixed HTTPS URL")
+        .extend(parts);
+    url
+}
+fn github_parts(owner: &str, name: &str) -> Result<GithubRepository, IntakeError> {
+    let name = name.strip_suffix(".git").unwrap_or(name);
+    if !ascii_name(owner, 39)
+        || !ascii_name(name, 100)
+        || owner.contains("..")
+        || name.contains("..")
+        || name.ends_with('.')
+    {
+        return Err(IntakeError::InvalidSource);
+    }
+    Ok(GithubRepository {
+        owner: owner.to_ascii_lowercase(),
+        name: name.to_ascii_lowercase(),
+    })
+}
+fn bounded_ref(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 200
+        && !value.starts_with('-')
+        && !value.contains("..")
+        && value.split('/').all(|part| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && !part.ends_with('.')
+                && !part.ends_with(".lock")
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        })
+}
+fn hex_len(value: &str, n: usize) -> bool {
+    value.len() == n
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+pub fn valid_commit(value: &str) -> bool {
+    hex_len(value, 40)
+}
+pub fn validate_commit(value: &str) -> bool {
+    valid_commit(value)
+}
+pub fn valid_digest(value: &str) -> bool {
+    hex_len(value, 64)
+}
+pub fn validate_repository(value: &str) -> bool {
+    github_source(value, None).is_ok_and(|(repo, r)| r == "HEAD" && repo.canonical() == value)
+}
+fn url_input(raw: &str, host: &str) -> Result<Url, IntakeError> {
+    if raw.len() > 2048
+        || !raw.starts_with("https://")
+        || raw
+            .bytes()
+            .any(|b| b.is_ascii_whitespace() || b.is_ascii_control() || b == b'\\')
+    {
+        return Err(IntakeError::InvalidSource);
+    }
+    let raw_host = raw
+        .strip_prefix("https://")
+        .and_then(|s| s.split('/').next());
+    let url = Url::parse(raw).map_err(|_| IntakeError::InvalidSource)?;
+    if raw_host != Some(host)
+        || url.host_str() != Some(host)
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.as_str() != raw
+    {
+        return Err(IntakeError::InvalidSource);
+    }
+    Ok(url)
+}
+fn github_source(
+    raw: &str,
+    explicit_ref: Option<&str>,
+) -> Result<(GithubRepository, String), IntakeError> {
+    let url = url_input(raw, "github.com")?;
+    let parts: Vec<_> = url
+        .path()
+        .trim_end_matches('/')
+        .split('/')
+        .skip(1)
+        .collect();
+    let [owner, name, tail @ ..] = parts.as_slice() else {
+        return Err(IntakeError::InvalidSource);
+    };
+    let repo = github_parts(owner, name)?;
+    let reference = match (tail, explicit_ref) {
+        ([], reference) => reference.unwrap_or("HEAD").to_owned(),
+        (["tree", reference @ ..], None) if !reference.is_empty() => {
+            percent_encoding::percent_decode_str(&reference.join("/"))
+                .decode_utf8()
+                .map_err(|_| IntakeError::InvalidSource)?
+                .into_owned()
+        }
+        _ => return Err(IntakeError::InvalidSource),
+    };
+    if !bounded_ref(&reference) {
+        return Err(IntakeError::InvalidSource);
+    }
+    Ok((repo, reference))
+}
+fn registry_url(raw: &str) -> Result<Url, IntakeError> {
+    let raw_form = raw.starts_with("https://raw.githubusercontent.com/");
+    let url = url_input(
+        raw,
+        if raw_form {
+            "raw.githubusercontent.com"
+        } else {
+            "github.com"
+        },
+    )?;
+    let parts: Vec<_> = url.path().split('/').skip(1).collect();
+    let (owner, name, reference, path) = match (raw_form, parts.as_slice()) {
+        (true, [owner, name, reference, path @ ..])
+        | (false, [owner, name, "blob", reference, path @ ..]) => (owner, name, reference, path),
+        _ => return Err(IntakeError::InvalidSource),
+    };
+    let repo = github_parts(owner, name)?;
+    if !bounded_ref(reference)
+        || !path.last().is_some_and(|p| p.ends_with(".json"))
+        || path.iter().any(|part| !portable_segment(part))
+    {
+        return Err(IntakeError::InvalidSource);
+    }
+    Ok(repo.raw(reference, path.iter().copied()))
+}
+fn parse_registry(data: &[u8]) -> Result<Vec<RegistryEntry>, IntakeError> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Registry {
+        version: u32,
+        plugins: Vec<RegistryEntry>,
+    }
+    let mut registry: Registry = strict_json(data, IntakeError::InvalidRegistry)?;
+    if registry.version != 1 || registry.plugins.len() > 64 {
+        return Err(IntakeError::InvalidRegistry);
+    }
+    let mut ids = BTreeSet::new();
+    for entry in &mut registry.plugins {
+        if !valid_plugin_id(&entry.id)
+            || !ids.insert(entry.id.clone())
+            || !optional_text(&entry.description, 512)
+        {
+            return Err(IntakeError::InvalidRegistry);
+        }
+        let (repo, reference) = github_source(&entry.repository, entry.reference.as_deref())
+            .map_err(|_| IntakeError::InvalidRegistry)?;
+        entry.repository = repo.canonical();
+        entry.reference = Some(reference);
+    }
+    Ok(registry.plugins)
+}
+#[derive(Deserialize)]
+struct GitCommit {
+    sha: String,
+    commit: GitCommitData,
+}
+#[derive(Deserialize)]
+struct GitCommitData {
+    tree: GitSha,
+}
+#[derive(Deserialize)]
+struct GitSha {
+    sha: String,
+}
+#[derive(Deserialize)]
+struct GitTree {
+    sha: String,
+    truncated: bool,
+    tree: Vec<GitEntry>,
+}
+#[derive(Deserialize)]
+struct GitEntry {
+    path: String,
+    mode: String,
+    #[serde(rename = "type")]
+    kind: String,
+    sha: String,
+    size: Option<usize>,
+}
+
+async fn github_package(
+    repo: GithubRepository,
+    reference: &str,
+    network_allowed: &(impl Fn() -> bool + Sync),
+) -> Result<Package, IntakeError> {
+    let client = github_client()?;
+    let response = fetch(
+        &client,
+        repo.api(&["commits", reference]),
+        RESOURCE,
+        network_allowed,
+    )
+    .await?;
+    let resolved: GitCommit =
+        serde_json::from_slice(&response).map_err(|_| IntakeError::FetchFailed)?;
+    if !valid_commit(&resolved.sha)
+        || !valid_commit(&resolved.commit.tree.sha)
+        || (reference.len() == 40
+            && reference.bytes().all(|b| b.is_ascii_hexdigit())
+            && !resolved.sha.eq_ignore_ascii_case(reference))
+    {
+        return Err(IntakeError::SourceChanged);
+    }
+    let mut url = repo.api(&["git", "trees", &resolved.commit.tree.sha]);
+    url.query_pairs_mut().append_pair("recursive", "1");
+    let tree: GitTree =
+        serde_json::from_slice(&fetch(&client, url, 2 * 1024 * 1024, network_allowed).await?)
+            .map_err(|_| IntakeError::FetchFailed)?;
+    if tree.sha != resolved.commit.tree.sha {
+        return Err(IntakeError::SourceChanged);
+    }
+    let entries = selected_git_entries(tree)?;
+    let commit = resolved.sha;
+    // Requests target immutable blobs from the resolved tree, with no checkout, scripts, or hooks.
+    let downloads = futures::stream::iter(entries.into_iter().map(|entry| {
+        let (client, repo, commit) = (&client, &repo, &commit);
+        async move {
+            let size = entry.size.ok_or(IntakeError::InvalidPackage)?;
+            let data = fetch(
+                client,
+                repo.raw(commit, entry.path.split('/')),
+                size,
+                network_allowed,
+            )
+            .await?;
+            if data.len() != size || git_blob_digest(&data) != entry.sha {
+                return Err(IntakeError::SourceChanged);
+            }
+            Ok((entry.path, data))
+        }
+    }));
+    use futures::{StreamExt, TryStreamExt};
+    let files = downloads.buffer_unordered(6).try_collect().await?;
+    parse_package(
+        PackageOrigin::Github {
+            repository: repo.canonical(),
+            commit,
+        },
+        files,
+        false,
+    )
+}
+fn selected_git_entries(tree: GitTree) -> Result<Vec<GitEntry>, IntakeError> {
+    if tree.truncated {
+        return Err(IntakeError::PackageTooLarge);
+    }
+    let mut names = BTreeSet::new();
+    let mut total = 0;
+    let mut selected = Vec::new();
+    for entry in tree.tree {
+        if !relevant(&entry.path) {
+            continue;
+        }
+        validate_relative(&entry.path)?;
+        count_path(&mut names, &entry.path)?;
+        if entry.mode == "040000"
+            && entry.kind == "tree"
+            && (entry.path == "skills" || entry.path.starts_with("skills/"))
+        {
+            continue;
+        }
+        if !matches!(entry.mode.as_str(), "100644" | "100755")
+            || entry.kind != "blob"
+            || !valid_commit(&entry.sha)
+        {
+            return Err(IntakeError::UnsafePath);
+        }
+        let size = entry.size.ok_or(IntakeError::InvalidPackage)?;
+        if !retain_file(&entry.path)? {
+            continue;
+        }
+        if entry.mode != "100644" {
+            return Err(IntakeError::UnsafePath);
+        }
+        check_size(&entry.path, size, &mut total)?;
+        selected.push(entry);
+    }
+    Ok(selected)
+}
+fn format_digest(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+fn git_blob_digest(bytes: &[u8]) -> String {
+    let mut context = Context::new(&SHA1_FOR_LEGACY_USE_ONLY);
+    context.update(format!("blob {}\0", bytes.len()).as_bytes());
+    context.update(bytes);
+    format_digest(context.finish().as_ref())
+}
+
+fn local_root(path: &Path) -> Result<PathBuf, IntakeError> {
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|p| matches!(p, Component::ParentDir | Component::CurDir))
+    {
+        return Err(IntakeError::InvalidSource);
+    }
+    let meta = fs::symlink_metadata(path).map_err(|_| IntakeError::LocalUnavailable)?;
+    if !meta.is_dir() || is_link(&meta) {
+        return Err(IntakeError::UnsafePath);
+    }
+    #[cfg(windows)]
+    let root = dunce::canonicalize(path);
+    #[cfg(not(windows))]
+    let root = fs::canonicalize(path);
+    root.map_err(|_| IntakeError::LocalUnavailable)
+}
+fn is_link(meta: &Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_type().is_symlink() || meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    meta.file_type().is_symlink()
+}
+fn relevant(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower == "plugin.json"
+        || lower == "mcp.json"
+        || lower == "skills"
+        || lower.starts_with("skills/")
+}
+fn portable_segment(part: &str) -> bool {
+    if part.is_empty()
+        || part.len() > 120
+        || part.starts_with('.')
+        || part.ends_with(['.', ' '])
+        || part
+            .chars()
+            .any(|c| c.is_control() || "<>:\"/\\|?*%".contains(c))
+    {
+        return false;
+    }
+    let stem = part
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    !matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) && !["COM", "LPT"].iter().any(|prefix| {
+        stem.strip_prefix(prefix).is_some_and(|suffix| {
+            matches!(
+                suffix,
+                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    })
+}
+fn validate_relative(path: &str) -> Result<(), IntakeError> {
+    let parts: Vec<_> = path.split('/').collect();
+    if path.len() > 512
+        || parts.len() > 10
+        || parts.iter().any(|part| !portable_segment(part))
+        || !matches!(
+            parts.first().copied(),
+            Some("plugin.json" | "mcp.json" | "skills")
+        )
+    {
+        Err(IntakeError::UnsafePath)
+    } else {
+        Ok(())
+    }
+}
+fn count_path(seen: &mut BTreeSet<String>, path: &str) -> Result<(), IntakeError> {
+    let key: String = path.nfc().flat_map(char::to_lowercase).collect();
+    if !seen.insert(key) {
+        return Err(IntakeError::UnsafePath);
+    }
+    if seen.len() > ENTRIES {
+        return Err(IntakeError::PackageTooLarge);
+    }
+    Ok(())
+}
+fn retain_file(path: &str) -> Result<bool, IntakeError> {
+    match path {
+        "plugin.json" | "mcp.json" => Ok(true),
+        "skills" => Err(IntakeError::InvalidPackage),
+        _ if path.starts_with("skills/") => {
+            let pieces: Vec<_> = path.split('/').collect();
+            if pieces.len() < 3 {
+                return Ok(false);
+            }
+            // Programs, launch scripts, agent metadata and binary resources are never installed.
+            Ok(pieces[2] == "SKILL.md" && pieces.len() == 3
+                || matches!(pieces[2], "references" | "assets")
+                    && pieces.len() >= 4
+                    && [".md", ".txt", ".json", ".csv", ".yaml", ".yml"]
+                        .iter()
+                        .any(|extension| path.ends_with(extension)))
+        }
+        _ => Err(IntakeError::InvalidPackage),
+    }
+}
+fn check_size(path: &str, size: usize, total: &mut usize) -> Result<(), IntakeError> {
+    let limit = if matches!(path, "plugin.json" | "mcp.json") || path.ends_with("/SKILL.md") {
+        FILE
+    } else {
+        RESOURCE
+    };
+    if size > limit || size > BUNDLE - *total {
+        return Err(IntakeError::PackageTooLarge);
+    }
+    *total += size;
+    Ok(())
+}
+fn read_local_files(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, IntakeError> {
+    let mut found = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    let mut total = 0;
+    let mut scanned = 0;
+    let mut folders = vec![String::new()];
+    while let Some(folder) = folders.pop() {
+        let path = root.join(&folder);
+        if !crate::plugins::is_direct(&path) {
+            return Err(IntakeError::UnsafePath);
+        }
+        for item in fs::read_dir(&path).map_err(|_| IntakeError::LocalUnavailable)? {
+            scanned += 1;
+            if scanned > 4096 {
+                return Err(IntakeError::PackageTooLarge);
+            }
+            let item = item.map_err(|_| IntakeError::LocalUnavailable)?;
+            let name = item
+                .file_name()
+                .into_string()
+                .map_err(|_| IntakeError::UnsafePath)?;
+            let relative = if folder.is_empty() {
+                name
+            } else {
+                format!("{folder}/{name}")
+            };
+            if !relevant(&relative) {
+                continue;
+            }
+            validate_relative(&relative)?;
+            count_path(&mut seen, &relative)?;
+            let meta =
+                fs::symlink_metadata(item.path()).map_err(|_| IntakeError::LocalUnavailable)?;
+            if is_link(&meta) {
+                return Err(IntakeError::UnsafePath);
+            }
+            if meta.is_dir() {
+                if matches!(relative.as_str(), "plugin.json" | "mcp.json") {
+                    return Err(IntakeError::InvalidPackage);
+                }
+                folders.push(relative);
+                continue;
+            }
+            if !meta.is_file() {
+                return Err(IntakeError::UnsafePath);
+            }
+            if !retain_file(&relative)? {
+                continue;
+            }
+            let file = open_local(root, &relative)?;
+            let actual = file.metadata().map_err(|_| IntakeError::LocalUnavailable)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if actual.nlink() != 1 || actual.dev() != meta.dev() || actual.ino() != meta.ino() {
+                    return Err(IntakeError::UnsafePath);
+                }
+            }
+            if !actual.is_file() || is_link(&actual) || actual.len() != meta.len() {
+                return Err(IntakeError::SourceChanged);
+            }
+            let len = usize::try_from(actual.len()).map_err(|_| IntakeError::PackageTooLarge)?;
+            check_size(&relative, len, &mut total)?;
+            let mut bytes = Vec::new();
+            file.take(actual.len() + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| IntakeError::LocalUnavailable)?;
+            if bytes.len() != len {
+                return Err(IntakeError::SourceChanged);
+            }
+            found.insert(relative, bytes);
+        }
+    }
+    Ok(found)
+}
+#[cfg(unix)]
+fn open_local(root: &Path, relative: &str) -> Result<File, IntakeError> {
+    use std::{
+        ffi::CString,
+        os::fd::{AsRawFd, FromRawFd},
+        os::unix::fs::OpenOptionsExt,
+    };
+    const NOFOLLOW: i32 = libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
+    let mut current = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(NOFOLLOW | libc::O_DIRECTORY)
+        .open(root)
+        .map_err(|_| IntakeError::UnsafePath)?;
+    let mut parts = relative.split('/').peekable();
+    while let Some(part) = parts.next() {
+        let name = CString::new(part).map_err(|_| IntakeError::UnsafePath)?;
+        let flags = libc::O_RDONLY
+            | NOFOLLOW
+            | if parts.peek().is_some() {
+                libc::O_DIRECTORY
+            } else {
+                0
+            };
+        // Open each name relative to the already opened directory, without following aliases.
+        let fd = unsafe { libc::openat(current.as_raw_fd(), name.as_ptr(), flags) };
+        if fd < 0 {
+            return Err(IntakeError::UnsafePath);
+        }
+        // This successful openat descriptor is not owned elsewhere.
+        current = unsafe { File::from_raw_fd(fd) };
+    }
+    Ok(current)
+}
+#[cfg(not(unix))]
+fn open_local(root: &Path, relative: &str) -> Result<File, IntakeError> {
+    let path = root.join(relative);
+    if !crate::plugins::is_direct(&path) {
+        return Err(IntakeError::UnsafePath);
+    }
+    let mut open = fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        open.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    let file = open.open(&path).map_err(|_| IntakeError::UnsafePath)?;
+    #[cfg(windows)]
+    verify_windows_handle(&file, &path)?;
+    if !crate::plugins::is_direct(&path) {
+        return Err(IntakeError::UnsafePath);
+    }
+    Ok(file)
+}
+#[cfg(windows)]
+fn verify_windows_handle(file: &File, expected: &Path) -> Result<(), IntakeError> {
+    use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle, GetFinalPathNameByHandleW,
+    };
+    let handle = file.as_raw_handle();
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(handle, &mut info) } == 0
+        || info.nNumberOfLinks != 1
+        || info.dwFileAttributes & 0x400 != 0
+    {
+        return Err(IntakeError::UnsafePath);
+    }
+    let mut buffer = vec![0u16; 32768];
+    let used =
+        unsafe { GetFinalPathNameByHandleW(handle, buffer.as_mut_ptr(), buffer.len() as u32, 0) }
+            as usize;
+    if used == 0 || used >= buffer.len() {
+        return Err(IntakeError::UnsafePath);
+    }
+    let path = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..used]));
+    if dunce::simplified(&path) != dunce::simplified(expected) {
+        return Err(IntakeError::UnsafePath);
+    }
+    Ok(())
+}
+
+fn ascii_name(value: &str, max: usize) -> bool {
+    !value.is_empty()
+        && value.len() <= max
+        && value.as_bytes()[0].is_ascii_alphanumeric()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+}
+pub fn valid_plugin_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && portable_segment(value)
+        && !value.contains("--")
+        && !value.contains("..")
+        && value.as_bytes()[0].is_ascii_alphanumeric()
+        && value.as_bytes()[value.len() - 1].is_ascii_alphanumeric()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b".-".contains(&b))
+}
+pub fn valid_server_id(value: &str) -> bool {
+    ascii_name(value, 32)
+}
+pub fn valid_tool(value: &str) -> bool {
+    ascii_name(value, 128)
+}
+
+fn optional_text(value: &Option<String>, limit: usize) -> bool {
+    value.as_ref().is_none_or(|v| {
+        !v.trim().is_empty() && v.chars().count() <= limit && !v.chars().any(char::is_control)
+    })
+}
+fn present_value<'de, D, T>(decoder: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(decoder).map(Some)
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    #[serde(rename = "$schema")]
+    schema: String,
+    name: String,
+    #[serde(default, deserialize_with = "present_value")]
+    version: Option<String>,
+    #[serde(default, deserialize_with = "present_value")]
+    description: Option<String>,
+    #[serde(rename = "author", default, deserialize_with = "present_value")]
+    _author: Option<Author>,
+    #[serde(rename = "homepage", default, deserialize_with = "present_value")]
+    _homepage: Option<String>,
+    #[serde(rename = "repository", default, deserialize_with = "present_value")]
+    _repository: Option<String>,
+    #[serde(rename = "license", default, deserialize_with = "present_value")]
+    _license: Option<String>,
+    #[serde(rename = "keywords", default, deserialize_with = "present_value")]
+    _keywords: Option<Vec<String>>,
+    #[serde(rename = "extensions", default, deserialize_with = "present_value")]
+    _extensions: Option<BTreeMap<String, serde_json::Map<String, serde_json::Value>>>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Author {
+    #[serde(rename = "name", default, deserialize_with = "present_value")]
+    _name: Option<String>,
+    #[serde(rename = "email", default, deserialize_with = "present_value")]
+    _email: Option<String>,
+    #[serde(rename = "url", default, deserialize_with = "present_value")]
+    _url: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Mcp {
+    #[serde(rename = "$schema")]
+    schema: String,
+    #[serde(rename = "mcpServers")]
+    servers: BTreeMap<String, Server>,
+}
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
+enum Server {
+    Stdio {
+        command: String,
+        #[serde(default)]
+        args: Vec<String>,
+        #[serde(default)]
+        env: BTreeMap<String, String>,
+        #[serde(default, deserialize_with = "present_value")]
+        cwd: Option<String>,
+    },
+    StreamableHttp {
+        url: String,
+        #[serde(default)]
+        headers: BTreeMap<String, String>,
+    },
+    Sse {
+        url: String,
+        #[serde(default)]
+        headers: BTreeMap<String, String>,
+    },
+}
+
+fn declared_server(id: String, server: Server) -> Result<DeclaredServer, IntakeError> {
+    if !valid_server_id(&id) {
+        return Err(IntakeError::InvalidPackage);
+    }
+    let (transport, endpoint, blocked_reason) = match server {
+        Server::Stdio {
+            command,
+            args,
+            env,
+            cwd,
+        } => {
+            validate_stdio(&command, &args, &env, cwd.as_deref())?;
+            (
+                DeclaredTransport::Stdio,
+                None,
+                Some(BlockedReason::LocalCommand),
+            )
+        }
+        Server::StreamableHttp { url, headers } => {
+            declared_http(DeclaredTransport::StreamableHttp, url, headers)?
+        }
+        Server::Sse { url, headers } => declared_http(DeclaredTransport::Sse, url, headers)?,
+    };
+    Ok(DeclaredServer {
+        id,
+        transport,
+        endpoint,
+        blocked_reason,
+        auth: if blocked_reason.is_some() {
+            DeclaredAuth::NotApplicable
+        } else {
+            DeclaredAuth::DiscoverAtConnection
+        },
+    })
+}
+fn validate_stdio(
+    command: &str,
+    args: &[String],
+    env: &BTreeMap<String, String>,
+    cwd: Option<&str>,
+) -> Result<(), IntakeError> {
+    let token = |value: &str| {
+        !value.is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
+    };
+    if !token(command)
+        || args.len() > 64
+        || args
+            .iter()
+            .any(|arg| arg.len() > 1024 || arg.contains('\0'))
+        || env.len() > 32
+        || env.iter().any(|(name, value)| {
+            !token(name)
+                || name.contains('=')
+                || value.len() > 1024
+                || value.contains('\0')
+                || name.eq_ignore_ascii_case("PLUGIN_ROOT")
+                || name.eq_ignore_ascii_case("PLUGIN_DATA")
+        })
+    {
+        return Err(IntakeError::InvalidPackage);
+    }
+    if let Some(relative) = command.strip_prefix("./") {
+        validate_stdio_path(relative)?;
+    } else if command.contains(['/', '\\', ':']) {
+        return Err(IntakeError::UnsafePath);
+    }
+    if let Some(cwd) = cwd {
+        let plugin_root = concat!("$", "{PLUGIN_ROOT}");
+        let plugin_data = concat!("$", "{PLUGIN_DATA}");
+        let relative = cwd.strip_prefix("./").or_else(|| {
+            [plugin_root, plugin_data]
+                .iter()
+                .find_map(|base| cwd.strip_prefix(base).and_then(|p| p.strip_prefix('/')))
+        });
+        if let Some(relative) = relative {
+            if !relative.is_empty() {
+                validate_stdio_path(relative)?;
+            }
+        } else if cwd != plugin_root && cwd != plugin_data {
+            return Err(IntakeError::UnsafePath);
+        }
+    }
+    Ok(())
+}
+fn validate_stdio_path(relative: &str) -> Result<(), IntakeError> {
+    if relative.len() > 512 || relative.split('/').any(|x| !portable_segment(x)) {
+        return Err(IntakeError::UnsafePath);
+    }
+    Ok(())
+}
+fn declared_http(
+    transport: DeclaredTransport,
+    raw: String,
+    headers: BTreeMap<String, String>,
+) -> Result<(DeclaredTransport, Option<String>, Option<BlockedReason>), IntakeError> {
+    if raw.len() > 2048
+        || raw
+            .bytes()
+            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace() || b == b'\\')
+    {
+        return Err(IntakeError::InvalidPackage);
+    }
+    let (scheme, remainder) = raw.split_once("://").ok_or(IntakeError::InvalidPackage)?;
+    let authority = remainder.split('/').next().unwrap_or("");
+    let url = Url::parse(&raw).map_err(|_| IntakeError::InvalidPackage)?;
+    if authority.contains('@')
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.port() == Some(0)
+        || url.host().is_none()
+        || !matches!(scheme, "https" | "http")
+    {
+        return Err(IntakeError::InvalidPackage);
+    }
+    let mut names = BTreeSet::new();
+    for (key, value) in &headers {
+        let key_lower = key.to_ascii_lowercase();
+        if !names.insert(key_lower.clone())
+            || http::HeaderName::from_bytes(key.as_bytes()).is_err()
+            || http::HeaderValue::from_str(value).is_err()
+            || [
+                "authorization",
+                "cookie",
+                "token",
+                "secret",
+                "key",
+                "credential",
+                "password",
+            ]
+            .iter()
+            .any(|word| key_lower.contains(word))
+        {
+            return Err(IntakeError::InvalidPackage);
+        }
+    }
+    let blocked = if transport == DeclaredTransport::Sse {
+        Some(BlockedReason::LegacyTransport)
+    } else if scheme != "https" {
+        Some(BlockedReason::InsecureEndpoint)
+    } else if !headers.is_empty() {
+        Some(BlockedReason::CustomHeaders)
+    } else {
+        None
+    };
+    Ok((transport, Some(url.to_string()), blocked))
+}
+
+fn parse_package(
+    origin: PackageOrigin,
+    mut files: BTreeMap<String, Vec<u8>>,
+    stored: bool,
+) -> Result<Package, IntakeError> {
+    let manifest: Manifest = strict_json(
+        files
+            .get("plugin.json")
+            .ok_or(IntakeError::InvalidPackage)?,
+        IntakeError::InvalidPackage,
+    )?;
+    if manifest.schema != MANIFEST
+        || !valid_plugin_id(&manifest.name)
+        || !optional_text(&manifest.version, 128)
+        || !optional_text(&manifest.description, 512)
+    {
+        return Err(IntakeError::InvalidPackage);
+    }
+    let mut servers = Vec::new();
+    if let Some(raw) = files.get("mcp.json") {
+        let mcp: Mcp = strict_json(raw, IntakeError::InvalidPackage)?;
+        if mcp.schema != MCP || mcp.servers.len() > 8 {
+            return Err(IntakeError::InvalidPackage);
+        }
+        if mcp
+            .servers
+            .keys()
+            .map(|id| id.to_ascii_lowercase())
+            .collect::<BTreeSet<_>>()
+            .len()
+            != mcp.servers.len()
+        {
+            return Err(IntakeError::InvalidPackage);
+        }
+        servers = mcp
+            .servers
+            .into_iter()
+            .map(|(name, server)| declared_server(name, server))
+            .collect::<Result<_, _>>()?;
+        let normalized = inert_mcp_file(&servers)?;
+        if stored && *raw != normalized {
+            return Err(IntakeError::SourceChanged);
+        }
+        files.insert("mcp.json".into(), normalized);
+    }
+    let mut skills = Vec::new();
+    let mut names = BTreeSet::new();
+    for (path, bytes) in &files {
+        if path.starts_with("skills/") {
+            let text = std::str::from_utf8(bytes).map_err(|_| IntakeError::InvalidPackage)?;
+            if text.contains('\0') {
+                return Err(IntakeError::InvalidPackage);
+            }
+            if let Some(name) = path
+                .strip_prefix("skills/")
+                .and_then(|p| p.strip_suffix("/SKILL.md"))
+            {
+                let description = parse_skill(text, name)?;
+                if skills.len() >= 24 || !names.insert(name.to_owned()) {
+                    return Err(IntakeError::PackageTooLarge);
+                }
+                skills.push(DeclaredSkill {
+                    name: name.into(),
+                    description,
+                });
+            }
+        }
+    }
+    files.retain(|p, _| {
+        p.strip_prefix("skills/")
+            .is_none_or(|rest| rest.split('/').next().is_some_and(|n| names.contains(n)))
+    });
+    let digest = bundle_digest(&files);
+    Ok(Package {
+        id: manifest.name,
+        version: manifest.version,
+        description: manifest.description,
+        origin,
+        digest,
+        servers,
+        skills,
+        files,
+    })
+}
+
+/// Preserve inert reviewed capabilities, not untrusted command arguments or
+/// package header values. A custom header can be a credential regardless of its name.
+fn inert_mcp_file(servers: &[DeclaredServer]) -> Result<Vec<u8>, IntakeError> {
+    use serde_json::{Map, Value, json};
+    let entries: Map<String, Value> = servers
+        .iter()
+        .map(|server| {
+            let config = match server.transport {
+                DeclaredTransport::Stdio => json!({
+                    "type": "stdio", "command": "clew-blocked-external-command"
+                }),
+                transport => {
+                    let mut value = json!({"type": transport, "url": server.endpoint});
+                    if server.blocked_reason == Some(BlockedReason::CustomHeaders) {
+                        value["headers"] = json!({"x-clew-unsupported-configuration":"blocked"});
+                    }
+                    value
+                }
+            };
+            (server.id.clone(), config)
+        })
+        .collect();
+    serde_json::to_vec(&json!({"$schema": MCP, "mcpServers": entries}))
+        .map_err(|_| IntakeError::InvalidPackage)
+}
+fn parse_skill(text: &str, directory: &str) -> Result<String, IntakeError> {
+    #[derive(Deserialize)]
+    struct Frontmatter {
+        name: String,
+        description: String,
+    }
+    let mut lines = text.trim_start_matches('\u{feff}').split_inclusive('\n');
+    if lines.next().map(|line| line.trim_end_matches(['\r', '\n'])) != Some("---") {
+        return Err(IntakeError::InvalidPackage);
+    }
+    let mut frontmatter = String::new();
+    for line in lines {
+        if line.trim_end_matches(['\r', '\n']) == "---" {
+            let metadata: Frontmatter =
+                serde_yaml_ng::from_str(&frontmatter).map_err(|_| IntakeError::InvalidPackage)?;
+            if !valid_plugin_id(&metadata.name)
+                || metadata.name.contains('.')
+                || metadata.name != directory
+                || !optional_text(&Some(metadata.description.clone()), 1024)
+            {
+                return Err(IntakeError::InvalidPackage);
+            }
+            return Ok(metadata.description);
+        }
+        frontmatter.push_str(line);
+    }
+    Err(IntakeError::InvalidPackage)
+}
+fn bundle_digest(files: &BTreeMap<String, Vec<u8>>) -> String {
+    let mut context = Context::new(&SHA256);
+    context.update(b"clew.agent-plugin-bundle.v1\0");
+    for (name, bytes) in files {
+        context.update(&(name.len() as u64).to_be_bytes());
+        context.update(name.as_bytes());
+        context.update(&(bytes.len() as u64).to_be_bytes());
+        context.update(bytes);
+    }
+    format_digest(context.finish().as_ref())
+}
+
+// Typed serde rejects duplicate fixed fields, but maps normally keep the last
+// entry. Validate raw nesting first so a reviewed endpoint can never be overwritten.
+fn strict_json<T: DeserializeOwned>(bytes: &[u8], error: IntakeError) -> Result<T, IntakeError> {
+    struct Unique;
+    struct Check;
+    impl<'de> serde::de::Visitor<'de> for Check {
+        type Value = Unique;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("JSON without duplicate object keys")
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<Unique, E> {
+            Ok(Unique)
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<Unique, E> {
+            Ok(Unique)
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<Unique, E> {
+            Ok(Unique)
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<Unique, E> {
+            Ok(Unique)
+        }
+        fn visit_unit<E>(self) -> Result<Unique, E> {
+            Ok(Unique)
+        }
+        fn visit_str<E>(self, _: &str) -> Result<Unique, E> {
+            Ok(Unique)
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Unique, A::Error> {
+            while seq.next_element::<Unique>()?.is_some() {}
+            Ok(Unique)
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Unique, A::Error> {
+            let mut keys = BTreeSet::new();
+            while let Some(key) = map.next_key::<String>()? {
+                if !keys.insert(key) {
+                    return Err(serde::de::Error::custom("duplicate JSON property"));
+                }
+                map.next_value::<Unique>()?;
+            }
+            Ok(Unique)
+        }
+    }
+    impl<'de> Deserialize<'de> for Unique {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            deserializer.deserialize_any(Check)
+        }
+    }
+    serde_json::from_slice::<Unique>(bytes).map_err(|_| error)?;
+    serde_json::from_slice(bytes).map_err(|_| error)
+}
+
+#[cfg(test)]
+#[path = "external_plugin_package_tests.rs"]
+mod tests;

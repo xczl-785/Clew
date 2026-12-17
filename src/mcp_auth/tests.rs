@@ -77,6 +77,7 @@ impl Fixture {
             root,
             config: store.path().into(),
             storage: memory.clone(),
+            external_probe: None,
         };
         Self {
             _temp: tmp,
@@ -879,4 +880,330 @@ fn windows_native_vault_refuses_redirected_directories_and_files() {
         Err(OAuthError::Storage)
     );
     assert_eq!(fs::read(&outside_file).unwrap(), b"must not change");
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn external_oauth_cleanup_checks_plugin_receipt_native_binding_and_current_owner() {
+    let f = Fixture::new();
+    let id = "external-reader";
+    let owner = "reader-package";
+    let endpoint = "https://resource.example.test/mcp";
+    let other_endpoint = "https://replacement.example.test/mcp";
+    let url = url::Url::parse(endpoint).unwrap();
+    let row = McpServerConfig {
+        owner: McpOwner::ExternalPlugin(owner.into()),
+        enabled: false,
+        transport: McpTransport::OAuthHttp(Default::default()),
+        url: url.to_string(),
+        enabled_tools: vec![],
+        allow_resources: false,
+        plugin_headers: None,
+    };
+    let binding = OAuthBinding::for_server(id, &row).unwrap().unwrap();
+    let grant: OAuthGrant = serde_json::from_value(json!({
+        "binding": binding,
+        "issuer": "https://resource.example.test",
+        "client_id": "fixture-client",
+        "token_endpoint": "https://resource.example.test/token",
+        "access": "synthetic-retiring-access",
+        "refresh": "synthetic-retiring-refresh",
+        "expires_at": null,
+        "scopes": []
+    }))
+    .unwrap();
+    {
+        let _lock = f.vault.state_lock(id).unwrap();
+        f.vault
+            .write(
+                id,
+                &Record::default().advance(Phase::Ready { grant }).unwrap(),
+            )
+            .unwrap();
+    }
+    let record_name = f.vault.record_name(id);
+
+    for rejected_endpoint in [endpoint, other_endpoint] {
+        assert_eq!(
+            f.vault
+                .purge_external_plugin_oauth(owner, id, rejected_endpoint),
+            Err(OAuthError::BindingChanged),
+            "absence of a saved cleanup receipt is not authority"
+        );
+    }
+    let update = |retired_endpoint: &str, conflicting_manual: bool| {
+        let base = f.store.load_unobserved().unwrap();
+        let mut doc = base.document.as_ref().unwrap().clone();
+        doc.plugins
+            .cleanup
+            .entry(owner.into())
+            .or_default()
+            .external_credentials = vec![plugins::ExternalCredential::OAuth {
+            server_id: id.into(),
+            endpoint: retired_endpoint.into(),
+        }];
+        if conflicting_manual {
+            let mut collision = row.clone();
+            collision.owner = McpOwner::Manual;
+            doc.mcp.servers.insert(id.into(), collision);
+        } else {
+            doc.mcp.servers.remove(id);
+        }
+        f.store.save(&base, &doc).unwrap();
+    };
+    update(other_endpoint, false);
+    assert_eq!(
+        f.vault
+            .purge_external_plugin_oauth(owner, id, other_endpoint),
+        Err(OAuthError::BindingChanged),
+        "a mismatched protected grant is not cleared even with a receipt"
+    );
+    update(endpoint, true);
+    assert_eq!(
+        f.vault.purge_external_plugin_oauth(owner, id, endpoint),
+        Err(OAuthError::BindingChanged),
+        "the protected lane is not erased under a replacement config row"
+    );
+    update(endpoint, false);
+    assert!(f.memory.get(&record_name).unwrap().is_some());
+    f.vault
+        .purge_external_plugin_oauth(owner, id, endpoint)
+        .unwrap();
+    assert!(f.memory.get(&record_name).unwrap().is_none());
+    let fence = f.vault.fence(id).unwrap();
+    f.vault
+        .purge_external_plugin_oauth(owner, id, endpoint)
+        .unwrap();
+    assert_eq!(f.vault.fence(id).unwrap().registration, fence.registration);
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn external_oauth_fixture(f: &Fixture) -> (LocalDataRoot, McpServerConfig, String) {
+    use clew::external_plugin_package::{PackageOrigin, read_installed};
+    const OWNER: &str = "fixture-reader";
+    const ID: &str = "external-reader";
+    const URL: &str = "https://reader.example.test/mcp";
+    let root = LocalDataRoot::new(&f.vault.root);
+    let source = f
+        ._temp
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("package-source");
+    fs::create_dir(&source).unwrap();
+    fs::write(
+        source.join("plugin.json"),
+        json!({
+            "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+            "name": OWNER,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        source.join("mcp.json"),
+        json!({
+            "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+            "mcpServers": {(ID): {"type":"streamable-http", "url": URL}},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let origin = PackageOrigin::Local { path: source };
+    let PackageOrigin::Local { path } = &origin else {
+        unreachable!()
+    };
+    let inspected = read_installed(path, origin.clone()).unwrap();
+    let directory = plugins::external_directory(&root, OWNER, &inspected.digest);
+    fs::create_dir_all(&directory).unwrap();
+    for (name, bytes) in inspected.files {
+        fs::write(directory.join(name), bytes).unwrap();
+    }
+    let row = McpServerConfig {
+        owner: McpOwner::ExternalPlugin(OWNER.into()),
+        enabled: false,
+        transport: McpTransport::OAuthHttp(Default::default()),
+        url: URL.into(),
+        enabled_tools: vec![],
+        allow_resources: false,
+        plugin_headers: None,
+    };
+    let base = f.store.load_unobserved().unwrap();
+    let mut doc = base.document.as_ref().unwrap().clone();
+    doc.plugins.external.insert(
+        OWNER.into(),
+        plugins::ExternalInstall {
+            origin: plugins::ExternalOrigin::from_package(&origin),
+            digest: inspected.digest,
+            enabled: true,
+            materialized: true,
+            wanted_tools: Default::default(),
+            granted_tools: Default::default(),
+        },
+    );
+    doc.mcp.servers.insert(ID.into(), row.clone());
+    let accepted = f.store.save(&base, &doc).unwrap();
+    (root, row, accepted.desktop_revision())
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn explicit_external_oauth_is_bound_to_one_projected_server_and_config_version() {
+    let f = Fixture::new();
+    let (root, row, revision) = external_oauth_fixture(&f);
+    let id = "external-reader";
+    let binding = OAuthBinding::for_server(id, &row).unwrap().unwrap();
+    assert!(
+        mcp_management::check_external_oauth_claim(&f.store, &root, &revision, "wrong-plugin", id)
+            .is_err()
+    );
+    assert!(
+        mcp_management::check_external_oauth_claim(
+            &f.store,
+            &root,
+            &revision,
+            "fixture-reader",
+            id
+        )
+        .is_ok()
+    );
+    assert!(matches!(
+        f.vault.reserve(binding.clone(), &revision),
+        Err(ReserveError::OAuth(OAuthError::BindingChanged))
+    ));
+    let scoped = f.vault.clone().for_external_probe(id, &revision);
+    let ticket = scoped.reserve(binding.clone(), &revision).ok().unwrap();
+    assert!(
+        scoped.validate(&f.binding, None).is_err(),
+        "external scope cannot be used for a manual/builtin row"
+    );
+
+    let base = f.store.load_unobserved().unwrap();
+    let mut doc = base.document.as_ref().unwrap().clone();
+    doc.mcp.servers.get_mut("other").unwrap().url = "https://changed.example.test/mcp".into();
+    f.store.save(&base, &doc).unwrap();
+    let grant = serde_json::from_value(json!({
+        "binding": binding,
+        "issuer": "https://reader.example.test",
+        "client_id": "fixture-client",
+        "token_endpoint": "https://reader.example.test/token",
+        "access": "synthetic-access",
+        "refresh": "synthetic-refresh",
+        "expires_at": null,
+        "scopes": []
+    }))
+    .unwrap();
+    assert_eq!(
+        scoped.install(&ticket, grant, &TurnCancellation::new()),
+        Err(OAuthError::BindingChanged)
+    );
+    scoped.abandon(&ticket).unwrap();
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[tokio::test]
+async fn external_unapproved_service_is_not_runtime_enabled_and_probe_respects_network_policy() {
+    use clew::mcp::{McpProbeCleanup, McpProbeStatus};
+    let f = Fixture::new();
+    let (root, _, revision) = external_oauth_fixture(&f);
+    let r = f._temp.path().canonicalize().unwrap().join("project");
+    fs::create_dir(&r).unwrap();
+    let repo = clew::RepositoryBinding::new(r).unwrap();
+    let base = f.store.load_unobserved().unwrap();
+    let doc = base.document.as_ref().unwrap();
+    assert!(
+        !crate::plugin_management::effective_mcp(doc, Some(&root))
+            .servers
+            .contains_key("external-reader")
+    );
+    let report = mcp_management::check_external(
+        &f.store,
+        &revision,
+        "fixture-reader",
+        "external-reader",
+        &repo,
+        &root,
+        &TurnCancellation::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.status, McpProbeStatus::PolicyDenied);
+    assert_eq!(report.cleanup, McpProbeCleanup::NotStarted);
+    assert!(report.tools.is_empty());
+    assert!(
+        !root.path().join("mcp-oauth-locks").exists(),
+        "a denied probe must not open the authorization lifecycle"
+    );
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn external_disconnect_fails_closed_and_retries_exact_native_delete() {
+    let f = Fixture::new();
+    let (_, row, revision) = external_oauth_fixture(&f);
+    let id = "external-reader";
+    let binding = OAuthBinding::for_server(id, &row).unwrap().unwrap();
+    let scoped = f.vault.clone().for_external_probe(id, &revision);
+    let ticket = scoped.reserve(binding.clone(), &revision).ok().unwrap();
+    let grant = serde_json::from_value(json!({
+        "binding": binding,
+        "issuer": "https://reader.example.test",
+        "client_id": "fixture-client",
+        "token_endpoint": "https://reader.example.test/token",
+        "access": "synthetic-access",
+        "refresh": "synthetic-refresh",
+        "expires_at": null,
+        "scopes": []
+    }))
+    .unwrap();
+    scoped
+        .install(&ticket, grant, &TurnCancellation::new())
+        .unwrap();
+    let record = scoped.record_name(id);
+
+    assert!(
+        matches!(
+            scoped.prepare_external_destination(&binding, &revision),
+            Err(OAuthError::Required)
+        ),
+        "transport cannot switch under an active grant"
+    );
+    f.memory.clear_fails.store(true, Ordering::Relaxed);
+    assert_eq!(
+        scoped.disconnect_external_oauth(&binding, &revision),
+        Err(OAuthError::Storage)
+    );
+    assert_eq!(scoped.status(&binding), AuthorizationStatus::SignedOut);
+    assert!(
+        f.memory.get(&record).unwrap().is_some(),
+        "physical failure must be observable"
+    );
+    let retired = scoped.fence(id).unwrap();
+    assert!(!retired.protected_present);
+
+    assert!(
+        matches!(
+            scoped.prepare_external_destination(&binding, &revision),
+            Err(OAuthError::Storage)
+        ),
+        "transport cannot switch while erasure of the previous grant fails"
+    );
+    f.memory.clear_fails.store(false, Ordering::Relaxed);
+    scoped
+        .disconnect_external_oauth(&binding, &revision)
+        .unwrap();
+    // Simulate a writer that acquires the cross-process fence and exits
+    // before its config CAS (for example credential storage rejecting input).
+    drop(
+        scoped
+            .prepare_external_destination(&binding, &revision)
+            .unwrap(),
+    );
+    scoped
+        .prepare_external_destination(&binding, &revision)
+        .unwrap()
+        .finish(false)
+        .unwrap();
+    assert!(f.memory.get(&record).unwrap().is_none());
+    assert_eq!(scoped.fence(id).unwrap().registration, retired.registration);
 }

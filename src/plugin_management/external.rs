@@ -1,0 +1,1017 @@
+//! Accepted external packages share the lifecycle/config CAS; package reads only
+//! propose capabilities, and the local allowlist is an independent grant.
+use super::{Action, Reply, bearer, direct_dir, document, lifecycle_lock, load, save, view};
+use crate::{
+    app_config::ConfigFile,
+    config_store::{ConfigSnapshot, ConfigStore},
+    mcp_auth::{AuthorizationStatus, McpAuthVault},
+    mcp_management,
+};
+use clew::{
+    RepositoryBinding, TurnCancellation,
+    external_plugin_package::{self as intake, DeclaredServer, Package, PackageSource},
+    local_data_root::LocalDataRoot,
+    mcp::{
+        McpOwner, McpProbeStatus, McpServerConfig, McpTransport,
+        oauth::{OAuthBinding, OAuthConfig},
+    },
+    permissions::NetworkPermission,
+    plugins::{self, ExternalCredential, ExternalInstall, ExternalOrigin, external_directory},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::{ErrorKind, Write},
+    path::Path,
+};
+
+pub(super) fn network_allowed(
+    store: &ConfigStore,
+    doc: &ConfigFile,
+    repo: Option<&RepositoryBinding>,
+    root: &LocalDataRoot,
+) -> Result<bool, &'static str> {
+    let Some(repo) = repo else { return Ok(false) };
+    Ok(
+        mcp_management::restricted_scope(store, doc, repo, Some(root))
+            .map_err(mcp_management::EditError::code)?
+            .network()
+            == NetworkPermission::Allow,
+    )
+}
+
+fn gate_current(
+    store: &ConfigStore,
+    root: &LocalDataRoot,
+    repo: Option<&RepositoryBinding>,
+    version: &str,
+) -> bool {
+    load(store, Some(version))
+        .and_then(|snapshot| network_allowed(store, document(&snapshot)?, repo, root))
+        == Ok(true)
+}
+
+fn supports(server: &DeclaredServer) -> bool {
+    server.blocked_reason.is_none()
+        && server.endpoint.is_some()
+        && server.transport == intake::DeclaredTransport::StreamableHttp
+}
+
+fn package_source(package: &Package) -> ExternalOrigin {
+    ExternalOrigin::from_package(&package.origin)
+}
+
+fn service_document(service: &DeclaredServer) -> Value {
+    let transport = match service.transport {
+        intake::DeclaredTransport::StreamableHttp => "streamable_http",
+        intake::DeclaredTransport::Sse => "sse",
+        intake::DeclaredTransport::Stdio => "stdio",
+    };
+    json!({
+        "id":service.id,"endpoint":service.endpoint,"transport":transport,
+        "auth":if supports(service) { "discover_at_connection" } else { "not_applicable" },
+        "blockedReason":service.blocked_reason
+    })
+}
+
+fn preview_document(package: &Package) -> Value {
+    json!({"id":package.id,"version":package.version,"description":package.description,
+        "source":package.origin,"digest":package.digest,
+        "services":package.servers.iter().map(service_document).collect::<Vec<_>>(),
+        "skills":package.skills})
+}
+
+fn owns(id: &str, row: &McpServerConfig) -> bool {
+    matches!(&row.owner, McpOwner::ExternalPlugin(owner) if owner == id)
+}
+
+fn projected(
+    id: &str,
+    wanted: &ExternalInstall,
+    service: &DeclaredServer,
+    transport: McpTransport,
+) -> Option<McpServerConfig> {
+    if !supports(service)
+        || !matches!(
+            transport,
+            McpTransport::StreamableHttp | McpTransport::BearerHttp(_) | McpTransport::OAuthHttp(_)
+        )
+    {
+        return None;
+    }
+    let tools = wanted
+        .granted_tools
+        .get(&service.id)
+        .cloned()
+        .unwrap_or_default();
+    Some(McpServerConfig {
+        owner: McpOwner::ExternalPlugin(id.into()),
+        enabled: wanted.enabled && !tools.is_empty(),
+        url: service.endpoint.clone()?,
+        transport,
+        enabled_tools: tools,
+        plugin_headers: None,
+        allow_resources: false,
+    })
+}
+
+pub(crate) fn authority<'a>(
+    doc: &'a ConfigFile,
+    root: &LocalDataRoot,
+    id: &str,
+    server_id: &str,
+) -> Option<&'a McpServerConfig> {
+    let wanted = doc.plugins.external.get(id).filter(|w| w.enabled)?;
+    let package = wanted.package(root, id)?;
+    authority_for(doc, wanted, &package, server_id)
+}
+
+fn authority_for<'a>(
+    doc: &'a ConfigFile,
+    wanted: &ExternalInstall,
+    package: &Package,
+    server_id: &str,
+) -> Option<&'a McpServerConfig> {
+    let row = doc
+        .mcp
+        .servers
+        .get(server_id)
+        .filter(|r| owns(&package.id, r))?;
+    let declaration = package.servers.iter().find(|s| s.id == server_id)?;
+    (projected(&package.id, wanted, declaration, row.transport.clone()).as_ref() == Some(row))
+        .then_some(row)
+}
+
+pub(super) fn admit(doc: &ConfigFile, root: &LocalDataRoot, into: &mut clew::mcp::McpConfig) {
+    for (id, wanted) in doc.plugins.external.iter().filter(|(id, w)| {
+        w.enabled
+            && w.granted_tools.keys().any(|key| {
+                doc.mcp
+                    .servers
+                    .get(key)
+                    .is_some_and(|r| r.enabled && owns(id, r))
+            })
+    }) {
+        if let Some(package) = wanted.package(root, id) {
+            for server in &package.servers {
+                if let Some(row) =
+                    authority_for(doc, wanted, &package, &server.id).filter(|r| r.enabled)
+                {
+                    into.servers.insert(server.id.clone(), row.clone());
+                }
+            }
+        }
+    }
+}
+
+fn conflict_for(doc: &ConfigFile, package: &Package) -> Result<(), &'static str> {
+    if package.id == "external"
+        || plugins::by_id(&package.id).is_some()
+        || plugins::by_server(&package.id).is_some()
+        || doc
+            .mcp
+            .servers
+            .iter()
+            .any(|(id, r)| id.eq_ignore_ascii_case(&package.id) && !owns(&package.id, r))
+    {
+        return Err("plugin_id_conflict");
+    }
+    if !doc.plugins.external.contains_key(&package.id)
+        && doc.plugins.external.len() >= plugins::MAX_EXTERNAL_PLUGINS
+    {
+        return Err("plugin_external_quota");
+    }
+    if doc
+        .plugins
+        .cleanup
+        .get(&package.id)
+        .is_some_and(|c| !c.is_empty())
+    {
+        return Err("plugin_cleanup_pending");
+    }
+    if let Some(old) = doc.plugins.external.get(&package.id) {
+        let source = package_source(package);
+        // Import of a local digest intentionally has no machine path. Only the
+        // same agreed bytes can rebind it to a selected local directory.
+        let rebind = matches!(old.origin, ExternalOrigin::Local { path: None })
+            && matches!(source, ExternalOrigin::Local { .. })
+            && old.digest == package.digest;
+        if !rebind && !old.origin.same_publisher(&source) {
+            return Err("plugin_source_conflict");
+        }
+        if !old.materialized && old.digest != package.digest {
+            return Err("plugin_source_changed");
+        }
+    }
+    let mut known = BTreeSet::new();
+    for service in &package.servers {
+        let normalized = service.id.to_ascii_lowercase();
+        if !known.insert(normalized.clone())
+            || plugins::CATALOG
+                .iter()
+                .any(|b| b.server.eq_ignore_ascii_case(&normalized))
+            || doc
+                .mcp
+                .servers
+                .iter()
+                .any(|(id, row)| id.eq_ignore_ascii_case(&normalized) && !owns(&package.id, row))
+            || doc
+                .plugins
+                .cleanup
+                .values()
+                .flat_map(|p| &p.external_credentials)
+                .any(|c| c.server_id().eq_ignore_ascii_case(&normalized))
+        {
+            return Err("plugin_mcp_owner_conflict");
+        }
+    }
+    let owned_external = doc
+        .mcp
+        .servers
+        .values()
+        .filter(|r| matches!(&r.owner, McpOwner::ExternalPlugin(owner) if owner != &package.id))
+        .count();
+    if owned_external + package.servers.iter().filter(|s| supports(s)).count()
+        > plugins::MAX_EXTERNAL_SERVERS
+    {
+        return Err("plugin_external_quota");
+    }
+    Ok(())
+}
+
+pub(crate) async fn registry(
+    store: &ConfigStore,
+    root: &LocalDataRoot,
+    repo: Option<&RepositoryBinding>,
+    url: &str,
+) -> Reply {
+    let base = load(store, None)?;
+    let allowed = network_allowed(store, document(&base)?, repo, root)?;
+    let version = base.desktop_revision();
+    let entries = intake::registry_with_network_gate(url, || {
+        allowed && gate_current(store, root, repo, &version)
+    })
+    .await
+    .map_err(intake::IntakeError::code)?;
+    load(store, Some(&version))?;
+    Ok(json!({"entries":entries}))
+}
+
+pub(crate) async fn preview(
+    store: &ConfigStore,
+    root: &LocalDataRoot,
+    repo: Option<&RepositoryBinding>,
+    version: &str,
+    source: &PackageSource,
+) -> Reply {
+    let base = load(store, Some(version))?;
+    let allowed = match source {
+        PackageSource::Local { .. } => false,
+        _ => network_allowed(store, document(&base)?, repo, root)?,
+    };
+    let package = intake::inspect_with_network_gate(source, || {
+        allowed && gate_current(store, root, repo, version)
+    })
+    .await
+    .map_err(intake::IntakeError::code)?;
+    conflict_for(document(&load(store, Some(version))?)?, &package)?;
+    Ok(json!({"version":version,"package":preview_document(&package)}))
+}
+
+fn create_dir(path: &Path) -> Result<(), &'static str> {
+    match fs::create_dir(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == ErrorKind::AlreadyExists && direct_dir(path) => Ok(()),
+        Err(err) if err.kind() == ErrorKind::AlreadyExists => Err("protected_path"),
+        Err(_) => Err("plugin_write_failed"),
+    }
+}
+
+fn materialize(root: &LocalDataRoot, package: &Package) -> Result<bool, &'static str> {
+    let base = root.path().join("plugins/external");
+    let identity = base.join(&package.id);
+    create_dir(&base)?;
+    create_dir(&identity)?;
+    let destination = identity.join(&package.digest);
+    if fs::symlink_metadata(&destination).is_ok() {
+        // A crash between safe stage placement and CAS can leave exactly this immutable
+        // payload; it is not mounted before the next explicit confirmation writes intent.
+        if intake::read_installed(&destination, package.origin.clone())
+            .is_ok_and(|existing| existing.id == package.id && existing.digest == package.digest)
+        {
+            return Ok(false);
+        }
+        return Err("plugin_directory_exists");
+    }
+    let stage = tempfile::Builder::new()
+        .prefix(".install-")
+        .tempdir_in(&identity)
+        .map_err(|_| "plugin_write_failed")?;
+    for (relative, bytes) in &package.files {
+        let path = stage.path().join(relative);
+        fs::create_dir_all(path.parent().ok_or("protected_path")?)
+            .map_err(|_| "plugin_write_failed")?;
+        let mut file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&path)
+            .map_err(|_| "plugin_write_failed")?;
+        file.write_all(bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|_| "plugin_write_failed")?;
+    }
+    let staged = intake::read_installed(stage.path(), package.origin.clone())
+        .map_err(intake::IntakeError::code)?;
+    if staged.digest != package.digest {
+        return Err("plugin_source_changed");
+    }
+    fs::rename(stage.path(), destination).map_err(|_| "plugin_write_failed")?;
+    Ok(true)
+}
+
+fn remove_digest(root: &LocalDataRoot, id: &str, digest: &str) -> Result<(), &'static str> {
+    if !intake::valid_plugin_id(id) || id == "external" || !intake::valid_digest(digest) {
+        return Err("protected_path");
+    }
+    let path = external_directory(root, id, digest);
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Ok(_) if direct_dir(&path) => {
+            fs::remove_dir_all(&path).map_err(|_| "plugin_cleanup_pending")?;
+            if let Some(parent) = path.parent() {
+                let _ = fs::remove_dir(parent);
+            }
+            Ok(())
+        }
+        _ => Err("plugin_cleanup_pending"),
+    }
+}
+
+fn release_credential(pending: &mut plugins::Cleanup, server_id: &str, row: &McpServerConfig) {
+    if let Some(reference) = bearer(row) {
+        pending
+            .external_credentials
+            .push(ExternalCredential::Bearer {
+                server_id: server_id.into(),
+                endpoint: row.url.clone(),
+                reference: reference.into(),
+            });
+    }
+    if matches!(row.transport, McpTransport::OAuthHttp(_)) {
+        pending
+            .external_credentials
+            .push(ExternalCredential::OAuth {
+                server_id: server_id.into(),
+                endpoint: row.url.clone(),
+            });
+    }
+}
+
+pub(super) fn retire(doc: &mut ConfigFile, root: &LocalDataRoot, id: &str, old: &ExternalInstall) {
+    let pending = doc.plugins.cleanup.entry(id.into()).or_default();
+    doc.mcp.servers.retain(|server_id, row| {
+        if owns(id, row) {
+            release_credential(pending, server_id, row);
+            false
+        } else {
+            true
+        }
+    });
+    if old.materialized {
+        if !pending.external_digests.contains(&old.digest) {
+            pending.external_digests.push(old.digest.clone());
+        }
+        let path = external_directory(root, id, &old.digest);
+        doc.skills
+            .disabled
+            .retain(|choice| !choice.starts_with(&path));
+    }
+    if pending.is_empty() {
+        doc.plugins.cleanup.remove(id);
+    }
+}
+
+pub(super) fn settle(
+    store: &ConfigStore,
+    root: &LocalDataRoot,
+    saved: ConfigSnapshot,
+    ids: &[String],
+    vault: &McpAuthVault,
+) -> Result<ConfigSnapshot, &'static str> {
+    let mut next = document(&saved)?.clone();
+    let mut changed = false;
+    for id in ids {
+        let Some(pending) = next.plugins.cleanup.get_mut(id) else {
+            continue;
+        };
+        let saved_counts = (
+            pending.external_credentials.len(),
+            pending.external_digests.len(),
+        );
+        pending
+            .external_credentials
+            .retain(|retired| match retired {
+                ExternalCredential::Bearer {
+                    server_id,
+                    endpoint,
+                    reference,
+                } => vault.clear_bearer(server_id, endpoint, reference).is_err(),
+                ExternalCredential::OAuth {
+                    server_id,
+                    endpoint,
+                } => vault
+                    .purge_external_plugin_oauth(id, server_id, endpoint)
+                    .is_err(),
+            });
+        pending.external_digests.retain(|digest| {
+            next.plugins
+                .external
+                .get(id)
+                .is_some_and(|want| want.digest == *digest && want.materialized)
+                || remove_digest(root, id, digest).is_err()
+        });
+        changed |= saved_counts
+            != (
+                pending.external_credentials.len(),
+                pending.external_digests.len(),
+            );
+        if pending.is_empty() {
+            next.plugins.cleanup.remove(id);
+            changed = true;
+        }
+    }
+    if changed {
+        save(store, &saved, &next)
+    } else {
+        Ok(saved)
+    }
+}
+
+pub(super) fn reproject(
+    doc: &mut ConfigFile,
+    id: &str,
+    wanted: &ExternalInstall,
+    package: &Package,
+) {
+    for service in &package.servers {
+        let existing = doc.mcp.servers.get(&service.id);
+        if existing.is_some_and(|r| !owns(id, r)) {
+            continue;
+        }
+        let transport = existing
+            .filter(|r| service.endpoint.as_deref() == Some(&r.url))
+            .map_or(McpTransport::StreamableHttp, |r| r.transport.clone());
+        if let Some(row) = projected(id, wanted, service, transport) {
+            doc.mcp.servers.insert(service.id.clone(), row);
+        }
+    }
+}
+
+pub(crate) async fn install(
+    store: &ConfigStore,
+    root: &LocalDataRoot,
+    repo: Option<&RepositoryBinding>,
+    version: &str,
+    source: &PackageSource,
+    expected_id: &str,
+    expected_digest: &str,
+) -> Reply {
+    if !intake::valid_plugin_id(expected_id) || !intake::valid_digest(expected_digest) {
+        return Err("invalid_plugin_edit");
+    }
+    if let PackageSource::Github { reference, .. } = source {
+        if !reference.as_deref().is_some_and(intake::valid_commit) {
+            return Err("invalid_plugin_source");
+        }
+    }
+    let base = load(store, Some(version))?;
+    let allowed = match source {
+        PackageSource::Local { .. } => false,
+        _ => network_allowed(store, document(&base)?, repo, root)?,
+    };
+    let package = intake::inspect_with_network_gate(source, || {
+        allowed && gate_current(store, root, repo, version)
+    })
+    .await
+    .map_err(intake::IntakeError::code)?;
+    if package.id != expected_id || package.digest != expected_digest {
+        return Err("plugin_source_changed");
+    }
+    store.ensure_writable().map_err(|_| "protected_path")?;
+    let _lock = lifecycle_lock(root)?;
+    let base = load(store, Some(version))?;
+    let id = &package.id;
+    let vault = McpAuthVault::system(root, store);
+    let base = if document(&base)?.plugins.cleanup.contains_key(id) {
+        settle(store, root, base, std::slice::from_ref(id), &vault)?
+    } else {
+        base
+    };
+    let old = document(&base)?;
+    conflict_for(old, &package)?;
+    let prior = old.plugins.external.get(id);
+    if prior.is_some_and(|wanted| {
+        wanted.package(root, id).is_some()
+            && wanted.digest == package.digest
+            && wanted.origin == package_source(&package)
+    }) {
+        return view(&base, root, None, &vault);
+    }
+    // Fence the old package before approving the new digest. While retiring a
+    // credential the new desired package is visible as not yet materialized.
+    let mut based = base.clone();
+    if let Some(old_wanted) = prior.filter(|w| w.materialized && w.digest != package.digest) {
+        let mut staged = old.clone();
+        retire(&mut staged, root, id, old_wanted);
+        staged.plugins.external.insert(
+            id.clone(),
+            ExternalInstall {
+                origin: package_source(&package),
+                digest: package.digest.clone(),
+                enabled: old_wanted.enabled,
+                materialized: false,
+                wanted_tools: BTreeMap::new(),
+                granted_tools: BTreeMap::new(),
+            },
+        );
+        based = settle(
+            store,
+            root,
+            save(store, &based, &staged)?,
+            std::slice::from_ref(id),
+            &vault,
+        )?;
+        if document(&based)?.plugins.cleanup.contains_key(id) {
+            return view(&based, root, None, &vault);
+        }
+    }
+    let created = materialize(root, &package)?;
+    let mut next = document(&based)?.clone();
+    let prior = next.plugins.external.get(id);
+    let mut wanted = ExternalInstall {
+        origin: package_source(&package),
+        digest: package.digest.clone(),
+        enabled: prior.is_none_or(|w| w.enabled),
+        materialized: true,
+        wanted_tools: prior.map(|w| w.wanted_tools.clone()).unwrap_or_default(),
+        granted_tools: BTreeMap::new(),
+    };
+    wanted.wanted_tools.retain(|server, _| {
+        package
+            .servers
+            .iter()
+            .any(|s| s.id == *server && supports(s))
+    });
+    reproject(&mut next, id, &wanted, &package);
+    next.plugins.external.insert(id.clone(), wanted);
+    let saved = match save(store, &based, &next) {
+        Ok(doc) => doc,
+        Err(code) => {
+            if created {
+                let _ = remove_digest(root, id, &package.digest);
+            }
+            return Err(code);
+        }
+    };
+    view(&saved, root, None, &vault)
+}
+
+pub(super) fn edit(
+    store: &ConfigStore,
+    root: &LocalDataRoot,
+    version: &str,
+    id: &str,
+    action: Action,
+) -> Reply {
+    if !matches!(action, Action::Enable | Action::Disable | Action::Uninstall) {
+        return Err("invalid_plugin_edit");
+    }
+    store.ensure_writable().map_err(|_| "protected_path")?;
+    let _lock = lifecycle_lock(root)?;
+    let base = load(store, Some(version))?;
+    let old = document(&base)?;
+    let vault = McpAuthVault::system(root, store);
+    let mut next = old.clone();
+    match action {
+        Action::Enable | Action::Disable => {
+            let mut wanted = next
+                .plugins
+                .external
+                .get(id)
+                .cloned()
+                .ok_or("plugin_not_installed")?;
+            wanted.enabled = matches!(action, Action::Enable);
+            if let Some(package) = wanted.package(root, id) {
+                reproject(&mut next, id, &wanted, &package);
+            } else {
+                // Broken/missing package does not let any stale saved row stay enabled.
+                for row in next.mcp.servers.values_mut().filter(|r| owns(id, r)) {
+                    row.enabled = false;
+                }
+            }
+            next.plugins.external.insert(id.into(), wanted);
+        }
+        Action::Uninstall => {
+            if let Some(wanted) = next.plugins.external.remove(id) {
+                retire(&mut next, root, id, &wanted);
+            } else if !old.plugins.cleanup.get(id).is_some_and(|c| {
+                !c.external_credentials.is_empty() || !c.external_digests.is_empty()
+            }) {
+                return Err("plugin_not_installed");
+            }
+        }
+        _ => return Err("invalid_plugin_edit"),
+    }
+    let saved = save(store, &base, &next)?;
+    view(
+        &settle(store, root, saved, &[id.into()], &vault)?,
+        root,
+        None,
+        &vault,
+    )
+}
+
+pub(crate) async fn probe(
+    store: &ConfigStore,
+    root: &LocalDataRoot,
+    repo: &RepositoryBinding,
+    version: &str,
+    id: &str,
+    service_id: &str,
+) -> Reply {
+    let report = mcp_management::check_external(
+        store,
+        version,
+        id,
+        service_id,
+        repo,
+        root,
+        &TurnCancellation::new(),
+    )
+    .await
+    .map_err(mcp_management::EditError::code)?;
+    let status = match report.status {
+        McpProbeStatus::Available => "available",
+        McpProbeStatus::NeedsAuthorization => "needs_authorization",
+        McpProbeStatus::PolicyDenied => "policy_denied",
+        McpProbeStatus::InsufficientScope => "insufficient_scope",
+        McpProbeStatus::Cancelled => "cancelled",
+        _ => "unavailable",
+    };
+    Ok(
+        json!({"version":version,"status":status,"diagnostic":report.code,
+        "tools":report.tools.into_iter().filter(|tool|tool.schema_supported && intake::valid_tool(&tool.name))
+            .map(|tool|json!({"name":tool.name})).collect::<Vec<_>>()}),
+    )
+}
+
+pub(crate) async fn set_tools(
+    store: &ConfigStore,
+    root: &LocalDataRoot,
+    repo: &RepositoryBinding,
+    version: &str,
+    id: &str,
+    service_id: &str,
+    tools: Vec<String>,
+) -> Reply {
+    if tools.len() > 32
+        || tools.iter().any(|name| !intake::valid_tool(name))
+        || tools.iter().collect::<BTreeSet<_>>().len() != tools.len()
+    {
+        return Err("invalid_external_tool_selection");
+    }
+    // A second, scope-bound list avoids trusting renderer-supplied probe output,
+    // and prevents approval when the server's declaration changes between steps.
+    if !tools.is_empty() {
+        let report = mcp_management::check_external(
+            store,
+            version,
+            id,
+            service_id,
+            repo,
+            root,
+            &TurnCancellation::new(),
+        )
+        .await
+        .map_err(mcp_management::EditError::code)?;
+        if report.status != McpProbeStatus::Available
+            || tools.iter().any(|selected| {
+                !report
+                    .tools
+                    .iter()
+                    .any(|tool| tool.schema_supported && tool.name == *selected)
+            })
+        {
+            return Err(report.code.unwrap_or("plugin_tools_unavailable"));
+        }
+    }
+    let _lock = lifecycle_lock(root)?;
+    let base = load(store, Some(version))?;
+    let mut next = document(&base)?.clone();
+    authority(&next, root, id, service_id).ok_or("plugin_mcp_owner_conflict")?;
+    let mut wanted = next.plugins.external[id].clone();
+    let package = wanted.package(root, id).ok_or("plugin_package_invalid")?;
+    if tools.is_empty() {
+        wanted.wanted_tools.remove(service_id);
+        wanted.granted_tools.remove(service_id);
+    } else {
+        wanted.wanted_tools.insert(service_id.into(), tools.clone());
+        wanted.granted_tools.insert(service_id.into(), tools);
+    }
+    reproject(&mut next, id, &wanted, &package);
+    next.plugins.external.insert(id.into(), wanted);
+    let vault = McpAuthVault::system(root, store);
+    view(&save(store, &base, &next)?, root, None, &vault)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AuthAction {
+    #[serde(rename = "oauth_prepare")]
+    OAuthPrepare,
+    #[serde(rename = "oauth_disconnect")]
+    OAuthDisconnect,
+    BearerSave,
+    Clear,
+}
+
+fn clear_runtime_grant(doc: &mut ConfigFile, id: &str, server_id: &str) -> bool {
+    let existed = doc
+        .plugins
+        .external
+        .get_mut(id)
+        .is_some_and(|p| p.granted_tools.remove(server_id).is_some());
+    if let Some(row) = doc.mcp.servers.get_mut(server_id) {
+        row.enabled_tools.clear();
+        row.enabled = false;
+    }
+    existed
+}
+
+pub(crate) fn edit_auth(
+    store: &ConfigStore,
+    root: &LocalDataRoot,
+    version: &str,
+    id: &str,
+    server_id: &str,
+    action: AuthAction,
+    secret: Option<&str>,
+) -> Reply {
+    if matches!(action, AuthAction::BearerSave) != secret.is_some() {
+        return Err("invalid_plugin_edit");
+    }
+    store.ensure_writable().map_err(|_| "protected_path")?;
+    let _lock = lifecycle_lock(root)?;
+    let base = load(store, Some(version))?;
+    let mut next = document(&base)?.clone();
+    let old = authority(&next, root, id, server_id)
+        .ok_or("plugin_mcp_owner_conflict")?
+        .clone();
+    let vault = McpAuthVault::system(root, store);
+    let scoped = McpAuthVault::system(root, store).for_external_probe(server_id, version);
+    if matches!(
+        action,
+        AuthAction::OAuthDisconnect | AuthAction::OAuthPrepare
+    ) && matches!(old.transport, McpTransport::OAuthHttp(_))
+    {
+        let binding = OAuthBinding::for_server(server_id, &old)
+            .ok()
+            .flatten()
+            .ok_or("invalid_plugin_edit")?;
+        if action == AuthAction::OAuthDisconnect {
+            scoped
+                .disconnect_external_oauth(&binding, version)
+                .map_err(|_| "plugin_credential_unavailable")?;
+        } else if scoped.status(&binding) == AuthorizationStatus::Authorized {
+            return view(&base, root, None, &vault);
+        }
+        // Explicit reauthorization can change account. Leave the desired
+        // selection visible, but don't transfer local tool grants to it.
+        let current = if clear_runtime_grant(&mut next, id, server_id) {
+            save(store, &base, &next)?
+        } else {
+            load(store, Some(version))?
+        };
+        return view(&current, root, None, &vault);
+    }
+    if action == AuthAction::OAuthDisconnect {
+        return Err("invalid_plugin_edit");
+    }
+    let change = if matches!(old.transport, McpTransport::OAuthHttp(_)) {
+        let binding = OAuthBinding::for_server(server_id, &old)
+            .ok()
+            .flatten()
+            .ok_or("invalid_plugin_edit")?;
+        Some(
+            scoped
+                .prepare_external_destination(&binding, version)
+                .map_err(|error| {
+                    if error == clew::mcp::oauth::OAuthError::Required {
+                        "plugin_disconnect_oauth_first"
+                    } else {
+                        "plugin_credential_unavailable"
+                    }
+                })?,
+        )
+    } else {
+        None
+    };
+    let mut created = None;
+    let target = match action {
+        AuthAction::OAuthPrepare => McpTransport::OAuthHttp(OAuthConfig::default()),
+        AuthAction::Clear => McpTransport::StreamableHttp,
+        AuthAction::BearerSave => {
+            let reference = match vault.create_bearer(
+                server_id,
+                &old.url,
+                secret.ok_or("invalid_plugin_edit")?,
+            ) {
+                Ok(reference) => reference,
+                Err(_) => {
+                    if let Some(change) = change {
+                        let _ = change.finish(false);
+                    }
+                    return Err("plugin_credential_unavailable");
+                }
+            };
+            created = Some(reference.clone());
+            McpTransport::BearerHttp(reference)
+        }
+        AuthAction::OAuthDisconnect => return Err("invalid_plugin_edit"),
+    };
+    if old.transport == target {
+        return view(&base, root, None, &vault);
+    }
+    if let Some(reference) = bearer(&old) {
+        next.plugins
+            .cleanup
+            .entry(id.into())
+            .or_default()
+            .external_credentials
+            .push(ExternalCredential::Bearer {
+                server_id: server_id.into(),
+                endpoint: old.url.clone(),
+                reference: reference.into(),
+            });
+    }
+    // Access under a different credential is not a proven copy of the previous
+    // connection. Preserve desired choices but require fresh explicit discovery.
+    clear_runtime_grant(&mut next, id, server_id);
+    next.mcp
+        .servers
+        .get_mut(server_id)
+        .ok_or("plugin_mcp_owner_conflict")?
+        .transport = target;
+    let saved = save(store, &base, &next);
+    if let Some(change) = change {
+        change
+            .finish(saved.is_ok())
+            .map_err(|_| "plugin_credential_unavailable")?;
+    }
+    let saved = match saved {
+        Ok(saved) => saved,
+        Err(code) => {
+            if let Some(reference) = created.as_deref() {
+                if vault.clear_bearer(server_id, &old.url, reference).is_err() {
+                    persist_orphan(
+                        store,
+                        id,
+                        ExternalCredential::Bearer {
+                            server_id: server_id.into(),
+                            endpoint: old.url.clone(),
+                            reference: reference.into(),
+                        },
+                    );
+                }
+            }
+            return Err(code);
+        }
+    };
+    view(
+        &settle(store, root, saved, &[id.into()], &vault)?,
+        root,
+        None,
+        &vault,
+    )
+}
+
+fn persist_orphan(store: &ConfigStore, id: &str, retired: ExternalCredential) {
+    if let Ok(current) = load(store, None)
+        && let Ok(doc) = document(&current)
+    {
+        let mut next = doc.clone();
+        next.plugins
+            .cleanup
+            .entry(id.into())
+            .or_default()
+            .external_credentials
+            .push(retired);
+        let _ = save(store, &current, &next);
+    }
+}
+
+pub(super) fn items(
+    base: &ConfigSnapshot,
+    root: &LocalDataRoot,
+) -> Result<Vec<Value>, &'static str> {
+    let store = ConfigStore::new(root.config_path(), None).map_err(|_| "protected_path")?;
+    let vault = McpAuthVault::system(root, &store);
+    let doc = document(base)?;
+    let mut items = Vec::new();
+    for (id, wanted) in &doc.plugins.external {
+        let package = wanted.package(root, id);
+        let mut services = Vec::new();
+        if let Some(p) = &package {
+            for s in &p.servers {
+                let mut value = service_document(s);
+                let row = authority_for(doc, wanted, p, &s.id);
+                let auth_mode = match row.map(|r| &r.transport) {
+                    Some(McpTransport::OAuthHttp(_)) => "oauth",
+                    Some(McpTransport::BearerHttp(_)) => "bearer",
+                    _ => "none",
+                };
+                let oauth = row
+                    .and_then(|r| OAuthBinding::for_server(&s.id, r).ok().flatten())
+                    .map(|binding| {
+                        McpAuthVault::system(root, &store)
+                            .for_external_probe(&s.id, &base.desktop_revision())
+                            .status(&binding)
+                    });
+                let rejected = row.and_then(bearer).is_some_and(|r| {
+                    s.endpoint
+                        .as_deref()
+                        .is_some_and(|url| vault.bearer_rejected(&s.id, url, r))
+                });
+                let active = row.is_some_and(|r| r.enabled);
+                let oauth_status = oauth.map(|s| match s {
+                    AuthorizationStatus::SignedOut => "signedOut",
+                    AuthorizationStatus::Authorized => "authorized",
+                    AuthorizationStatus::ReauthorizationRequired => "expired",
+                    AuthorizationStatus::Unavailable => "unavailable",
+                });
+                let status = if !supports(s) {
+                    "blocked"
+                } else if !wanted.enabled {
+                    "disabled"
+                } else if oauth == Some(AuthorizationStatus::ReauthorizationRequired) || rejected {
+                    "auth_expired"
+                } else if matches!(
+                    oauth,
+                    Some(AuthorizationStatus::SignedOut | AuthorizationStatus::Unavailable)
+                ) {
+                    "needs_setup"
+                } else if active {
+                    "enabled"
+                } else {
+                    "not_checked"
+                };
+                value["authMode"] = json!(auth_mode);
+                value["authorization"] = json!(oauth_status);
+                value["hasCredential"] =
+                    json!(auth_mode == "bearer" || oauth == Some(AuthorizationStatus::Authorized));
+                value["enabledTools"] =
+                    json!(row.map(|r| r.enabled_tools.as_slice()).unwrap_or_default());
+                value["desiredTools"] = json!(wanted.wanted_tools.get(&s.id));
+                value["status"] = json!(status);
+                services.push(value);
+            }
+        }
+        let cleanup = doc.plugins.cleanup.get(id).is_some_and(|p| !p.is_empty());
+        let summary = if cleanup {
+            "error"
+        } else if !wanted.enabled {
+            "disabled"
+        } else if package.is_none() {
+            "needs_setup"
+        } else {
+            "enabled"
+        };
+        let skills = package
+            .as_ref()
+            .map(|p| p.skills.as_slice())
+            .unwrap_or_default();
+        items.push(json!({"id":id,"name":id,"source":"external","origin":wanted.origin,
+            "digest":wanted.digest,"description":package.as_ref().and_then(|p|p.description.as_deref()),
+            "version":package.as_ref().and_then(|p|p.version.as_deref()),"icon":"external",
+            "status":summary,"authKind":"none","hasCredential":false,"options":[],
+            "installed":true,"enabled":wanted.enabled,"cleanupPending":cleanup,"packageReady":package.is_some(),
+            "mcpStatus":if !wanted.enabled {"disabled"} else if package.is_none(){"needs_setup"} else {"not_checked"},
+            "skillStatus":if !wanted.enabled {"disabled"} else if skills.is_empty(){"unavailable"} else {"mounted"},
+            "diagnostic":if cleanup{Some("plugin_cleanup_pending")}else if package.is_none(){Some("plugin_external_package_missing")}else{None},
+            "services":services,"skills":skills}));
+    }
+    // A failure is owned by the removed plugin and visible until retried.
+    for (id, pending) in &doc.plugins.cleanup {
+        if !doc.plugins.external.contains_key(id)
+            && (!pending.external_credentials.is_empty() || !pending.external_digests.is_empty())
+        {
+            items.push(json!({"id":id,"name":id,"source":"external","icon":"external","status":"error",
+                "authKind":"none","hasCredential":false,"options":[],"installed":false,"enabled":false,
+                "cleanupPending":true,"packageReady":false,"mcpStatus":"unavailable","skillStatus":"unavailable",
+                "diagnostic":"plugin_cleanup_pending","services":[],"skills":[]}));
+        }
+    }
+    Ok(items)
+}

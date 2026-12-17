@@ -61,8 +61,23 @@ impl SkillCatalog {
                 catalog.problem(&root.path, SkillError::UnsupportedPath, true);
                 continue;
             }
-            if root.source == SkillSource::Plugin && !crate::plugins::skill_enabled(&root.path) {
-                continue;
+            if root.source == SkillSource::Plugin {
+                if let Some(application) = roots::external_pool(&root.path) {
+                    let application = crate::local_data_root::LocalDataRoot::new(application);
+                    for path in crate::plugins::external_skill_roots(&application) {
+                        check_cancel(cancellation)?;
+                        catalog.record_package(
+                            &path.join("SKILL.md"),
+                            SkillSource::Plugin,
+                            &disabled,
+                            &mut seen_packages,
+                        );
+                    }
+                    continue;
+                }
+                if !crate::plugins::skill_enabled(&root.path) {
+                    continue;
+                }
             }
             if root.source == SkillSource::System {
                 if let Err(error) = super::system::install_at(&root.path) {
@@ -221,6 +236,47 @@ impl SkillCatalog {
             self.diagnostics_truncated = true;
         }
     }
+    fn record_package(
+        &mut self,
+        main: &Path,
+        source: SkillSource,
+        disabled: &HashSet<PathBuf>,
+        seen: &mut HashSet<SkillId>,
+    ) {
+        match package::read_package(main, &self.limits) {
+            Ok(document) if !seen.contains(&document.package.id) => {
+                if self.entries.len() == self.limits.max_candidates {
+                    self.problem(
+                        main.parent().unwrap_or(main),
+                        SkillError::IncompleteCatalog,
+                        true,
+                    );
+                    return;
+                }
+                let enabled =
+                    !disabled.contains(document.package.id.path()) && !disabled.contains(main);
+                let source =
+                    if crate::plugins::external_skill_identity(&document.package.root).is_some() {
+                        SkillSource::Plugin // aliases cannot turn a managed Skill into an unmanaged one
+                    } else {
+                        source
+                    };
+                seen.insert(document.package.id.clone());
+                self.entries.push(SkillEntry {
+                    package: document.package,
+                    source,
+                    discovery_path: main.to_owned(),
+                    enabled,
+                });
+            }
+            Ok(_) => {}
+            Err(error) => self.problem(
+                main,
+                error,
+                matches!(error, SkillError::Io(_) | SkillError::NotFound),
+            ),
+        }
+    }
     #[allow(clippy::too_many_arguments)]
     fn scan(
         &mut self,
@@ -240,29 +296,7 @@ impl SkillCatalog {
         }
         match fs::symlink_metadata(&main) {
             Ok(_) => {
-                match package::read_package(&main, &self.limits) {
-                    Ok(document) if !seen.contains(&document.package.id) => {
-                        if self.entries.len() == self.limits.max_candidates {
-                            self.problem(directory, SkillError::IncompleteCatalog, true);
-                        } else {
-                            let enabled = !disabled.contains(document.package.id.path())
-                                && !disabled.contains(&main);
-                            seen.insert(document.package.id.clone());
-                            self.entries.push(SkillEntry {
-                                package: document.package,
-                                source,
-                                discovery_path: main,
-                                enabled,
-                            });
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(error) => self.problem(
-                        &main,
-                        error,
-                        matches!(error, SkillError::Io(_) | SkillError::NotFound),
-                    ),
-                }
+                self.record_package(&main, source, disabled, seen);
                 return check_cancel(cancellation);
             }
             Err(error) if error.kind() == ErrorKind::NotFound => {}
@@ -345,13 +379,13 @@ fn check_cancel(cancellation: &TurnCancellation) -> Result<(), SkillError> {
         Ok(())
     }
 }
-fn check_access(entry: &SkillEntry, access: SkillAccess) -> Result<(), SkillError> {
+pub(super) fn check_access(entry: &SkillEntry, access: SkillAccess) -> Result<(), SkillError> {
     if !entry.enabled {
         Err(SkillError::Disabled)
     } else if access == SkillAccess::Implicit && !entry.package.allow_implicit_invocation {
         Err(SkillError::ExplicitOnly)
     } else {
-        Ok(())
+        package::ensure_current_external(&entry.package.root)
     }
 }
 fn io_error(error: std::io::Error) -> SkillError {

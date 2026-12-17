@@ -7,7 +7,7 @@ mod http;
 mod tokens;
 
 pub(super) use discovery::{has_bearer_challenge, insufficient_scope};
-pub(super) use http::build_resource_client;
+pub(super) use http::{build_resource_client, strict_endpoint};
 
 use super::McpServerConfig;
 use crate::TurnCancellation;

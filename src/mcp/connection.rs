@@ -43,6 +43,20 @@ pub(super) enum Connection {
     },
 }
 
+impl Target {
+    pub(super) fn needs_public_client(&self) -> bool {
+        matches!(
+            self,
+            Self::OAuthHttp { .. }
+                | Self::Http(_, _, true)
+                | Self::BearerHttp {
+                    public_only: true,
+                    ..
+                }
+        )
+    }
+}
+
 impl Connection {
     pub(super) fn open(
         target: &Target,
@@ -60,8 +74,8 @@ impl Connection {
             return Err(McpError::LaunchDenied);
         }
         match target {
-            Target::Http(url, headers) => {
-                if permissions.is_some_and(|p| p.network() != NetworkPermission::Allow) {
+            Target::Http(url, headers, public_only) => {
+                if permissions.map_or(*public_only, |p| p.network() != NetworkPermission::Allow) {
                     return Err(McpError::AccessDenied);
                 }
                 Ok(Self::Http(
@@ -71,7 +85,8 @@ impl Connection {
                         handle.clone(),
                         observe_resource_changes,
                     )
-                    .with_plugin_headers(headers.clone()),
+                    .with_plugin_headers(headers.clone())
+                    .with_managed(*public_only),
                 ))
             }
             Target::BearerHttp {
@@ -80,6 +95,7 @@ impl Connection {
                 reference,
                 headers,
                 managed,
+                public_only: _,
             } => {
                 if permissions.is_none_or(|p| p.network() != NetworkPermission::Allow) {
                     return Err(McpError::AccessDenied);
