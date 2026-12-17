@@ -20,12 +20,23 @@ use clew::{
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, File, OpenOptions},
-    io::Write,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+#[cfg(windows)]
+#[path = "mcp_auth/windows_native.rs"]
+mod windows_native;
+use std::fs::File;
+#[cfg(not(windows))]
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    path::Path,
+};
+#[cfg(windows)]
+use windows_native::NativeRecords;
 
 const MAX_RECORD_BYTES: usize = 64 * 1024;
 const RENEW_EARLY: u64 = 20;
@@ -36,7 +47,9 @@ trait ProtectedRecords: Send + Sync {
     fn put(&self, name: &str, value: &[u8]) -> Result<(), OAuthError>;
     fn clear(&self, name: &str) -> Result<(), OAuthError>;
 }
+#[cfg(not(windows))]
 struct NativeRecords;
+#[cfg(not(windows))]
 impl ProtectedRecords for NativeRecords {
     fn get(&self, name: &str) -> Result<Option<Vec<u8>>, OAuthError> {
         #[cfg(target_os = "macos")]
@@ -129,6 +142,8 @@ impl Record {
 #[derive(Clone)]
 pub(crate) struct McpAuthVault {
     root: PathBuf,
+    #[cfg(windows)]
+    root_identity: PathBuf,
     config: PathBuf,
     storage: Arc<dyn ProtectedRecords>,
 }
@@ -140,9 +155,14 @@ pub(crate) enum AuthorizationStatus {
     ReauthorizationRequired,
     Unavailable,
 }
+struct AuthorizationLock {
+    file: File,
+    #[cfg(windows)]
+    _directory: windows_native::GuardedDirectory,
+}
 enum RefreshFlight {
     Active,
-    Idle { _guard: Option<File> },
+    Idle { _guard: Option<AuthorizationLock> },
 }
 
 pub(crate) enum ReserveError {
@@ -159,7 +179,7 @@ pub(crate) struct DestinationChange<'a> {
     owner: &'a McpAuthVault,
     id: String,
     original: Fence,
-    _lock: File,
+    _lock: AuthorizationLock,
 }
 impl DestinationChange<'_> {
     pub(crate) fn finish(self, committed: bool) -> Result<(), OAuthError> {
@@ -183,7 +203,7 @@ enum Access {
     Refresh {
         old: OAuthGrant,
         epoch: u64,
-        _flight: File,
+        _flight: AuthorizationLock,
     },
 }
 
@@ -213,28 +233,45 @@ async fn blocking<T: Send + 'static>(
 
 impl McpAuthVault {
     pub(crate) const fn supported() -> bool {
-        cfg!(target_os = "macos")
+        cfg!(any(target_os = "macos", windows))
     }
 
     pub(crate) fn system(root: &LocalDataRoot, store: &ConfigStore) -> Self {
+        // Windows keeps the unresolved root for the no-follow directory
+        // walk. Strip only a redundant verbatim prefix, not junctions.
+        #[cfg(windows)]
+        let root = dunce::simplified(root.path()).to_owned();
+        #[cfg(not(windows))]
         let root = ConfigStore::new(root.path().join("mcp.oauth-v1"), None)
             .ok()
             .and_then(|s| s.path().parent().map(Path::to_owned))
             .filter(|path| path == root.path())
             .unwrap_or_else(|| root.path().to_owned());
+        #[cfg(windows)]
+        let storage = Arc::new(NativeRecords { root: root.clone() });
+        #[cfg(windows)]
+        let root_identity = windows_native::root_identity(&root);
+        #[cfg(not(windows))]
+        let storage = Arc::new(NativeRecords);
         Self {
             root,
+            #[cfg(windows)]
+            root_identity,
             config: store.path().to_owned(),
-            storage: Arc::new(NativeRecords),
+            storage,
         }
     }
 
     fn label(&self, kind: &str, id: &str) -> String {
         // The lock digest is intentionally not the native secret item's address.
         let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+        #[cfg(windows)]
+        let root = &self.root_identity;
+        #[cfg(not(windows))]
+        let root = &self.root;
         for component in [
             kind.as_bytes(),
-            self.root.as_os_str().as_encoded_bytes(),
+            root.as_os_str().as_encoded_bytes(),
             self.config.as_os_str().as_encoded_bytes(),
             id.as_bytes(),
         ] {
@@ -436,12 +473,13 @@ impl McpAuthVault {
         self.label("protected-record-v1", id)
     }
 
+    #[cfg(not(windows))]
     fn open_lock_file(
         &self,
         id: &str,
         purpose: &str,
         create: bool,
-    ) -> Result<Option<File>, OAuthError> {
+    ) -> Result<Option<AuthorizationLock>, OAuthError> {
         if !self.root.is_absolute() || fs::symlink_metadata(&self.root).is_ok_and(|m| !m.is_dir()) {
             return Err(OAuthError::Storage);
         }
@@ -506,14 +544,35 @@ impl McpAuthVault {
                 return Err(OAuthError::Storage);
             }
         }
-        Ok(Some(file))
+        Ok(Some(AuthorizationLock { file }))
     }
 
-    fn lock(&self, id: &str, purpose: &str) -> Result<Option<File>, OAuthError> {
+    #[cfg(windows)]
+    fn open_lock_file(
+        &self,
+        id: &str,
+        purpose: &str,
+        create: bool,
+    ) -> Result<Option<AuthorizationLock>, OAuthError> {
+        let Some(directory) =
+            windows_native::GuardedDirectory::open(&self.root, "mcp-oauth-locks", create)?
+        else {
+            return Ok(None);
+        };
+        let path = directory.path.join(self.label(purpose, id));
+        Ok(
+            windows_native::open_lock(&path, create)?.map(|file| AuthorizationLock {
+                file,
+                _directory: directory,
+            }),
+        )
+    }
+
+    fn lock(&self, id: &str, purpose: &str) -> Result<Option<AuthorizationLock>, OAuthError> {
         let file = self
             .open_lock_file(id, purpose, true)?
             .ok_or(OAuthError::Storage)?;
-        match file.try_lock() {
+        match file.file.try_lock() {
             Ok(()) => Ok(Some(file)),
             Err(std::fs::TryLockError::WouldBlock) => Ok(None),
             Err(_) => Err(OAuthError::Storage),
@@ -526,14 +585,14 @@ impl McpAuthVault {
         };
         // Multiple status reads must not mistake one another for the exclusive
         // worker. Keep the shared guard to close the observation/write race.
-        match file.try_lock_shared() {
+        match file.file.try_lock_shared() {
             Ok(()) => Ok(RefreshFlight::Idle { _guard: Some(file) }),
             Err(std::fs::TryLockError::WouldBlock) => Ok(RefreshFlight::Active),
             Err(_) => Err(OAuthError::Storage),
         }
     }
 
-    fn state_lock(&self, id: &str) -> Result<File, OAuthError> {
+    fn state_lock(&self, id: &str) -> Result<AuthorizationLock, OAuthError> {
         let lock = self.lock(id, "state-lock-v1")?.ok_or(OAuthError::Storage)?;
         if let Some(old) = self.fence(id)?.pending {
             let mut fence = self.fence(id)?;
@@ -546,11 +605,13 @@ impl McpAuthVault {
         }
         Ok(lock)
     }
+    #[cfg(any(not(windows), test))]
     fn fence_path(&self, id: &str) -> PathBuf {
         self.root
             .join("mcp-oauth-locks")
             .join(self.label("fence-v1", id))
     }
+    #[cfg(not(windows))]
     fn fence(&self, id: &str) -> Result<Fence, OAuthError> {
         let path = self.fence_path(id);
         let parent = path.parent().ok_or(OAuthError::Storage)?;
@@ -581,6 +642,21 @@ impl McpAuthVault {
         }
         serde_json::from_slice(&bytes).map_err(|_| OAuthError::Storage)
     }
+    #[cfg(windows)]
+    fn fence(&self, id: &str) -> Result<Fence, OAuthError> {
+        let Some(dir) =
+            windows_native::GuardedDirectory::open(&self.root, "mcp-oauth-locks", false)?
+        else {
+            return Ok(Fence::default());
+        };
+        let path = dir.path.join(self.label("fence-v1", id));
+        match windows_native::read_file(&path, 512)? {
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| OAuthError::Storage),
+            None => Ok(Fence::default()),
+        }
+    }
+
+    #[cfg(not(windows))]
     fn set_fence(&self, id: &str, fence: Fence) -> Result<(), OAuthError> {
         let path = self.fence_path(id);
         let scratch = path.with_extension("stage");
@@ -608,6 +684,15 @@ impl McpAuthVault {
             .and_then(|parent| parent.sync_all())
             .map_err(|_| OAuthError::Storage)?;
         Ok(())
+    }
+
+    #[cfg(windows)]
+    fn set_fence(&self, id: &str, fence: Fence) -> Result<(), OAuthError> {
+        let dir = windows_native::GuardedDirectory::open(&self.root, "mcp-oauth-locks", false)?
+            .ok_or(OAuthError::Storage)?;
+        let path = dir.path.join(self.label("fence-v1", id));
+        let bytes = serde_json::to_vec(&fence).map_err(|_| OAuthError::Storage)?;
+        windows_native::atomic_replace(&path, &bytes)
     }
 
     fn revision_hash(&self) -> Result<[u8; 32], OAuthError> {
@@ -1187,7 +1272,11 @@ pub(crate) fn open_system_browser(raw: &str) -> Result<(), OAuthError> {
             Err(OAuthError::CallbackUnavailable)
         }
     }
-    #[cfg(any(not(target_os = "macos"), test))]
+    #[cfg(all(windows, not(test)))]
+    {
+        windows_native::open_browser(&url)
+    }
+    #[cfg(any(not(any(target_os = "macos", windows)), test))]
     {
         let _ = url;
         Err(OAuthError::CallbackUnavailable)

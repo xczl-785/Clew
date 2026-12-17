@@ -4,6 +4,7 @@ use crate::mcp_management::{self, Destination, Edit, OAuthDestination};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
+    fs,
     sync::{
         Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -39,7 +40,7 @@ impl ProtectedRecords for Memory {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 struct Fixture {
     _temp: tempfile::TempDir,
     store: ConfigStore,
@@ -48,7 +49,7 @@ struct Fixture {
     binding: OAuthBinding,
     version: String,
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 impl Fixture {
     fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
@@ -71,6 +72,8 @@ impl Fixture {
         let version = snapshot.desktop_revision();
         let memory = Arc::new(Memory::default());
         let vault = McpAuthVault {
+            #[cfg(windows)]
+            root_identity: windows_native::root_identity(&root),
             root,
             config: store.path().into(),
             storage: memory.clone(),
@@ -146,7 +149,7 @@ impl Fixture {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[tokio::test]
 async fn mcp_oauth_lazy_status_superseeds_stale_ticket_and_never_exposes_secret() {
     let f = Fixture::new();
@@ -199,7 +202,7 @@ async fn mcp_oauth_lazy_status_superseeds_stale_ticket_and_never_exposes_secret(
     );
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[tokio::test]
 async fn mcp_oauth_refresh_rotates_same_epoch_and_abandoned_rotation_is_not_retried() {
     let f = Fixture::new();
@@ -274,7 +277,7 @@ async fn mcp_oauth_refresh_rotates_same_epoch_and_abandoned_rotation_is_not_retr
     assert!(!f.vault.current(&f.binding, epoch).await.unwrap());
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[tokio::test]
 async fn mcp_oauth_abandoned_refresh_can_explicitly_reauthorize_without_replaying() {
     let f = Fixture::new();
@@ -331,7 +334,7 @@ async fn mcp_oauth_abandoned_refresh_can_explicitly_reauthorize_without_replayin
     assert_eq!(other.status(&f.binding), AuthorizationStatus::Authorized);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[tokio::test]
 async fn mcp_oauth_confirmed_rotation_is_persisted_even_when_caller_cancels() {
     let f = Fixture::new();
@@ -378,7 +381,7 @@ async fn mcp_oauth_confirmed_rotation_is_persisted_even_when_caller_cancels() {
     f.assert_no_private_projection();
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[tokio::test]
 async fn retired_plugin_oauth_purge_refuses_live_id_and_retries_only_exact_record() {
     use clew::mcp::oauth::OAuthConfig;
@@ -439,7 +442,7 @@ async fn retired_plugin_oauth_purge_refuses_live_id_and_retries_only_exact_recor
     );
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn managed_fixture_server(
     f: &Fixture,
     id: &str,
@@ -467,7 +470,7 @@ fn managed_fixture_server(
     (row, accepted.desktop_revision())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[test]
 fn managed_oauth_late_401_never_expires_same_epoch_rotated_access() {
     use clew::mcp::oauth::OAuthConfig;
@@ -528,7 +531,7 @@ fn managed_oauth_late_401_never_expires_same_epoch_rotated_access() {
     assert!(matches!(f.vault.access_step(&binding), Ok(Access::Missing)));
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[test]
 fn managed_bearer_401_marks_only_exact_reference_without_reading_native_secret() {
     for id in ["clew_github", "clew_context7"] {
@@ -562,7 +565,7 @@ fn managed_bearer_401_marks_only_exact_reference_without_reading_native_secret()
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[tokio::test]
 async fn mcp_oauth_failed_config_cas_keeps_old_grant_but_confirmed_binding_aba_cannot_revive() {
     let f = Fixture::new();
@@ -639,7 +642,7 @@ fn mcp_oauth_browser_input_is_https_and_cannot_carry_a_local_or_credential_url()
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[tokio::test]
 async fn mcp_resource_grant_edit_keeps_existing_oauth_binding_and_epoch() {
     let f = Fixture::new();
@@ -670,4 +673,210 @@ async fn mcp_resource_grant_edit_keeps_existing_oauth_binding_and_epoch() {
     assert!(!row.allow_resources && row.enabled);
     assert!(f.vault.current(&f.binding, epoch).await.unwrap());
     assert_eq!(f.memory.clears.load(Ordering::Relaxed), 0);
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn windows_native_vault_uses_dpapi_for_atomic_large_grant_and_exact_logout() {
+    let f = Fixture::new();
+    // Feed the normal (non-verbatim) form, as LocalDataRoot::resolve does.
+    let root = LocalDataRoot::new(dunce::simplified(&f.vault.root));
+    let vault = McpAuthVault::system(&root, &f.store);
+    assert!(McpAuthVault::supported());
+    assert_eq!(vault.status(&f.binding), AuthorizationStatus::SignedOut);
+    assert!(!root.path().join("mcp-oauth-locks").exists());
+    assert!(!root.path().join("mcp-oauth-records").exists());
+
+    let cancel = TurnCancellation::new();
+    let access = "WIN_DPAPI_OLD_MARKER".repeat(300);
+    let refresh = "WIN_DPAPI_OLD_REFRESH".repeat(300);
+    let ticket = vault.reserve(f.binding.clone(), &f.version).ok().unwrap();
+    vault
+        .install(
+            &ticket,
+            f.grant_with_refresh(Some(time_now().saturating_sub(1)), &access, &refresh),
+            &cancel,
+        )
+        .unwrap();
+    let name = vault.record_name("fixture");
+    let record = root
+        .path()
+        .join("mcp-oauth-records")
+        .join(format!("{name}.dpapi"));
+    let ciphertext = fs::read(&record).unwrap();
+    assert!(ciphertext.len() > 2_560);
+    assert!(!String::from_utf8_lossy(&ciphertext).contains("WIN_DPAPI_OLD"));
+    assert!(!String::from_utf8_lossy(&fs::read(f.store.path()).unwrap()).contains("WIN_DPAPI_OLD"));
+
+    // New process-style view recovers the same scoped DPAPI record. Rotation
+    // persists a checked new pair even if the caller cancels after confirmation.
+    let alias = LocalDataRoot::new(fs::canonicalize(root.path()).unwrap());
+    let reopened = McpAuthVault::system(&alias, &f.store);
+    assert_eq!(reopened.record_name("fixture"), name);
+    let Access::Refresh {
+        old,
+        epoch,
+        _flight,
+    } = reopened.access_step(&f.binding).unwrap()
+    else {
+        panic!("DPAPI record could not be reopened for rotation");
+    };
+    assert_eq!(old.refresh_token(), Some(refresh.as_str()));
+    assert_eq!(vault.status(&f.binding), AuthorizationStatus::Authorized);
+    assert!(matches!(
+        vault.reserve(f.binding.clone(), &f.version),
+        Err(ReserveError::AlreadyAuthorized)
+    ));
+    assert!(!String::from_utf8_lossy(&fs::read(&record).unwrap()).contains("WIN_DPAPI_OLD"));
+
+    let new = "WIN_DPAPI_NEW_ACCESS".repeat(300);
+    let new_refresh = "WIN_DPAPI_NEW_REFRESH".repeat(300);
+    cancel.cancel();
+    assert!(matches!(
+        reopened.settle_refresh(
+            &f.binding,
+            epoch,
+            Ok(f.grant_with_refresh(None, &new, &new_refresh)),
+            &cancel
+        ),
+        Err(OAuthError::Cancelled)
+    ));
+    drop(_flight);
+    let fresh = McpAuthVault::system(&root, &f.store);
+    let Phase::Ready { grant } = fresh.read("fixture").unwrap().phase else {
+        panic!("rotated grant did not persist");
+    };
+    assert_eq!(grant.refresh_token(), Some(new_refresh.as_str()));
+    assert_eq!(grant.access_token(), new);
+    assert_ne!(fs::read(&record).unwrap(), ciphertext);
+
+    let other = vault.record_name("other");
+    fresh
+        .storage
+        .put(&other, b"other synthetic record")
+        .unwrap();
+    // A renamed/copied ciphertext must not decode under a second ID, even
+    // when the same Windows account owns both records.
+    let reject = vault.record_name("not_fixture");
+    let reject_path = record.with_file_name(format!("{reject}.dpapi"));
+    fs::copy(&record, &reject_path).unwrap();
+    assert!(matches!(
+        fresh.storage.get(&reject),
+        Err(OAuthError::Storage)
+    ));
+    fresh.storage.clear(&reject).unwrap();
+
+    let alternate = LocalDataRoot::new(root.path().join("other-root"));
+    let alternate = McpAuthVault::system(&alternate, &f.store);
+    alternate
+        .storage
+        .put(&alternate.record_name("fixture"), b"alternate root")
+        .unwrap();
+    let alternate_name = alternate.record_name("fixture");
+    let alternate_record = alternate
+        .root
+        .join("mcp-oauth-records")
+        .join(format!("{alternate_name}.dpapi"));
+    fs::copy(&record, &alternate_record).unwrap();
+    assert!(matches!(
+        alternate.storage.get(&alternate_name),
+        Err(OAuthError::Storage)
+    ));
+
+    let stage = record.with_extension("stage");
+    fs::copy(&record, &stage).unwrap();
+    fresh.logout(&f.binding, &f.version).unwrap();
+    assert_eq!(fresh.status(&f.binding), AuthorizationStatus::SignedOut);
+    assert!(!record.exists() && !stage.exists());
+    assert_eq!(
+        fresh.storage.get(&other).unwrap().as_deref(),
+        Some(b"other synthetic record".as_slice())
+    );
+    assert!(alternate_record.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_native_vault_refuses_hard_link_at_owned_filename() {
+    let f = Fixture::new();
+    let root = LocalDataRoot::new(dunce::simplified(&f.vault.root));
+    let vault = McpAuthVault::system(&root, &f.store);
+    let first = vault.record_name("fixture");
+    let other = vault.record_name("other");
+    vault.storage.put(&first, b"synthetic payload").unwrap();
+    let dir = root.path().join("mcp-oauth-records");
+    let file = dir.join(format!("{first}.dpapi"));
+    let alias = dir.join(format!("{other}.dpapi"));
+    fs::hard_link(&file, &alias).unwrap();
+    let original = fs::read(&file).unwrap();
+    assert!(matches!(
+        vault.storage.get(&first),
+        Err(OAuthError::Storage)
+    ));
+    assert_eq!(
+        vault.storage.put(&other, b"replacement"),
+        Err(OAuthError::Storage)
+    );
+    assert_eq!(vault.storage.clear(&other), Err(OAuthError::Storage));
+    assert_eq!(fs::read(&file).unwrap(), original);
+    assert_eq!(fs::read(&alias).unwrap(), original);
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires Windows symlink privilege/Developer Mode"]
+fn windows_native_vault_refuses_redirected_directories_and_files() {
+    use std::os::windows::fs::{symlink_dir, symlink_file};
+    let f = Fixture::new();
+    let external = tempfile::tempdir().unwrap();
+    let root = LocalDataRoot::new(dunce::simplified(&f.vault.root));
+    let vault = McpAuthVault::system(&root, &f.store);
+    let id = vault.record_name("fixture");
+
+    // Neither a redirected logical root nor a redirected ancestor may be
+    // canonicalized into authority to create files in the target directory.
+    let alias = vault.root.join("redirected-profile");
+    symlink_dir(external.path(), &alias).unwrap();
+    for path in [alias.clone(), alias.join("data")] {
+        let redirected = McpAuthVault::system(&LocalDataRoot::new(path), &f.store);
+        assert_eq!(
+            redirected.status(&f.binding),
+            AuthorizationStatus::Unavailable
+        );
+        assert!(matches!(
+            redirected.reserve(f.binding.clone(), &f.version),
+            Err(ReserveError::OAuth(OAuthError::Storage))
+        ));
+    }
+    assert_eq!(fs::read_dir(external.path()).unwrap().count(), 0);
+    fs::remove_dir(&alias).unwrap();
+
+    let locks = vault.root.join("mcp-oauth-locks");
+    symlink_dir(external.path(), &locks).unwrap();
+    assert_eq!(vault.status(&f.binding), AuthorizationStatus::Unavailable);
+    assert!(matches!(
+        vault.reserve(f.binding.clone(), &f.version),
+        Err(ReserveError::OAuth(OAuthError::Storage))
+    ));
+    fs::remove_dir(&locks).unwrap();
+
+    let records = vault.root.join("mcp-oauth-records");
+    symlink_dir(external.path(), &records).unwrap();
+    assert_eq!(
+        vault.storage.put(&id, b"synthetic"),
+        Err(OAuthError::Storage)
+    );
+    assert_eq!(fs::read_dir(external.path()).unwrap().count(), 0);
+    fs::remove_dir(&records).unwrap();
+
+    fs::create_dir(&records).unwrap();
+    let outside_file = external.path().join("elsewhere");
+    fs::write(&outside_file, b"must not change").unwrap();
+    symlink_file(&outside_file, records.join(format!("{id}.dpapi"))).unwrap();
+    assert_eq!(vault.storage.clear(&id), Err(OAuthError::Storage));
+    assert_eq!(
+        vault.storage.put(&id, b"synthetic"),
+        Err(OAuthError::Storage)
+    );
+    assert_eq!(fs::read(&outside_file).unwrap(), b"must not change");
 }
