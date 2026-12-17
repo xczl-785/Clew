@@ -695,6 +695,7 @@ const api = {
     diagnosticCount: 0,
     version: "1",
   }),
+  pluginsSettings: async () => ({ version: "1", items: [] }),
   mcpSettings: async () => ({ version: "1", servers: [] }),
   mcpRuntimeStatus: async () => ({ state: "inactive" }),
   reviewFiles: async () => ({ kind: "not-repo", files: [], truncated: false }),

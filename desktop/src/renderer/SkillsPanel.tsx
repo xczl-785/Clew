@@ -11,11 +11,15 @@ export function Skills({
   insert,
   clear,
   sessionId,
+  onWriting,
+  onPlugin,
 }: {
   pid: string;
   sessionId?: string;
   clear?: () => void;
   insert?: (text: string) => boolean;
+  onWriting?: (writing: boolean) => void;
+  onPlugin?: (id: string, origin: HTMLElement) => void;
 }) {
   const t = useI18n();
   const [pending, setPending] = useState(false),
@@ -47,6 +51,7 @@ export function Skills({
   async function act(action: () => Promise<unknown>, message: string) {
     if (pending) return;
     setPending(true);
+    onWriting?.(true);
     setNotice("");
     try {
       await action();
@@ -63,6 +68,7 @@ export function Skills({
       retry();
     } finally {
       setPending(false);
+      onWriting?.(false);
     }
   }
   return (
@@ -97,7 +103,8 @@ export function Skills({
             disabled={pending}
             onClick={() =>
               void act(async () => {
-                const result = await window.clew.refreshSessionSkills(sessionId);
+                const result =
+                  await window.clew.refreshSessionSkills(sessionId);
                 setNotice(
                   result.status === "queued"
                     ? t(
@@ -173,54 +180,69 @@ export function Skills({
                             ? st("允许自动使用")
                             : st("仅显式调用")}
                       </span>
-                      <button
-                        type="button"
-                        className="link"
-                        role="switch"
-                        aria-checked={s.enabled}
-                        aria-label={
-                          st("启用 ") +
-                          s.name +
-                          "（" +
-                          skillSourceLabel(s.source) +
-                          "）"
-                        }
-                        disabled={pending || !data.version}
-                        onClick={() =>
-                          void act(async () => {
-                            const result = await window.clew.setSkillEnabled(
-                              pid,
-                              s.id,
-                              !s.enabled,
-                              data.version,
-                              sessionId,
-                            );
-                            setNotice(
-                              result.sessionUpdate === "unavailable"
-                                ? t(
-                                    "技能启停已保存，但当前会话未采用。请释放并重新连接此会话后核对。",
-                                    "Skill policy saved, but this session did not adopt it. Release and reconnect this conversation to apply it.",
-                                    "技能啟停已儲存，但目前工作階段未採用。請釋放並重新連接此對話後核對。",
-                                  )
-                                : result.sessionUpdate === "applied"
+                      {s.source === "plugin" ? (
+                        s.pluginId &&
+                        onPlugin && (
+                          <button
+                            type="button"
+                            className="link"
+                            onClick={(event) =>
+                              onPlugin(s.pluginId!, event.currentTarget)
+                            }
+                          >
+                            {st("管理插件")}
+                          </button>
+                        )
+                      ) : (
+                        <button
+                          type="button"
+                          className="link"
+                          role="switch"
+                          aria-checked={s.enabled}
+                          aria-label={
+                            st("启用 ") +
+                            s.name +
+                            "（" +
+                            skillSourceLabel(s.source) +
+                            "）"
+                          }
+                          disabled={pending || !data.version}
+                          onClick={() =>
+                            void act(async () => {
+                              const result = await window.clew.setSkillEnabled(
+                                pid,
+                                s.id,
+                                !s.enabled,
+                                data.version,
+                                sessionId,
+                              );
+                              setNotice(
+                                result.sessionUpdate === "unavailable"
                                   ? t(
-                                      "技能启停已保存，当前会话将在安全边界刷新。",
-                                      "Skill policy saved; the current session will refresh at its safe boundary.",
-                                      "技能啟停已儲存，目前工作階段將在安全邊界重新整理。",
+                                      "技能启停已保存，但当前会话未采用。请释放并重新连接此会话后核对。",
+                                      "Skill policy saved, but this session did not adopt it. Release and reconnect this conversation to apply it.",
+                                      "技能啟停已儲存，但目前工作階段未採用。請釋放並重新連接此對話後核對。",
                                     )
-                                  : t(
-                                      "技能启停已保存，新会话会使用此设置。",
-                                      "Skill policy saved. New sessions will use this setting.",
-                                      "技能啟停已儲存，新工作階段會使用此設定。",
-                                    ),
-                            );
-                          }, "")
-                        }
-                      >
-                        {s.enabled
-                          ? t("禁用", "Disable", "停用")
-                          : t("启用", "Enable", "啟用")}
-                      </button>
+                                  : result.sessionUpdate === "applied"
+                                    ? t(
+                                        "技能启停已保存，当前会话将在安全边界刷新。",
+                                        "Skill policy saved; the current session will refresh at its safe boundary.",
+                                        "技能啟停已儲存，目前工作階段將在安全邊界重新整理。",
+                                      )
+                                    : t(
+                                        "技能启停已保存，新会话会使用此设置。",
+                                        "Skill policy saved. New sessions will use this setting.",
+                                        "技能啟停已儲存，新工作階段會使用此設定。",
+                                      ),
+                              );
+                            }, "")
+                          }
+                        >
+                          {s.enabled
+                            ? t("禁用", "Disable", "停用")
+                            : t("启用", "Enable", "啟用")}
+                        </button>
+                      )}
                       {canInsert(s) && (
                         <button
                           className="link ext-skill-insert"

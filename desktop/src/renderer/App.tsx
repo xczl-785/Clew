@@ -63,7 +63,7 @@ import {
 import { SkillsCatalog } from "./Extensions";
 import { ModelManagement } from "./ModelManagement";
 import { SettingsArchives } from "./SettingsArchives";
-import { McpSettingsPane } from "./McpSettingsPane";
+import { ExtensionSettings, type ExtensionTab } from "./ExtensionSettings";
 import { codeFont, uiFont } from "../desktop-preferences";
 import {
   SettingsPane,
@@ -299,6 +299,7 @@ export function App() {
       viewKey?: string;
       section: SettingsSection;
       modelServiceId?: string;
+      extensionTab?: ExtensionTab;
       drawerWasOpen: boolean;
       origin: HTMLElement | null;
     }>(),
@@ -3997,6 +3998,7 @@ export function App() {
               route
                 ? {
                     ...route,
+                    extensionTab: name === "/mcp" ? "mcp" : undefined,
                     section:
                       name === "/mcp"
                         ? "mcp"
@@ -4626,8 +4628,12 @@ export function App() {
           onPermission={(mode) => void changePermission(mode)}
           retryPermission={() => setSettingsRetry((n) => n + 1)}
           mcpContent={
-            <McpSettingsPane
-              key={settingsProject?.id || "global-mcp"}
+            <ExtensionSettings
+              key={JSON.stringify([
+                settingsProject?.id,
+                settingsRoute.extensionTab,
+              ])}
+              initialTab={settingsRoute.extensionTab}
               projectId={settingsProject?.id}
               sessionId={
                 settingsSession &&

@@ -165,6 +165,10 @@ try {
     await settings()
       .locator(`[aria-controls="cba-settings-panel-${id}"]`)
       .click();
+    if (id === "mcp")
+      await by("extension-settings")
+        .getByRole("tab", { name: "MCP 服务", exact: true })
+        .click();
   };
   const shot = async (name) =>
     await page.screenshot({

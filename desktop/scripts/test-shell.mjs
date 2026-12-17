@@ -32,6 +32,7 @@ process.exit(
       "dist/tests/image-drafts.test.cjs",
       "test/desktop-type-boundary.test.mjs",
       "test/credential-input.test.mjs",
+      "test/plugin-settings.test.mjs",
       "dist/tests/shell-ui-persistence.test.cjs",
       "dist/tests/delivery-coordinator.test.cjs",
       "dist/tests/composer-delivery.test.cjs",

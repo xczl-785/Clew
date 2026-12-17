@@ -935,10 +935,12 @@ export function McpSettingsPane({
   projectId,
   sessionId,
   onWriting,
+  onPlugin,
 }: {
   projectId?: string;
   sessionId?: string;
   onWriting: (writing: boolean) => void;
+  onPlugin?: (id: string, origin: HTMLElement) => void;
 }) {
   const t = useI18n();
   const api = window.clew;
@@ -1428,65 +1430,92 @@ export function McpSettingsPane({
                     <span id={description}>{summaryParts.join(" · ")}</span>
                   </div>
                   <div className="cba-mcp-controls">
-                    {authorization && (
-                      <AuthorizationButton
-                        id={server.id}
-                        status={authorization}
-                        actions={authorizationActions}
-                        working={working}
-                      />
-                    )}
-                    {needsSetup ? (
-                      <button
-                        type="button"
-                        className="cba-settings-secondary cba-mcp-setup-btn"
-                        aria-label={st("配置 ") + server.id}
-                        title={st("服务详情")}
-                        data-testid="mcp-details"
-                        disabled={working}
-                        onClick={() => open({ kind: "details", id: server.id })}
-                      >
-                        {t("配置", "Configure", "設定")}
-                      </button>
+                    {server.owner?.startsWith("plugin:") ? (
+                      <>
+                        <span className="cba-mcp-pill">{st("由插件托管")}</span>
+                        {onPlugin && (
+                          <button
+                            type="button"
+                            className="cba-settings-secondary"
+                            disabled={working}
+                            onClick={(event) =>
+                              onPlugin(
+                                server.owner!.slice("plugin:".length),
+                                event.currentTarget,
+                              )
+                            }
+                          >
+                            {st("管理插件")}
+                          </button>
+                        )}
+                      </>
                     ) : (
-                      <button
-                        type="button"
-                        className="cba-mcp-icon-button"
-                        aria-label={st("配置 ") + server.id}
-                        title={st("服务详情")}
-                        data-testid="mcp-details"
-                        disabled={working}
-                        onClick={() => open({ kind: "details", id: server.id })}
-                      >
-                        <Icon n="settings" size={16} />
-                      </button>
+                      <>
+                        {authorization && (
+                          <AuthorizationButton
+                            id={server.id}
+                            status={authorization}
+                            actions={authorizationActions}
+                            working={working}
+                          />
+                        )}
+                        {needsSetup ? (
+                          <button
+                            type="button"
+                            className="cba-settings-secondary cba-mcp-setup-btn"
+                            aria-label={st("配置 ") + server.id}
+                            title={st("服务详情")}
+                            data-testid="mcp-details"
+                            disabled={working}
+                            onClick={() =>
+                              open({ kind: "details", id: server.id })
+                            }
+                          >
+                            {t("配置", "Configure", "設定")}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="cba-mcp-icon-button"
+                            aria-label={st("配置 ") + server.id}
+                            title={st("服务详情")}
+                            data-testid="mcp-details"
+                            disabled={working}
+                            onClick={() =>
+                              open({ kind: "details", id: server.id })
+                            }
+                          >
+                            <Icon n="settings" size={16} />
+                          </button>
+                        )}
+                        <input
+                          className="cba-settings-switch"
+                          type="checkbox"
+                          role="switch"
+                          aria-label={st("启用 ") + server.id}
+                          aria-describedby={description}
+                          data-testid={"mcp-enabled-" + server.id}
+                          checked={server.enabled}
+                          disabled={working || needsSetup}
+                          title={
+                            needsSetup
+                              ? t(
+                                  "请先点击「配置」检查服务并选择允许的工具",
+                                  "Click Configure to check the server and choose allowed tools first",
+                                  "請先點擊「設定」檢查服務並選擇允許的工具",
+                                )
+                              : undefined
+                          }
+                          onChange={(event) =>
+                            write({
+                              action: "setEnabled",
+                              id: server.id,
+                              enabled: event.target.checked,
+                            })
+                          }
+                        />
+                      </>
                     )}
-                    <input
-                      className="cba-settings-switch"
-                      type="checkbox"
-                      role="switch"
-                      aria-label={st("启用 ") + server.id}
-                      aria-describedby={description}
-                      data-testid={"mcp-enabled-" + server.id}
-                      checked={server.enabled}
-                      disabled={working || needsSetup}
-                      title={
-                        needsSetup
-                          ? t(
-                              "请先点击「配置」检查服务并选择允许的工具",
-                              "Click Configure to check the server and choose allowed tools first",
-                              "請先點擊「設定」檢查服務並選擇允許的工具",
-                            )
-                          : undefined
-                      }
-                      onChange={(event) =>
-                        write({
-                          action: "setEnabled",
-                          id: server.id,
-                          enabled: event.target.checked,
-                        })
-                      }
-                    />
                   </div>
                 </div>
               );

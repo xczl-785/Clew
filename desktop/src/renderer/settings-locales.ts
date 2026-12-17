@@ -2,17 +2,21 @@
 import { translate } from "./i18n";
 export const settingsCatalog: Record<string, [string, string]> = {
   图片输入: ["Image input", "圖片輸入"],
-  "自动（优先 Responses）": ["Automatic (prefer Responses)", "自動（優先 Responses）"],
+  "自动（优先 Responses）": [
+    "Automatic (prefer Responses)",
+    "自動（優先 Responses）",
+  ],
   当前协议: ["Current protocol", "目前協議"],
   允许工具回图: ["Allow images from tools", "允許工具回傳圖片"],
   "仅在确认此 Responses 模型支持工具返回图片时启用。与用户图片输入分开。": [
     "Enable only for Responses models that support images from tools. This is separate from user image input.",
     "僅在確認此 Responses 模型支援工具回傳圖片時啟用。與使用者圖片輸入分開。",
   ],
-  "仅在确认此 Anthropic Messages 模型支持工具返回图片时启用。与用户图片输入分开。": [
-    "Enable only for Anthropic Messages models that support images from tools. This is separate from user image input.",
-    "僅在確認此 Anthropic Messages 模型支援工具回傳圖片時啟用。與使用者圖片輸入分開。",
-  ],
+  "仅在确认此 Anthropic Messages 模型支持工具返回图片时启用。与用户图片输入分开。":
+    [
+      "Enable only for Anthropic Messages models that support images from tools. This is separate from user image input.",
+      "僅在確認此 Anthropic Messages 模型支援工具回傳圖片時啟用。與使用者圖片輸入分開。",
+    ],
   启用增量工具声明: [
     "Enable incremental tool declarations",
     "啟用增量工具宣告",
@@ -957,6 +961,122 @@ export const settingsCatalog: Record<string, [string, string]> = {
   查询结果: ["Catalog results", "查詢結果"],
   已添加: ["Added", "已新增"],
   "准备输入…": ["Preparing input…", "準備輸入…"],
+  扩展与插件: ["Extensions and plugins", "擴充與外掛"],
+  "管理本机插件、技能和 MCP 服务。": [
+    "Manage local plugins, skills, and MCP servers.",
+    "管理本機外掛、技能和 MCP 服務。",
+  ],
+  插件: ["Plugins", "外掛"],
+  内置目录: ["Built-in catalog", "內建目錄"],
+  筛选插件: ["Filter plugins", "篩選外掛"],
+  搜索插件: ["Search plugins", "搜尋外掛"],
+  "搜索插件名称或能力…": [
+    "Search plugins by name or capability…",
+    "搜尋外掛名稱或能力…",
+  ],
+  已安装: ["Installed", "已安裝"],
+  未安装: ["Not installed", "未安裝"],
+  "无需 API Key": ["No API key required", "無需 API Key"],
+  安装: ["Install", "安裝"],
+  返回扩展与插件: ["Back to extensions and plugins", "返回擴充與外掛"],
+  安装并启用: ["Install and enable", "安裝並啟用"],
+  卸载插件: ["Uninstall plugin", "解除安裝外掛"],
+  确认卸载插件: ["Confirm plugin uninstall", "確認解除安裝外掛"],
+  确认卸载: ["Confirm uninstall", "確認解除安裝"],
+  "将移除插件、托管的 MCP 服务、配套技能和已保存的凭证。手动配置不受影响。": [
+    "This removes the plugin, its managed MCP server and skill, and its saved credentials. Manual settings are not affected.",
+    "將移除外掛、管理的 MCP 服務、配套技能和已儲存的憑證。手動設定不受影響。",
+  ],
+  包含能力: ["Included capabilities", "包含的能力"],
+  连接有问题: ["Connection problem", "連線有問題"],
+  尚未测试: ["Not tested", "尚未測試"],
+  已加载: ["Loaded", "已載入"],
+  加载失败: ["Could not load", "載入失敗"],
+  "MCP 未连接，配套技能仍可使用。": [
+    "MCP did not connect. The bundled skill remains available.",
+    "MCP 未連線，配套技能仍可使用。",
+  ],
+  "API Key（可选）": ["API key (optional)", "API Key（選用）"],
+  "已保存 API Key": ["API key saved", "已儲存 API Key"],
+  使用匿名连接: ["Anonymous connection", "使用匿名連線"],
+  "无需 API Key 即可使用。可在安装后添加 Key 以提高限额。": [
+    "No API key is required. Add a key after installation for higher limits.",
+    "無需 API Key 即可使用。可在安裝後新增 Key 以提高限額。",
+  ],
+  "更换 API Key": ["Replace API key", "更換 API Key"],
+  "添加 API Key": ["Add API key", "新增 API Key"],
+  "保存 API Key": ["Save API key", "儲存 API Key"],
+  "移除 Key": ["Remove key", "移除 Key"],
+  "打开一个项目后可以测试连接。": [
+    "Open a project to test the connection.",
+    "開啟專案後可以測試連線。",
+  ],
+  测试连接: ["Test connection", "測試連線"],
+  停用插件: ["Disable plugin", "停用外掛"],
+  启用插件: ["Enable plugin", "啟用外掛"],
+  "正在读取插件目录…": ["Loading plugin catalog…", "正在讀取外掛目錄…"],
+  "无法读取插件目录。": [
+    "Could not load the plugin catalog.",
+    "無法讀取外掛目錄。",
+  ],
+  "没有匹配的插件。": ["No matching plugins.", "找不到符合的外掛。"],
+  "打开一个项目后可以查看该项目的技能目录。": [
+    "Open a project to see its skill catalog.",
+    "開啟專案後可以檢視它的技能目錄。",
+  ],
+  管理插件: ["Manage plugin", "管理外掛"],
+  由插件托管: ["Managed by a plugin", "由外掛管理"],
+  "本机受保护的凭证存储不可用。": [
+    "Protected credential storage is unavailable.",
+    "無法使用本機受保護的憑證儲存空間。",
+  ],
+  "同名的手动 MCP 服务仍在使用。没有修改该服务。": [
+    "A manually configured MCP server uses this name. It was not changed.",
+    "已有同名的手動 MCP 服務。該服務未變更。",
+  ],
+  "连接测试通过。": ["Connection test passed.", "連線測試通過。"],
+  "连接测试未通过。可重试或检查网络与 API Key。": [
+    "Connection test failed. Retry or check the network and API key.",
+    "連線測試未通過。可重試或檢查網路與 API Key。",
+  ],
+  "插件已安装并启用。": ["Plugin installed and enabled.", "外掛已安裝並啟用。"],
+  "插件已启用。": ["Plugin enabled.", "外掛已啟用。"],
+  "插件已停用。保存的凭证已保留。": [
+    "Plugin disabled. Saved credentials were kept.",
+    "外掛已停用。已儲存的憑證仍保留。",
+  ],
+  "插件已卸载。": ["Plugin uninstalled.", "外掛已解除安裝。"],
+  "API Key 已保存。": ["API key saved.", "API Key 已儲存。"],
+  "已移除 API Key，将使用匿名连接。": [
+    "API key removed. Connections will use anonymous access.",
+    "已移除 API Key，將使用匿名連線。",
+  ],
+  "正在处理…": ["Working…", "正在處理…"],
+  不可用: ["Unavailable", "無法使用"],
+  连接失败: ["Connection failed", "連線失敗"],
+  全部: ["All", "全部"],
+  配置: ["Configure", "設定"],
+  清理未完成: ["Cleanup incomplete", "清理未完成"],
+  "清理未完成，可重新执行卸载。": [
+    "Cleanup did not finish. Run uninstall again to complete it.",
+    "清理未完成，可重新執行解除安裝。",
+  ],
+  "提供库和框架的最新文档与代码示例。": [
+    "Up-to-date documentation and code examples for libraries and frameworks.",
+    "提供程式庫與框架的最新文件和程式碼範例。",
+  ],
+  "修改前按对应版本的文档核对库 API、框架行为与代码示例。": [
+    "Verify current library APIs, framework behavior and code examples against versioned documentation before making changes.",
+    "修改前依照對應版本的文件核對程式庫 API、框架行為和程式碼範例。",
+  ],
+  "不填也能连接。添加 API Key 可提高限额。": [
+    "A key is optional and can increase rate limits.",
+    "不填也能連線。新增 API Key 可提高限額。",
+  ],
+  "当前项目禁止联网。未发送测试请求。请开启项目的网络访问后重试。": [
+    "This project disallows network access. No test request was sent. Enable network access for the project, then retry.",
+    "目前專案禁止連線。未傳送測試請求。請開啟專案的網路存取後重試。",
+  ],
 };
 export function settingsText(key: string) {
   const value = settingsCatalog[key];

@@ -1,0 +1,264 @@
+.clew-extension-settings {
+  display: grid;
+  gap: 15px;
+  min-width: 0;
+}
+.clew-extension-settings > header h2 {
+  margin: 0;
+}
+.clew-extension-settings > header p {
+  color: var(--settings-row-muted);
+  margin: 5px 0 0;
+}
+.clew-extension-tabs,
+.clew-plugin-filters {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px;
+  border: 1px solid var(--settings-row-line);
+  background: var(--settings-control-fill);
+  border-radius: 10px;
+}
+.clew-extension-tabs button,
+.clew-plugin-filters button {
+  border: 0;
+  background: none;
+  border-radius: 6px;
+  white-space: nowrap;
+  color: var(--settings-row-muted);
+  padding: 6px 12px;
+}
+.clew-extension-tabs button[aria-selected="true"],
+.clew-plugin-filters button[aria-pressed="true"] {
+  color: var(--settings-row-ink);
+  background: var(--settings-page-fill);
+  box-shadow: 0 1px 2px
+    color-mix(in srgb, var(--settings-row-ink) 15%, transparent);
+}
+.clew-plugin-toolbar,
+.clew-plugin-detail-top,
+.clew-plugin-card-ident,
+.clew-plugin-card-foot,
+.clew-plugin-title,
+.clew-plugin-footer,
+.clew-plugin-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.clew-plugin-toolbar {
+  flex-wrap: wrap;
+  margin: 3px 0 18px;
+}
+.clew-plugin-toolbar .search-box {
+  flex: 1 1 225px;
+}
+.clew-plugin-filters {
+  padding: 2px;
+}
+.clew-plugin-item,
+.clew-plugin-catalog-card {
+  min-width: 0;
+  color: inherit;
+  text-align: left;
+}
+.clew-plugin-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+.clew-plugin-item:hover strong {
+  text-decoration: underline;
+}
+.clew-plugin-copy {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+.clew-plugin-icon {
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--settings-control-fill);
+  color: var(--settings-row-ink);
+}
+.clew-plugin-title {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.clew-plugin-badge {
+  flex: none;
+  display: inline-flex;
+  white-space: nowrap;
+  align-items: center;
+  gap: 5px;
+  border-radius: 999px;
+  padding: 3px 7px;
+  color: var(--settings-row-muted);
+  background: var(--settings-control-fill);
+  font-size: 11px;
+  line-height: 1.15;
+}
+.clew-plugin-badge::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.clew-plugin-badge.positive {
+  color: var(--intent-positive);
+  background: var(--intent-add-tint);
+}
+.clew-plugin-badge.warning {
+  color: var(--intent-warn);
+  background: var(--intent-warn-tint);
+}
+.clew-plugin-catalog {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.clew-plugin-catalog-card {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: 13px !important;
+}
+.clew-plugin-catalog-card:hover:not(:disabled) {
+  border-color: var(--workbench-focus);
+}
+.clew-plugin-card-ident small {
+  display: block;
+  font-size: 11px;
+}
+.clew-plugin-card-action {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.clew-plugin-card-foot {
+  justify-content: space-between;
+  font-size: 11px;
+}
+.clew-plugin-card-ident small,
+.clew-plugin-card-foot,
+.clew-plugin-muted {
+  color: var(--settings-row-muted);
+}
+.clew-plugin-detail {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.clew-plugin-detail-top {
+  justify-content: space-between;
+}
+.clew-plugin-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: 0;
+  color: inherit;
+  padding: 5px 0;
+}
+.clew-plugin-back:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.clew-plugin-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 7px 0;
+}
+.clew-plugin-heading h2 {
+  margin: 0;
+}
+.clew-plugin-heading p {
+  margin: 4px 0 5px;
+}
+.clew-plugin-detail .cba-settings-area > h3 {
+  margin: 0 0 7px;
+}
+.clew-plugin-endpoint,
+.clew-plugin-tools code {
+  overflow-wrap: anywhere;
+}
+.clew-plugin-key {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+}
+.clew-plugin-key-field {
+  min-width: 0;
+}
+.clew-plugin-tools {
+  padding: 8px 14px;
+}
+.clew-plugin-tools ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 20px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.clew-plugin-tools li {
+  margin: 0;
+}
+.clew-plugin-confirm {
+  background: var(--intent-danger-tint);
+  border: 1px solid var(--intent-danger);
+  padding: 10px 12px;
+  border-radius: 8px;
+}
+.clew-plugin-confirm h3,
+.clew-plugin-confirm p {
+  margin: 0 0 6px;
+}
+.clew-plugin-footer {
+  justify-content: space-between;
+}
+.clew-plugin-footer > :last-child {
+  margin-left: auto;
+}
+.clew-plugin-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.clew-plugin-detail .cba-settings-danger {
+  border: 1px solid var(--intent-danger);
+  border-radius: 6px;
+  padding: 6px 9px;
+  color: var(--intent-danger);
+  background: transparent;
+}
+.clew-plugin-detail .cba-settings-danger:hover:not(:disabled) {
+  background: var(--intent-danger-tint);
+}
+@media (max-width: 670px) {
+  .clew-plugin-catalog {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .clew-plugin-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.clew-plugin-toolbar .search-box {
+  margin: 0;
+}
+.clew-extension-settings
+  [role="tabpanel"]
+  > .cba-settings-area
+  + .cba-settings-area {
+  margin-top: 16px;
+}

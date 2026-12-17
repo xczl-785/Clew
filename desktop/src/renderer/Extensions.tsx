@@ -3,7 +3,7 @@ import { ComposerCandidatePopup } from "./ComposerCandidatePopup";
 import { useEffect, useId, useRef, useState } from "react";
 import { Dialog, Icon } from "./parts";
 import "./extensions.css";
-import { tr, useI18n } from "./i18n";
+import { tr, translate, useI18n } from "./i18n";
 
 import { Skills } from "./SkillsPanel";
 
@@ -14,9 +14,14 @@ const sources: Record<string, string> = {
   project: "项目",
   user: "用户",
   extra: "额外目录",
+  plugin: "由插件托管",
 };
 export const skillSourceLabel = (source: string) =>
-  Object.hasOwn(sources, source) ? tr(sources[source]!) : source;
+  source === "plugin"
+    ? translate("由插件托管", "Managed by a plugin", "由外掛管理")
+    : Object.hasOwn(sources, source)
+      ? tr(sources[source]!)
+      : source;
 export function useLoad<T>(
   fetch: () => Promise<T>,
   deps: (string | number)[],

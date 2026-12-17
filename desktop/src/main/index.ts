@@ -47,6 +47,7 @@ import {
 } from "./chatgpt-login.ts";
 import { createModelSetupHandlers } from "./model-settings.ts";
 import { createMcpSettingsHandlers } from "./mcp-settings.ts";
+import { createPluginSettingsHandlers } from "./plugin-settings.ts";
 import { checkedWebLink } from "./web-link.ts";
 import { sameProject } from "./identity.ts";
 import { Peer, query, startMcpLogin, startMcpProbe } from "./transport.ts";
@@ -1261,6 +1262,14 @@ function routes() {
     protectedInput: () =>
       (protectedKeyInput ??= new ProtectedKeyInput(modelSettingsWindow())),
   });
+  const plugins = createPluginSettingsHandlers({
+    resolveRepo: modelSettingsRepo,
+    checkRepo: mcpRegisteredRepo,
+    owner: modelSettingsWindow,
+    query: (request) => query(bin, request),
+    protectedInput: () =>
+      (protectedKeyInput ??= new ProtectedKeyInput(modelSettingsWindow())),
+  });
   const account = createChatgptLoginHandlers({
     platform: process.platform,
     repo: modelSettingsRepo,
@@ -1282,6 +1291,7 @@ function routes() {
     ...models,
     ...account.routes,
     ...mcp.routes,
+    ...plugins,
     ...createWorkspaceFileRoutes({
       projectPath: (id) => project(id).path,
       text,

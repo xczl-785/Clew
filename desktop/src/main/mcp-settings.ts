@@ -190,6 +190,12 @@ function visibleSnapshot(raw: unknown): McpSettings {
           enabledTools: tools(row.enabledTools),
           allowResources: boolean(row.allowResources),
         };
+        if (row.owner !== undefined) {
+          const owner = literal(row.owner, 128);
+          if (owner !== "manual" && !/^plugin:[a-z0-9][a-z0-9_-]*$/.test(owner))
+            throw invalid();
+          out.owner = owner;
+        }
         if (row.transport === "streamable_http") {
           const origin = literal(row.httpOrigin, 2048);
           const url = new URL(origin);

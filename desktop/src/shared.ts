@@ -480,6 +480,38 @@ export type McpEdit =
     }
   | { action: "setEnabled"; id: string; enabled: boolean }
   | { action: "remove"; id: string };
+export type PluginAction =
+  | "install"
+  | "enable"
+  | "disable"
+  | "uninstall"
+  | "credential_save"
+  | "credential_clear";
+export type PluginSettings = {
+  version: string;
+  items: {
+    id: string;
+    name: string;
+    description: string;
+    version: string;
+    homepage?: string;
+    installed: boolean;
+    enabled: boolean;
+    hasCredential: boolean;
+    status: "not_installed" | "enabled" | "connected" | "disabled" | "error";
+    mcpStatus:
+      "unavailable" | "not_checked" | "connected" | "error" | "disabled";
+    skillStatus: "mounted" | "disabled" | "not_installed" | "error";
+    diagnostic?: string;
+    mcp: {
+      id: string;
+      transport: "streamable_http";
+      endpoint: string;
+      enabledTools: string[];
+    };
+    skill: { name: string; description: string };
+  }[];
+};
 export type McpSettings = {
   version: string;
   servers: {
@@ -488,6 +520,7 @@ export type McpSettings = {
     enabled: boolean;
     enabledTools: string[];
     allowResources: boolean;
+    owner?: string;
     /** An HTTP origin only. Saved full path and local launch data are write-only. */
     httpOrigin?: string;
     authorization?: McpAuthorization;
@@ -841,6 +874,7 @@ export interface DesktopAPI {
       shortDescription: string;
       description: string;
       source: string;
+      pluginId?: string;
       origin: string | null;
       enabled: boolean;
       implicit: boolean;
@@ -885,6 +919,25 @@ export interface DesktopAPI {
     limit?: number,
   ): Promise<History>;
   chooseReference(projectId: string): Promise<string | null>;
+  pluginsSettings(projectId?: string): Promise<PluginSettings>;
+  pluginsWrite(
+    projectId: string | undefined,
+    version: string,
+    pluginId: string,
+    action: PluginAction,
+  ): Promise<PluginSettings>;
+  pluginsCheck(
+    projectId: string,
+    version: string,
+    pluginId: string,
+  ): Promise<PluginSettings>;
+  pluginProtectedKeyMount(
+    projectId: string | undefined,
+    version: string,
+    pluginId: string,
+    fieldId: string,
+    bounds: KeyFieldBounds,
+  ): Promise<KeyFieldState>;
   mcpSettings(projectId?: string): Promise<McpSettings>;
   mcpRuntimeStatus(sessionId: string): Promise<McpRuntimeStatus>;
   mcpWrite(

@@ -1,4 +1,5 @@
 import { tr, useI18n } from "./i18n";
+import { settingsText as st } from "./settings-locales";
 import { LanguageSettings } from "./LanguageSettings";
 import {
   type KeyboardEvent,
@@ -27,7 +28,7 @@ const sections = [
   { id: "display", title: "外观", icon: "sun" },
   { id: "rules", title: "全局指令", icon: "rules" },
   { id: "models", title: "模型与接入", icon: "layers" },
-  { id: "mcp", title: "MCP 服务", icon: "plug" },
+  { id: "mcp", title: "扩展与插件", icon: "plug" },
   { id: "permissions", title: "权限与安全", icon: "lock" },
   { id: "archives", title: "已归档会话", icon: "archive" },
 ] as const;
@@ -469,7 +470,7 @@ export function SettingsPane({
               }}
             >
               <SettingsNavIcon icon={item.icon} />
-              <span>{tr(item.title)}</span>
+              <span>{item.id === "mcp" ? st(item.title) : tr(item.title)}</span>
             </button>
           ))}
         </div>
