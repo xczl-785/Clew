@@ -1267,6 +1267,8 @@ function routes() {
     checkRepo: mcpRegisteredRepo,
     owner: modelSettingsWindow,
     query: (request) => query(bin, request),
+    startOAuth: mcp.startPluginLogin,
+    cancelOAuth: mcp.routes.mcpCancelLogin,
     protectedInput: () =>
       (protectedKeyInput ??= new ProtectedKeyInput(modelSettingsWindow())),
   });

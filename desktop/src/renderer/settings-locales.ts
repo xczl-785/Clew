@@ -1061,14 +1061,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "Cleanup did not finish. Run uninstall again to complete it.",
     "清理未完成，可重新執行解除安裝。",
   ],
-  "提供库和框架的最新文档与代码示例。": [
-    "Up-to-date documentation and code examples for libraries and frameworks.",
-    "提供程式庫與框架的最新文件和程式碼範例。",
-  ],
-  "修改前按对应版本的文档核对库 API、框架行为与代码示例。": [
-    "Verify current library APIs, framework behavior and code examples against versioned documentation before making changes.",
-    "修改前依照對應版本的文件核對程式庫 API、框架行為和程式碼範例。",
-  ],
   "不填也能连接。添加 API Key 可提高限额。": [
     "A key is optional and can increase rate limits.",
     "不填也能連線。新增 API Key 可提高限額。",
@@ -1076,6 +1068,82 @@ export const settingsCatalog: Record<string, [string, string]> = {
   "当前项目禁止联网。未发送测试请求。请开启项目的网络访问后重试。": [
     "This project disallows network access. No test request was sent. Enable network access for the project, then retry.",
     "目前專案禁止連線。未傳送測試請求。請開啟專案的網路存取後重試。",
+  ],
+  "API Key 可选": ["Optional API key", "API Key 選用"],
+  "需要 PAT": ["PAT required", "需要 PAT"],
+  "OAuth 授权": ["OAuth authorization", "OAuth 授權"],
+  待配置: ["Setup required", "待設定"],
+  授权已失效: ["Authorization expired", "授權已失效"],
+  "授权已失效，请重新授权。": [
+    "Authorization expired. Sign in again.",
+    "授權已失效，請重新授權。",
+  ],
+  "请先完成鉴权，再测试连接。": [
+    "Set up authentication before testing the connection.",
+    "請先完成驗證，再測試連線。",
+  ],
+  本机授权不可用: ["Local authorization unavailable", "本機授權無法使用"],
+  "个人访问令牌（PAT）": ["Personal access token (PAT)", "個人存取權杖（PAT）"],
+  "已保存 PAT": ["PAT saved", "已儲存 PAT"],
+  "尚未配置 PAT": ["PAT not configured", "尚未設定 PAT"],
+  "建议使用细粒度 PAT，仅授予所需仓库与权限。PAT 会存入系统的受保护凭据库。": [
+    "Use a fine-grained PAT limited to the repositories and permissions you need. The PAT is saved in protected system storage.",
+    "建議使用細粒度 PAT，僅授予所需的儲存庫和權限。PAT 會存入系統的受保護憑證庫。",
+  ],
+  "本机 gh CLI": ["Local gh CLI", "本機 gh CLI"],
+  尚未检查: ["Not checked", "尚未檢查"],
+  "未找到 gh CLI": ["gh CLI not found", "找不到 gh CLI"],
+  "gh 尚未登录": ["gh not signed in", "gh 尚未登入"],
+  "gh 已登录": ["gh signed in", "gh 已登入"],
+  "无法读取 gh 状态": ["Could not read gh status", "無法讀取 gh 狀態"],
+  "检查可能联网，不会登录或更改 gh 配置。": [
+    "The check may use the network. It does not sign in or change gh configuration.",
+    "檢查可能連線，不會登入或變更 gh 設定。",
+  ],
+  "检查 gh 状态": ["Check gh status", "檢查 gh 狀態"],
+  "正在等待浏览器授权…": [
+    "Waiting for browser authorization…",
+    "正在等待瀏覽器授權…",
+  ],
+  已授权: ["Authorized", "已授權"],
+  "打开项目后可以授权。": [
+    "Open a project to authorize access.",
+    "開啟專案後可以授權。",
+  ],
+  "通过系统浏览器授权，可在此断开。": [
+    "Authorize in your browser. Revoke this connection here.",
+    "透過系統瀏覽器授權，可在此中斷連線。",
+  ],
+  登录并授权: ["Sign in and authorize", "登入並授權"],
+  重新连接: ["Reconnect", "重新連線"],
+  断开授权: ["Disconnect authorization", "中斷授權"],
+  插件选项: ["Plugin options", "外掛選項"],
+  安装插件: ["Install plugin", "安裝外掛"],
+  "已移除 PAT。": ["PAT removed.", "已移除 PAT。"],
+  "PAT 已保存。": ["PAT saved.", "PAT 已儲存。"],
+  "插件选项已保存。": ["Plugin options saved.", "外掛選項已儲存。"],
+  "已断开授权。": ["Authorization disconnected.", "已中斷授權。"],
+  "已完成授权。": ["Authorization complete.", "已完成授權。"],
+  "未能完成授权，请重试。": [
+    "Could not complete authorization. Try again.",
+    "未能完成授權，請重試。",
+  ],
+  "未能取消授权。": ["Could not cancel authorization.", "未能取消授權。"],
+  使用只读权限: ["Read-only access", "使用唯讀權限"],
+  工具集: ["Toolsets", "工具集"],
+  更换: ["Replace", "更換"],
+  重试清理: ["Retry cleanup", "重試清理"],
+  "手动配置的 MCP 服务已达到 8 个上限。": [
+    "The limit of eight manually configured MCP servers has been reached.",
+    "手動設定的 MCP 服務已達八個上限。",
+  ],
+  "项目禁止联网，未检查 gh 状态": [
+    "Project network access is blocked; gh status was not checked",
+    "專案禁止連線，未檢查 gh 狀態",
+  ],
+  "当前平台不支持 OAuth 登录": [
+    "OAuth sign-in is not supported on this platform",
+    "目前平台不支援 OAuth 登入",
   ],
 };
 export function settingsText(key: string) {

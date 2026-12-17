@@ -262,3 +262,30 @@
   + .cba-settings-area {
   margin-top: 16px;
 }
+
+.clew-plugin-option {
+  border: 0;
+  padding: 10px 14px 13px;
+  margin: 0;
+  min-width: 0;
+}
+.clew-plugin-option legend {
+  padding: 0;
+  font-weight: 550;
+}
+.clew-plugin-option-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 7px;
+}
+.clew-plugin-option-choices label {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+@media (min-width: 1030px) {
+  .clew-plugin-catalog {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

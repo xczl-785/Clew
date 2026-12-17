@@ -374,3 +374,69 @@ test("probe resource result is a confirmed declaration; unknown or unconfirmed m
   f.launch().c.resolve();
   await failed;
 });
+
+test("MCP settings keeps eight manual plus all plugin-owned rows separate", async () => {
+  const f = fixture();
+  const manual = Array.from({ length: 8 }, (_, i) => ({
+    ...local,
+    id: "manual-" + i,
+  }));
+  const managed = ["context7", "github", "notion"].map((id) => ({
+    ...online,
+    id: "clew_" + id,
+    owner: "plugin:" + id,
+  }));
+  f.settings({ version, servers: [...manual, ...managed] });
+  const result = await f.routes.mcpSettings(undefined);
+  assert.equal(result.servers.filter((item) => !item.owner).length, 8);
+  assert.deepEqual(
+    result.servers.slice(-3).map((item) => item.owner),
+    managed.map((item) => item.owner),
+  );
+});
+
+test("OAuth handoff never switches ownership between a plugin and a same-name manual service", async () => {
+  const f = fixture();
+  const collision = {
+    ...online,
+    id: "clew_notion",
+    authorization: "signedOut",
+    owner: "manual",
+  };
+  f.settings({ version, servers: [collision] });
+  await assert.rejects(
+    f.startPluginLogin("registered", version, "clew_notion", "notion"),
+    /mcp_plugin_owner_mismatch/,
+  );
+  assert.equal(f.calls.filter(([op]) => op === "login-private-pipe").length, 0);
+  const managed = { ...collision, owner: "plugin:notion" };
+  f.settings({ version, servers: [managed] });
+  await assert.rejects(
+    f.routes.mcpLogin("registered", version, "clew_notion"),
+    /mcp_plugin_owner_mismatch/,
+  );
+  await assert.rejects(
+    f.routes.mcpLogin("registered", version, "clew_notion", "notion"),
+    /invalid_mcp_edit/,
+  );
+  await assert.rejects(
+    f.routes.mcpLogout("registered", version, "clew_notion"),
+    /mcp_plugin_managed/,
+  );
+  const result = f.startPluginLogin(
+    "registered",
+    version,
+    "clew_notion",
+    "notion",
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(f.calls.find(([op]) => op === "login-private-pipe")[1], {
+    repo: "/synthetic/registered",
+    version,
+    id: "clew_notion",
+    pluginId: "notion",
+  });
+  f.launch().r.resolve({ version, servers: [managed] });
+  f.launch().c.resolve();
+  await result;
+});

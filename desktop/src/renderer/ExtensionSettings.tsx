@@ -8,8 +8,13 @@ import {
   useRef,
   useState,
 } from "react";
-import type { PluginAction, PluginSettings } from "../shared";
-import { useI18n } from "./i18n";
+import type {
+  PluginAction,
+  PluginGhStatus,
+  PluginOptionValue,
+  PluginSettings,
+} from "../shared";
+import { languageState, useI18n } from "./i18n";
 import { settingsText as st } from "./settings-locales";
 import { Icon } from "./parts";
 import { McpSettingsPane } from "./McpSettingsPane";
@@ -24,19 +29,28 @@ const tabs = [
 ] as const;
 export type ExtensionTab = (typeof tabs)[number]["id"];
 type Plugin = PluginSettings["items"][number];
+type DetailAction = PluginAction | "probe_gh";
 
-const builtinCopy = new Map([
-  [
-    "Up-to-date documentation and code examples for libraries and frameworks.",
-    "提供库和框架的最新文档与代码示例。",
-  ],
-  [
-    "Verify current library APIs, framework behavior and code examples against versioned documentation before making changes.",
-    "修改前按对应版本的文档核对库 API、框架行为与代码示例。",
-  ],
-]);
-const catalogCopy = (copy: string) => st(builtinCopy.get(copy) ?? copy);
-function PluginIcon() {
+const authLabels = {
+  optionalKey: "API Key 可选",
+  requiredKey: "需要 PAT",
+  oauth: "OAuth 授权",
+} as const;
+const ghLabels = {
+  notChecked: "尚未检查",
+  notInstalled: "未找到 gh CLI",
+  notAuthenticated: "gh 尚未登录",
+  authenticated: "gh 已登录",
+  unavailable: "无法读取 gh 状态",
+  networkDenied: "项目禁止联网，未检查 gh 状态",
+} as const;
+
+const catalogText = (copy: string, zh?: string) =>
+  languageState().locale === "en" ? copy : (zh ?? copy);
+const pluginCopy = (plugin: Plugin) =>
+  catalogText(plugin.description, plugin.descriptionZh);
+
+function PluginIcon({ name }: { name: string }) {
   return (
     <span className="clew-plugin-icon" aria-hidden="true">
       <svg
@@ -49,7 +63,23 @@ function PluginIcon() {
         strokeLinecap="round"
         strokeLinejoin="round"
       >
-        <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+        {name === "github" ? (
+          <>
+            <path d="M9 19c-4 1-4-2-5-2m10 4v-3a3 3 0 0 0-1-2c3-.3 5-1.4 5-5a4 4 0 0 0-1-3 4 4 0 0 0-.1-3s-1-.3-3 1a10 10 0 0 0-5 0C7 5 6 5 6 5a4 4 0 0 0 0 3 4 4 0 0 0-1 3c0 3.6 2.2 4.7 5 5a3 3 0 0 0-1 2v3" />
+            <circle cx="12" cy="12" r="11" />
+          </>
+        ) : name === "notion" ? (
+          <>
+            <rect x="4" y="4" width="16" height="16" rx="2" />
+            <path d="M9 16V8l6 8V8" />
+          </>
+        ) : name === "documentation" ||
+          name === "book" ||
+          name === "context7" ? (
+          <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+        ) : (
+          <path d="M9 7V3m6 4V3M6 7h12m-2 0v4a4 4 0 0 1-8 0V7m4 8v6" />
+        )}
       </svg>
     </span>
   );
@@ -61,6 +91,8 @@ const pluginStates = {
   connected: "已连接",
   disabled: "已停用",
   error: "连接有问题",
+  needs_setup: "待配置",
+  auth_expired: "授权已失效",
 } as const;
 const mcpStates = {
   unavailable: "不可用",
@@ -68,6 +100,8 @@ const mcpStates = {
   connected: "已连接",
   error: "连接失败",
   disabled: "已停用",
+  needs_setup: "待配置",
+  auth_expired: "授权已失效",
 } as const;
 const skillStates = {
   mounted: "已加载",
@@ -101,12 +135,15 @@ function PluginBadge({ value }: { value: Plugin }) {
   return (
     <Badge
       text={
-        value.diagnostic === "plugin_cleanup_pending"
+        value.cleanupPending || value.diagnostic === "plugin_cleanup_pending"
           ? "清理未完成"
           : pluginStates[value.status]
       }
       positive={value.status === "connected" || value.status === "enabled"}
-      warning={value.status === "error"}
+      warning={
+        value.cleanupPending ||
+        ["error", "needs_setup", "auth_expired"].includes(value.status)
+      }
     />
   );
 }
@@ -115,6 +152,8 @@ const networkDenied =
   "当前项目禁止联网。未发送测试请求。请开启项目的网络访问后重试。";
 function checkMessage(plugin?: Plugin) {
   if (plugin?.mcpStatus === "connected") return st("连接测试通过。");
+  if (plugin?.status === "needs_setup") return st("请先完成鉴权，再测试连接。");
+  if (plugin?.status === "auth_expired") return st("授权已失效，请重新授权。");
   if (plugin?.diagnostic === "McpAccessDenied") return st(networkDenied);
   if (plugin?.diagnostic === "plugin_mcp_owner_conflict")
     return st("同名的手动 MCP 服务仍在使用。没有修改该服务。");
@@ -142,17 +181,55 @@ function PluginDetails({
   pending,
   action,
   check,
+  authorize,
+  cancelAuthorization,
+  disconnectAuthorization,
+  authorizing,
   back,
 }: {
   plugin: Plugin;
   version: string;
   projectId?: string;
   pending: boolean;
-  action: (kind: PluginAction) => Promise<boolean>;
+  action: (
+    kind: DetailAction,
+    options?: Record<string, PluginOptionValue>,
+  ) => Promise<boolean>;
   check: () => Promise<boolean>;
+  authorize: () => void;
+  cancelAuthorization: () => void;
+  disconnectAuthorization: () => void;
+  authorizing: boolean;
   back: () => void;
 }) {
   const api = window.clew;
+  const required = plugin.authKind === "requiredKey";
+  const credentialName = required ? "PAT" : "API Key";
+  const oauth = plugin.authKind === "oauth";
+  const connected =
+    (plugin.authorization === "authorized" ||
+      (plugin.authorization === undefined && plugin.hasCredential)) &&
+    plugin.status !== "auth_expired";
+  const expired =
+    plugin.authorization === "expired" || plugin.status === "auth_expired";
+  const oauthUnavailable = plugin.authorization === "unavailable";
+  const canStartOAuth =
+    plugin.authorization === "signedOut" || plugin.authorization === "expired";
+  const authTitle = authorizing
+    ? "正在等待浏览器授权…"
+    : oauthUnavailable
+      ? plugin.diagnostic === "plugin_oauth_platform_unsupported"
+        ? "当前平台不支持 OAuth 登录"
+        : "本机授权不可用"
+      : expired
+        ? "授权已失效"
+        : connected
+          ? "已授权"
+          : "尚未授权";
+
+  const ghStatus = plugin.localCli
+    ? (plugin.ghStatus ?? "notChecked")
+    : undefined;
   const [editingKey, setEditingKey] = useState(false);
   const [hasDraft, setHasDraft] = useState(false);
   const [confirmUninstall, setConfirmUninstall] = useState(false);
@@ -203,30 +280,28 @@ function PluginDetails({
           <Icon n="back" size={15} />
           {st("返回扩展与插件")}
         </button>
-        {plugin.installed && (
+        {(plugin.installed || plugin.cleanupPending) && (
           <button
             type="button"
             className="cba-settings-danger"
             onClick={() => setConfirmUninstall(true)}
             disabled={pending || confirmUninstall}
           >
-            {st("卸载插件")}
+            {st(plugin.cleanupPending ? "重试清理" : "卸载插件")}
           </button>
         )}
       </div>
       <header className="clew-plugin-heading">
-        <PluginIcon />
+        <PluginIcon name={plugin.icon} />
         <div>
           <div className="clew-plugin-title">
             <h2 tabIndex={-1} ref={heading}>
               {plugin.name}
             </h2>
-            <Badge text="无需 API Key" />
+            <Badge text={authLabels[plugin.authKind]} />
             <span className="clew-plugin-muted">v{plugin.version}</span>
           </div>
-          <p className="cba-settings-row-description">
-            {catalogCopy(plugin.description)}
-          </p>
+          <p className="cba-settings-row-description">{pluginCopy(plugin)}</p>
           <PluginBadge value={plugin} />
         </div>
       </header>
@@ -278,37 +353,42 @@ function PluginDetails({
             <Badge
               text={plugin.installed ? mcpStates[plugin.mcpStatus] : "未安装"}
               positive={plugin.mcpStatus === "connected"}
-              warning={plugin.mcpStatus === "error"}
+              warning={["error", "needs_setup", "auth_expired"].includes(
+                plugin.mcpStatus,
+              )}
             />
           </div>
-          <div className="cba-settings-row">
-            <div className="cba-settings-row-copy">
-              <div className="cba-settings-row-title">
-                Skill · <code>{"$" + plugin.skill.name}</code>
+          {plugin.skill && (
+            <div className="cba-settings-row">
+              <div className="cba-settings-row-copy">
+                <div className="cba-settings-row-title">
+                  Skill · <code>{"$" + plugin.skill.name}</code>
+                </div>
+                <p className="cba-settings-row-description">
+                  {plugin.skill.description}
+                </p>
               </div>
-              <p className="cba-settings-row-description">
-                {catalogCopy(plugin.skill.description)}
-              </p>
+              <Badge
+                text={skillStates[plugin.skillStatus]}
+                positive={plugin.skillStatus === "mounted"}
+                warning={plugin.skillStatus === "error"}
+              />
             </div>
-            <Badge
-              text={skillStates[plugin.skillStatus]}
-              positive={plugin.skillStatus === "mounted"}
-              warning={plugin.skillStatus === "error"}
-            />
-          </div>
+          )}
         </div>
         {plugin.diagnostic === "plugin_mcp_owner_conflict" && (
           <p className="cba-settings-footnote">
             {st("同名的手动 MCP 服务仍在使用。没有修改该服务。")}
           </p>
         )}
-        {plugin.diagnostic === "plugin_cleanup_pending" && (
+        {(plugin.cleanupPending ||
+          plugin.diagnostic === "plugin_cleanup_pending") && (
           <p className="cba-settings-footnote">
             {st("清理未完成，可重新执行卸载。")}
           </p>
         )}
         {plugin.enabled &&
-          plugin.mcpStatus === "error" &&
+          ["error", "needs_setup", "auth_expired"].includes(plugin.mcpStatus) &&
           plugin.skillStatus === "mounted" && (
             <p className="cba-settings-footnote">
               {st("MCP 未连接，配套技能仍可使用。")}
@@ -316,80 +396,252 @@ function PluginDetails({
           )}
       </section>
 
-      <section className="cba-settings-area">
-        <h3>{st("API Key（可选）")}</h3>
-        <div className="cba-settings-card cba-settings-group">
-          <div className="cba-settings-row">
-            <div className="cba-settings-row-copy">
-              <div className="cba-settings-row-title">
-                {st(plugin.hasCredential ? "已保存 API Key" : "使用匿名连接")}
+      {!oauth && (
+        <section className="cba-settings-area" data-testid="plugin-key-section">
+          <h3>{st(required ? "个人访问令牌（PAT）" : "API Key（可选）")}</h3>
+          <div className="cba-settings-card cba-settings-group">
+            <div className="cba-settings-row">
+              <div className="cba-settings-row-copy">
+                <div className="cba-settings-row-title">
+                  {st(
+                    plugin.hasCredential
+                      ? required
+                        ? "已保存 PAT"
+                        : "已保存 API Key"
+                      : required
+                        ? "尚未配置 PAT"
+                        : "使用匿名连接",
+                  )}
+                </div>
+                <p className="cba-settings-row-description">
+                  {st(
+                    required
+                      ? "建议使用细粒度 PAT，仅授予所需仓库与权限。PAT 会存入系统的受保护凭据库。"
+                      : "不填也能连接。添加 API Key 可提高限额。",
+                  )}
+                </p>
               </div>
-              <p className="cba-settings-row-description">
-                {st("不填也能连接。添加 API Key 可提高限额。")}
-              </p>
-            </div>
-            {plugin.installed && !editingKey && (
-              <div className="cba-settings-row-control">
-                <button
-                  type="button"
-                  className="cba-settings-secondary"
-                  disabled={pending}
-                  onClick={() => setEditingKey(true)}
-                >
-                  {st(plugin.hasCredential ? "更换 API Key" : "添加 API Key")}
-                </button>
-                {plugin.hasCredential && (
+              {plugin.installed && !editingKey && (
+                <div className="cba-settings-row-control">
                   <button
                     type="button"
-                    className="clew-plugin-back"
+                    className="cba-settings-secondary"
                     disabled={pending}
-                    onClick={() => void action("credential_clear")}
+                    onClick={() => setEditingKey(true)}
                   >
-                    {st("移除 Key")}
+                    {st(plugin.hasCredential ? "更换" : "添加")}{" "}
+                    {credentialName}
                   </button>
-                )}
-              </div>
+                  {plugin.hasCredential && (
+                    <button
+                      type="button"
+                      className="clew-plugin-back"
+                      disabled={pending}
+                      onClick={() => void action("credential_clear")}
+                    >
+                      {st("移除")} {credentialName}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+            {editingKey && plugin.installed && (
+              <form
+                className="clew-plugin-key"
+                onSubmit={(event) => void saveKey(event)}
+              >
+                <div className="clew-plugin-key-field">
+                  <ProtectedKeyField
+                    api={protectedAPI}
+                    projectId={projectId}
+                    version={version}
+                    draft={{ serviceId: plugin.id }}
+                    pat={required}
+                    disabled={pending}
+                    onChange={setHasDraft}
+                  />
+                </div>
+                <div className="clew-plugin-actions">
+                  <button
+                    type="button"
+                    className="cba-settings-secondary"
+                    disabled={pending}
+                    onClick={() => {
+                      setEditingKey(false);
+                      setHasDraft(false);
+                    }}
+                  >
+                    {st("取消")}
+                  </button>
+                  <button
+                    type="submit"
+                    className="cba-settings-primary"
+                    disabled={!hasDraft || pending}
+                  >
+                    {st("保存")} {credentialName}
+                  </button>
+                </div>
+              </form>
             )}
           </div>
-          {editingKey && plugin.installed && (
-            <form
-              className="clew-plugin-key"
-              onSubmit={(event) => void saveKey(event)}
-            >
-              <div className="clew-plugin-key-field">
-                <ProtectedKeyField
-                  api={protectedAPI}
-                  projectId={projectId}
-                  version={version}
-                  draft={{ serviceId: plugin.id }}
-                  disabled={pending}
-                  onChange={setHasDraft}
-                />
+        </section>
+      )}
+
+      {ghStatus && (
+        <section className="cba-settings-area" data-testid="plugin-gh-section">
+          <h3>{st("本机 gh CLI")}</h3>
+          <div className="cba-settings-card cba-settings-row">
+            <div className="cba-settings-row-copy">
+              <div className="cba-settings-row-title">
+                {st(ghLabels[ghStatus])}
               </div>
-              <div className="clew-plugin-actions">
+              <p className="cba-settings-row-description">
+                {st("检查可能联网，不会登录或更改 gh 配置。")}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="cba-settings-secondary"
+              disabled={pending || !plugin.installed}
+              onClick={() => void action("probe_gh")}
+            >
+              {st("检查 gh 状态")}
+            </button>
+          </div>
+        </section>
+      )}
+
+      {oauth && (
+        <section
+          className="cba-settings-area"
+          data-testid="plugin-oauth-section"
+        >
+          <h3>{st("OAuth 授权")}</h3>
+          <div className="cba-settings-card cba-settings-row">
+            <div className="cba-settings-row-copy">
+              <div className="cba-settings-row-title">{st(authTitle)}</div>
+              <p className="cba-settings-row-description">
+                {st(
+                  !projectId
+                    ? "打开项目后可以授权。"
+                    : "通过系统浏览器授权，可在此断开。",
+                )}
+              </p>
+            </div>
+            <div className="cba-settings-row-control">
+              {authorizing ? (
                 <button
                   type="button"
                   className="cba-settings-secondary"
-                  disabled={pending}
-                  onClick={() => {
-                    setEditingKey(false);
-                    setHasDraft(false);
-                  }}
+                  onClick={cancelAuthorization}
                 >
-                  {st("取消")}
+                  {st("取消授权")}
                 </button>
-                <button
-                  type="submit"
-                  className="cba-settings-primary"
-                  disabled={!hasDraft || pending}
+              ) : (
+                <>
+                  {!connected && (
+                    <button
+                      type="button"
+                      className="cba-settings-secondary"
+                      disabled={
+                        pending ||
+                        !projectId ||
+                        !plugin.installed ||
+                        !plugin.enabled ||
+                        !canStartOAuth
+                      }
+                      onClick={authorize}
+                    >
+                      {st(expired ? "重新连接" : "登录并授权")}
+                    </button>
+                  )}
+                  {(connected || expired) && (
+                    <button
+                      type="button"
+                      className="cba-settings-secondary"
+                      disabled={pending}
+                      onClick={disconnectAuthorization}
+                    >
+                      {st("断开授权")}
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {plugin.options.length > 0 && (
+        <section
+          className="cba-settings-area"
+          data-testid="plugin-option-section"
+        >
+          <h3>{st("插件选项")}</h3>
+          <div className="cba-settings-card cba-settings-group">
+            {plugin.options.map((option) =>
+              option.kind === "toggle" ? (
+                <div className="cba-settings-row" key={option.id}>
+                  <div className="cba-settings-row-copy">
+                    <div className="cba-settings-row-title">
+                      {catalogText(option.label, option.labelZh)}
+                    </div>
+                    {option.description && (
+                      <p className="cba-settings-row-description">
+                        {catalogText(option.description, option.descriptionZh)}
+                      </p>
+                    )}
+                  </div>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    className="cba-settings-switch"
+                    aria-label={catalogText(option.label, option.labelZh)}
+                    checked={option.value}
+                    disabled={pending || !plugin.installed}
+                    onChange={(event) =>
+                      void action("set_options", {
+                        [option.id]: event.currentTarget.checked,
+                      })
+                    }
+                  />
+                </div>
+              ) : (
+                <fieldset
+                  className="clew-plugin-option"
+                  key={option.id}
+                  disabled={pending || !plugin.installed}
                 >
-                  {st("保存 API Key")}
-                </button>
-              </div>
-            </form>
-          )}
-        </div>
-      </section>
+                  <legend>{catalogText(option.label, option.labelZh)}</legend>
+                  {option.description && (
+                    <p className="cba-settings-row-description">
+                      {catalogText(option.description, option.descriptionZh)}
+                    </p>
+                  )}
+                  <div className="clew-plugin-option-choices">
+                    {option.choices.map((choice) => (
+                      <label key={choice.id}>
+                        <input
+                          type="checkbox"
+                          checked={option.value.includes(choice.id)}
+                          onChange={(event) =>
+                            void action("set_options", {
+                              [option.id]: event.currentTarget.checked
+                                ? [...option.value, choice.id]
+                                : option.value.filter((id) => id !== choice.id),
+                            })
+                          }
+                        />
+                        {catalogText(choice.label, choice.labelZh)}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              ),
+            )}
+          </div>
+        </section>
+      )}
 
       <section className="cba-settings-area">
         <h3>{st("允许的工具")}</h3>
@@ -420,14 +672,15 @@ function PluginDetails({
             {st("测试连接")}
           </button>
         )}
-        {!plugin.installed ? (
+        {plugin.cleanupPending &&
+        !plugin.installed ? null : !plugin.installed ? (
           <button
             type="button"
             className="cba-settings-primary"
             disabled={pending}
             onClick={() => void action("install")}
           >
-            {st("安装并启用")}
+            {st(plugin.authKind === "optionalKey" ? "安装并启用" : "安装插件")}
           </button>
         ) : (
           <button
@@ -467,6 +720,12 @@ export function ExtensionSettings({
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
+  const [authorizing, setAuthorizing] = useState(false);
+  const oauthAttempt = useRef<{ id: string; cancelled: boolean } | undefined>(
+    undefined,
+  );
+  const [gh, setGh] = useState<Record<string, PluginGhStatus>>({});
+
   const busy = useRef(false);
   const writing = useRef(onWriting);
   writing.current = onWriting;
@@ -505,7 +764,11 @@ export function ExtensionSettings({
     return () => writing.current(false);
   }, [pending, childBusy]);
 
-  const plugin = state?.items.find((item) => item.id === selectedId);
+  const selectedPlugin = state?.items.find((item) => item.id === selectedId);
+  const plugin =
+    selectedPlugin && gh[selectedPlugin.id]
+      ? { ...selectedPlugin, ghStatus: gh[selectedPlugin.id] }
+      : selectedPlugin;
   function openDetail(id: string, origin?: HTMLElement) {
     if (busy.current || childBusy) return;
     source.current = origin?.dataset.testid;
@@ -563,7 +826,11 @@ export function ExtensionSettings({
     return () => window.removeEventListener("keydown", escape, true);
   }, [selectedId]);
 
-  async function change(item: Plugin, kind: PluginAction | "check") {
+  async function change(
+    item: Plugin,
+    kind: DetailAction | "check",
+    options?: Record<string, PluginOptionValue>,
+  ) {
     if (busy.current || !state || (kind === "check" && !projectId))
       return false;
     busy.current = true;
@@ -571,16 +838,37 @@ export function ExtensionSettings({
     setError("");
     setMessage("");
     try {
+      if (kind === "probe_gh") {
+        const result = await api.pluginsGhStatus(
+          projectId,
+          state.version,
+          item.id,
+        );
+        setGh((previous) => ({ ...previous, [item.id]: result.status }));
+        return true;
+      }
       const next =
         kind === "check"
           ? await api.pluginsCheck(projectId!, state.version, item.id)
-          : await api.pluginsWrite(projectId, state.version, item.id, kind);
+          : options
+            ? await api.pluginsWrite(
+                projectId,
+                state.version,
+                item.id,
+                kind,
+                options,
+              )
+            : await api.pluginsWrite(projectId, state.version, item.id, kind);
       setState(next);
+      const result = next.items.find((e) => e.id === item.id);
+      if (kind === "uninstall" && result?.cleanupPending) {
+        setError(st("清理未完成，可重新执行卸载。"));
+        return false;
+      }
       if (kind === "uninstall" && selected.current === item.id) {
         busy.current = false;
         closeDetail();
       }
-      const result = next.items.find((e) => e.id === item.id);
       if (kind === "check") {
         setMessage(checkMessage(result));
       } else {
@@ -591,8 +879,16 @@ export function ExtensionSettings({
               enable: "插件已启用。",
               disable: "插件已停用。保存的凭证已保留。",
               uninstall: "插件已卸载。",
-              credential_save: "API Key 已保存。",
-              credential_clear: "已移除 API Key，将使用匿名连接。",
+              credential_save:
+                item.authKind === "requiredKey"
+                  ? "PAT 已保存。"
+                  : "API Key 已保存。",
+              credential_clear:
+                item.authKind === "optionalKey"
+                  ? "已移除 API Key，将使用匿名连接。"
+                  : "已移除 PAT。",
+              set_options: "插件选项已保存。",
+              oauth_disconnect: "已断开授权。",
             }[kind],
           ),
         );
@@ -611,6 +907,63 @@ export function ExtensionSettings({
     } finally {
       busy.current = false;
       setPending(false);
+    }
+  }
+
+  async function startAuthorization(item: Plugin) {
+    if (!state || !projectId || busy.current) return;
+    const attempt = { id: crypto.randomUUID(), cancelled: false };
+    oauthAttempt.current = attempt;
+    busy.current = true;
+    setPending(true);
+    setAuthorizing(true);
+    setError("");
+    setMessage("");
+    try {
+      const next = await api.pluginsOAuthStart(
+        projectId,
+        state.version,
+        item.id,
+        attempt.id,
+      );
+      if (attempt.cancelled) return;
+      setState(next);
+      const actual = next.items.find((row) => row.id === item.id);
+      if (actual?.authorization === "authorized" || actual?.hasCredential)
+        setMessage(st("已完成授权。"));
+      else setError(st("未能完成授权，请重试。"));
+    } catch (problem) {
+      if (
+        attempt.cancelled ||
+        (problem instanceof Error &&
+          /(?:confirmation|oauth)_cancelled/.test(problem.message))
+      )
+        setMessage(st("已取消授权。"));
+      else if (
+        problem instanceof Error &&
+        problem.message.includes("version_conflict")
+      ) {
+        const next = await api.pluginsSettings(projectId).catch(() => null);
+        if (next) setState(next);
+        setError(messageFor(problem, false));
+      } else setError(st("未能完成授权，请重试。"));
+    } finally {
+      oauthAttempt.current = undefined;
+      busy.current = false;
+      setPending(false);
+      setAuthorizing(false);
+    }
+  }
+
+  async function cancelAuthorization() {
+    const attempt = oauthAttempt.current;
+    if (!attempt || attempt.cancelled) return;
+    attempt.cancelled = true;
+    try {
+      await api.pluginsOAuthCancel(attempt.id);
+    } catch {
+      attempt.cancelled = false;
+      setError(st("未能取消授权。"));
     }
   }
 
@@ -636,12 +989,9 @@ export function ExtensionSettings({
     return (
       (!installedOnly || item.installed) &&
       (!needle ||
-        [
-          item.name,
-          item.description,
-          catalogCopy(item.description),
-          item.mcp.id,
-        ].some((value) => value.toLocaleLowerCase().includes(needle)))
+        [item.name, item.description, pluginCopy(item), item.mcp.id].some(
+          (value) => value.toLocaleLowerCase().includes(needle),
+        ))
     );
   });
   const installed = visible.filter((item) => item.installed);
@@ -754,14 +1104,15 @@ export function ExtensionSettings({
                                   openDetail(item.id, event.currentTarget)
                                 }
                               >
-                                <PluginIcon />
+                                <PluginIcon name={item.icon} />
                                 <span className="clew-plugin-copy">
                                   <span className="clew-plugin-title">
                                     <strong>{item.name}</strong>
                                     <PluginBadge value={item} />
+                                    <Badge text={authLabels[item.authKind]} />
                                   </span>
                                   <span className="cba-settings-row-description">
-                                    {catalogCopy(item.description)}
+                                    {pluginCopy(item)}
                                   </span>
                                 </span>
                               </button>
@@ -812,20 +1163,26 @@ export function ExtensionSettings({
                               }
                             >
                               <span className="clew-plugin-card-ident">
-                                <PluginIcon />
+                                <PluginIcon name={item.icon} />
                                 <span>
                                   <strong>{item.name}</strong>
-                                  <small>1 MCP · 1 Skill</small>
+                                  <small>
+                                    {item.skill ? "1 MCP · 1 Skill" : "1 MCP"}
+                                  </small>
                                 </span>
                                 <span className="clew-plugin-card-action">
-                                  {st(item.installed ? "已安装" : "安装")}
+                                  {item.cleanupPending || item.installed ? (
+                                    <PluginBadge value={item} />
+                                  ) : (
+                                    st("安装")
+                                  )}
                                 </span>
                               </span>
                               <span className="cba-settings-row-description">
-                                {catalogCopy(item.description)}
+                                {pluginCopy(item)}
                               </span>
                               <span className="clew-plugin-card-foot">
-                                <Badge text="无需 API Key" />
+                                <Badge text={authLabels[item.authKind]} />
                                 <span>v{item.version}</span>
                               </span>
                             </button>
@@ -863,8 +1220,8 @@ export function ExtensionSettings({
                         className="cba-settings-card cba-settings-row"
                       >
                         <div className="cba-settings-row-copy">
-                          <strong>{item.skill.name}</strong>
-                          <p>{catalogCopy(item.skill.description)}</p>
+                          <strong>{item.skill?.name}</strong>
+                          <p>{item.skill?.description}</p>
                         </div>
                         <button
                           type="button"
@@ -897,7 +1254,13 @@ export function ExtensionSettings({
             version={state.version}
             projectId={projectId}
             pending={pending}
-            action={(kind) => change(plugin, kind)}
+            action={(kind, options) => change(plugin, kind, options)}
+            authorize={() => void startAuthorization(plugin)}
+            cancelAuthorization={() => void cancelAuthorization()}
+            disconnectAuthorization={() =>
+              void change(plugin, "oauth_disconnect")
+            }
+            authorizing={authorizing}
             check={() => change(plugin, "check")}
             back={closeDetail}
           />

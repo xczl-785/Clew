@@ -7,11 +7,11 @@ window.addEventListener("DOMContentLoaded", () => {
   const key = document.querySelector<HTMLInputElement>("#api-key");
   const info = document.querySelector<HTMLElement>("#credential-error");
   if (!form || !key || !info) return;
-  if (location.hash === "#inline") {
-    document.documentElement.dataset.mode = "inline";
+  const pat = location.hash === "#inline-pat";
+  if (pat || location.hash === "#inline") {
     key.required = false;
-    key.placeholder = "sk-...";
-    key.setAttribute("aria-label", "API Key");
+    key.placeholder = pat ? "PAT" : "sk-...";
+    key.setAttribute("aria-label", pat ? "PAT" : "API Key");
     let last = false;
     const report = () => {
       const next = key.value.trim().length > 0;
@@ -67,6 +67,7 @@ window.addEventListener("DOMContentLoaded", () => {
     window.addEventListener("pagehide", () => {
       key.value = "";
     });
+    document.documentElement.dataset.mode = "inline";
     ipcRenderer.send("cba-credential:inline-state", false);
     return;
   }

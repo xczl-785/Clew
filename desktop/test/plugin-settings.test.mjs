@@ -10,6 +10,9 @@ const item = {
   name: "Context7",
   description: "Official documentation",
   version: "1.0.0",
+  icon: "context7",
+  authKind: "optionalKey",
+  options: [],
   installed: true,
   enabled: true,
   hasCredential: false,
@@ -39,9 +42,18 @@ function setup() {
         assert.equal(p, "project");
         return "/registered";
       },
+      startOAuth: (project, revision, server, pluginId) => {
+        calls.push({ op: "oauthStart", project, revision, server, pluginId });
+        return f.oauth;
+      },
+      cancelOAuth: async (project, revision, server) => {
+        calls.push({ op: "oauthCancel", project, revision, server });
+      },
       query: async (req) => {
         calls.push({ ...req });
-        return f.response;
+        return req.op === "pluginsGhStatus"
+          ? { status: "notAuthenticated", privateOutput: "must-not-leak" }
+          : f.response;
       },
       protectedInput: () => ({
         mount: async (scope, id, bounds) => {
@@ -58,7 +70,12 @@ function setup() {
       }),
     }),
   };
-  return { ...f, update: (r) => (f.response = r), calls };
+  return {
+    ...f,
+    update: (r) => (f.response = r),
+    setOAuth: (result) => (f.oauth = result),
+    calls,
+  };
 }
 
 test("only known safe fields go back to ordinary renderer", () => {
@@ -155,4 +172,179 @@ test("credential destination uses plugin and revision; stale writer does not con
     "synthetic-secret",
   );
   assert.equal(calls.at(-1).saved, true);
+});
+
+test("per-plugin controls: choices are validated against the scoped catalog, and gh output never reaches renderer", async () => {
+  const { routes, update, calls } = setup();
+  update({
+    ...snapshot,
+    items: [
+      {
+        ...item,
+        id: "github",
+        icon: "github",
+        authKind: "requiredKey",
+        localCli: true,
+        options: [
+          { id: "readonly", label: "Read only", kind: "toggle", value: true },
+          {
+            id: "toolsets",
+            label: "Toolsets",
+            kind: "multiSelect",
+            value: ["repos"],
+            choices: [
+              { id: "repos", label: "Repos" },
+              { id: "issues", label: "Issues" },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  await assert.rejects(
+    routes.pluginsWrite("project", revision, "github", "set_options", {
+      toolsets: ["*"],
+    }),
+    /invalid_plugin_request/,
+  );
+  await assert.rejects(
+    routes.pluginsWrite("project", revision, "github", "set_options", {
+      token: "never",
+    }),
+    /invalid_plugin_request/,
+  );
+  assert(!calls.some((entry) => entry.op === "pluginsWrite"));
+  await routes.pluginsWrite("project", revision, "github", "set_options", {
+    readonly: false,
+    toolsets: ["repos", "issues"],
+  });
+  assert.deepEqual(calls.find((entry) => entry.op === "pluginsWrite").options, {
+    readonly: false,
+    toolsets: ["repos", "issues"],
+  });
+  assert.deepEqual(
+    await routes.pluginsGhStatus("project", revision, "github"),
+    { status: "notAuthenticated" },
+  );
+});
+
+test("Notion authorization never accepts a caller-chosen MCP server and cancels only the owned attempt", async () => {
+  const { routes, update, setOAuth, calls } = setup();
+  update({
+    ...snapshot,
+    items: [
+      {
+        ...item,
+        id: "notion",
+        icon: "notion",
+        authKind: "oauth",
+        authorization: "signedOut",
+        mcp: {
+          ...item.mcp,
+          id: "clew_notion",
+          endpoint: "https://mcp.notion.com/mcp",
+        },
+      },
+    ],
+  });
+  let finish;
+  setOAuth(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const running = routes.pluginsOAuthStart(
+    "project",
+    revision,
+    "notion",
+    "attempt",
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(
+    calls.find((entry) => entry.op === "oauthStart").server,
+    "clew_notion",
+  );
+  await routes.pluginsOAuthCancel("another-attempt");
+  assert.equal(calls.filter((entry) => entry.op === "oauthCancel").length, 0);
+  await routes.pluginsOAuthCancel("attempt");
+  assert.equal(calls.filter((entry) => entry.op === "oauthCancel").length, 1);
+  finish();
+  await assert.rejects(running, /oauth_cancelled/);
+  await assert.rejects(
+    routes.pluginProtectedKeyMount("project", revision, "notion", "field", {}),
+    /invalid_plugin_request/,
+  );
+});
+
+test("M2 status and localized option catalog survive projection without inventing auth", () => {
+  const result = visiblePluginSnapshot({
+    version: revision,
+    items: [
+      {
+        ...item,
+        id: "github",
+        icon: "github",
+        authKind: "requiredKey",
+        status: "needs_setup",
+        mcpStatus: "needs_setup",
+        localCli: true,
+        options: [
+          {
+            id: "readonly",
+            kind: "toggle",
+            label: "Read-only",
+            labelZh: "仅允许读取",
+            descriptionZh: "定向说明",
+            value: true,
+          },
+        ],
+      },
+      {
+        ...item,
+        id: "notion",
+        icon: "notion",
+        authKind: "oauth",
+        status: "auth_expired",
+        mcpStatus: "auth_expired",
+        authorization: "expired",
+        skill: null,
+      },
+      {
+        ...item,
+        id: "unavailable",
+        icon: "notion",
+        authKind: "oauth",
+        status: "error",
+        mcpStatus: "error",
+        authorization: "unavailable",
+      },
+    ],
+  });
+  assert.equal(result.items[0].mcpStatus, "needs_setup");
+  assert.equal(result.items[0].options[0].labelZh, "仅允许读取");
+  assert.equal(result.items[1].authorization, "expired");
+  assert.equal(result.items[1].skill, undefined);
+  assert.equal(result.items[2].authorization, "unavailable");
+});
+
+test("a plugin with no authoritative OAuth binding does not hand off a colliding manual service", async () => {
+  const { routes, update, calls } = setup();
+  update({
+    ...snapshot,
+    items: [
+      {
+        ...item,
+        id: "notion",
+        authKind: "oauth",
+        status: "error",
+        diagnostic: "plugin_mcp_owner_conflict",
+        mcp: { ...item.mcp, id: "clew_notion" },
+      },
+    ],
+  });
+  await assert.rejects(
+    routes.pluginsOAuthStart("project", revision, "notion", "attempt"),
+    /invalid_plugin_request/,
+  );
+  assert(!calls.some((entry) => entry.op === "oauthStart"));
 });

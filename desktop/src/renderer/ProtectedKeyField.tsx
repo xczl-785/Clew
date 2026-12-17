@@ -45,6 +45,7 @@ export function ProtectedKeyField({
   draft,
   onChange,
   disabled = false,
+  pat = false,
 }: {
   api: ProtectedKeyFieldAPI;
   projectId?: string;
@@ -52,6 +53,7 @@ export function ProtectedKeyField({
   draft: ProtectedKeyDraft;
   onChange?: (hasValue: boolean) => void;
   disabled?: boolean;
+  pat?: boolean;
 }) {
   useLanguage();
   const element = useRef<HTMLDivElement>(null);
@@ -275,7 +277,7 @@ export function ProtectedKeyField({
       data-state={state}
       data-protected-key-field="true"
       role="group"
-      aria-label="API Key"
+      aria-label={pat ? "PAT" : "API Key"}
       aria-busy={state === "loading"}
       aria-disabled={disabled || state !== "ready"}
       tabIndex={disabled ? -1 : 0}
@@ -291,7 +293,9 @@ export function ProtectedKeyField({
             ? st("受保护输入暂不可用，请重新打开表单")
             : state === "loading"
               ? st("准备输入…")
-              : "sk-..."}
+              : pat
+                ? "PAT"
+                : "sk-..."}
       </span>
     </div>
   );

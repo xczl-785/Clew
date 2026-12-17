@@ -512,12 +512,18 @@ export function startMcpProbe(
 // The public renderer never receives these frames or a transport handle.
 export function startMcpLogin(
   file: string,
-  request: { repo: string; version: string; id: string },
+  request: { repo: string; version: string; id: string; pluginId?: string },
   open: (url: string) => Promise<void>,
 ): McpProbeFlight {
-  const { repo, version, id } = request;
+  const { repo, version, id, pluginId } = request;
   const input = Buffer.from(
-    JSON.stringify({ op: "mcpLogin", repo, version, id }) + "\n",
+    JSON.stringify({
+      op: "mcpLogin",
+      repo,
+      version,
+      id,
+      ...(pluginId === undefined ? {} : { pluginId }),
+    }) + "\n",
   );
   if (input.length > 65_536) throw Error("invalid_data_query");
   const child = spawn(file, ["desktop-data", "--mcp-login"], {

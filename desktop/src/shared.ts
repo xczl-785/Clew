@@ -486,21 +486,66 @@ export type PluginAction =
   | "disable"
   | "uninstall"
   | "credential_save"
-  | "credential_clear";
+  | "credential_clear"
+  | "set_options"
+  | "oauth_disconnect";
+export type PluginGhStatus =
+  | "notChecked"
+  | "notInstalled"
+  | "notAuthenticated"
+  | "authenticated"
+  | "unavailable"
+  | "networkDenied";
+export type PluginOptionValue = boolean | string[];
+export type PluginOption = {
+  id: string;
+  label: string;
+  labelZh?: string;
+  description?: string;
+  descriptionZh?: string;
+} & (
+  | { kind: "toggle"; value: boolean }
+  | {
+      kind: "multiSelect";
+      value: string[];
+      choices: { id: string; label: string; labelZh?: string }[];
+    }
+);
 export type PluginSettings = {
   version: string;
   items: {
     id: string;
     name: string;
     description: string;
+    descriptionZh?: string;
     version: string;
     homepage?: string;
+    icon: string;
+    localCli?: boolean;
+    authKind: "optionalKey" | "requiredKey" | "oauth";
+    ghStatus?: PluginGhStatus;
+    authorization?: "signedOut" | "authorized" | "expired" | "unavailable";
+    options: PluginOption[];
+    cleanupPending?: boolean;
     installed: boolean;
     enabled: boolean;
     hasCredential: boolean;
-    status: "not_installed" | "enabled" | "connected" | "disabled" | "error";
+    status:
+      | "not_installed"
+      | "enabled"
+      | "connected"
+      | "disabled"
+      | "error"
+      | "needs_setup"
+      | "auth_expired";
     mcpStatus:
-      "unavailable" | "not_checked" | "connected" | "error" | "disabled";
+      | "unavailable"
+      | "not_checked"
+      | "connected"
+      | "error"
+      | "disabled"
+      | "needs_setup"
+      | "auth_expired";
     skillStatus: "mounted" | "disabled" | "not_installed" | "error";
     diagnostic?: string;
     mcp: {
@@ -509,7 +554,7 @@ export type PluginSettings = {
       endpoint: string;
       enabledTools: string[];
     };
-    skill: { name: string; description: string };
+    skill?: { name: string; description: string };
   }[];
 };
 export type McpSettings = {
@@ -925,7 +970,20 @@ export interface DesktopAPI {
     version: string,
     pluginId: string,
     action: PluginAction,
+    options?: Record<string, PluginOptionValue>,
   ): Promise<PluginSettings>;
+  pluginsOAuthStart(
+    projectId: string,
+    version: string,
+    pluginId: string,
+    attemptId: string,
+  ): Promise<PluginSettings>;
+  pluginsOAuthCancel(attemptId: string): Promise<void>;
+  pluginsGhStatus(
+    projectId: string | undefined,
+    version: string,
+    pluginId: string,
+  ): Promise<{ status: PluginGhStatus }>;
   pluginsCheck(
     projectId: string,
     version: string,

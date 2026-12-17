@@ -135,6 +135,7 @@ export class ProtectedKeyInput {
     scope: string,
     fieldId: unknown,
     bounds: unknown,
+    presentation: "apiKey" | "pat" = "apiKey",
   ): Promise<ProtectedKeyStatus> {
     if (this.disposed || this.parent.isDestroyed())
       throw Error("credential_input_unavailable");
@@ -145,9 +146,12 @@ export class ProtectedKeyInput {
     const rectangle = this.bounds(bounds);
     // A new mount always owns a fresh draft. Concurrent mounts cannot alias it.
     this.destroyField();
+    // Select the fixed presentation before load so no default key label can flash.
+    const documentUrl = pathToFileURL(
+      path.join(__dirname, "renderer", "credential.html"),
+    ).href;
     const page =
-      pathToFileURL(path.join(__dirname, "renderer", "credential.html")).href +
-      "#inline";
+      documentUrl + (presentation === "pat" ? "#inline-pat" : "#inline");
     const view = new WebContentsView({
       webPreferences: {
         preload: path.join(__dirname, "credential-preload.cjs"),
@@ -182,7 +186,7 @@ export class ProtectedKeyInput {
     session.setPermissionCheckHandler(() => false);
     session.webRequest.onBeforeRequest((details, callback) =>
       callback({
-        cancel: details.url !== page.split("#")[0] && details.url !== page,
+        cancel: details.url !== documentUrl && details.url !== page,
       }),
     );
     session.on("will-download", (event) => event.preventDefault());

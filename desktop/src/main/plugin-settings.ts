@@ -1,4 +1,9 @@
-import type { PluginAction, PluginSettings } from "../shared.ts";
+import type {
+  PluginAction,
+  PluginOption,
+  PluginOptionValue,
+  PluginSettings,
+} from "../shared.ts";
 import type { ProtectedKeyInput } from "./credential-input.ts";
 
 type RecordValue = Record<string, unknown>;
@@ -7,12 +12,30 @@ type Options = {
   checkRepo: (project: string) => Promise<string>;
   owner: () => unknown;
   query: (body: RecordValue) => Promise<unknown>;
+  startOAuth: (
+    project: string,
+    version: string,
+    server: string,
+    pluginId: string,
+  ) => Promise<unknown>;
+  cancelOAuth: (
+    project: string,
+    version: string,
+    server: string,
+  ) => Promise<void>;
   protectedInput: () => Pick<
     ProtectedKeyInput,
     "mount" | "consume" | "complete"
   >;
 };
 
+type OAuthTicket = {
+  attemptId: string;
+  server?: string;
+  version: string;
+  project: string;
+  cancelled: boolean;
+};
 const actions: PluginAction[] = [
   "install",
   "enable",
@@ -20,6 +43,8 @@ const actions: PluginAction[] = [
   "uninstall",
   "credential_save",
   "credential_clear",
+  "set_options",
+  "oauth_disconnect",
 ];
 const status = [
   "not_installed",
@@ -27,6 +52,8 @@ const status = [
   "connected",
   "disabled",
   "error",
+  "needs_setup",
+  "auth_expired",
 ] as const;
 const mcpStates = [
   "unavailable",
@@ -34,8 +61,25 @@ const mcpStates = [
   "connected",
   "error",
   "disabled",
+  "needs_setup",
+  "auth_expired",
 ] as const;
 const skillStates = ["mounted", "disabled", "not_installed", "error"] as const;
+const authKinds = ["optionalKey", "requiredKey", "oauth"] as const;
+const ghStates = [
+  "notChecked",
+  "notInstalled",
+  "notAuthenticated",
+  "authenticated",
+  "unavailable",
+  "networkDenied",
+] as const;
+const authorizationStates = [
+  "signedOut",
+  "authorized",
+  "expired",
+  "unavailable",
+] as const;
 const invalid = () => Error("invalid_plugin_request");
 
 function record(value: unknown): RecordValue {
@@ -85,6 +129,71 @@ function https(value: unknown) {
   return url.href;
 }
 
+function list(value: unknown, maximum: number): unknown[] {
+  if (!Array.isArray(value) || value.length > maximum) throw invalid();
+  return value;
+}
+function unique<T extends { id: string }>(values: T[]) {
+  if (new Set(values.map((item) => item.id)).size !== values.length)
+    throw invalid();
+  return values;
+}
+function visibleOptions(data: unknown): PluginOption[] {
+  return unique(
+    list(data, 16).map((item) => {
+      const input = record(item);
+      const common = {
+        id: id(input.id),
+        label: text(input.label, 128),
+        ...(input.labelZh ? { labelZh: text(input.labelZh, 128) } : {}),
+        ...(input.descriptionZh
+          ? { descriptionZh: text(input.descriptionZh, 512) }
+          : {}),
+        ...(input.description
+          ? { description: text(input.description, 512) }
+          : {}),
+      };
+      if (input.kind === "toggle")
+        return { ...common, kind: "toggle" as const, value: flag(input.value) };
+      if (input.kind !== "multiSelect") throw invalid();
+      const choices = unique(
+        list(input.choices, 32).map((value) => {
+          const choice = record(value);
+          return {
+            id: id(choice.id),
+            label: text(choice.label, 128),
+            ...(choice.labelZh ? { labelZh: text(choice.labelZh, 128) } : {}),
+          };
+        }),
+      );
+      const value = list(input.value, 32).map(id);
+      if (
+        new Set(value).size !== value.length ||
+        value.some((v) => !choices.some((it) => it.id === v))
+      )
+        throw invalid();
+      return { ...common, kind: "multiSelect" as const, value, choices };
+    }),
+  );
+}
+function optionsDraft(raw: unknown, catalog: PluginOption[]) {
+  const entries = Object.entries(record(raw));
+  if (!entries.length || entries.length > catalog.length) throw invalid();
+  const values: [string, PluginOptionValue][] = entries.map(([key, value]) => {
+    const definition = catalog.find((item) => item.id === key);
+    if (!definition) throw invalid();
+    if (definition.kind === "toggle") return [key, flag(value)];
+    const selected = list(value, 32).map(id);
+    if (
+      new Set(selected).size !== selected.length ||
+      selected.some((v) => !definition.choices.some((it) => it.id === v))
+    )
+      throw invalid();
+    return [key, selected];
+  });
+  return Object.fromEntries(values);
+}
+
 export function visiblePluginSnapshot(raw: unknown): PluginSettings {
   try {
     const value = record(raw);
@@ -94,7 +203,7 @@ export function visiblePluginSnapshot(raw: unknown): PluginSettings {
       items: value.items.map((entry) => {
         const item = record(entry),
           mcp = record(item.mcp),
-          skill = record(item.skill);
+          skill = item.skill == null ? null : record(item.skill);
         if (
           mcp.transport !== "streamable_http" ||
           !Array.isArray(mcp.enabledTools) ||
@@ -105,8 +214,28 @@ export function visiblePluginSnapshot(raw: unknown): PluginSettings {
           id: id(item.id),
           name: text(item.name, 128),
           description: text(item.description, 1024),
+          ...(item.descriptionZh
+            ? { descriptionZh: text(item.descriptionZh, 1024) }
+            : {}),
+          ...(item.localCli === undefined
+            ? {}
+            : { localCli: flag(item.localCli) }),
           version: text(item.version, 64),
           ...(item.homepage ? { homepage: https(item.homepage) } : {}),
+          icon: item.icon ? id(item.icon) : "plug",
+          authKind: state(item.authKind, authKinds),
+          options: visibleOptions(item.options),
+          ...(item.ghStatus == null
+            ? {}
+            : { ghStatus: state(item.ghStatus, ghStates) }),
+          ...(item.authorization == null
+            ? {}
+            : {
+                authorization: state(item.authorization, authorizationStates),
+              }),
+          ...(item.cleanupPending === undefined
+            ? {}
+            : { cleanupPending: flag(item.cleanupPending) }),
           installed: flag(item.installed),
           enabled: flag(item.enabled),
           hasCredential: flag(item.hasCredential),
@@ -124,10 +253,14 @@ export function visiblePluginSnapshot(raw: unknown): PluginSettings {
             endpoint: https(mcp.endpoint),
             enabledTools: mcp.enabledTools.map((tool) => text(tool, 128)),
           },
-          skill: {
-            name: text(skill.name, 128),
-            description: text(skill.description, 1024),
-          },
+          ...(skill
+            ? {
+                skill: {
+                  name: text(skill.name, 128),
+                  description: text(skill.description, 1024),
+                },
+              }
+            : {}),
         };
       }),
     };
@@ -154,10 +287,14 @@ export function createPluginSettingsHandlers(deps: Options) {
     const current = await snapshot(repo);
     owned(owner);
     if (current.version !== version) throw Error("version_conflict");
-    if (!current.items.some((item) => item.id === pluginId && item.installed))
-      throw Error("plugin_not_installed");
+    const item = current.items.find(
+      (item) => item.id === pluginId && item.installed,
+    );
+    if (!item) throw Error("plugin_not_installed");
+    return item;
   }
 
+  let oauth: OAuthTicket | undefined;
   return {
     async pluginsSettings(project: unknown, ...extra: unknown[]) {
       if (extra.length) throw invalid();
@@ -173,12 +310,13 @@ export function createPluginSettingsHandlers(deps: Options) {
       rawAction: unknown,
       ...extra: unknown[]
     ) {
-      if (extra.length) throw invalid();
       const owner = deps.owner(),
         repo = deps.resolveRepo(project),
         version = text(revision, 256);
       const pluginId = id(rawId),
         action = state(rawAction, actions);
+      if (action === "set_options" ? extra.length !== 1 : extra.length > 0)
+        throw invalid();
       const request: RecordValue = {
         op: "pluginsWrite",
         repo,
@@ -186,12 +324,17 @@ export function createPluginSettingsHandlers(deps: Options) {
         pluginId,
         action,
       };
+      if (action === "set_options") {
+        const item = await installed(owner, repo, version, pluginId);
+        request.options = optionsDraft(extra[0], item.options);
+      }
       if (action !== "credential_save") {
         const result = visiblePluginSnapshot(await deps.query(request));
         owned(owner);
         return result;
       }
-      await installed(owner, repo, version, pluginId);
+      const item = await installed(owner, repo, version, pluginId);
+      if (item.authKind === "oauth") throw invalid();
       const field = deps.protectedInput(),
         target = scope(repo, version, pluginId);
       let saved = false;
@@ -225,6 +368,76 @@ export function createPluginSettingsHandlers(deps: Options) {
       owned(owner);
       return result;
     },
+    async pluginsGhStatus(
+      project: unknown,
+      revision: unknown,
+      rawId: unknown,
+      ...extra: unknown[]
+    ) {
+      if (extra.length) throw invalid();
+      const owner = deps.owner(),
+        repo = deps.resolveRepo(project),
+        version = text(revision, 256),
+        pluginId = id(rawId);
+      const item = await installed(owner, repo, version, pluginId);
+      if (!item.localCli || item.authKind !== "requiredKey") throw invalid();
+      const result = record(
+        await deps.query({ op: "pluginsGhStatus", repo, version, pluginId }),
+      );
+      owned(owner);
+      return { status: state(result.status, ghStates) };
+    },
+    async pluginsOAuthStart(
+      project: unknown,
+      revision: unknown,
+      rawId: unknown,
+      rawAttempt: unknown,
+      ...extra: unknown[]
+    ) {
+      if (extra.length || typeof project !== "string") throw invalid();
+      const owner = deps.owner(),
+        version = text(revision, 256),
+        pluginId = id(rawId),
+        attemptId = text(rawAttempt, 80);
+      if (!/^[a-zA-Z0-9-]+$/.test(attemptId) || oauth)
+        throw Error("oauth_in_progress");
+      const ticket: OAuthTicket = {
+        attemptId,
+        version,
+        project,
+        cancelled: false,
+      };
+      oauth = ticket;
+      try {
+        const repo = await deps.checkRepo(project);
+        const item = await installed(owner, repo, version, pluginId);
+        if (
+          item.authKind !== "oauth" ||
+          !item.enabled ||
+          (item.authorization !== "signedOut" &&
+            item.authorization !== "expired")
+        )
+          throw invalid();
+        if (ticket.cancelled) throw Error("oauth_cancelled");
+        ticket.server = item.mcp.id;
+        await deps.startOAuth(project, version, ticket.server, item.id);
+        owned(owner);
+        if (ticket.cancelled) throw Error("oauth_cancelled");
+        const result = await snapshot(repo);
+        owned(owner);
+        return result;
+      } finally {
+        if (oauth === ticket) oauth = undefined;
+      }
+    },
+    async pluginsOAuthCancel(rawAttempt: unknown, ...extra: unknown[]) {
+      if (extra.length) throw invalid();
+      const attemptId = text(rawAttempt, 80);
+      if (oauth?.attemptId !== attemptId) return;
+      oauth.cancelled = true;
+      if (oauth.server)
+        await deps.cancelOAuth(oauth.project, oauth.version, oauth.server);
+    },
     async pluginProtectedKeyMount(
       project: unknown,
       revision: unknown,
@@ -238,11 +451,17 @@ export function createPluginSettingsHandlers(deps: Options) {
         repo = deps.resolveRepo(project),
         version = text(revision, 256),
         pluginId = id(rawId);
-      await installed(owner, repo, version, pluginId);
+      const item = await installed(owner, repo, version, pluginId);
+      if (item.authKind === "oauth") throw invalid();
       // The existing native WebContents validates field identity and viewport bounds.
       return deps
         .protectedInput()
-        .mount(scope(repo, version, pluginId), fieldId, bounds);
+        .mount(
+          scope(repo, version, pluginId),
+          fieldId,
+          bounds,
+          item.authKind === "requiredKey" ? "pat" : "apiKey",
+        );
     },
   };
 }

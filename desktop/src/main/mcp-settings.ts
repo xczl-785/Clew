@@ -25,7 +25,7 @@ type Dependencies = {
   query(request: Obj): Promise<unknown>;
   startProbe(request: ProbeRequest): McpProbeFlight;
   startLogin(
-    request: ProbeRequest,
+    request: ProbeRequest & { pluginId?: string },
     open: (url: string) => Promise<void>,
   ): McpProbeFlight;
 };
@@ -179,7 +179,8 @@ function visibleSnapshot(raw: unknown): McpSettings {
     const v = record(raw);
     return {
       version: revision(v.version),
-      servers: list(v.servers, 8, (entry) => {
+      // This is a DTO bound, not the manual-service budget. Rust owns that limit.
+      servers: list(v.servers, 32, (entry) => {
         const row = record(entry);
         if (row.transport !== "stdio" && row.transport !== "streamable_http")
           throw invalid();
@@ -351,6 +352,90 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
     return selected;
   }
 
+  // Only the trusted plugin route can provide an expected plugin owner.
+  async function loginServer(
+    rawProject: unknown,
+    rawVersion: unknown,
+    rawId: unknown,
+    pluginId?: string,
+  ) {
+    if (typeof rawProject !== "string") throw Error("mcp_project_required");
+    const projectId = rawProject;
+    const version = revision(rawVersion),
+      id = name(rawId),
+      owner = deps.owner();
+    if (checking || login || flight) throw Error("mcp_check_in_progress");
+    const request = { projectId, version, id, cancelled: false };
+    login = request;
+    let browserHandoffLive = true;
+    const current = () => {
+      if (login !== request || request.cancelled || !owner.valid())
+        throw Error("oauth_cancelled");
+    };
+    const currentBrowser = () => {
+      current();
+      if (!browserHandoffLive) throw Error("oauth_cancelled");
+    };
+    try {
+      const repo = await deps.checkRepo(projectId);
+      current();
+      const owned = async () => {
+        const state = await saved(repo, version, id);
+        if (
+          pluginId
+            ? state.owner !== "plugin:" + pluginId
+            : state.owner?.startsWith("plugin:")
+        )
+          throw Error("mcp_plugin_owner_mismatch");
+        return state;
+      };
+      const state = await owned();
+      if (!state.authorization) throw Error("oauth_invalid_configuration");
+      if (state.authorization === "authorized")
+        throw Error("oauth_already_authorized");
+      if (state.authorization === "unavailable") throw Error("oauth_storage");
+      current();
+      const checked = async () => {
+        currentBrowser();
+        if (repo !== (await deps.checkRepo(projectId)))
+          throw Error("mcp_project_required");
+        await owned();
+        currentBrowser();
+      };
+      const started = deps.startLogin(
+        { repo, version, id, ...(pluginId === undefined ? {} : { pluginId }) },
+        async (url) => {
+          current();
+          const safe = checkedMcpAuthorizationUrl(url);
+          await checked();
+          if (confirming) throw Error("mcp_confirmation_in_progress");
+          confirming = true;
+          try {
+            await owner.openAuthorization(id, safe, checked);
+          } finally {
+            confirming = false;
+          }
+          current();
+        },
+      );
+      flight = { projectId, ticket: started };
+      void started.closed.then(() => {
+        browserHandoffLive = false;
+        if (flight?.ticket === started) flight = undefined;
+      });
+      const result = visibleSnapshot(await started.result);
+      current();
+      if (result.version !== version) throw Error("version_conflict");
+      if (repo !== (await deps.checkRepo(projectId)))
+        throw Error("mcp_project_required");
+      current();
+      return result;
+    } finally {
+      browserHandoffLive = false;
+      if (login === request) login = undefined;
+    }
+  }
+
   const routes = {
     mcpSettings: async (projectId: unknown, ...extra: unknown[]) => {
       if (extra.length) throw invalid();
@@ -387,74 +472,13 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
       );
     },
     mcpLogin: async (
-      rawProject: unknown,
-      rawVersion: unknown,
-      rawId: unknown,
+      project: unknown,
+      version: unknown,
+      id: unknown,
       ...extra: unknown[]
     ) => {
       if (extra.length) throw invalid();
-      if (typeof rawProject !== "string") throw Error("mcp_project_required");
-      const projectId = rawProject;
-      const version = revision(rawVersion),
-        id = name(rawId),
-        owner = deps.owner();
-      if (checking || login || flight) throw Error("mcp_check_in_progress");
-      const request = { projectId, version, id, cancelled: false };
-      login = request;
-      let browserHandoffLive = true;
-      const current = () => {
-        if (login !== request || request.cancelled || !owner.valid())
-          throw Error("oauth_cancelled");
-      };
-      const currentBrowser = () => {
-        current();
-        if (!browserHandoffLive) throw Error("oauth_cancelled");
-      };
-      try {
-        const repo = await deps.checkRepo(projectId);
-        current();
-        const state = await saved(repo, version, id);
-        if (!state.authorization) throw Error("oauth_invalid_configuration");
-        if (state.authorization === "authorized")
-          throw Error("oauth_already_authorized");
-        if (state.authorization === "unavailable") throw Error("oauth_storage");
-        current();
-        const checked = async () => {
-          currentBrowser();
-          if (repo !== (await deps.checkRepo(projectId)))
-            throw Error("mcp_project_required");
-          await saved(repo, version, id);
-          currentBrowser();
-        };
-        const started = deps.startLogin({ repo, version, id }, async (url) => {
-          current();
-          const safe = checkedMcpAuthorizationUrl(url);
-          await checked();
-          if (confirming) throw Error("mcp_confirmation_in_progress");
-          confirming = true;
-          try {
-            await owner.openAuthorization(id, safe, checked);
-          } finally {
-            confirming = false;
-          }
-          current();
-        });
-        flight = { projectId, ticket: started };
-        void started.closed.then(() => {
-          browserHandoffLive = false;
-          if (flight?.ticket === started) flight = undefined;
-        });
-        const result = visibleSnapshot(await started.result);
-        current();
-        if (result.version !== version) throw Error("version_conflict");
-        if (repo !== (await deps.checkRepo(projectId)))
-          throw Error("mcp_project_required");
-        current();
-        return result;
-      } finally {
-        browserHandoffLive = false;
-        if (login === request) login = undefined;
-      }
+      return loginServer(project, version, id);
     },
     mcpCancelLogin: async (
       rawProject: unknown,
@@ -486,6 +510,7 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
       const version = revision(rawVersion),
         id = name(rawId);
       const state = await saved(repo, version, id);
+      if (state.owner?.startsWith("plugin:")) throw Error("mcp_plugin_managed");
       if (!state.authorization) throw Error("oauth_invalid_configuration");
       assertOwner(owner);
       // Login completion is separately fenced by the authoritative local vault.
@@ -546,5 +571,16 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
       }
     },
   };
-  return { routes, cancel };
+  return {
+    routes,
+    cancel,
+    startPluginLogin(
+      project: string,
+      version: string,
+      server: string,
+      pluginId: string,
+    ) {
+      return loginServer(project, version, server, name(pluginId, 96));
+    },
+  };
 }

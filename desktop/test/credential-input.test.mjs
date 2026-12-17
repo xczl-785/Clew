@@ -163,6 +163,40 @@ test("isolated sandboxed partition blocks network, popup and permission requests
     assert.deepEqual(answer, { cancel: false });
   }));
 
+test("PAT layout is fixed before loading the private document and cannot be restyled with late IPC", async () =>
+  fixture(async ({ field, parent, wc: apiContents }) => {
+    const apiUrl = apiContents.mainFrame.url;
+    assert.match(apiUrl, /credential\.html#inline$/);
+
+    let completeLoad;
+    pauseNextLoad(
+      new Promise((resolve) => {
+        completeLoad = resolve;
+      }),
+    );
+    const pending = field.mount(scope, id, bounds, "pat");
+    const wc = parent.children[0].webContents;
+    const expected = apiUrl + "-pat";
+    try {
+      assert.equal(wc.mainFrame.url, expected);
+      assert.equal(parent.children[0].visible, false);
+    } finally {
+      completeLoad();
+      await pending;
+    }
+    assert.deepEqual(wc.sent, [], "no post-load label command");
+    wc.mainFrame.url = apiUrl;
+    wc.ipc.emit("cba-credential:inline-state", wc.event(), true);
+    assert.equal(
+      field.status(id).hasValue,
+      false,
+      "wrong mode is not authorized",
+    );
+    wc.mainFrame.url = expected;
+    wc.ipc.emit("cba-credential:inline-state", wc.event(), true);
+    assert.equal(field.status(id).hasValue, true);
+  }));
+
 test("coordinates have monotonic ordering and stale cleanup cannot remove another draft", async () =>
   fixture(async ({ field, parent, view }) => {
     field.position(id, bounds, 1);

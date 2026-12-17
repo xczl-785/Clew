@@ -39,7 +39,7 @@ type AuthorizationActions = {
 };
 
 const toolLimit = 32;
-const serverLimit = 8;
+const manualServerLimit = 8;
 const transportName = (t: Transport) =>
   t === "stdio" ? "STDIO" : "Streamable HTTP";
 const errorHas = (error: unknown, code: string) =>
@@ -1277,6 +1277,9 @@ export function McpSettingsPane({
       ? snapshot?.servers.find((server) => server.id === editor.id)
       : undefined;
   const working = !!pending;
+  const fullManualBudget =
+    (snapshot?.servers.filter((server) => !server.owner?.startsWith("plugin:"))
+      .length ?? 0) >= manualServerLimit;
   const open = (value: Editor) => {
     setProblem("");
     setNotice("");
@@ -1346,9 +1349,7 @@ export function McpSettingsPane({
               type="button"
               className="cba-settings-secondary cba-mcp-add"
               data-testid="mcp-add"
-              disabled={
-                working || !snapshot || snapshot.servers.length >= serverLimit
-              }
+              disabled={working || !snapshot || fullManualBudget}
               onClick={() => open({ kind: "add" })}
             >
               <Icon n="plus" size={14} />
@@ -1521,9 +1522,9 @@ export function McpSettingsPane({
               );
             })}
           </div>
-          {snapshot && snapshot.servers.length >= serverLimit && (
+          {snapshot && fullManualBudget && (
             <p className="cba-settings-footnote">
-              {st("已达到 8 个服务的上限。")}
+              {st("手动配置的 MCP 服务已达到 8 个上限。")}
             </p>
           )}
           {notice && (
