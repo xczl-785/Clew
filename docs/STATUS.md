@@ -11,7 +11,7 @@
 ## 本机插件评审
 
 评审线 `feature/clew-plugins-m0-m1` 连续承载 M0–M4，尚未合入主线。
-包含 Context7、GitHub、Notion 和 Google Workspace（Drive/Gmail）只读本机 CLI。新增 Windows 原生 OAuth，Windows 实机待核。实际平台能力与配置入口见
+包含 Context7、GitHub、Notion 和 Google Workspace（Drive/Gmail）本机 CLI；Google 默认只读，可分别开启已授权的服务写入。Windows 原生 OAuth 以及 M4 仍需覆盖 Windows 端到端实测。实际平台能力与配置入口见
 [本机扩展与插件](capabilities/local-plugins.md)。M4 增加外部包预览/安装、逐项工具授权和本机期望状态迁移。尚未发布公共 CIMD 地址；
 发布项仍登记在 [Deferred](DEFERRED.md#插件体系后续阶段)。
 
