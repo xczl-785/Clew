@@ -3073,3 +3073,38 @@ async fn no_tool_capability_has_the_same_selected_diagnostic() {
     session.shutdown().await;
     server.abort();
 }
+
+#[tokio::test]
+async fn unselected_long_description_does_not_break_selected_tools() {
+    let (config, _requests, server) = fixture(|request| {
+        if request.method == "DELETE" {
+            return Some(response("204 No Content", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_response(request),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "tools/list" => {
+                let mut hidden = definition("not_selected");
+                hidden["description"] = json!("x".repeat(MAX_DESCRIPTION_BYTES + 1));
+                json_response(request, json!({"tools":[definition("lookup"),hidden]}))
+            }
+            other => panic!("unexpected {other}"),
+        })
+    })
+    .await;
+    let cancel = TurnCancellation::new();
+    let report =
+        McpSession::probe_saved("fixture", &config.servers["fixture"], None, &cancel).await;
+    assert_eq!(report.status, McpProbeStatus::Available);
+    assert_eq!(
+        report.selected_diagnostic(&config.servers["fixture"].enabled_tools),
+        None
+    );
+    let session = McpSession::new(config).unwrap();
+    session.discover(&cancel).await.unwrap();
+    assert_eq!(session.specifications().len(), 1);
+    assert!(session.resolve("mcp__fixture__lookup").is_some());
+    assert!(session.resolve("mcp__fixture__not_selected").is_none());
+    session.shutdown().await;
+    server.abort();
+}

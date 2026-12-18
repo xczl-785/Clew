@@ -833,7 +833,7 @@ async fn collect_catalog(
     initial_bytes: usize,
     resources: bool,
 ) -> Result<Vec<McpToolSnapshot>, McpError> {
-    let tools = collect_listing(connection, initial_bytes).await?;
+    let tools = collect_listing(connection, initial_bytes, &endpoint.allowed).await?;
     let mut catalog = Vec::new();
     let mut matched = false;
     for tool in tools
@@ -887,6 +887,7 @@ fn requires_mcp_approval(annotations: Option<&rmcp::model::ToolAnnotations>) -> 
 async fn collect_listing(
     connection: &Connection,
     mut bytes: usize,
+    selected: &BTreeSet<String>,
 ) -> Result<Vec<rmcp::model::Tool>, McpError> {
     let mut cursor = None;
     let mut cursors = BTreeSet::new();
@@ -902,10 +903,11 @@ async fn collect_listing(
         for tool in page.tools {
             if names.len() >= MAX_CATALOG_ENTRIES
                 || !valid_tool_name(&tool.name)
-                || tool
-                    .description
-                    .as_ref()
-                    .is_some_and(|text| text.len() > MAX_DESCRIPTION_BYTES)
+                || (selected.contains(tool.name.as_ref())
+                    && tool
+                        .description
+                        .as_ref()
+                        .is_some_and(|text| text.len() > MAX_DESCRIPTION_BYTES))
                 || !names.insert(tool.name.to_string())
             {
                 return Err(McpError::Catalog);

@@ -196,7 +196,7 @@ impl McpSession {
         let inspect = async {
             let negotiated = connection.initialize().await?;
             let tools = if negotiated.tools {
-                collect_listing(&connection, negotiated.bytes).await?
+                collect_listing(&connection, negotiated.bytes, &endpoint.allowed).await?
             } else {
                 Vec::new()
             };
