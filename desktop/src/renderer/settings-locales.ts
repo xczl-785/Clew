@@ -1,18 +1,248 @@
 // Authored settings UI only. Never translate provider data, names, paths or diagnostics.
 import { translate } from "./i18n";
 export const settingsCatalog: Record<string, [string, string]> = {
-  "检查未通过服务连接的安全要求。请核对服务地址或连接设置。": [
-    "The check did not meet the connection security requirements. Verify the service address or connection settings.",
-    "檢查未符合連線安全要求。請核對服務位址或連線設定。",
+  仅允许读取: ["Read-only", "僅允許讀取"],
+  "插件已安装。": ["Plugin installed.", "外掛程式已安裝。"],
+  "凭证已保存。": ["Credential saved.", "憑證已儲存。"],
+  "凭证已清除。": ["Credential cleared.", "憑證已清除。"],
+  重试卸载: ["Retry uninstall", "重試解除安裝"],
+  已保存凭证: ["Credential saved", "已儲存憑證"],
+  保存凭证: ["Save credential", "儲存憑證"],
+  "GitHub 远程工具": ["GitHub remote tools", "GitHub 遠端工具"],
+  文档查询: ["Documentation lookup", "文件查詢"],
+  文档查阅指南: ["Documentation guide", "文件查閱指南"],
+  "GitHub 工作流技能": ["GitHub workflow skill", "GitHub 工作流程技能"],
+  "Notion 工作区工具": ["Notion workspace tools", "Notion 工作區工具"],
+  "Notion 使用指南": ["Notion guide", "Notion 使用指南"],
+  "Google Workspace 工具": ["Google Workspace tools", "Google Workspace 工具"],
+  "Google Workspace 使用指南": [
+    "Google Workspace guide",
+    "Google Workspace 使用指南",
+  ],
+  插件工具: ["Plugin tools", "外掛程式工具"],
+  配套技能: ["Companion skill", "配套技能"],
+  "请先添加 PAT，再测试连接。": [
+    "Add a PAT before testing the connection.",
+    "請先新增 PAT，再測試連線。",
+  ],
+  "尚未添加 PAT": ["No PAT added", "尚未新增 PAT"],
+  "PAT 已失效": ["PAT expired", "PAT 已失效"],
+  "用个人访问令牌（PAT）连接 GitHub 远程工具（MCP）。在 GitHub 创建细粒度 PAT，只选需要的仓库和权限，再回这里添加。":
+    [
+      "Connect GitHub’s remote tools (MCP) with a personal access token (PAT). Create a fine-grained PAT on GitHub, select only the repositories and permissions you need, then add it here.",
+      "使用個人存取權杖（PAT）連線至 GitHub 遠端工具（MCP）。到 GitHub 建立細緻權限 PAT，只選所需的儲存庫和權限，再回到這裡新增。",
+    ],
+  "在 GitHub 创建 PAT": ["Create a PAT on GitHub", "在 GitHub 建立 PAT"],
+  "无法打开 GitHub。": ["Could not open GitHub.", "無法開啟 GitHub。"],
+  复制创建链接: ["Copy creation link", "複製建立連結"],
+  "安装插件后即可添加 PAT。": [
+    "Install the plugin to add a PAT.",
+    "安裝外掛程式後即可新增 PAT。",
+  ],
+  "PAT 只保存在本机系统凭证库中。": [
+    "Your PAT is stored only in this device’s system credential store.",
+    "PAT 只儲存在本機的系統憑證庫中。",
+  ],
+  "备选方式：本机 gh 命令行": [
+    "Alternative: local gh CLI",
+    "備選方式：本機 gh 命令列",
+  ],
+  "不想配置 PAT？已登录的 gh 可在终端配合 GitHub 技能使用，但不能连接上面的远程工具。":
+    [
+      "Prefer not to add a PAT? Use your signed-in gh in the terminal alongside the GitHub skill. It doesn’t connect the remote tools above.",
+      "不想新增 PAT？已登入的 gh 可在終端機搭配 GitHub 技能使用，但不能連線至上方的遠端工具。",
+    ],
+  "让 Clew 使用 gh 时，请在对话中说明。受限命令默认断网，可只为这条命令批准联网。":
+    [
+      "Ask Clew to use gh explicitly. Restricted commands are offline by default; you can approve network access for that command only.",
+      "若要讓 Clew 使用 gh，請在對話中說明。受限指令預設不連網，可只核准這條指令連網。",
+    ],
+  "需要创建或更改内容时，请在下方开启相应权限。": [
+    "To create or change content, enable the relevant write access below.",
+    "需要建立或變更內容時，請在下方開啟相應權限。",
+  ],
+  "远程工具未连接，仍可使用配套技能。": [
+    "The remote tools aren’t connected. The companion skill is still available.",
+    "遠端工具尚未連線，仍可使用配套技能。",
+  ],
+  远程工具权限: ["Remote tool permissions", "遠端工具權限"],
+  只读模式: ["Read-only mode", "唯讀模式"],
+  "当前只能查看。关闭后，Agent 可创建或编辑 Issue 和 PR，但仍须勾选对应类别，且 PAT 有写入权限。":
+    [
+      "Read only. Turn this off to let the agent create or edit issues and PRs for selected categories when the PAT has write access.",
+      "目前只能查看。關閉後，Agent 可建立或編輯 Issue 和 PR，但仍須勾選對應類別，且 PAT 須有寫入權限。",
+    ],
+  "允许 Agent 创建或编辑 Issue 和 PR；仅限选中的类别，且 PAT 须有写入权限。": [
+    "The agent can create or edit issues and PRs in selected categories when the PAT has write access.",
+    "允許 Agent 建立或編輯 Issue 和 PR；僅限勾選的類別，且 PAT 須有寫入權限。",
+  ],
+  可用类别: ["Tool categories", "可用類別"],
+  "默认只读。开启写入后，操作仍按当前会话权限处理。": [
+    "Read-only by default. Writes follow the current session’s permissions.",
+    "預設唯讀。開啟寫入後，操作仍依目前對話的權限處理。",
+  ],
+  技术信息: ["Technical details", "技術資訊"],
+  "可以使用已开启的 Google Workspace 工具。": [
+    "Your enabled Google Workspace tools are ready.",
+    "可以使用已開啟的 Google Workspace 工具。",
+  ],
+  "完成前两步后，在这里检查本机工具和登录状态。": [
+    "Finish the first two steps, then check the local tool and sign-in status here.",
+    "完成前兩步後，在這裡檢查本機工具和登入狀態。",
+  ],
+  "无需配置，即可实时查阅开源库与框架的最新官方文档和代码示例。": [
+    "Look up the latest official docs and code examples for open-source libraries and frameworks, without setup.",
+    "免設定即可查閱開放原始碼程式庫與框架的最新官方文件和程式碼範例。",
+  ],
+  "查看 GitHub 仓库、Issue 和 PR，需要时也可编辑。": [
+    "Work with GitHub repositories, issues, and pull requests.",
+    "查看 GitHub 儲存庫、Issue 和 PR，需要時也可編輯。",
+  ],
+  "搜索和阅读 Notion 工作区，需要时也可编辑。": [
+    "Search and read your Notion workspace, with editing when enabled.",
+    "搜尋與閱讀 Notion 工作區，需要時也可編輯。",
+  ],
+  "通过本机 Google Workspace CLI 使用 Drive 和 Gmail 工具，默认只读。": [
+    "Use Drive and Gmail tools through your local Google Workspace CLI. Read-only by default.",
+    "透過本機 Google Workspace CLI 使用 Drive 和 Gmail 工具，預設唯讀。",
+  ],
+  "打开时只能查看。关闭后，Agent 可以使用编辑工具。": [
+    "Keep this on to only read. Turn it off to allow editing.",
+    "開啟時只能查看。關閉後，Agent 可以使用編輯工具。",
+  ],
+  仓库: ["Repositories", "儲存庫"],
+  "允许搜索文件并读取内容。": [
+    "Allow searching files and reading their contents.",
+    "允許搜尋檔案及讀取內容。",
+  ],
+  "允许搜索会话并读取邮件。": [
+    "Allow searching threads and reading messages.",
+    "允許搜尋對話及閱讀郵件。",
+  ],
+  "允许 Drive 写入": ["Allow Drive writes", "允許 Drive 寫入"],
+  "允许 Gmail 写入": ["Allow Gmail writes", "允許 Gmail 寫入"],
+  "让 Agent 创建和上传文件，仍需按会话权限处理。": [
+    "Let the agent create and upload files with your permission.",
+    "讓 Agent 建立和上傳檔案，仍依目前對話權限處理。",
+  ],
+  "让 Agent 写草稿、发邮件和回复，仍需按会话权限处理。": [
+    "Let the agent draft, send, and reply to email with your permission.",
+    "讓 Agent 寫草稿、寄送和回覆郵件，仍依目前對話權限處理。",
+  ],
+  "查看仓库、Issue 和 PR": [
+    "Browse repositories, issues, and pull requests",
+    "查看儲存庫、Issue 和 PR",
+  ],
+  "请先登录服务，再测试连接。": [
+    "Sign in to the service before testing the connection.",
+    "請先登入服務，再測試連線。",
+  ],
+  "暂时无法从系统读取或保存凭证。": [
+    "Could not access the system credential store.",
+    "暫時無法從系統讀取或儲存憑證。",
+  ],
+  "将移除插件及其工具和技能。本机登录状态不变。": [
+    "Remove the plugin, its tools, and its skill. Your local sign-in is unchanged.",
+    "將移除外掛程式及其工具和技能。本機登入狀態不變。",
+  ],
+  "将删除这个插件的服务、技能和凭证。手动添加的服务不受影响。": [
+    "Remove this plugin’s service, skill, and saved credentials. Manually added services are not affected.",
+    "將刪除此外掛程式的服務、技能和憑證。手動新增的服務不受影響。",
+  ],
+  "查看服务和工具是否可用。": [
+    "Check whether the service and its tools are available.",
+    "查看服務和工具是否可用。",
+  ],
+  "插件已停用，本机登录不受影响。": [
+    "Plugin disabled. Your local sign-in is unchanged.",
+    "外掛程式已停用，本機登入不受影響。",
+  ],
+  "登录状态已变更。确认账号后重新检测。": [
+    "Your sign-in changed. Check the account and try again.",
+    "登入狀態已變更。確認帳戶後重新檢查。",
+  ],
+  "确认命令能在终端运行，再重新检测。": [
+    "Make sure the command works in your terminal, then check again.",
+    "確認指令可在終端機執行，再重新檢查。",
+  ],
+  "请先登录或添加凭证，再检查工具。": [
+    "Sign in or add a credential, then check for tools again.",
+    "請先登入或新增憑證，再檢查工具。",
+  ],
+  "权限不足，请检查服务授权。": [
+    "Check the permissions granted by the service.",
+    "權限不足，請檢查服務授權。",
+  ],
+  "没有找到工具，请检查服务连接和登录状态。": [
+    "No tools found. Check the connection and sign-in status.",
+    "沒有找到工具，請檢查服務連線和登入狀態。",
+  ],
+  "已取消检查。": ["Check canceled.", "已取消檢查。"],
+  "找到工具了。勾选后保存，即可允许 Agent 使用。": [
+    "Tools found. Select and save the ones the agent may use.",
+    "已找到工具。勾選並儲存即可讓 Agent 使用。",
+  ],
+  恢复后启用: ["Enable after restoring", "恢復後啟用"],
+  恢复后保持停用: ["Keep disabled after restoring", "恢復後保持停用"],
+  "本机还没有这个版本的插件。恢复后可查看它的工具和技能。": [
+    "This version is missing on this device. Restore it to see its tools and skill.",
+    "本機還沒有這個版本的外掛程式。恢復後可查看它的工具和技能。",
+  ],
+  "还没有允许使用的工具。先检查，再勾选需要的工具。": [
+    "No tools are allowed yet. Check for tools, then select the ones you need.",
+    "還沒有允許使用的工具。請先檢查，再勾選需要的工具。",
+  ],
+  连接时确认登录状态: ["Check sign-in when connecting", "連線時確認登入狀態"],
+  需要登录或凭证: ["Sign-in or credential required", "需要登入或憑證"],
+  检查可用工具: ["Check for available tools", "檢查可用工具"],
+  保存所选工具: ["Save selected tools", "儲存所選工具"],
+  停用所有工具: ["Disable all tools", "停用所有工具"],
+  "无法读取这个插件或配置文件。请核对来源和版本。": [
+    "Could not read this plugin or configuration file. Check the source and version.",
+    "無法讀取此外掛程式或設定檔。請核對來源和版本。",
+  ],
+  由插件添加: ["Added by a plugin", "由外掛程式新增"],
+  "暂时无法读取或保存登录信息。": [
+    "Could not access saved sign-in information.",
+    "暫時無法讀取或儲存登入資訊。",
+  ],
+  "这个配置文件不能在这里修改。": [
+    "This configuration file cannot be edited here.",
+    "無法在這裡修改這個設定檔。",
+  ],
+  "服务响应超时，请重试。": [
+    "The service timed out. Try again.",
+    "服務回應逾時，請再試。",
+  ],
+  "无法确认服务已关闭，此次检查未通过。": [
+    "Could not confirm the service closed. The check did not pass.",
+    "無法確認服務已關閉，這次檢查未通過。",
+  ],
+  "当前工作区不允许运行这个服务。": [
+    "This service can’t run in the current workspace.",
+    "目前的工作區不允許執行這個服務。",
+  ],
+  "服务地址或连接设置不符合安全要求。": [
+    "The service address or connection settings do not meet security requirements.",
+    "服務位址或連線設定不符合安全要求。",
+  ],
+  "无法连接服务或获取工具列表，请检查配置。": [
+    "Could not connect or get the tool list. Check the service settings.",
+    "無法連線或取得工具清單，請檢查設定。",
+  ],
+  "连接成功。": ["Connection succeeded.", "連線成功。"],
+  "添加服务后，可测试连接并选择允许的工具。": [
+    "After adding the service, test the connection and choose which tools to allow.",
+    "新增服務後，可測試連線並選擇允許使用的工具。",
   ],
   "本地 STDIO MCP 服务需要已登记的项目作为工作目录。请在工作台通过「打开文件夹」登记项目后重试。":
     [
       "A local STDIO MCP server needs a registered project as its working directory. Use Open Folder in the workbench to register a project, then try again.",
       "本機 STDIO MCP 服務需要已登記的專案作為工作目錄。請在工作台透過「開啟資料夾」登記專案後再試。",
     ],
-  "访问为当前服务所禁止。请检查服务地址或服务安全设置。": [
-    "Access to this service is blocked. Check its address or security settings.",
-    "無法存取此服務。請檢查服務位址或安全設定。",
+  "无法连接这个服务，请检查地址和访问设置。": [
+    "Could not connect to this service. Check its address and access settings.",
+    "無法連線至這個服務，請檢查位址和存取設定。",
   ],
   "本次授权不符合服务的连接安全要求，未继续。": [
     "Authorization stopped because the connection did not meet the service security requirements.",
@@ -21,10 +251,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   免配置查阅最新官方文档和代码示例: [
     "Latest official docs and code examples, no setup needed",
     "免設定即可查閱最新官方文件和程式碼範例",
-  ],
-  "查看仓库、议题和拉取请求": [
-    "Review repositories, issues, and pull requests",
-    "查看儲存庫、議題和提取要求",
   ],
   "搜索和读取 Notion 工作区": [
     "Search and read your Notion workspace",
@@ -61,12 +287,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   插件操作: ["Plugin actions", "外掛程式操作"],
   "更多插件操作：": ["More actions: ", "更多外掛程式操作："],
   "查看插件：": ["View plugin: ", "查看外掛程式："],
-  "联网由 Clew 本机配置的 permissions.network 控制。": [
-    "Network access is controlled by permissions.network in Clew’s local configuration.",
-    "連網由 Clew 本機設定的 permissions.network 控制。",
-  ],
-  前往权限与安全: ["Open Permissions & Safety", "前往權限與安全"],
-  项目禁止联网: ["Project network access blocked", "專案禁止連網"],
   "添加 PAT 后可以测试连接。": [
     "Add a PAT to test the connection.",
     "新增 PAT 後即可測試連線。",
@@ -78,10 +298,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   "完成授权后可以测试连接。": [
     "Finish authorization to test the connection.",
     "完成授權後即可測試連線。",
-  ],
-  "检查连接和可用工具，不调用工具。": [
-    "Check the connection and discover available tools without calling them.",
-    "檢查連線及可用工具，不呼叫工具。",
   ],
   连接测试: ["Connection test", "連線測試"],
   未检测: ["Not checked", "未檢查"],
@@ -111,10 +327,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "Recheck whether this device already has write access.",
     "請先重新檢查本機是否已有寫入權限。",
   ],
-  "此技能只提供读取与设置指引。写入由单独启用的工具处理。": [
-    "This skill guides read access and setup only. Separate enabled tools handle writes.",
-    "此技能僅提供讀取與設定指引。寫入由另行啟用的工具處理。",
-  ],
   查看插件: ["View plugin", "查看外掛程式"],
   "尚未安装插件。": ["No plugins installed yet.", "尚未安裝外掛程式。"],
   查看内置目录: ["View built-in catalog", "查看內建目錄"],
@@ -132,7 +344,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   "Gmail 服务": ["Gmail service", "Gmail 服務"],
   "Drive 写入": ["Drive writes", "Drive 寫入"],
   "Gmail 写入": ["Gmail writes", "Gmail 寫入"],
-  只读模式: ["Read-only mode", "唯讀模式"],
   文件中的工具白名单: ["Tool allowlist in the file", "檔案中的工具允許清單"],
   本机生效的工具白名单: [
     "Active local tool allowlist",
@@ -170,17 +381,7 @@ export const settingsCatalog: Record<string, [string, string]> = {
   无记录: ["None", "無記錄"],
   本机待恢复: ["Needs restoring on this device", "本機待恢復"],
   本机已安装: ["Installed on this device", "本機已安裝"],
-  "恢复后才能查看此插件声明的组件。": [
-    "Restore the package to view what this plugin includes.",
-    "還原套件後才能查看此外掛程式宣告的元件。",
-  ],
   认证: ["Authentication", "驗證"],
-  待认证: ["Authentication needed", "待驗證"],
-  工具发现: ["Tool discovery", "工具探索"],
-  本次已发现: ["Discovered in this check", "已在本次檢查中探索"],
-  本次尚未发现: ["Not discovered this time", "本次尚未探索到"],
-  期望启用: ["Requested enabled", "預期啟用"],
-  期望停用: ["Requested disabled", "預期停用"],
   返回插件: ["Back to plugins", "返回外掛程式"],
   来源与锁定版本: ["Source and locked version", "來源與鎖定版本"],
   "GitHub 仓库": ["GitHub repository", "GitHub 儲存庫"],
@@ -190,7 +391,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   内容摘要: ["Content digest", "內容摘要"],
   插件版本: ["Plugin version", "外掛程式版本"],
   声明能力: ["Declared capabilities", "宣告的功能"],
-  连接时检查认证: ["Authentication checked on connection", "連線時檢查驗證"],
   不会运行本机命令: ["Local commands not executed", "不會執行本機命令"],
   "不支持旧版 SSE": ["Legacy SSE unsupported", "不支援舊版 SSE"],
   "仅支持 HTTPS 端点": ["HTTPS endpoints only", "僅支援 HTTPS 端點"],
@@ -257,46 +457,19 @@ export const settingsCatalog: Record<string, [string, string]> = {
   ],
   "选择 JSON 文件": ["Choose a JSON file", "選擇 JSON 檔案"],
   恢复插件包: ["Restore plugin package", "還原外掛程式套件"],
-  "此设备尚无与锁定版本相符的插件包。": [
-    "The locked plugin package is not on this device.",
-    "此裝置上沒有符合鎖定版本的外掛程式套件。",
-  ],
   "将移除此插件及它自己的工具和技能。手动配置不受影响。": [
     "Removes this plugin and its tools and skills. Manual settings are unaffected.",
     "會移除此外掛程式及它的工具和技能。手動設定不受影響。",
-  ],
-  "尚未允许任何工具。发现工具不会启用它们。": [
-    "No tools allowed. Discovering tools does not enable them.",
-    "尚未允許任何工具。探索工具不會啟用它們。",
   ],
   "上次确认过，当前尚未启用：": [
     "Previously confirmed, not enabled here:",
     "先前已確認，但目前尚未啟用：",
   ],
   选择允许的工具: ["Select allowed tools", "選擇允許的工具"],
-  发现工具: ["Discover tools", "探索工具"],
-  保存工具白名单: ["Save tool allowlist", "儲存工具允許清單"],
-  清除工具白名单: ["Clear tool allowlist", "清除工具允許清單"],
   "工具白名单已保存。": ["Tool allowlist saved.", "已儲存工具允許清單。"],
-  "已发现工具。未启用任何新工具。": [
-    "Tools discovered. No new tools enabled.",
-    "已探索工具。未啟用任何新工具。",
-  ],
   "服务没有返回可用工具。": [
     "The service did not return usable tools.",
     "服務未傳回可用工具。",
-  ],
-  "此服务需要认证。认证后重新发现工具。": [
-    "This service needs authentication. Discover tools again after signing in.",
-    "此服務需要驗證。完成驗證後請重新探索工具。",
-  ],
-  "当前授权范围不足，未启用新工具。": [
-    "The current authorization lacks the required scope. No new tools enabled.",
-    "目前授權範圍不足，未啟用新工具。",
-  ],
-  "未返回工具。请检查服务连接与认证。": [
-    "No tools returned. Check the service connection and authentication.",
-    "未傳回工具。請檢查服務連線與驗證。",
   ],
   配置服务认证: ["Configure service authentication", "設定服務驗證"],
   "输入 Bearer 令牌": ["Enter bearer token", "輸入 Bearer 權杖"],
@@ -324,10 +497,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   "插件或服务的标识冲突。未覆盖现有设置。": [
     "A plugin or service ID conflicts with existing settings. Nothing was overwritten.",
     "外掛程式或服務識別碼與現有設定衝突。沒有覆寫設定。",
-  ],
-  "无法使用此文件或插件来源。请核对格式与锁定版本。": [
-    "This file or plugin source cannot be used. Check its format and locked version.",
-    "無法使用此檔案或外掛程式來源。請檢查格式與鎖定版本。",
   ],
   "未能完成此操作，请重试。": [
     "Could not finish this action. Try again.",
@@ -882,17 +1051,9 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "The shared local configuration is invalid and cannot be overwritten here. Check the file.",
     "本機共用設定無效，無法在此覆寫。請核對設定檔。",
   ],
-  "该配置路径受保护，未写入任何更改。": [
-    "This configuration path is protected. Nothing was written.",
-    "該設定路徑受保護，未寫入任何變更。",
-  ],
   "无法读取工作区的有效权限，本次没有连接。": [
     "Workspace permissions could not be read. No connection was made.",
     "無法讀取工作區的有效權限，本次沒有連接。",
-  ],
-  "检查未在限时内完成。不会将此服务标为可用。": [
-    "The check timed out. This server will not be marked available.",
-    "檢查未在限時內完成。不會將此服務標為可用。",
   ],
   "该服务已不存在，请重新打开 MCP 服务设置。": [
     "This server no longer exists. Reopen MCP settings.",
@@ -901,10 +1062,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   "配置或检查正被使用，请稍后重试。": [
     "Configuration or a check is busy. Retry later.",
     "設定或檢查正被使用，請稍後重試。",
-  ],
-  "本机受保护的授权存储不可用。": [
-    "Protected authorization storage is unavailable on this computer.",
-    "本機受保護的授權儲存不可用。",
   ],
   "等待授权超时，可重试。": [
     "Authorization timed out. Retry.",
@@ -962,21 +1119,9 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "目前平台不支援檢查",
   ],
   上次检查已取消: ["Last check cancelled", "上次檢查已取消"],
-  "本次没有确认连接或进程已关闭，不会将服务标为可用。": [
-    "Connection or process closure was not confirmed. The server will not be marked available.",
-    "本次未確認連接或程序已關閉，不會將服務標為可用。",
-  ],
-  "检查未获得当前工作区的权限。没有提高权限或绕过限制。": [
-    "The check was not allowed by workspace permissions. No elevation or bypass occurred.",
-    "檢查未獲目前工作區的權限。沒有提高權限或繞過限制。",
-  ],
   "此平台不支持运行该传输。": [
     "This transport cannot run on this platform.",
     "此平台不支援執行該傳輸。",
-  ],
-  "未能完成握手或读取工具目录。请核对服务配置后重试。": [
-    "Could not complete the handshake or read tools. Check the server configuration and retry.",
-    "未能完成交握或讀取工具目錄。請核對服務設定後重試。",
   ],
   "服务需要 OAuth 授权。请核对本机授权，再重新检查。": [
     "The server requires OAuth. Check local authorization and run the check again.",
@@ -989,10 +1134,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   "检查已取消，没有更改配置。": [
     "Check cancelled. No configuration changes.",
     "檢查已取消，沒有變更設定。",
-  ],
-  "已完成握手和检查，连接已关闭；没有调用工具或访问资源。": [
-    "Handshake and check finished; connection closed. No tools called or resources accessed.",
-    "已完成交握和檢查，連接已關閉；沒有呼叫工具或存取資源。",
   ],
   "正在取消授权…": ["Cancelling authorization…", "正在取消授權…"],
   "正在授权…": ["Authorizing…", "正在授權…"],
@@ -1180,10 +1321,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   返回: ["Back", "返回"],
   替换连接配置: ["Replace connection configuration", "取代連線設定"],
   "MCP 服务": ["MCP servers", "MCP 服務"],
-  "保存时不会连接或启动。添加后可检查服务并选择允许的工具。": [
-    "Saving does not connect or launch anything. Check the server and choose allowed tools after adding it.",
-    "儲存時不會連接或啟動。新增後可檢查服務並選擇允許的工具。",
-  ],
   "保留同一服务名称，更换传输地址或启动配置。": [
     "Keep the server name; replace its address or launch configuration.",
     "保留同一服務名稱，更換傳輸位址或啟動設定。",
@@ -1299,19 +1436,11 @@ export const settingsCatalog: Record<string, [string, string]> = {
   卸载插件: ["Uninstall plugin", "解除安裝外掛"],
   确认卸载插件: ["Confirm plugin uninstall", "確認解除安裝外掛"],
   确认卸载: ["Confirm uninstall", "確認解除安裝"],
-  "将移除插件、托管的 MCP 服务、配套技能和已保存的凭证。手动配置不受影响。": [
-    "This removes the plugin, its managed MCP server and skill, and its saved credentials. Manual settings are not affected.",
-    "將移除外掛、管理的 MCP 服務、配套技能和已儲存的憑證。手動設定不受影響。",
-  ],
   包含能力: ["Included capabilities", "包含的能力"],
   连接有问题: ["Connection problem", "連線有問題"],
   尚未测试: ["Not tested", "尚未測試"],
   已加载: ["Loaded", "已載入"],
   加载失败: ["Could not load", "載入失敗"],
-  "MCP 未连接，配套技能仍可使用。": [
-    "MCP did not connect. The bundled skill remains available.",
-    "MCP 未連線，配套技能仍可使用。",
-  ],
   "API Key（可选）": ["API key (optional)", "API Key（選用）"],
   "已保存 API Key": ["API key saved", "已儲存 API Key"],
   使用匿名连接: ["Anonymous connection", "使用匿名連線"],
@@ -1337,11 +1466,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "開啟專案後可以檢視它的技能目錄。",
   ],
   管理插件: ["Manage plugin", "管理外掛"],
-  由插件托管: ["Managed by a plugin", "由外掛管理"],
-  "本机受保护的凭证存储不可用。": [
-    "Protected credential storage is unavailable.",
-    "無法使用本機受保護的憑證儲存空間。",
-  ],
   "同名的手动 MCP 服务仍在使用。没有修改该服务。": [
     "A manually configured MCP server uses this name. It was not changed.",
     "已有同名的手動 MCP 服務。該服務未變更。",
@@ -1386,28 +1510,14 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "Authorization expired. Sign in again.",
     "授權已失效，請重新授權。",
   ],
-  "请先完成鉴权，再测试连接。": [
-    "Set up authentication before testing the connection.",
-    "請先完成驗證，再測試連線。",
-  ],
   本机授权不可用: ["Local authorization unavailable", "本機授權無法使用"],
   "个人访问令牌（PAT）": ["Personal access token (PAT)", "個人存取權杖（PAT）"],
   "已保存 PAT": ["PAT saved", "已儲存 PAT"],
-  "尚未配置 PAT": ["PAT not configured", "尚未設定 PAT"],
-  "建议使用细粒度 PAT，仅授予所需仓库与权限。PAT 会存入系统的受保护凭据库。": [
-    "Use a fine-grained PAT limited to the repositories and permissions you need. The PAT is saved in protected system storage.",
-    "建議使用細粒度 PAT，僅授予所需的儲存庫和權限。PAT 會存入系統的受保護憑證庫。",
-  ],
-  "本机 gh CLI": ["Local gh CLI", "本機 gh CLI"],
   尚未检查: ["Not checked", "尚未檢查"],
   "未找到 gh CLI": ["gh CLI not found", "找不到 gh CLI"],
   "gh 尚未登录": ["gh not signed in", "gh 尚未登入"],
   "gh 已登录": ["gh signed in", "gh 已登入"],
   "无法读取 gh 状态": ["Could not read gh status", "無法讀取 gh 狀態"],
-  "检查可能联网，不会登录或更改 gh 配置。": [
-    "The check may use the network. It does not sign in or change gh configuration.",
-    "檢查可能連線，不會登入或變更 gh 設定。",
-  ],
   "检查 gh 状态": ["Check gh status", "檢查 gh 狀態"],
   "正在等待浏览器授权…": [
     "Waiting for browser authorization…",
@@ -1493,14 +1603,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "Complete the local authorization in step 2, then check again.",
     "完成第二步的本機授權後，再回來檢查。",
   ],
-  "已核对本机授权。检测不会读取文件或邮件。": [
-    "Local authorization checked. The check does not read files or messages.",
-    "已核對本機授權。檢查不會讀取檔案或郵件。",
-  ],
-  "Clew 默认仅允许读取。可按需打开写入开关；写入仍遵循当前会话的权限模式。": [
-    "Clew is read-only by default. Enable writing for each service as needed; writes still follow the current session's permission mode.",
-    "Clew 預設僅允許讀取。可按需開啟寫入開關；寫入仍遵循目前對話的權限模式。",
-  ],
   "本机写入权限不足，读取仍可用。请在终端运行第 2 步的授权命令，再重新检测。": [
     "Reading still works, but the local authorization lacks write permissions. Run the sign-in command in step 2, then check again.",
     "本機寫入權限不足，讀取仍可用。請在終端機執行第 2 步的授權命令，再重新檢查。",
@@ -1513,33 +1615,13 @@ export const settingsCatalog: Record<string, [string, string]> = {
   写入已就绪: ["Ready to write", "寫入已就緒"],
   写入待检测: ["Write access pending check", "寫入待檢查"],
   写入权限不足: ["Missing write permissions", "寫入權限不足"],
-  "仅检查本机 CLI 和所选服务的授权。不会安装 CLI 或代你登录。": [
-    "Only checks the local CLI and authorization for the enabled services. Does not install the CLI or sign in on your behalf.",
-    "只檢查本機 CLI 和所選服務的授權。不會安裝 CLI 或代你登入。",
-  ],
   已就绪: ["Ready", "已就緒"],
   "无法打开文档。": ["Could not open the guide.", "無法開啟指南。"],
   复制文档地址: ["Copy guide link", "複製指南連結"],
-  "未能完成本机检查。确认原生 CLI 能在终端运行，再回来检测。": [
-    "The local check did not finish. Make sure the native CLI runs in your terminal, then check again.",
-    "未能完成本機檢查。確認原生 CLI 能在終端機執行，再回來檢查。",
-  ],
   本机授权已变化: ["Local authorization changed", "本機授權已變更"],
-  "本机 CLI 授权发生变化。确认当前账号后重新检测。": [
-    "The local CLI authorization changed. Verify the current account, then check again.",
-    "本機 CLI 授權已變更。確認目前帳戶後再檢查。",
-  ],
   "至少保留一项服务。": [
     "Keep at least one service enabled.",
     "至少保留一項服務。",
-  ],
-  "将移除插件及其托管能力。不会更改本机 CLI 的授权。": [
-    "Remove the plugin and its managed capabilities. The CLI's local authorization is not changed.",
-    "將移除外掛及其託管功能。不會變更本機 CLI 的授權。",
-  ],
-  "插件已停用。本机 CLI 的授权未更改。": [
-    "Plugin disabled. The CLI's local authorization is unchanged.",
-    "外掛已停用。本機 CLI 的授權未變更。",
   ],
   "尚未完成本机设置，配套技能仍可使用。": [
     "Local setup is incomplete. The companion skill is still available.",

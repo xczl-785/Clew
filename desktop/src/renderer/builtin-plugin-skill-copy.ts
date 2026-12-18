@@ -13,8 +13,8 @@ const copies = {
       "使用已啟用的唯讀工具，尋找及閱讀 Google Drive 文件與 Gmail 對話。",
   },
   "github/github-workflow": {
-    "zh-Hans": "处理 GitHub 仓库、议题和拉取请求。",
-    "zh-Hant": "處理 GitHub 儲存庫、議題和提取要求。",
+    "zh-Hans": "查看仓库、排查 Issue 和处理 PR。",
+    "zh-Hant": "查看儲存庫、排查 Issue 和處理 PR。",
   },
   "notion/notion-workspace": {
     "zh-Hans": "搜索并阅读 Notion 工作区内容，也可在用户批准后更新。",

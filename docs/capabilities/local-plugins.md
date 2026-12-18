@@ -19,12 +19,25 @@ the Manage menu stay available in either filter.
 | Notion | Browser OAuth with PKCE; no manually entered key | Read-only Notion tools |
 | Google Workspace | Explicit setup for your locally installed official `gwscli` | Search/read Drive files and Gmail threads; optional writes are off by default and controlled per service |
 
-The GitHub toolset picker and read-only switch update a named local tool allowlist
-as well as [GitHub's documented optional request headers](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md#optional-headers). The GitHub CLI status
-button explicitly runs the installed CLI's read-only auth check for GitHub.com;
-it can contact GitHub without a registered project. Like the Google readiness
-check, it excludes executables under registered project roots and the Clew
-data directory. It does not show, export, or import a CLI token. A PAT's actual permissions still apply. The
+GitHub has two independent paths. For Clew’s **GitHub remote tools**, create a
+[fine-grained personal access token](https://github.com/settings/personal-access-tokens/new)
+on GitHub, select the repositories and permissions needed, then add the token in
+the plugin. The plugin saves it in the system credential store. Read-only is on
+by default; turning it off allows supported Issue and PR edits for the selected
+tool groups if the token has write access. GitHub’s own account and organization
+policies still apply. The tool groups and read-only switch scope the explicit
+local tool list and the [GitHub request headers](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md#optional-headers).
+
+The **local gh command line** can be used without the plugin’s token when you
+already signed in to gh. A status check uses the installed CLI for GitHub.com,
+requires no registered project, and does not import that login into the plugin.
+Use gh directly in your terminal, or ask Clew to run a command. In default
+Ask/Auto, a command that needs GitHub access requires the existing per-command
+network approval. The login check itself does not grant that approval.
+The status check excludes project and Clew data directories as executable
+sources; it does not expose the account token.
+
+The
 [Notion writing toggle limits access to specific documented editing tools](https://developers.notion.com/guides/mcp/tools-faqs), not all server tools or
 silent approval. Use Notion's own connection settings to revoke access remotely;
 Clew's disconnect ends the saved local authorization. Notion OAuth uses the

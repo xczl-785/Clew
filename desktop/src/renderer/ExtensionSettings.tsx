@@ -63,13 +63,17 @@ const ghLabels = {
 } as const;
 
 const catalogText = (copy: string, zh?: string) =>
-  languageState().locale === "en" ? copy : (zh ?? copy);
+  languageState().locale === "en" || !zh ? copy : st(zh);
 const pluginCopy = (plugin: Plugin) =>
-  catalogText(plugin.description, plugin.descriptionZh);
+  plugin.external
+    ? languageState().locale === "en"
+      ? plugin.description
+      : (plugin.descriptionZh ?? plugin.description)
+    : catalogText(plugin.description, plugin.descriptionZh);
 
 const catalogSummaries: Record<string, string> = {
   context7: "免配置查阅最新官方文档和代码示例",
-  github: "查看仓库、议题和拉取请求",
+  github: "查看仓库、Issue 和 PR",
   notion: "搜索和读取 Notion 工作区",
   "google-workspace": "搜索和读取 Drive 文件与 Gmail 邮件",
 };
@@ -77,6 +81,14 @@ const catalogSummary = (plugin: Plugin) =>
   Object.hasOwn(catalogSummaries, plugin.id)
     ? st(catalogSummaries[plugin.id]!)
     : pluginCopy(plugin);
+
+const GITHUB_PAT_URL = "https://github.com/settings/personal-access-tokens/new";
+const builtinCapabilities: Record<string, [tools: string, skill: string]> = {
+  context7: ["文档查询", "文档查阅指南"],
+  github: ["GitHub 远程工具", "GitHub 工作流技能"],
+  notion: ["Notion 工作区工具", "Notion 使用指南"],
+  "google-workspace": ["Google Workspace 工具", "Google Workspace 使用指南"],
+};
 
 function PluginIcon({ name }: { name: string }) {
   return (
@@ -202,7 +214,11 @@ function checkMessage(plugin?: Plugin) {
     plugin?.diagnostic === "plugin_credential_required" ||
     plugin?.status === "needs_setup"
   )
-    return st("请先完成鉴权，再测试连接。");
+    return st(
+      plugin?.id === "github"
+        ? "请先添加 PAT，再测试连接。"
+        : "请先登录服务，再测试连接。",
+    );
   if (plugin?.status === "auth_expired") return st("授权已失效，请重新授权。");
   if (plugin?.diagnostic === "plugin_mcp_owner_conflict")
     return st("同名的手动 MCP 服务仍在使用。没有修改该服务。");
@@ -222,7 +238,7 @@ function messageFor(error: unknown, checking: boolean) {
   if (
     /credential_.*(?:unavailable|unsupported)|protected_credential/.test(code)
   )
-    return st("本机受保护的凭证存储不可用。");
+    return st("暂时无法从系统读取或保存凭证。");
   if (/plugin_.*collision|mcp_server_exists/.test(code))
     return st("同名的手动 MCP 服务仍在使用。没有修改该服务。");
   return checking ? st("未能完成检查，请重试。") : st("未能保存更改，请重试。");
@@ -261,6 +277,7 @@ function PluginDetails({
   back: () => void;
 }) {
   const api = window.clew;
+  const github = plugin.id === "github";
   const required = plugin.authKind === "requiredKey";
   const credentialName = required ? "PAT" : "API Key";
   const oauth = plugin.authKind === "oauth";
@@ -313,6 +330,7 @@ function PluginDetails({
   const ghStatus = plugin.localCli
     ? (plugin.ghStatus ?? "notChecked")
     : undefined;
+  const [patLinkError, setPatLinkError] = useState(false);
   const [editingKey, setEditingKey] = useState(false);
   const [hasDraft, setHasDraft] = useState(false);
   const [confirmUninstall, setConfirmUninstall] = useState(initialUninstall);
@@ -395,13 +413,18 @@ function PluginDetails({
             <h2 tabIndex={-1} ref={heading}>
               {plugin.name}
             </h2>
-            <span className="clew-plugin-muted">
-              {st(authLabels[plugin.authKind])}
-            </span>
+            {!github && (
+              <span className="clew-plugin-muted">
+                {st(authLabels[plugin.authKind])}
+              </span>
+            )}
             <span className="clew-plugin-muted">v{plugin.version}</span>
           </div>
           <p className="cba-settings-row-description">{pluginCopy(plugin)}</p>
-          <PluginBadge value={plugin} />
+          {(!github ||
+            !plugin.installed ||
+            !plugin.enabled ||
+            plugin.cleanupPending) && <PluginBadge value={plugin} />}
           {guided && outcome?.phase !== "working" && (
             <ActionResult result={outcome} actions={["install"]} />
           )}
@@ -417,8 +440,8 @@ function PluginDetails({
           <p>
             {st(
               guided
-                ? "将移除插件及其托管能力。不会更改本机 CLI 的授权。"
-                : "将移除插件、托管的 MCP 服务、配套技能和已保存的凭证。手动配置不受影响。",
+                ? "将移除插件及其工具和技能。本机登录状态不变。"
+                : "将删除这个插件的服务、技能和凭证。手动添加的服务不受影响。",
             )}
           </p>
           <div className="clew-plugin-actions">
@@ -458,28 +481,69 @@ function PluginDetails({
 
       {!oauth && !guided && (
         <section className="cba-settings-area" data-testid="plugin-key-section">
-          <h3>{st(required ? "个人访问令牌（PAT）" : "API Key（可选）")}</h3>
+          <h3>
+            {st(
+              github
+                ? "GitHub 远程工具"
+                : required
+                  ? "个人访问令牌（PAT）"
+                  : "API Key（可选）",
+            )}
+          </h3>
           <div className="cba-settings-card cba-settings-group">
             <div className="cba-settings-row">
               <div className="cba-settings-row-copy">
-                <div className="cba-settings-row-title">
+                <div
+                  className="cba-settings-row-title"
+                  data-testid={github ? "github-remote-status" : undefined}
+                >
                   {st(
-                    plugin.hasCredential
-                      ? required
-                        ? "已保存 PAT"
-                        : "已保存 API Key"
-                      : required
-                        ? "尚未配置 PAT"
-                        : "使用匿名连接",
+                    github && expired
+                      ? "PAT 已失效"
+                      : plugin.hasCredential
+                        ? required
+                          ? "已保存 PAT"
+                          : "已保存 API Key"
+                        : required
+                          ? "尚未添加 PAT"
+                          : "使用匿名连接",
                   )}
                 </div>
                 <p className="cba-settings-row-description">
                   {st(
                     required
-                      ? "建议使用细粒度 PAT，仅授予所需仓库与权限。PAT 会存入系统的受保护凭据库。"
+                      ? "用个人访问令牌（PAT）连接 GitHub 远程工具（MCP）。在 GitHub 创建细粒度 PAT，只选需要的仓库和权限，再回这里添加。"
                       : "不填也能连接。添加 API Key 可提高限额。",
                   )}
                 </p>
+                {github && (
+                  <div className="clew-plugin-provider-actions">
+                    <button
+                      className="clew-plugin-guide-link"
+                      type="button"
+                      title={GITHUB_PAT_URL}
+                      data-testid="github-pat-create"
+                      onClick={() => {
+                        setPatLinkError(false);
+                        void api
+                          .openWebLink(GITHUB_PAT_URL)
+                          .catch(() => setPatLinkError(true));
+                      }}
+                    >
+                      {st("在 GitHub 创建 PAT")}
+                    </button>
+                    {patLinkError && (
+                      <span className="clew-plugin-guide-copy">
+                        <span role="status">{st("无法打开 GitHub。")}</span>
+                        <CopyText
+                          text={GITHUB_PAT_URL}
+                          label={st("复制创建链接")}
+                          compact
+                        />
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
               {plugin.installed && !editingKey && (
                 <div className="cba-settings-row-control">
@@ -509,6 +573,26 @@ function PluginDetails({
                 </div>
               )}
             </div>
+            {github && !plugin.installed && !plugin.cleanupPending && (
+              <div className="cba-settings-row clew-plugin-key">
+                <p className="cba-settings-row-description">
+                  {st("安装插件后即可添加 PAT。")}
+                </p>
+                <button
+                  type="button"
+                  className="cba-settings-primary"
+                  disabled={pending}
+                  onClick={() => void action("install")}
+                >
+                  {st(
+                    outcome?.action === "install" && outcome.phase === "working"
+                      ? "正在安装…"
+                      : "安装插件",
+                  )}
+                </button>
+                <ActionResult result={outcome} actions={["install"]} />
+              </div>
+            )}
             {editingKey && plugin.installed && (
               <form
                 className="clew-plugin-key"
@@ -523,6 +607,11 @@ function PluginDetails({
                     disabled={pending}
                     onChange={setHasDraft}
                   />
+                  {github && (
+                    <p className="cba-settings-row-description">
+                      {st("PAT 只保存在本机系统凭证库中。")}
+                    </p>
+                  )}
                 </div>
                 <div className="clew-plugin-actions">
                   <button
@@ -553,14 +642,21 @@ function PluginDetails({
 
       {ghStatus && (
         <section className="cba-settings-area" data-testid="plugin-gh-section">
-          <h3>{st("本机 gh CLI")}</h3>
+          <h3>{st("备选方式：本机 gh 命令行")}</h3>
           <div className="cba-settings-card cba-settings-row">
             <div className="cba-settings-row-copy">
               <div className="cba-settings-row-title">
                 {st(ghLabels[ghStatus])}
               </div>
               <p className="cba-settings-row-description">
-                {st("检查可能联网，不会登录或更改 gh 配置。")}
+                {st(
+                  "不想配置 PAT？已登录的 gh 可在终端配合 GitHub 技能使用，但不能连接上面的远程工具。",
+                )}
+              </p>
+              <p className="cba-settings-row-description">
+                {st(
+                  "让 Clew 使用 gh 时，请在对话中说明。受限命令默认断网，可只为这条命令批准联网。",
+                )}
               </p>
             </div>
             <button
@@ -646,16 +742,22 @@ function PluginDetails({
           <div className="cba-settings-row">
             <div className="cba-settings-row-copy">
               <div className="cba-settings-row-title">
-                MCP · <code>{plugin.mcp.id}</code>
+                {st(builtinCapabilities[plugin.id]?.[0] ?? "插件工具")}
               </div>
-              <p className="cba-settings-row-description clew-plugin-endpoint">
-                {plugin.mcp.transport === "streamable_http"
-                  ? "Streamable HTTP · " + plugin.mcp.endpoint
-                  : st("本机命令行") + (guided ? " · " + guided.cli : "")}
+              <p className="cba-settings-row-description">
+                {catalogSummary(plugin)}
               </p>
             </div>
             <Badge
-              text={plugin.installed ? mcpStates[plugin.mcpStatus] : "未安装"}
+              text={
+                github &&
+                plugin.mcpStatus === "needs_setup" &&
+                !plugin.hasCredential
+                  ? "需要 PAT"
+                  : plugin.installed
+                    ? mcpStates[plugin.mcpStatus]
+                    : "未安装"
+              }
               positive={["connected", "ready"].includes(plugin.mcpStatus)}
               warning={["error", "needs_setup", "auth_expired"].includes(
                 plugin.mcpStatus,
@@ -666,7 +768,7 @@ function PluginDetails({
             <div className="cba-settings-row">
               <div className="cba-settings-row-copy">
                 <div className="cba-settings-row-title">
-                  Skill · <code>{"$" + plugin.skill.name}</code>
+                  {st(builtinCapabilities[plugin.id]?.[1] ?? "配套技能")}
                 </div>
                 <p className="cba-settings-row-description">
                   {builtinPluginSkillDescription(
@@ -677,9 +779,7 @@ function PluginDetails({
                 </p>
                 {guided && (
                   <p className="cba-settings-row-description">
-                    {st(
-                      "此技能只提供读取与设置指引。写入由单独启用的工具处理。",
-                    )}
+                    {st("需要创建或更改内容时，请在下方开启相应权限。")}
                   </p>
                 )}
               </div>
@@ -709,7 +809,7 @@ function PluginDetails({
               {st(
                 guided
                   ? "尚未完成本机设置，配套技能仍可使用。"
-                  : "MCP 未连接，配套技能仍可使用。",
+                  : "远程工具未连接，仍可使用配套技能。",
               )}
             </p>
           )}
@@ -720,7 +820,7 @@ function PluginDetails({
           className="cba-settings-area"
           data-testid="plugin-option-section"
         >
-          <h3>{st("插件选项")}</h3>
+          <h3>{st(github ? "远程工具权限" : "插件选项")}</h3>
           <div className="cba-settings-card cba-settings-group">
             {plugin.options.map((option) => {
               const service =
@@ -752,10 +852,23 @@ function PluginDetails({
                     <div className="cba-settings-row-title">
                       {catalogText(option.label, option.labelZh)}
                     </div>
-                    {option.description && (
+                    {github && option.id === "readonly" ? (
                       <p className="cba-settings-row-description">
-                        {catalogText(option.description, option.descriptionZh)}
+                        {st(
+                          option.value
+                            ? "当前只能查看。关闭后，Agent 可创建或编辑 Issue 和 PR，但仍须勾选对应类别，且 PAT 有写入权限。"
+                            : "允许 Agent 创建或编辑 Issue 和 PR；仅限选中的类别，且 PAT 须有写入权限。",
+                        )}
                       </p>
+                    ) : (
+                      option.description && (
+                        <p className="cba-settings-row-description">
+                          {catalogText(
+                            option.description,
+                            option.descriptionZh,
+                          )}
+                        </p>
+                      )
                     )}
                     {guided &&
                       option.value &&
@@ -822,7 +935,16 @@ function PluginDetails({
                       type="checkbox"
                       role="switch"
                       className="cba-settings-switch"
-                      aria-label={catalogText(option.label, option.labelZh)}
+                      aria-label={
+                        github && option.id === "readonly"
+                          ? st("只读模式")
+                          : catalogText(option.label, option.labelZh)
+                      }
+                      data-testid={
+                        github && option.id === "readonly"
+                          ? "github-readonly"
+                          : undefined
+                      }
                       checked={option.value}
                       disabled={
                         pending ||
@@ -851,7 +973,11 @@ function PluginDetails({
                   key={option.id}
                   disabled={pending || !plugin.installed}
                 >
-                  <legend>{catalogText(option.label, option.labelZh)}</legend>
+                  <legend>
+                    {github && option.id === "toolsets"
+                      ? st("可用类别")
+                      : catalogText(option.label, option.labelZh)}
+                  </legend>
                   {option.description && (
                     <p className="cba-settings-row-description">
                       {catalogText(option.description, option.descriptionZh)}
@@ -886,26 +1012,11 @@ function PluginDetails({
           </div>
           {guided && (
             <p className="cba-settings-footnote">
-              {st(
-                "Clew 默认仅允许读取。可按需打开写入开关；写入仍遵循当前会话的权限模式。",
-              )}
+              {st("默认只读。开启写入后，操作仍按当前会话权限处理。")}
             </p>
           )}
         </section>
       )}
-
-      <section className="cba-settings-area">
-        <h3>{st("允许的工具")}</h3>
-        <div className="cba-settings-card clew-plugin-tools">
-          <ul>
-            {plugin.mcp.enabledTools.map((tool) => (
-              <li key={tool}>
-                <code>{tool}</code>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </section>
 
       {plugin.enabled && !guided && (
         <section
@@ -919,7 +1030,7 @@ function PluginDetails({
                 className="cba-settings-row-description"
                 id="clew-plugin-check-reason"
               >
-                {st(checkBlocked ?? "检查连接和可用工具，不调用工具。")}
+                {st(checkBlocked ?? "查看服务和工具是否可用。")}
               </p>
               <ActionResult result={checkOutcome} actions={["check"]} />
             </div>
@@ -938,14 +1049,47 @@ function PluginDetails({
           </div>
         </section>
       )}
+      <details
+        className="cba-settings-card clew-plugin-technical"
+        data-testid="plugin-technical-details"
+      >
+        <summary>{st("技术信息")}</summary>
+        <p className="cba-settings-row-description clew-plugin-endpoint">
+          <code>{plugin.mcp.id}</code>
+          {" · "}
+          {plugin.mcp.transport === "streamable_http"
+            ? "Streamable HTTP · " + plugin.mcp.endpoint
+            : st("本机命令行") + (guided ? " · " + guided.cli : "")}
+        </p>
+        {plugin.skill && (
+          <p className="cba-settings-row-description">
+            {st("技能")}: <code>{"$" + plugin.skill.name}</code>
+          </p>
+        )}
+        <div className="clew-plugin-tools">
+          <p className="cba-settings-row-description">{st("允许的工具")}</p>
+          <ul>
+            {plugin.mcp.enabledTools.map((tool) => (
+              <li key={tool}>
+                <code>{tool}</code>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </details>
+
       <div className="clew-plugin-footer">
         {!confirmUninstall && (
           <ActionResult
             result={outcome}
-            actions={guided ? ["enable", "disable"] : lifecycleActions}
+            actions={
+              guided || (github && !plugin.installed)
+                ? ["enable", "disable"]
+                : lifecycleActions
+            }
           />
         )}
-        {(plugin.cleanupPending || guided) &&
+        {(plugin.cleanupPending || guided || github) &&
         !plugin.installed ? null : !plugin.installed ? (
           <button
             type="button"
@@ -1148,10 +1292,7 @@ export function ExtensionSettings({
       return;
     }
     const copy: [RegExp, string][] = [
-      [
-        /oauth_policy_denied/,
-        "访问为当前服务所禁止。请检查服务地址或服务安全设置。",
-      ],
+      [/oauth_policy_denied/, "无法连接这个服务，请检查地址和访问设置。"],
       [/plugin_review_expired/, "此预览已过期，请重新读取。"],
       [/plugin_export_exists/, "文件已存在。请另选一个文件名。"],
       [/plugin_import_too_large/, "JSON 文件超过允许大小。"],
@@ -1162,7 +1303,7 @@ export function ExtensionSettings({
       ],
       [
         /invalid|unsupported|digest|manifest|source_changed/,
-        "无法使用此文件或插件来源。请核对格式与锁定版本。",
+        "无法读取这个插件或配置文件。请核对来源和版本。",
       ],
     ];
     setError(
@@ -1312,7 +1453,7 @@ export function ExtensionSettings({
               install: "插件已安装并启用。",
               enable: "插件已启用。",
               disable: item.guided
-                ? "插件已停用。本机 CLI 的授权未更改。"
+                ? "插件已停用，本机登录不受影响。"
                 : "插件已停用。保存的凭证已保留。",
               uninstall: "插件已卸载。",
               credential_save:
@@ -1393,10 +1534,7 @@ export function ExtensionSettings({
         problem instanceof Error &&
         /\boauth_policy_denied\b/.test(problem.message)
       )
-        feedback(
-          "failure",
-          st("访问为当前服务所禁止。请检查服务地址或服务安全设置。"),
-        );
+        feedback("failure", st("无法连接这个服务，请检查地址和访问设置。"));
       else
         feedback(
           "failure",

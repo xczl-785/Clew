@@ -138,7 +138,7 @@ try {
 
   await card("github").click();
   await by("plugin-key-section")
-    .getByText("个人访问令牌（PAT）", { exact: true })
+    .getByText("GitHub 远程工具", { exact: true })
     .waitFor();
   await by("plugin-gh-section").waitFor();
   assert.equal(await by("plugin-oauth-section").count(), 0);
@@ -147,9 +147,7 @@ try {
   assert((await githubOptions.getByRole("checkbox").count()) >= 2);
   await action("检查 gh 状态").click();
   await by("plugin-gh-section")
-    .getByText(
-      /gh 尚未登录|未找到 gh CLI|无法读取 gh 状态|项目禁止联网，未检查 gh 状态/,
-    )
+    .getByText(/gh 已登录|gh 尚未登录|未找到 gh CLI|无法读取 gh 状态/)
     .waitFor();
   await action("添加 PAT").click();
   await detail.locator("[data-protected-key-field]").waitFor();

@@ -185,19 +185,19 @@ fn options_view(plugin: &Builtin, options: &PluginOptions) -> Vec<Value> {
         SettingsKind::ReadOnly | SettingsKind::GitHub
     ) {
         out.push(
-            json!({"id":"readonly","label":"Read-only","labelZh":"仅允许读取",
-            "description":"Editing tools are excluded unless you turn this off.",
-            "descriptionZh":"关闭后才会开放允许的编辑工具。",
+            json!({"id":"readonly","label":"Read-only mode","labelZh":"只读模式",
+            "description":"Keep this on to only read. Turn it off to allow editing.",
+            "descriptionZh":"打开时只能查看。关闭后，Agent 可以使用编辑工具。",
             "kind":"toggle","value":options.readonly.unwrap_or(true)}),
         );
     }
     if matches!(plugin.settings, SettingsKind::GitHub) {
         out.push(
-            json!({"id":"toolsets","label":"Toolsets","labelZh":"工具集",
+            json!({"id":"toolsets","label":"Tool categories","labelZh":"可用类别",
             "kind":"multiSelect","value":plugin.toolsets(options),"choices":[
                 {"id":"repos","label":"Repositories","labelZh":"仓库"},
-                {"id":"issues","label":"Issues","labelZh":"议题"},
-                {"id":"pull_requests","label":"Pull requests","labelZh":"拉取请求"}
+                {"id":"issues","label":"Issues","labelZh":"Issue"},
+                {"id":"pull_requests","label":"Pull requests","labelZh":"PR"}
             ]}),
         );
     }
@@ -214,14 +214,14 @@ fn options_view(plugin: &Builtin, options: &PluginOptions) -> Vec<Value> {
             "kind":"toggle","value":options.gmail_enabled()}));
         out.push(
             json!({"id":"drive_write","label":"Allow Drive writes","labelZh":"允许 Drive 写入",
-            "description":"Make approved file creation and upload tools available.",
-            "descriptionZh":"启用经批准的文件创建和上传工具。",
+            "description":"Let the agent create and upload files with your permission.",
+            "descriptionZh":"让 Agent 创建和上传文件，仍需按会话权限处理。",
             "kind":"toggle","value":options.drive_write_requested()}),
         );
         out.push(
             json!({"id":"gmail_write","label":"Allow Gmail writes","labelZh":"允许 Gmail 写入",
-            "description":"Make approved draft, send and reply tools available.",
-            "descriptionZh":"启用经批准的草稿、发送和回复工具。",
+            "description":"Let the agent draft, send, and reply to email with your permission.",
+            "descriptionZh":"让 Agent 写草稿、发邮件和回复，仍需按会话权限处理。",
             "kind":"toggle","value":options.gmail_write_requested()}),
         );
     }
@@ -1423,8 +1423,23 @@ mod tests {
     fn option_projection_toggles_only_named_tools_rejects_sensitive_values_and_keeps_credentials() {
         use clew::mcp::McpGitHubToolset;
         let f = Fixture::new();
-        f.edit_plugin("github", Action::Install, None, None)
+        let installed = f
+            .edit_plugin("github", Action::Install, None, None)
             .unwrap();
+        let github = item(&installed, "github");
+        let options = github["options"].as_array().unwrap();
+        assert_eq!(options[0]["id"], "readonly");
+        assert_eq!(options[0]["kind"], "toggle");
+        assert_eq!(options[0]["value"], true);
+        assert_eq!(options[0]["labelZh"], "只读模式");
+        assert_eq!(options[1]["id"], "toolsets");
+        assert_eq!(
+            options[1]["value"],
+            json!(["repos", "issues", "pull_requests"])
+        );
+        assert_eq!(options[1]["choices"][1]["labelZh"], "Issue");
+        assert_eq!(options[1]["choices"][2]["labelZh"], "PR");
+        assert_eq!(github["diagnostic"], "plugin_credential_required");
         f.edit_plugin("github", Action::CredentialSave, Some("fixture-pat"), None)
             .unwrap();
         let previous = f.current();

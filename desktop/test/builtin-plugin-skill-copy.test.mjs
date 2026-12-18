@@ -7,8 +7,8 @@ test("settings translate the exact built-in owner and skill, not manual skills w
     [
       "github",
       "github-workflow",
-      "处理 GitHub 仓库、议题和拉取请求。",
-      "處理 GitHub 儲存庫、議題和提取要求。",
+      "查看仓库、排查 Issue 和处理 PR。",
+      "查看儲存庫、排查 Issue 和處理 PR。",
     ],
     [
       "notion",

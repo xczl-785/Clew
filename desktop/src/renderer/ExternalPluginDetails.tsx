@@ -117,11 +117,11 @@ export function ExternalDetails({
         setCredentialService(server.id);
       const message = (
         {
-          needs_authorization: "此服务需要认证。认证后重新发现工具。",
-          policy_denied: "访问为当前服务所禁止。请检查服务地址或服务安全设置。",
-          insufficient_scope: "当前授权范围不足，未启用新工具。",
-          unavailable: "未返回工具。请检查服务连接与认证。",
-          cancelled: "已取消发现工具。",
+          needs_authorization: "请先登录或添加凭证，再检查工具。",
+          policy_denied: "无法连接这个服务，请检查地址和访问设置。",
+          insufficient_scope: "权限不足，请检查服务授权。",
+          unavailable: "没有找到工具，请检查服务连接和登录状态。",
+          cancelled: "已取消检查。",
         } as Record<string, string>
       )[result.status];
       setNotice(
@@ -129,7 +129,7 @@ export function ExternalDetails({
           pluginNetworkFailure(result.diagnostic) ??
             message ??
             (result.tools.length
-              ? "已发现工具。未启用任何新工具。"
+              ? "找到工具了。勾选后保存，即可允许 Agent 使用。"
               : "服务没有返回可用工具。"),
         ),
       );
@@ -255,8 +255,8 @@ export function ExternalDetails({
               text={st(
                 packageMissing
                   ? enabled
-                    ? "期望启用"
-                    : "期望停用"
+                    ? "恢复后启用"
+                    : "恢复后保持停用"
                   : enabled
                     ? "已启用"
                     : "已停用",
@@ -319,7 +319,7 @@ export function ExternalDetails({
         <section className="cba-settings-area">
           <div className="cba-settings-card cba-settings-row">
             <p className="cba-settings-row-description">
-              {st("此设备尚无与锁定版本相符的插件包。")}
+              {st("本机还没有这个版本的插件。恢复后可查看它的工具和技能。")}
             </p>
             <button
               type="button"
@@ -331,9 +331,6 @@ export function ExternalDetails({
               {st(pending ? "正在读取…" : "恢复插件包")}
             </button>
           </div>
-          <p className="cba-settings-footnote">
-            {st("恢复后才能查看此插件声明的组件。")}
-          </p>
         </section>
       )}
       <PackageFacts
@@ -362,15 +359,12 @@ export function ExternalDetails({
                       ? "授权已失效"
                       : service.status === "needs_setup" ||
                           result?.status === "needs_authorization"
-                        ? "待认证"
+                        ? "需要登录或凭证"
                         : service.hasCredential ||
                             service.authorization === "authorized"
                           ? "已保存凭证"
-                          : "连接时检查认证",
+                          : "连接时确认登录状态",
                   )}
-                  {" · "}
-                  {st("工具发现")} ·{" "}
-                  {st(result?.tools.length ? "本次已发现" : "本次尚未发现")}
                 </p>
                 {service.enabledTools.length ? (
                   <ul className="clew-plugin-tool-tokens">
@@ -382,7 +376,7 @@ export function ExternalDetails({
                   </ul>
                 ) : (
                   <p className="cba-settings-row-description">
-                    {st("尚未允许任何工具。发现工具不会启用它们。")}
+                    {st("还没有允许使用的工具。先检查，再勾选需要的工具。")}
                   </p>
                 )}
                 {!!service.desiredTools?.length &&
@@ -557,7 +551,7 @@ export function ExternalDetails({
                       disabled={operating}
                       onClick={() => void save(service, true)}
                     >
-                      {st("清除工具白名单")}
+                      {st("停用所有工具")}
                     </button>
                   )}
                   <button
@@ -572,7 +566,7 @@ export function ExternalDetails({
                     {st(
                       busyId === service.id && busyOperation === "probe"
                         ? "正在处理…"
-                        : "发现工具",
+                        : "检查可用工具",
                     )}
                   </button>
                   {result?.tools.length ? (
@@ -588,7 +582,7 @@ export function ExternalDetails({
                       {st(
                         busyId === service.id && busyOperation === "save"
                           ? "正在保存…"
-                          : "保存工具白名单",
+                          : "保存所选工具",
                       )}
                     </button>
                   ) : null}

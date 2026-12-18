@@ -745,3 +745,28 @@
     min-width: 28px;
   }
 }
+
+.clew-plugin-provider-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--desk-8);
+}
+
+.clew-plugin-technical {
+  color: var(--settings-row-muted);
+  font: var(--desk-secondary-font);
+}
+
+.clew-plugin-technical > summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.clew-plugin-technical[open] > summary {
+  margin-bottom: var(--desk-8);
+}
+
+.clew-plugin-technical .clew-plugin-tools {
+  padding: 0;
+}

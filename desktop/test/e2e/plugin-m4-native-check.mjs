@@ -200,14 +200,16 @@ try {
     "approved package should be materialized",
   );
   await area
-    .getByText("尚未允许任何工具。发现工具不会启用它们。", { exact: true })
+    .getByText("还没有允许使用的工具。先检查，再勾选需要的工具。", {
+      exact: true,
+    })
     .waitFor();
   await take("clew-m4-external-detail.png");
-  await button("发现工具").click();
+  await button("检查可用工具").click();
   await area
     .getByText(/无法解析服务域名|DNS 未返回可校验|未返回工具|未能通过代理/)
     .waitFor();
-  assert.equal(await button("保存工具白名单").count(), 0);
+  assert.equal(await button("保存所选工具").count(), 0);
   await button("配置服务认证").click();
   await button("输入 Bearer 令牌").click();
   const field = area.locator('[data-protected-key-field="true"]');

@@ -360,9 +360,31 @@ int main(int argc, char **argv) {
     }
     if (id === "github") {
       await principal(/添加.*PAT|配置.*PAT|添加凭证/, by("plugin-key-section"));
-      await visible(details, /尚未配置 PAT|先.*PAT/);
+      assert.equal(
+        await by("github-remote-status").innerText(),
+        "尚未添加 PAT",
+      );
+      assert.equal(
+        await by("github-pat-create").getAttribute("title"),
+        "https://github.com/settings/personal-access-tokens/new",
+      );
+      assert(await by("github-readonly").isChecked());
       assert(await button("测试连接", details).isDisabled());
+      assert.equal(
+        await details
+          .locator(".clew-plugin-heading")
+          .getByText("待配置", { exact: true })
+          .count(),
+        0,
+      );
+      const technical = by("plugin-technical-details");
+      assert.equal(await technical.getAttribute("open"), null);
+      await technical.locator("summary").click();
+      await visible(technical, "clew_github");
+      await visible(technical, "$github-workflow");
+      await technical.locator("summary").click();
       const gh = by("plugin-gh-section");
+      await visible(gh, "备选方式：本机 gh 命令行");
       const ghDetect = button("检查 gh 状态", gh);
       assert(await ghDetect.isEnabled());
       await ghDetect.click();
@@ -386,7 +408,7 @@ int main(int argc, char **argv) {
       );
       const companion = details
         .locator(".cba-settings-row")
-        .filter({ hasText: "$google-workspace-read" });
+        .filter({ hasText: "Google Workspace 使用指南" });
       await visible(companion, /只读/);
       const option = by("guided-option-drive_write");
       await visible(option, /写入权限不足|写入待授权/);
@@ -452,7 +474,7 @@ int main(int argc, char **argv) {
   await install.click();
   await by("external-plugin-detail").waitFor();
   await visible(area, "插件已安装。");
-  const probe = button(/发现工具|重新检测/).first();
+  const probe = button(/检查可用工具|重新检测/).first();
   assert(await probe.isEnabled());
   await probe.click();
   await visible(
@@ -463,7 +485,7 @@ int main(int argc, char **argv) {
     await area.getByText(/项目禁止联网|permissions\.network/).count(),
     0,
   );
-  assert.equal(await button("保存工具白名单").count(), 0);
+  assert.equal(await button("保存所选工具").count(), 0);
   await noAuthEscape();
   await back();
 
@@ -576,7 +598,10 @@ int main(int argc, char **argv) {
   const restored = by("external-plugin-detail");
   await restored.waitFor();
   await visible(restored, "本机待恢复");
-  await visible(area, /插件包尚未恢复|尚无与锁定版本相符的插件包/);
+  await visible(
+    area,
+    "本机还没有这个版本的插件。恢复后可查看它的工具和技能。",
+  );
   await principal("恢复插件包");
   assert.equal(
     await area.getByText("未声明 MCP 服务或技能。", { exact: true }).count(),

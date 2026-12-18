@@ -185,11 +185,11 @@ try {
     await card(id).getByText(label, { exact: true }).waitFor();
   await screenshot("clew-m3-plugin-list.png");
 
-  for (const [id, skill, translated] of [
-    ["github", "$github-workflow", "处理 GitHub 仓库、议题和拉取请求。"],
+  for (const [id, skillTitle, translated] of [
+    ["github", "GitHub 工作流技能", "查看仓库、排查 Issue 和处理 PR。"],
     [
       "notion",
-      "$notion-workspace",
+      "Notion 使用指南",
       "搜索并阅读 Notion 工作区内容，也可在用户批准后更新。",
     ],
   ]) {
@@ -198,14 +198,14 @@ try {
     await action("停用插件").waitFor();
     const summary = details
       .locator(".cba-settings-row")
-      .filter({ hasText: skill });
+      .filter({ hasText: skillTitle });
     await summary.getByText(translated, { exact: true }).waitFor();
     if (id === "github") await screenshot("clew-m3-github-skill-zh.png");
     await back();
   }
   await tab("技能").click();
   for (const [name, translated] of [
-    ["github-workflow", "处理 GitHub 仓库、议题和拉取请求。"],
+    ["github-workflow", "查看仓库、排查 Issue 和处理 PR。"],
     [
       "notion-workspace",
       "搜索并阅读 Notion 工作区内容，也可在用户批准后更新。",
@@ -297,7 +297,7 @@ try {
   const gmailWrite = guiSwitch("gmail_write");
   assert.equal(await driveWrite.isChecked(), false);
   assert.equal(await gmailWrite.isChecked(), false);
-  await options.getByText(/Clew 默认仅允许读取.*当前会话的权限模式/).waitFor();
+  await options.getByText(/默认只读.*当前会话权限/).waitFor();
   await gmail.click();
   await guide.getByText("gwscli auth login drive", { exact: true }).waitFor();
   assert(await drive.isDisabled(), "the active last service cannot be cleared");
@@ -397,7 +397,7 @@ try {
   await tab("MCP 服务").click();
   const managed = by("mcp-server-clew_google_workspace");
   await managed.getByText("本机命令行", { exact: true }).waitFor();
-  await managed.getByText("由插件托管", { exact: true }).waitFor();
+  await managed.getByText("由插件添加", { exact: true }).waitFor();
   await managed.getByRole("button", { name: "管理插件", exact: true }).click();
   await badge(3, "本机检查通过");
   // Reopening settings only reads the local enrollment. If it had probed the

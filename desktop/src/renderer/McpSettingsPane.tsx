@@ -86,12 +86,11 @@ function operationError(error: unknown, operation: Pending) {
   if (errorHas(error, "invalid_configuration"))
     return st("本机共享配置无效，无法在这里覆盖。请核对配置文件。");
   if (errorHas(error, "protected_path"))
-    return st("该配置路径受保护，未写入任何更改。");
+    return st("这个配置文件不能在这里修改。");
   if (errorHas(error, "mcp_policy_unavailable"))
     return st("无法读取工作区的有效权限，本次没有连接。");
   if (errorHas(error, "mcp_project_required")) return st(stdioProjectRequired);
-  if (errorHas(error, "mcp_probe_timeout"))
-    return st("检查未在限时内完成。不会将此服务标为可用。");
+  if (errorHas(error, "mcp_probe_timeout")) return st("服务响应超时，请重试。");
   if (errorHas(error, "mcp_server_not_found"))
     return st("该服务已不存在，请重新打开 MCP 服务设置。");
   if (
@@ -103,7 +102,7 @@ function operationError(error: unknown, operation: Pending) {
   if (errorHas(error, "oauth_policy_denied"))
     return st("本次授权不符合服务的连接安全要求，未继续。");
   if (errorHas(error, "oauth_storage") || errorHas(error, "oauth_unsupported"))
-    return st("本机受保护的授权存储不可用。");
+    return st("暂时无法读取或保存登录信息。");
   if (errorHas(error, "oauth_timeout")) return st("等待授权超时，可重试。");
   if (errorHas(error, "oauth_callback_denied"))
     return st("服务方未批准授权，可重试。");
@@ -152,23 +151,23 @@ function checkDescription(
   transport: Server["transport"],
 ) {
   if (report.cleanup === "unconfirmed")
-    return st("本次没有确认连接或进程已关闭，不会将服务标为可用。");
+    return st("无法确认服务已关闭，此次检查未通过。");
   if (report.status === "policyDenied")
     return st(
       transport === "stdio"
-        ? "检查未获得当前工作区的权限。没有提高权限或绕过限制。"
-        : "检查未通过服务连接的安全要求。请核对服务地址或连接设置。",
+        ? "当前工作区不允许运行这个服务。"
+        : "服务地址或连接设置不符合安全要求。",
     );
   if (report.status === "unsupportedPlatform")
     return st("此平台不支持运行该传输。");
   if (report.status === "unavailable")
-    return st("未能完成握手或读取工具目录。请核对服务配置后重试。");
+    return st("无法连接服务或获取工具列表，请检查配置。");
   if (report.status === "needsAuthorization")
     return st("服务需要 OAuth 授权。请核对本机授权，再重新检查。");
   if (report.status === "insufficientScope")
     return st("服务拒绝了当前授权范围，未获得工具目录。");
   if (report.status === "cancelled") return st("检查已取消，没有更改配置。");
-  return st("已完成握手和检查，连接已关闭；没有调用工具或访问资源。");
+  return st("连接成功。");
 }
 
 function savedAuthorization(server: Server) {
@@ -1329,7 +1328,7 @@ export function McpSettingsPane({
         </h2>
         <p>
           {editor?.kind === "add"
-            ? st("保存时不会连接或启动。添加后可检查服务并选择允许的工具。")
+            ? st("添加服务后，可测试连接并选择允许的工具。")
             : editor?.kind === "replace"
               ? st("保留同一服务名称，更换传输地址或启动配置。")
               : detailed
@@ -1445,7 +1444,7 @@ export function McpSettingsPane({
                   <div className="cba-mcp-controls">
                     {pluginOwner(server.owner) ? (
                       <>
-                        <span className="cba-mcp-pill">{st("由插件托管")}</span>
+                        <span className="cba-mcp-pill">{st("由插件添加")}</span>
                         {onPlugin && (
                           <button
                             type="button"

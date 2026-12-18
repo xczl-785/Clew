@@ -90,17 +90,17 @@ export function GuidedPluginSetup({
     : !plugin.enabled
       ? "启用插件后，可在这里检测。"
       : authChanged
-        ? "本机 CLI 授权发生变化。确认当前账号后重新检测。"
+        ? "登录状态已变更。确认账号后重新检测。"
         : setup.state === "cliMissing"
           ? "先完成第一步，再回来检测。"
           : setup.state === "needsAuthorization" ||
               setup.state === "scopeInsufficient"
             ? "完成第二步的本机授权后，再回来检测。"
             : setup.state === "unavailable"
-              ? "未能完成本机检查。确认原生 CLI 能在终端运行，再回来检测。"
+              ? "确认命令能在终端运行，再重新检测。"
               : setup.state === "ready" && plugin.mcpStatus === "ready"
-                ? "已核对本机授权。检测不会读取文件或邮件。"
-                : "仅检查本机 CLI 和所选服务的授权。不会安装 CLI 或代你登录。";
+                ? "可以使用已开启的 Google Workspace 工具。"
+                : "完成前两步后，在这里检查本机工具和登录状态。";
   const checkState: Badge = checking
     ? ["检测中…"]
     : inactive

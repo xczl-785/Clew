@@ -113,8 +113,8 @@ pub static CATALOG: &[Builtin] = &[
         name: "GitHub",
         icon: "github",
         version: "1.0.0",
-        description: "Read repositories, issues and pull requests. Write access is opt-in.",
-        description_zh: "查看仓库、议题和拉取请求；需要时可显式启用写入。",
+        description: "Work with GitHub repositories, issues, and pull requests.",
+        description_zh: "查看 GitHub 仓库、Issue 和 PR，需要时也可编辑。",
         homepage: "https://github.com",
         server: "clew_github",
         endpoint: "https://api.githubcopilot.com/mcp/",
@@ -122,7 +122,7 @@ pub static CATALOG: &[Builtin] = &[
         settings: SettingsKind::GitHub,
         local_cli: true,
         skill: "github-workflow",
-        skill_description: "Work with GitHub repositories, issues and pull requests while keeping user approvals and access boundaries clear.",
+        skill_description: "Review repositories, investigate issues, and work through pull requests.",
         files: package!("github", "github-workflow"),
         tools: &[
             ToolGroup {
@@ -158,7 +158,7 @@ pub static CATALOG: &[Builtin] = &[
         icon: "notion",
         version: "1.0.0",
         description: "Search and read your Notion workspace. Editing is opt-in.",
-        description_zh: "搜索并读取 Notion 工作区；需要时可显式启用编辑。",
+        description_zh: "搜索和阅读 Notion 工作区，需要时也可编辑。",
         homepage: "https://www.notion.com",
         server: "clew_notion",
         endpoint: "https://mcp.notion.com/mcp",
