@@ -149,7 +149,7 @@ Kimi/MiniMax使用已文档化的动态目录；GLM官方标准地址采用三�
 
 ## ChatGPT账号接入（SIWC）
 
-所有生产HTTP客户端复用`http_client_builder`：Windows手动系统代理支持单一地址及按HTTP/HTTPS分配的格式，显式`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`优先；标准`NO_PROXY`生效，系统`ProxyOverride`仅作用于系统代理路由。本地模型继续显式直连。授权准备、目录、推理和连接测试遵循同一设置，不硬编码机器端口或改写系统代理配置。
+所有生产HTTP客户端复用`http_client_builder`：Windows手动系统代理支持单一地址及按HTTP/HTTPS分配的格式（裸地址补`http://`），`socks=`作为未指定HTTP/HTTPS路由的SOCKS5H兜底，显式`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`优先；标准`NO_PROXY`生效，系统`ProxyOverride`仅作用于系统代理路由。所有共享客户端均绕过loopback目标，本地模型继续显式直连。授权准备、目录、推理和连接测试遵循同一设置，不硬编码机器端口或改写系统代理配置。
 
 - `chatgpt_siwc`是独立接入方式，认证配置只保存`siwc_account.registration`；不把OAuth令牌作为API key或写入配置。账号数据位于所选配置旁`<配置文件>.siwc/`，Windows DPAPI加密记录；不提供明文降级。账号注册与模型设置分别由授权模块和应用管理层拥有，登录认证成功不等于旧配置版本可接纳绑定，也不自动选用或设为默认。
 - 每个注册保留稳定host ID、已签发client ID及经OIDC验签的账号身份。授权回调核对state/PKCE，交换后验证签名、issuer、audience、nonce与有效期；重登不能替换注册绑定的账号。仅身份授权与可使用共享额度分开表达。登录、取消、重登、断开、Manage usage在空闲管理页进行。

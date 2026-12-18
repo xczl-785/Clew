@@ -23,6 +23,7 @@ import { Icon } from "./parts";
 import { CopyText } from "./rich";
 import {
   isPluginNetworkDenied,
+  isPluginInstalled,
   pluginNetworkFailure,
   pluginGroups,
   pluginOverview,
@@ -1561,7 +1562,7 @@ export function ExtensionSettings({
       [next]?.focus();
   }
 
-  const { installed, catalog, empty } = pluginGroups(
+  const { installed, builtin, external, empty } = pluginGroups(
     state?.items ?? [],
     query,
     installedOnly,
@@ -1681,14 +1682,6 @@ export function ExtensionSettings({
           >
             {tab === "plugins" && (
               <>
-                {message && (
-                  <p
-                    className="cba-settings-footnote clew-plugin-list-receipt"
-                    role="status"
-                  >
-                    {message}
-                  </p>
-                )}
                 <div className="clew-plugin-toolbar">
                   <label className="search-box">
                     <Icon n="search" size={15} />
@@ -1765,93 +1758,141 @@ export function ExtensionSettings({
                   </button>
                 ) : (
                   <>
-                    {installed.length > 0 && (
-                      <section className="cba-settings-area">
-                        <h3>{st("已安装")}</h3>
-                        <div className="clew-plugin-installed-list">
-                          {installed.map((item) => {
-                            const { text, tone } = pluginOverview(item);
-                            return (
-                              <div className="clew-plugin-row" key={item.id}>
-                                <button
-                                  type="button"
-                                  className="clew-plugin-item"
-                                  data-testid={
-                                    item.external
-                                      ? "plugin-installed-" + item.id
-                                      : "plugin-catalog-" + item.id
-                                  }
-                                  disabled={pending}
-                                  onClick={(event) =>
-                                    openDetail(item.id, event.currentTarget)
-                                  }
+                    {(installedOnly
+                      ? [
+                          {
+                            id: "installed",
+                            title: undefined,
+                            items: installed,
+                          },
+                        ]
+                      : [
+                          { id: "builtin", title: "内置目录", items: builtin },
+                          {
+                            id: "external",
+                            title: "外部插件",
+                            items: external,
+                          },
+                        ]
+                    )
+                      .filter((group) => group.items.length > 0)
+                      .map((group) => (
+                        <section
+                          className="cba-settings-area clew-plugin-section"
+                          key={group.id}
+                          data-testid={"plugin-section-" + group.id}
+                          aria-label={st(group.title ?? "已安装")}
+                        >
+                          {group.title && <h3>{st(group.title)}</h3>}
+                          <div className="clew-plugin-catalog">
+                            {group.items.map((item) => {
+                              const { text, tone } = pluginOverview(item);
+                              const isInstalled = isPluginInstalled(item);
+                              const showStatus =
+                                isInstalled && tone !== "positive";
+                              return (
+                                <div
+                                  className="clew-plugin-catalog-card clew-plugin-row"
+                                  key={item.id}
+                                  data-plugin-id={item.id}
                                 >
-                                  <PluginIcon name={item.icon} />
-                                  <span className="clew-plugin-copy">
-                                    <span className="clew-plugin-title">
-                                      <strong title={item.name}>
-                                        {item.name}
-                                      </strong>
-                                      {tone === "warning" && (
-                                        <span
-                                          className="clew-plugin-status-dot"
-                                          role="img"
-                                          aria-label={st(text)}
-                                          title={st(text)}
-                                        />
-                                      )}
+                                  <button
+                                    type="button"
+                                    className="clew-plugin-item"
+                                    data-testid={
+                                      item.external
+                                        ? "plugin-installed-" + item.id
+                                        : "plugin-catalog-" + item.id
+                                    }
+                                    disabled={pending}
+                                    aria-label={st("查看插件：") + item.name}
+                                    onClick={(event) =>
+                                      openDetail(item.id, event.currentTarget)
+                                    }
+                                  >
+                                    <PluginIcon name={item.icon} />
+                                    <span className="clew-plugin-copy">
+                                      <span className="clew-plugin-title">
+                                        <strong title={item.name}>
+                                          {item.name}
+                                        </strong>
+                                        {showStatus && (
+                                          <span
+                                            className={
+                                              "clew-plugin-list-status" +
+                                              (tone === "warning"
+                                                ? " warning"
+                                                : "")
+                                            }
+                                          >
+                                            {st(text)}
+                                          </span>
+                                        )}
+                                      </span>
+                                      <span
+                                        title={pluginCopy(item)}
+                                        className="clew-plugin-list-description"
+                                      >
+                                        {catalogSummary(item)}
+                                      </span>
                                     </span>
-                                    <span
-                                      title={pluginCopy(item)}
-                                      className="clew-plugin-list-description"
+                                  </button>
+                                  {isInstalled ? (
+                                    <PluginActionMenu
+                                      label={st("更多插件操作：") + item.name}
+                                      testId={"plugin-more-" + item.id}
+                                      disabled={pending}
+                                      actions={[
+                                        {
+                                          label: st(
+                                            item.enabled ? "停用" : "启用",
+                                          ),
+                                          icon: item.enabled ? "stop" : "check",
+                                          disabled: item.cleanupPending,
+                                          run: () =>
+                                            void change(
+                                              item,
+                                              item.enabled
+                                                ? "disable"
+                                                : "enable",
+                                            ),
+                                        },
+                                        {
+                                          id: "plugin-configure-" + item.id,
+                                          label: st("设置"),
+                                          icon: "settings",
+                                          run: (origin) =>
+                                            openDetail(item.id, origin),
+                                        },
+                                        {
+                                          label: st("卸载"),
+                                          icon: "trash",
+                                          danger: true,
+                                          run: (origin) =>
+                                            openDetail(item.id, origin, true),
+                                        },
+                                      ]}
+                                    />
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="clew-plugin-catalog-add"
+                                      data-testid={"plugin-add-" + item.id}
+                                      aria-label={st("查看插件：") + item.name}
+                                      disabled={pending}
+                                      onClick={(event) =>
+                                        openDetail(item.id, event.currentTarget)
+                                      }
                                     >
-                                      {pluginCopy(item)}
-                                    </span>
-                                  </span>
-                                </button>
-                                <PluginActionMenu
-                                  label={st("更多插件操作：") + item.name}
-                                  testId={"plugin-more-" + item.id}
-                                  disabled={pending}
-                                  actions={[
-                                    {
-                                      label: st(item.enabled ? "停用" : "启用"),
-                                      icon: item.enabled ? "stop" : "check",
-                                      disabled: item.cleanupPending,
-                                      run: () =>
-                                        void change(
-                                          item,
-                                          item.enabled ? "disable" : "enable",
-                                        ),
-                                    },
-                                    {
-                                      id: "plugin-configure-" + item.id,
-                                      label: st("设置"),
-                                      icon: "settings",
-                                      run: (origin) =>
-                                        openDetail(item.id, origin),
-                                    },
-                                    {
-                                      label: st("卸载"),
-                                      icon: "trash",
-                                      danger: true,
-                                      run: (origin) =>
-                                        openDetail(item.id, origin, true),
-                                    },
-                                  ]}
-                                />
-                                {outcome?.pluginId === item.id && (
-                                  <ActionResult
-                                    result={outcome}
-                                    actions={lifecycleActions}
-                                  />
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </section>
-                    )}
+                                      <Icon n="plus" size={17} />
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      ))}
                     {empty === "first_install" && (
                       <div
                         className="cba-settings-card clew-plugin-list-empty"
@@ -1873,43 +1914,6 @@ export function ExtensionSettings({
                         )}
                       </div>
                     )}
-                    {catalog.length > 0 && (
-                      <section className="cba-settings-area">
-                        <h3>{st("内置目录")}</h3>
-                        <div className="clew-plugin-catalog">
-                          {catalog.map((item) => (
-                            <button
-                              type="button"
-                              className="clew-plugin-catalog-card"
-                              data-testid={"plugin-catalog-" + item.id}
-                              key={item.id}
-                              disabled={pending}
-                              aria-label={st("查看插件：") + item.name}
-                              onClick={(event) =>
-                                openDetail(item.id, event.currentTarget)
-                              }
-                            >
-                              <PluginIcon name={item.icon} />
-                              <span className="clew-plugin-copy">
-                                <strong title={item.name}>{item.name}</strong>
-                                <span
-                                  title={pluginCopy(item)}
-                                  className="clew-plugin-list-description"
-                                >
-                                  {catalogSummary(item)}
-                                </span>
-                              </span>
-                              <span
-                                className="clew-plugin-catalog-add"
-                                aria-hidden="true"
-                              >
-                                <Icon n="plus" size={17} />
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      </section>
-                    )}
                     {empty === "no_matches" && (
                       <p
                         className="cba-settings-footnote"
@@ -1920,6 +1924,15 @@ export function ExtensionSettings({
                     )}
                   </>
                 )}
+                {message && (
+                  <p
+                    className="cba-settings-footnote clew-plugin-list-receipt"
+                    role="status"
+                  >
+                    {message}
+                  </p>
+                )}
+                <ActionResult result={outcome} actions={lifecycleActions} />
               </>
             )}
             {tab === "skills" &&

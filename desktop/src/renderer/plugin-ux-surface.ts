@@ -74,7 +74,7 @@ export function pluginOverview(
   return overview[plugin.status];
 }
 
-function isInstalled(item: Plugin) {
+export function isPluginInstalled(item: Plugin) {
   return item.installed || !!item.cleanupPending;
 }
 
@@ -95,15 +95,16 @@ export function pluginGroups(
         ...(item.external?.services.map((service) => service.id) ?? []),
       ].some((value) => value.toLocaleLowerCase().includes(needle)),
   );
-  const installed = visible.filter(isInstalled);
-  const catalog = installedOnly
-    ? []
-    : visible.filter((item) => !isInstalled(item) && !item.external);
+  const installed = visible.filter(isPluginInstalled);
+  // Catalog identity, not lifecycle state, owns the row's position.
+  const builtin = visible.filter((item) => !item.external);
+  const external = installed.filter((item) => !!item.external);
   const empty =
-    needle && !installed.length && !catalog.length
+    needle &&
+    !(installedOnly ? installed.length : builtin.length + external.length)
       ? "no_matches"
-      : !needle && !installed.length
+      : installedOnly && !installed.length
         ? "first_install"
         : undefined;
-  return { installed, catalog, empty };
+  return { installed, builtin, external, empty };
 }

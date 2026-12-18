@@ -1,6 +1,6 @@
 # Current Status
 
-截至 2026-12-17。本文维护当前推进重点和待观察事项；已实现能力以[能力索引](capabilities/README.md)为准，可观察语义以[行为契约](contracts/BEHAVIOR_CONTRACT.md)为准。
+截至 2026-12-18。本文维护当前推进重点和待观察事项；已实现能力以[能力索引](capabilities/README.md)为准，可观察语义以[行为契约](contracts/BEHAVIOR_CONTRACT.md)为准。
 
 ## 实际使用与当前重点
 
@@ -14,6 +14,12 @@
 包含 Context7、GitHub、Notion 和 Google Workspace（Drive/Gmail）本机 CLI；Google 默认只读，可分别开启已授权的服务写入。Windows 原生 OAuth 以及 M4 仍需覆盖 Windows 端到端实测。实际平台能力与配置入口见
 [本机扩展与插件](capabilities/local-plugins.md)。M4 增加外部包预览/安装、逐项工具授权和本机期望状态迁移。尚未发布公共 CIMD 地址；
 发布项仍登记在 [Deferred](DEFERRED.md#插件体系后续阶段)。
+
+本轮插件列表已按内置固定网格与独立外部分区调整；Windows 裸代理地址、
+SOCKS 路由和手动 HTTP/Bearer MCP 代理已补齐。任意外部插件/OAuth 动态域名
+改由代理解析的请求仍待边界确认：普通 CONNECT/SOCKS 无法向 Clew 证明最终
+目标是公网，暂保留既有校验；仅编译内可信 Notion 源扩展至 SOCKS。
+Windows 原生网络体验与真实 OAuth 帐号流程仍待 LC 复验，自动化代理夹具不替代实机验收。
 
 ## 接手入口
 

@@ -99,8 +99,8 @@ test("all and installed filters have unique entries, explicit empty causes and s
     cleanupPending: true,
   });
   assert.deepEqual(
-    pluginGroups([context7, github, external], "", false).catalog,
-    [github],
+    pluginGroups([context7, github, external], "", false).builtin,
+    [context7, github],
   );
   assert.deepEqual(
     pluginGroups([context7, github, external], "", true).installed,
@@ -108,7 +108,7 @@ test("all and installed filters have unique entries, explicit empty causes and s
   );
   assert.equal(pluginGroups([github], "", true).empty, "first_install");
   assert.equal(pluginGroups([github], "other", false).empty, "no_matches");
-  assert.deepEqual(pluginGroups([external], "NOTES", false).installed, [
+  assert.deepEqual(pluginGroups([external], "NOTES", false).external, [
     external,
   ]);
   assert.deepEqual(
@@ -116,7 +116,7 @@ test("all and installed filters have unique entries, explicit empty causes and s
       [builtin("translated", { descriptionZh: "会话" })],
       "会话",
       false,
-    ).catalog.map((p) => p.id),
+    ).builtin.map((p) => p.id),
     ["translated"],
   );
 });
@@ -142,4 +142,37 @@ test("network diagnostic copy is categorical, safe and distinct from explicit pr
   assert.equal(pluginNetworkFailure("plugin_network_denied"), undefined);
   assert.equal(pluginNetworkFailure("McpUnavailable"), undefined);
   assert.equal(pluginNetworkFailure("unsupported_McpNetworkProxy"), undefined);
+});
+
+test("builtin positions survive lifecycle changes and external packages never enter the catalog", () => {
+  const ids = ["context7", "github", "notion", "google-workspace"];
+  const items = ids.map((id) => builtin(id));
+  const changed = items.map((item, index) => ({
+    ...item,
+    installed: index % 2 === 0,
+    enabled: index % 2 === 0,
+    status: index % 2 === 0 ? "enabled" : "not_installed",
+  }));
+  const external = builtin("workspace-notes", {
+    installed: true,
+    external: { services: [] },
+  });
+  assert.deepEqual(
+    pluginGroups(items, "", false).builtin.map((p) => p.id),
+    ids,
+  );
+  assert.deepEqual(
+    pluginGroups([...changed, external], "", false).builtin.map((p) => p.id),
+    ids,
+  );
+  assert.deepEqual(pluginGroups([...changed, external], "", false).external, [
+    external,
+  ]);
+  assert.deepEqual(
+    pluginGroups([...changed, external], "", true).installed.map((p) => p.id),
+    ["context7", "notion", "workspace-notes"],
+  );
+  assert.equal(pluginGroups(items, "", false).empty, undefined);
+  assert.equal(pluginGroups(items, "", true).empty, "first_install");
+  assert.equal(pluginGroups(items, "context7", true).empty, "no_matches");
 });

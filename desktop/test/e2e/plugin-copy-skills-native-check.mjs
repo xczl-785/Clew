@@ -212,7 +212,10 @@ try {
         .split(/\s+/).length;
       const cards = [...grid.querySelectorAll(".clew-plugin-catalog-card")];
       const named = cards.find((node) =>
-        node.getAttribute("aria-label")?.includes("Google Workspace"),
+        node
+          .querySelector("button")
+          ?.getAttribute("aria-label")
+          ?.includes("Google Workspace"),
       );
       const name = named?.querySelector("strong");
       return {
@@ -227,7 +230,7 @@ try {
     });
     assert.deepEqual(catalogLayout, {
       columnCount: 2,
-      cardCount: 3,
+      cardCount: 4,
       plusCount: 3,
       googleSingleLine: true,
     });
@@ -288,10 +291,10 @@ try {
     await button("返回扩展与插件").click();
     await more.click();
     await menu.getByRole("menuitem", { name: "停用", exact: true }).click();
-    await installed.getByText(/插件已停用/).waitFor();
+    await area.getByText(/插件已停用/).waitFor();
     await more.click();
     await menu.getByRole("menuitem", { name: "启用", exact: true }).click();
-    await installed.getByText("插件已启用。", { exact: true }).waitFor();
+    await area.getByText("插件已启用。", { exact: true }).waitFor();
     await more.click();
     await menu.getByRole("menuitem", { name: "卸载", exact: true }).click();
     await button("确认卸载").waitFor();

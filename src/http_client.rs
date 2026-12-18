@@ -1,4 +1,5 @@
 //! Shared HTTP transport setup; keep platform proxy discovery out of model and auth logic.
+use base64::Engine;
 use hyper_util::client::proxy::matcher::{Intercept, Matcher};
 use reqwest::ClientBuilder;
 
@@ -6,7 +7,7 @@ use reqwest::ClientBuilder;
 /// transports that must supply a separate validated CONNECT authority.
 pub(crate) enum ProxySelection {
     OS(Matcher),
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     Windows(WindowsProxy),
 }
 
@@ -20,9 +21,12 @@ impl ProxySelection {
     }
 
     pub(crate) fn match_url(&self, uri: &http::Uri) -> Option<Intercept> {
+        if loopback_host(uri.host()?) {
+            return None;
+        }
         match self {
             Self::OS(matcher) => matcher.intercept(uri),
-            #[cfg(windows)]
+            #[cfg(any(windows, test))]
             Self::Windows(settings) => {
                 let url = reqwest::Url::parse(&uri.to_string()).ok()?;
                 let address = settings.address(&url)?;
@@ -32,13 +36,64 @@ impl ProxySelection {
     }
 }
 
-pub fn http_client_builder() -> ClientBuilder {
-    let builder = reqwest::Client::builder();
-    #[cfg(windows)]
-    if let Some(settings) = windows_proxy_settings() {
-        return builder.proxy(reqwest::Proxy::custom(move |url| settings.address(url)));
+fn loopback_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.');
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| match ip {
+                std::net::IpAddr::V4(ip) => ip.is_loopback(),
+                std::net::IpAddr::V6(ip) => {
+                    ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback())
+                }
+            })
+}
+
+impl ProxySelection {
+    fn into_reqwest_proxy(self) -> reqwest::Proxy {
+        reqwest::Proxy::custom(move |url| {
+            let uri = url.as_str().parse().ok()?;
+            reqwest_hop(&self.match_url(&uri)?)
+        })
     }
-    builder
+}
+
+fn reqwest_hop(selected: &Intercept) -> Option<reqwest::Url> {
+    // A proxy URI parsed by Matcher isn't necessarily a valid reqwest URL.
+    let mut hop = reqwest::Url::parse(&selected.uri().to_string()).ok()?;
+    hop.host()?;
+    // Matcher strips userinfo and percent-decodes credentials. Restore them
+    // in memory without letting reqwest decode any literal %HH a second time.
+    let basic;
+    let credentials = if let Some(header) = selected.basic_auth() {
+        let encoded = header.to_str().ok()?.strip_prefix("Basic ")?;
+        basic = String::from_utf8(
+            base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .ok()?,
+        )
+        .ok()?;
+        Some(basic.split_once(':')?)
+    } else {
+        selected.raw_auth()
+    };
+    if let Some((user, pass)) = credentials {
+        hop.set_username(&user.replace('%', "%25")).ok()?;
+        hop.set_password(Some(&pass.replace('%', "%25"))).ok()?;
+    }
+    Some(hop)
+}
+
+pub fn http_client_builder() -> ClientBuilder {
+    // Explicit selection disables reqwest's automatic fallback, so a bypass
+    // remains direct and a failed configured proxy never falls back to direct.
+    http_client_builder_for(ProxySelection::current())
+}
+
+pub(crate) fn http_client_builder_for(selection: ProxySelection) -> ClientBuilder {
+    reqwest::Client::builder().proxy(selection.into_reqwest_proxy())
 }
 
 #[cfg(any(windows, test))]
@@ -58,6 +113,18 @@ struct ProxyRoutes {
     https_origin: RouteOrigin,
 }
 #[cfg(any(windows, test))]
+fn normalize_proxy_address(address: &str, scheme: &str) -> Option<String> {
+    let address = address.trim();
+    if address.is_empty() {
+        None
+    } else if address.contains("://") {
+        Some(address.to_owned())
+    } else {
+        Some(format!("{scheme}://{address}"))
+    }
+}
+
+#[cfg(any(windows, test))]
 fn parse_windows_routes(server: &str) -> ProxyRoutes {
     let per_protocol = server.split(';').any(|part| {
         part.split_once('=').is_some_and(|(key, _)| {
@@ -68,7 +135,7 @@ fn parse_windows_routes(server: &str) -> ProxyRoutes {
         })
     });
     if !per_protocol {
-        let address = (!server.trim().is_empty()).then(|| server.trim().to_owned());
+        let address = normalize_proxy_address(server, "http");
         return ProxyRoutes {
             http: address.clone(),
             https: address,
@@ -76,16 +143,19 @@ fn parse_windows_routes(server: &str) -> ProxyRoutes {
         };
     }
     let mut routes = ProxyRoutes::default();
+    let mut socks = None;
     for part in server.split(';') {
         if let Some((scheme, address)) = part.split_once('=') {
-            let address = (!address.trim().is_empty()).then(|| address.trim().to_owned());
             match scheme.trim().to_ascii_lowercase().as_str() {
-                "http" => routes.http = address,
-                "https" => routes.https = address,
+                "http" => routes.http = normalize_proxy_address(address, "http"),
+                "https" => routes.https = normalize_proxy_address(address, "http"),
+                "socks" => socks = normalize_proxy_address(address, "socks5h"),
                 _ => {}
             }
         }
     }
+    routes.http = routes.http.or_else(|| socks.clone());
+    routes.https = routes.https.or(socks);
     routes
 }
 
@@ -95,8 +165,14 @@ fn overlay_environment(
     environment: ProxyRoutes,
     all: Option<String>,
 ) -> ProxyRoutes {
-    let http = environment.http.or_else(|| all.clone());
-    let https = environment.https.or(all);
+    let http = environment
+        .http
+        .or_else(|| all.clone())
+        .and_then(|address| normalize_proxy_address(&address, "http"));
+    let https = environment
+        .https
+        .or(all)
+        .and_then(|address| normalize_proxy_address(&address, "http"));
     ProxyRoutes {
         http_origin: if http.is_some() {
             RouteOrigin::Environment
@@ -259,8 +335,8 @@ mod tests {
         let routes = super::parse_windows_routes(
             "http=one.invalid:8080;https=two.invalid:7890;ftp=unused.invalid:1",
         );
-        assert_eq!(routes.http.as_deref(), Some("one.invalid:8080"));
-        assert_eq!(routes.https.as_deref(), Some("two.invalid:7890"));
+        assert_eq!(routes.http.as_deref(), Some("http://one.invalid:8080"));
+        assert_eq!(routes.https.as_deref(), Some("http://two.invalid:7890"));
     }
 
     #[test]
@@ -385,7 +461,11 @@ mod tests {
     async fn actual_requests_choose_http_and_https_proxy_and_honor_bypass() {
         let (http, http_worker) = proxy_server(false);
         let (https, https_worker) = proxy_server(true);
-        let routes = parse_windows_routes(&format!("http={http};https={https}"));
+        let routes = parse_windows_routes(&format!(
+            "http={};https={}",
+            http.strip_prefix("http://").unwrap(),
+            https.strip_prefix("http://").unwrap(),
+        ));
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(2))
             .proxy(proxy_for_routes(routes, String::new(), None))
@@ -461,6 +541,159 @@ mod tests {
                 .join()
                 .unwrap()
                 .starts_with("GET /environment-bypass ")
+        );
+    }
+    #[test]
+    fn windows_bare_proxy_matches_and_socks_is_a_protocol_fallback() {
+        let routes = parse_windows_routes("http=127.0.0.1:7890;socks=127.0.0.1:1080");
+        assert_eq!(routes.http.as_deref(), Some("http://127.0.0.1:7890"));
+        assert_eq!(routes.https.as_deref(), Some("socks5h://127.0.0.1:1080"));
+        let selection = ProxySelection::Windows(WindowsProxy::new(
+            parse_windows_routes("127.0.0.1:7890"),
+            String::new(),
+            None,
+        ));
+        for destination in ["http://fixture.invalid", "https://fixture.invalid"] {
+            assert_eq!(
+                selection
+                    .match_url(&destination.parse().unwrap())
+                    .unwrap()
+                    .uri(),
+                "http://127.0.0.1:7890"
+            );
+        }
+    }
+
+    #[test]
+    fn all_proxy_selection_bypasses_loopback_without_dns_guessing() {
+        let selection =
+            ProxySelection::OS(Matcher::builder().all("http://proxy.invalid:7890").build());
+        for url in [
+            "http://localhost/",
+            "https://LOCALHOST./",
+            "http://127.0.0.2/",
+            "http://[::1]/",
+            "http://[::ffff:127.0.0.2]/",
+        ] {
+            assert!(
+                selection.match_url(&url.parse().unwrap()).is_none(),
+                "{url}"
+            );
+        }
+        for url in ["http://localhost.example/", "https://notlocalhost.example/"] {
+            assert!(
+                selection.match_url(&url.parse().unwrap()).is_some(),
+                "{url}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn bare_windows_routes_reach_proxy_and_preserve_basic_credentials() {
+        let (address, worker) = proxy_server(false);
+        let bare = address.strip_prefix("http://").unwrap();
+        let selection = ProxySelection::Windows(WindowsProxy::new(
+            parse_windows_routes(&format!("us%2540er:p%40ss%3A%2F%2540@{bare}")),
+            String::new(),
+            None,
+        ));
+        let client = http_client_builder_for(selection).build().unwrap();
+        assert_eq!(
+            client
+                .get("http://fixture.invalid/bare")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
+        let request = worker.join().unwrap();
+        assert!(request.starts_with("GET http://fixture.invalid/bare "));
+        let auth = request
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .find_map(|(name, value)| {
+                name.eq_ignore_ascii_case("proxy-authorization")
+                    .then_some(value.trim())
+            });
+        let expected = format!(
+            "Basic {}",
+            base64::engine::general_purpose::STANDARD.encode(b"us%40er:p@ss:/%40")
+        );
+        assert_eq!(auth, Some(expected.as_str()));
+    }
+
+    #[test]
+    fn invalid_matcher_hop_is_ignored_without_panicking() {
+        let matcher = Matcher::builder().all("http://:80").build();
+        let dest = "https://fixture.invalid/".parse().unwrap();
+        assert!(
+            matcher
+                .intercept(&dest)
+                .and_then(|selected| reqwest_hop(&selected))
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn shared_selection_keeps_loopback_direct_and_preserves_no_proxy() {
+        let (local, worker) = proxy_server(false);
+        let selection = ProxySelection::Windows(WindowsProxy::new(
+            parse_windows_routes("127.0.0.1:1"),
+            String::new(),
+            None,
+        ));
+        let client = http_client_builder_for(selection).build().unwrap();
+        assert_eq!(
+            client
+                .get(format!("{local}/loopback"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
+        assert!(worker.join().unwrap().starts_with("GET /loopback "));
+        let selection = ProxySelection::Windows(WindowsProxy::new(
+            parse_windows_routes("127.0.0.1:1"),
+            String::new(),
+            Some("fixture.invalid".into()),
+        ));
+        assert!(
+            selection
+                .match_url(&"https://fixture.invalid/".parse().unwrap())
+                .is_none()
+        );
+    }
+    #[tokio::test]
+    async fn failed_selected_proxy_never_falls_back_to_direct() {
+        let destination = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dead_proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy_address = dead_proxy.local_addr().unwrap();
+        drop(dead_proxy);
+        let client = http_client_builder_for(ProxySelection::OS(
+            Matcher::builder()
+                .all(format!("http://{proxy_address}"))
+                .build(),
+        ))
+        .resolve("fixture.invalid", destination.local_addr().unwrap())
+        .timeout(std::time::Duration::from_secs(2))
+        .build()
+        .unwrap();
+        assert!(
+            client
+                .get(format!(
+                    "http://fixture.invalid:{}/",
+                    destination.local_addr().unwrap().port()
+                ))
+                .send()
+                .await
+                .is_err()
+        );
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(30), destination.accept())
+                .await
+                .is_err()
         );
     }
 }

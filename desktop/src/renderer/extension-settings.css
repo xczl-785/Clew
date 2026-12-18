@@ -94,10 +94,6 @@
   color: var(--settings-row-muted);
   font: var(--desk-secondary-font);
 }
-.clew-plugin-installed-list {
-  display: grid;
-  gap: var(--desk-4);
-}
 .clew-plugin-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--desk-control);
@@ -114,13 +110,21 @@
   flex-wrap: nowrap;
   gap: var(--desk-4);
 }
-.clew-plugin-status-dot {
-  display: inline-block;
-  flex: 0 0 6px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--intent-warn);
+.clew-plugin-list-status {
+  flex: 0 1 auto;
+  max-width: 50%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--settings-row-muted);
+  font-size: 11px;
+  line-height: 1.3;
+}
+.clew-plugin-list-status.warning {
+  color: var(--intent-warn);
+}
+.clew-plugin-section + .clew-plugin-section {
+  margin-top: var(--desk-24);
 }
 .clew-plugin-icon {
   flex: 0 0 34px;
@@ -172,14 +176,14 @@
 }
 .clew-plugin-catalog-card {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) var(--desk-control);
+  grid-template-columns: minmax(0, 1fr) var(--desk-control);
   gap: var(--desk-8);
   min-height: 62px;
   padding: var(--desk-4) var(--desk-8);
   border-radius: var(--desk-radius);
 }
 .clew-plugin-catalog-card:hover:not(:disabled),
-.clew-plugin-catalog-card:focus-visible {
+.clew-plugin-catalog-card:focus-within {
   background: var(--settings-hover-fill);
 }
 .clew-plugin-muted {
@@ -613,9 +617,6 @@
 .clew-plugin-inline-result p {
   margin-block: 0 var(--desk-4);
 }
-.clew-plugin-row > .clew-plugin-inline-result {
-  grid-column: 1 / -1;
-}
 .clew-plugin-key + .clew-plugin-inline-result,
 .clew-plugin-key-field + .clew-plugin-inline-result,
 .cba-settings-group > .clew-plugin-inline-result {
@@ -734,7 +735,7 @@
   }
   .clew-plugin-catalog-card {
     column-gap: var(--desk-4);
-    grid-template-columns: auto minmax(0, 1fr) 28px;
+    grid-template-columns: minmax(0, 1fr) 28px;
   }
   .clew-plugin-catalog-card .clew-plugin-icon {
     width: 30px;

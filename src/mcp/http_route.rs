@@ -1,7 +1,7 @@
-//! For user-selected public HTTPS destinations, proxy routing must not move
-//! DNS enforcement from Clew to the proxy. Dial only Clew-verified IPs through
-//! the selected proxy while the outer TLS connector still receives the original
-//! URI. The HTTP API and TLS trust store remain shared with the direct path.
+//! Dynamic public HTTPS destinations retain Clew DNS admission and pinned IPs
+//! through the selected proxy. The existing compiled Notion origin may delegate
+//! DNS to that proxy. In both cases TLS still receives the original URI; the
+//! HTTP API and TLS trust store remain shared with the direct path.
 use crate::http_client::ProxySelection;
 use http::Uri;
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder, MaybeHttpsStream};
@@ -304,7 +304,9 @@ impl Service<Uri> for PinnedConnector {
                 let url = strict_endpoint(&original.to_string())
                     .map_err(|_| PublicDnsFailure::NonPublic)?;
                 let authority = match proxy.uri().scheme_str() {
-                    Some("http" | "https") if official_notion(&url) => original.clone(),
+                    Some("http" | "https" | "socks5" | "socks5h") if official_notion(&url) => {
+                        original.clone()
+                    }
                     // Only tests use an isolated, exact DNS fixture. Its answer
                     // is subjected to the same public-address admission.
                     #[cfg(test)]
@@ -463,6 +465,70 @@ mod tests {
         .await
         .unwrap();
         assert!(request.is_err());
+    }
+
+    #[tokio::test]
+    async fn official_notion_uses_domain_connect_on_http_and_socks_routes() {
+        for scheme in ["http", "socks5", "socks5h"] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let hop = listener.local_addr().unwrap();
+            let mut connector = PinnedConnector {
+                proxy: Arc::new(ProxySelection::OS(
+                    Matcher::builder()
+                        .https(format!("{scheme}://{hop}"))
+                        .build(),
+                )),
+                upstream: HttpsConnectorBuilder::new()
+                    .try_with_platform_verifier()
+                    .unwrap()
+                    .https_or_http()
+                    .enable_http1()
+                    .build(),
+                // Even when local DNS would be Fake-IP, this exact compiled
+                // origin uses the configured proxy's resolver. Dynamic origins
+                // are still checked by the separate rejection fixture below.
+                fixture_dns: Some(("mcp.notion.com", "198.18.0.12".parse().unwrap())),
+            };
+            let fixture = async {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                if scheme == "http" {
+                    assert!(
+                        proxy_header(&mut stream)
+                            .await
+                            .starts_with("CONNECT mcp.notion.com:443 HTTP/1.1")
+                    );
+                    stream
+                        .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                        .await
+                        .unwrap();
+                } else {
+                    let mut greeting = [0; 3];
+                    stream.read_exact(&mut greeting).await.unwrap();
+                    assert_eq!(greeting, [5, 1, 0]);
+                    stream.write_all(&[5, 0]).await.unwrap();
+                    let mut header = [0; 5];
+                    stream.read_exact(&mut header).await.unwrap();
+                    assert_eq!(&header[..4], &[5, 1, 0, 3]);
+                    let mut domain = vec![0; header[4] as usize];
+                    stream.read_exact(&mut domain).await.unwrap();
+                    assert_eq!(domain, b"mcp.notion.com");
+                    assert_eq!(stream.read_u16().await.unwrap(), 443);
+                    stream
+                        .write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0])
+                        .await
+                        .unwrap();
+                }
+            };
+            let (result, ()) = tokio::time::timeout(Duration::from_secs(4), async {
+                tokio::join!(
+                    connector.call(Uri::from_static("https://mcp.notion.com/mcp")),
+                    fixture
+                )
+            })
+            .await
+            .unwrap();
+            assert!(result.is_ok(), "{scheme}");
+        }
     }
 
     #[tokio::test]

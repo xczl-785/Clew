@@ -103,8 +103,11 @@ fn quiet() -> tracing::Dispatch {
 }
 
 pub(super) fn build_client() -> Result<Client, McpError> {
-    Client::builder()
-        .no_proxy()
+    build_client_from(crate::http_client_builder())
+}
+
+fn build_client_from(builder: reqwest::ClientBuilder) -> Result<Client, McpError> {
+    builder
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .connect_timeout(Duration::from_secs(4))
@@ -967,4 +970,74 @@ async fn explicit_external_probe_distinguishes_bare_401_from_forbidden() {
         manual.response_error(&response(StatusCode::UNAUTHORIZED)),
         McpError::AccessDenied
     );
+}
+
+#[cfg(test)]
+mod proxy_tests {
+    use super::*;
+    use crate::http_client::{ProxySelection, http_client_builder_for};
+    use hyper_util::client::proxy::matcher::Matcher;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    async fn header(listener: TcpListener) -> String {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut bytes = Vec::new();
+        while !bytes.ends_with(b"\r\n\r\n") {
+            bytes.push(stream.read_u8().await.unwrap());
+            assert!(bytes.len() < 8192);
+        }
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+            .await
+            .unwrap();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn manual_http_bearer_uses_shared_proxy_but_loopback_is_direct() {
+        let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_address = proxy.local_addr().unwrap();
+        let matcher = Matcher::builder()
+            .all(format!("http://{proxy_address}"))
+            .build();
+        let client =
+            build_client_from(http_client_builder_for(ProxySelection::OS(matcher))).unwrap();
+        let request = client
+            .post("http://remote-mcp.invalid/mcp")
+            .bearer_auth("fixture-token")
+            .send();
+        let (response, received) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(request, header(proxy))
+        })
+        .await
+        .unwrap();
+        assert_eq!(response.unwrap().status(), StatusCode::OK);
+        assert!(received.starts_with("POST http://remote-mcp.invalid/mcp HTTP/1.1"));
+        assert!(
+            received
+                .to_ascii_lowercase()
+                .contains("authorization: bearer fixture-token")
+        );
+
+        // Same frozen client, but localhost must not be sent to the now-closed proxy.
+        let local = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let request = client
+            .post(format!("http://{}/mcp", local.local_addr().unwrap()))
+            .send();
+        let (response, received) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(request, header(local))
+        })
+        .await
+        .unwrap();
+        assert_eq!(response.unwrap().status(), StatusCode::OK);
+        assert!(received.starts_with("POST /mcp HTTP/1.1"));
+        assert!(
+            !received
+                .to_ascii_lowercase()
+                .contains("proxy-authorization")
+        );
+    }
 }

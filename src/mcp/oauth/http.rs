@@ -361,6 +361,75 @@ mod tests {
         assert_eq!(result.unwrap_err(), OAuthError::NetworkProxy);
     }
 
+    #[tokio::test]
+    async fn official_notion_oauth_endpoints_use_the_same_domain_proxy_route() {
+        use crate::http_client::ProxySelection;
+        use hyper_util::client::proxy::matcher::Matcher;
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        // Exercise the OAuth HTTP entry point for each back-channel role.
+        // The fixture rejects CONNECT before TLS; no real login or token is used.
+        for path in [
+            "/.well-known/oauth-protected-resource",
+            "/.well-known/oauth-authorization-server",
+            "/register",
+            "/token",
+        ] {
+            let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = proxy.local_addr().unwrap();
+            let routes = ProxySelection::OS(
+                Matcher::builder()
+                    .https(format!("http://{address}"))
+                    .build(),
+            );
+            let oauth = Http {
+                client: WireClient::public_for_tests(
+                    Client::builder().no_proxy().build().unwrap(),
+                    routes,
+                ),
+                allow_fixture_loopback: false,
+            };
+            let url = Url::parse(&format!("https://mcp.notion.com{path}")).unwrap();
+            oauth
+                .check_browser_endpoint(&Url::parse("https://mcp.notion.com/authorize").unwrap())
+                .await
+                .unwrap();
+            let fixture = async {
+                let (mut stream, _) = proxy.accept().await.unwrap();
+                let mut header = Vec::new();
+                while header.len() < 4096 && !header.ends_with(b"\r\n\r\n") {
+                    header.push(stream.read_u8().await.unwrap());
+                }
+                let header = String::from_utf8(header).unwrap();
+                assert!(header.starts_with("CONNECT mcp.notion.com:443 HTTP/1.1"));
+                assert!(!header.contains("synthetic-token"));
+                stream
+                    .write_all(
+                        b"HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .await
+                    .unwrap();
+            };
+            let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(4), async {
+                tokio::join!(
+                    oauth.send(
+                        Method::POST,
+                        &url,
+                        reqwest::header::HeaderMap::new(),
+                        b"synthetic-token".to_vec()
+                    ),
+                    fixture
+                )
+            })
+            .await
+            .unwrap();
+            assert_eq!(result.unwrap_err(), OAuthError::NetworkProxy, "{path}");
+        }
+    }
+
     #[test]
     fn direct_and_proxy_share_all_answers_dns_authority() {
         let addr = |s: &str| s.parse().unwrap();

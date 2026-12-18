@@ -5,6 +5,13 @@ services. Plugin details open in the same full-page settings view. Desktop owns
 installation and configuration; enabled plugin Skills and approved MCP tools
 are exposed to Desktop and TUI through the same local runtime.
 
+The All view keeps the four built-ins in their catalog positions in a borderless
+2×2 grid. Install/uninstall changes only the trailing add/menu action; installed
+external packages appear in a separate two-column section below. The Installed
+filter combines both sources. Enabled/healthy rows show no extra status badge;
+setup, authorization, disabled and error states retain a short hint. Search and
+the Manage menu stay available in either filter.
+
 | Built-in package | Service | Default access |
 | --- | --- | --- |
 | Context7 | Optional API Key; anonymous access when no key is saved | The two named documentation tools only |
@@ -106,17 +113,23 @@ component is not advertised as an independent standard STDIO server.
 Remote HTTP plugin checks and GitHub package downloads use the same proxy
 selection as model requests: process `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`
 with `NO_PROXY`, or the supported OS proxy settings (including Windows manual
-proxy and its bypass list). A process has to inherit environment settings;
+proxy and its bypass list). Windows bare `host:port` values use `http://`;
+`socks=` supplies a SOCKS5 remote-DNS fallback when no HTTP/HTTPS route is
+set. Explicit process variables take precedence. A process has to inherit environment settings;
 starting Desktop independently of a terminal does not inherit that terminal's
 variables. This is separate from the current project's network permission.
 
-Manual local MCP and the numeric OAuth loopback callback do not use a proxy.
+Manual HTTP/Bearer MCP now uses this shared selection too. Loopback hosts
+(`localhost`, 127/8 and `::1`) always remain direct, even with an all-proxy
+route; the numeric OAuth callback also stays local. Proxy authentication stays
+in memory and a failed proxy does not silently retry direct.
 Package and catalog origin requests remain HTTPS-only, do not follow redirects
 and do not retry automatically. Externally supplied public MCP/OAuth endpoints
 still reject private, link-local and fake/reserved DNS answers. On an eligible
 HTTP(S) or SOCKS5 route Clew validates the target before asking the selected
 proxy to tunnel to that numeric address; TLS still verifies the original host.
-The exact compiled Notion origin (`mcp.notion.com:443`) can use HTTP(S) proxy DNS;
+The exact compiled Notion origin (`mcp.notion.com:443`) can use HTTP(S) or
+SOCKS5/SOCKS5H proxy DNS;
 this does not let provider metadata turn an arbitrary discovered domain into a
 trusted origin. Opening the browser uses its own proxy configuration. For other
 hosts in Fake-IP mode, use a DNS mode returning public addresses or configure
