@@ -40,7 +40,7 @@ platforms supported in [MCP-006](mcp-client.md#mcp-006-http-oauth-显式授权).
   OAuth authorization are user-level actions, independent of project registration.
   A required PAT must still be added through the protected field before testing
   its service. The Shell sandbox's `permissions.network` remains deny by default;
-  installing or checking a plugin does not change it.
+  installing, checking, or using a plugin does not change that command policy.
 - Disable unmounts the Skill and the service at their existing safe refresh
   boundaries; retained options and credentials are available when re-enabled.
   Removing write options denies stale tools from earlier runtime catalogs.
@@ -92,7 +92,9 @@ Turning the service's write switch off withdraws those tools from the live
 allowlist. This connector does not offer forwarding, destructive Drive
 operations or changing sharing permissions. Upload accepts one verified
 project-readable file (up to 4 MiB) and passes only that approved file to the
-fixed CLI command. Ordinary project network restrictions still apply.
+fixed CLI command. The ready connector can reach Google independently of the
+Shell sandbox's network setting. Its typed commands remain in the host
+filesystem sandbox; the separate version/auth status check stays offline.
 
 The official CLI has no published local MCP server mode. The bridge uses
 bounded, typed commands rather than arbitrary flags or a fallback to an

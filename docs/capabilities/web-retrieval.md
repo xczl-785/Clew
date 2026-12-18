@@ -4,7 +4,7 @@
 
 ## 使用
 
-Agent 可直接调用搜索或 URL 读取，不必让用户先开启全局网络权限。若当前有效策略未授予联网，宿主会为这次有效调用发起原审批；未获准不发送请求。按引用续读和查找不联网。应用惰性连接匿名Parallel MCP，不把模型API key用于搜索；匿名限额和服务可用性独立于模型服务，失败明确返回，不自动换服务/申请凭据。
+Agent 可以发起搜索或 URL 读取，不用为此开启 Shell 的联网设置。Ask／Auto 下的有效联网操作仍分别交用户／独立审核器批准，未获准不发送请求；Full Access 下普通网页读取不弹审批。按引用续读和查找不联网。应用惰性连接匿名Parallel MCP，不把模型API key用于搜索；匿名限额和服务可用性独立于模型服务，失败明确返回，不自动换服务/申请凭据。
 
 web_search得到来源URL，web_open(url)获得正文窗口及doc_ref，web_find定位后用web_open(doc_ref,offset)续读。跟随next_offset可读完长单行。offset按Unicode字符计，最终引用原URL。
 
@@ -12,12 +12,12 @@ web_search得到来源URL，web_open(url)获得正文窗口及doc_ref，web_find
 
 ## 责任与验证入口
 
-src/web/cache.rs拥有引用/LRU/窗口/find；src/web/parallel.rs消费官方rmcp并规范化来源/错误，限制原始响应；src/tools/web.rs负责参数、权限、取消接纳及Output。SessionFactory在普通/父子/恢复装配独立缓存，不改变仓库读取范围。
+src/web/cache.rs拥有引用/LRU/窗口/find；src/web/parallel.rs消费官方rmcp并规范化来源/错误，限制原始响应；src/tools/web.rs负责参数、取消接纳及 Output；联网调用的审批由工具编排层完成。SessionFactory在普通/父子/恢复装配独立缓存，不改变仓库读取范围。
 
 - `cargo test --lib web::cache`：Unicode/长单行、find、LRU、pinned预算、失败不部分驱逐、实例隔离。
 - `cargo test --lib web::parallel::tests`：真实shape、逐URL错误、拒绝excerpts冒充全文、JSON/SSE解析前流式上限及取消回收。
-- `cargo test --lib tools::web::tests`：deny零请求、非法URL、取消迟到、字符续读及32KiB上限。
-- `cargo test --test web_retrieval`：Agent跨Turn、持久摘录/重建失效、服务失败恢复、deny和Call/Output因果。
+- `cargo test --lib tools::web::tests`：非法 URL 不请求、取消迟到、字符续读及 32 KiB 上限。
+- `cargo test --test web_retrieval`：Agent跨Turn、持久摘录/重建失效、服务失败恢复、命令禁网下的网页审批与 Call/Output 因果。
 - `model_runtime::tests::web_tools_are_injected_for_parent_child_and_reopened_sessions`：应用装配。
 - `parallel_public_search_long_page_and_missing_url`是显式ignored真实服务测试，不属于默认离线回归。
 - `parallel_full_page_fetch_has_no_missing_objective_advisory`显式验证全文提取目标、页面尾部和缺参建议；不扩大web_open模型参数面。

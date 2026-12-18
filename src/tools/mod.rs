@@ -1402,11 +1402,7 @@ impl ToolExecutor for ToolRegistry {
             });
         }
         if let Some(web) = &self.web
-            && let Some(job) = web.prepare(
-                tool_name,
-                arguments,
-                self.repository.permissions().network(),
-            )
+            && let Some(job) = web.prepare(tool_name, arguments)
         {
             return job;
         }

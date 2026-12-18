@@ -1,7 +1,6 @@
 //! Public web retrieval and session-local reading through ordinary supervised tools.
 use super::{ToolConcurrency, ToolJob, ToolResult, ToolSpec, cancelled, failure};
 use crate::TurnCancellation;
-use crate::permissions::NetworkPermission;
 use crate::web::{CachedPage, SessionWebCache, SourceCompleteness, WebRetrieval};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -24,12 +23,7 @@ impl WebTools {
         }
     }
 
-    pub fn prepare(
-        &self,
-        name: &str,
-        arguments: &str,
-        network: NetworkPermission,
-    ) -> Option<ToolJob> {
+    pub fn prepare(&self, name: &str, arguments: &str) -> Option<ToolJob> {
         let request = parse_request(name, arguments)?;
         let tools = self.clone();
         Some(Box::new(move |cancellation| {
@@ -37,23 +31,15 @@ impl WebTools {
                 return cancelled();
             }
             match request {
-                Ok(WebRequest::Search(args)) => tools.search(args, network, &cancellation),
-                Ok(WebRequest::Open(args)) => tools.open(args, network, &cancellation),
+                Ok(WebRequest::Search(args)) => tools.search(args, &cancellation),
+                Ok(WebRequest::Open(args)) => tools.open(args, &cancellation),
                 Ok(WebRequest::Find(args)) => tools.find(args, &cancellation),
                 Err(message) => invalid(message),
             }
         }))
     }
 
-    fn search(
-        &self,
-        args: SearchArgs,
-        network: NetworkPermission,
-        cancellation: &TurnCancellation,
-    ) -> ToolResult {
-        if network != NetworkPermission::Allow {
-            return denied();
-        }
+    fn search(&self, args: SearchArgs, cancellation: &TurnCancellation) -> ToolResult {
         let result = match self.service.search(&args.query, cancellation) {
             Ok(result) => result,
             Err(error) => return failure(error.code, &clip(&error.message, 2000)),
@@ -96,16 +82,8 @@ impl WebTools {
         }
     }
 
-    fn open(
-        &self,
-        args: OpenArgs,
-        network: NetworkPermission,
-        cancellation: &TurnCancellation,
-    ) -> ToolResult {
+    fn open(&self, args: OpenArgs, cancellation: &TurnCancellation) -> ToolResult {
         let page = if let Some(url) = args.url {
-            if network != NetworkPermission::Allow {
-                return denied();
-            }
             let mut input = match self.service.fetch(&url, cancellation) {
                 Ok(input) => input,
                 Err(error) => return failure(error.code, &clip(&error.message, 2000)),
@@ -270,12 +248,6 @@ fn public_url(text: &str) -> bool {
                 && url.username().is_empty()
                 && url.password().is_none()
         })
-}
-fn denied() -> ToolResult {
-    failure(
-        "NetworkAccessDenied",
-        "Session network permission denies web retrieval",
-    )
 }
 pub(super) fn invalid(message: &str) -> ToolResult {
     failure("InvalidArguments", message)

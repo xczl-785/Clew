@@ -293,10 +293,6 @@ impl Case {
                             assert_eq!(root["group"], parent, "Clew started an isolated new group");
                         }
                         assert_eq!(root["unselectedEnv"], false, "not inherited by default");
-                        assert_eq!(
-                            root["networkOpen"], false,
-                            "default NetworkDeny is not just an Ask label"
-                        );
                         assert_eq!(root["sideWriteAllowed"], false, "managed peer cannot write to its explicitly read-only program directory");
                     assert!(!self.root.join("fixture-tools/mcp-no-write-canary").exists());
                     return (parent, worker);
@@ -529,7 +525,12 @@ async fn ask(client: &mut Client, prompt: &str) -> Value {
                         request["arguments"],
                         json!({"tool":TOOL,"arguments":{"query":prompt}})
                     );
-                    assert_eq!(request["scope"]["network"], false);
+                    assert_eq!(request["scope"]["network"], true);
+                    assert!(
+                        request["scope"]["readwrite"]
+                            .as_array()
+                            .is_some_and(|paths| !paths.is_empty())
+                    );
                     assert_eq!(request["scope"]["unrestricted"], false);
                     let reason = request["reason"].as_str().unwrap();
                     assert!(reason.contains("fixture") && reason.contains("lookup"));
@@ -698,10 +699,10 @@ async fn cli_save_and_list_are_passive_and_explicit_probe_reclaims_the_real_grou
     windows,
     ignore = "requires native MXC and an explicit MXC_TEST_HELPER"
 )]
-async fn default_network_deny_still_offers_stdio_and_each_call_needs_real_ask() {
+async fn default_shell_deny_still_allows_stdio_network_and_each_call_needs_real_ask() {
     let provider = fake_model().await;
-    // This real synthetic local listener is reachable to the harness, but not
-    // to the managed service under the default sandbox's saved NetworkDeny.
+    // Both the harness and the saved, OS-restricted peer use this test-owned
+    // listener. The Shell default Deny does not apply to the peer.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let case = Case::new(Some(&provider)).await;
@@ -717,6 +718,9 @@ async fn default_network_deny_still_offers_stdio_and_each_call_needs_real_ask() 
     let denied = ask(&mut client, "deny").await;
     let group = case.group().await;
     assert!(alive(group.0).await && alive(group.1).await);
+    let launches = case.launches();
+    assert_eq!(launches.len(), 1);
+    assert_eq!(launches[0]["networkOpen"], true);
     assert_eq!(
         method_names(&case.methods()),
         ["initialize", "notifications/initialized", "tools/list"]

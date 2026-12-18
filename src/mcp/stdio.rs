@@ -6,10 +6,7 @@ use super::{
     transport::{CLOSE_TIMEOUT, MAX_WIRE_BYTES, inspect_idle, message_result},
 };
 use crate::restricted_execution::{Environment, ExecutionRequest, FileSystemPolicy, NetworkMode};
-use crate::{
-    TurnCancellation,
-    permissions::{EffectivePermissions, NetworkPermission},
-};
+use crate::{TurnCancellation, permissions::EffectivePermissions};
 #[cfg(windows)]
 use restricted_execution_mxc::{
     execution::{StartError, StdioExecution},
@@ -107,7 +104,9 @@ impl StdioConnection {
         if cancellation.is_cancelled() {
             return Err(McpError::Cancelled);
         }
-        let request = prepare_start(config, permissions)?;
+        // An explicitly saved MCP executable has its own network access.
+        // The same project filesystem constraints still apply.
+        let request = prepare_start(config, permissions, NetworkMode::Allow)?;
         if cancellation.is_cancelled() {
             return Err(McpError::Cancelled);
         }
@@ -225,6 +224,7 @@ fn path_text(path: &Path) -> Result<String, McpError> {
 pub(super) fn prepare_start(
     config: &McpStdioConfig,
     permissions: &EffectivePermissions,
+    network: NetworkMode,
 ) -> Result<ExecutionRequest, McpError> {
     if permissions.is_unrestricted() {
         return Err(McpError::LaunchDenied);
@@ -315,10 +315,7 @@ pub(super) fn prepare_start(
             #[cfg(target_os = "macos")]
             include_temp: permissions.include_temp(),
         },
-        network: match permissions.network() {
-            NetworkPermission::Deny => NetworkMode::Deny,
-            NetworkPermission::Allow => NetworkMode::Allow,
-        },
+        network,
     })
 }
 

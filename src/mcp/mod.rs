@@ -26,10 +26,7 @@ pub use probe::{
 pub use reload::{McpConfigSource, McpRuntimeStatus, McpRuntimeView};
 pub(crate) use resource::McpResourceRequest;
 
-use crate::{
-    ToolResult, ToolSpec, TurnCancellation,
-    permissions::{EffectivePermissions, NetworkPermission},
-};
+use crate::{ToolResult, ToolSpec, TurnCancellation, permissions::EffectivePermissions};
 use config::{Endpoint, Target, alias, valid_tool_name};
 use connection::Connection;
 use oauth::OAuthAuthContext;
@@ -187,8 +184,8 @@ impl McpToolSnapshot {
         &self.0.tool_name
     }
 
-    /// Whether the Clew client opens an HTTP connection. A local service
-    /// inherits its own actual sandbox network permission; this is not a grant.
+    /// Whether the transport itself addresses a network service. A local
+    /// STDIO process can independently use network access within its sandbox.
     pub fn uses_network(&self) -> bool {
         self.0.uses_network
     }
@@ -282,11 +279,7 @@ impl McpSession {
         if permissions.is_unrestricted() {
             return Err(McpError::LaunchDenied);
         }
-        let mut endpoints = config.endpoints()?;
-        if permissions.network() != NetworkPermission::Allow {
-            // Guided CLI still launches a native process with a network requirement.
-            endpoints.retain(|endpoint| !matches!(endpoint.target, Target::GuidedLocalCli(_)));
-        }
+        let endpoints = config.endpoints()?;
         Ok(Self::with_endpoints(endpoints, Some(permissions), auth))
     }
 

@@ -113,7 +113,7 @@ async fn next_web_approval(
 }
 
 #[tokio::test]
-async fn denied_network_is_not_used_until_the_exact_search_is_approved() {
+async fn default_shell_deny_does_not_replace_exact_search_approval() {
     use clew::approvals::{ApprovalBroker, ApprovalMode, Decision};
     let fixture = Fixture::new();
     let service = Arc::new(Service::default());
@@ -496,27 +496,82 @@ async fn service_error_is_an_output_and_the_agent_can_search_after_it() {
 }
 
 #[tokio::test]
-async fn deny_permission_never_contacts_the_retrieval_service() {
+async fn default_shell_deny_still_retrieves_web_sources_after_auto_review() {
+    use clew::approvals::{
+        ApprovalBroker, ApprovalMode, ApprovalRequest, ApprovalReviewer, Decision,
+    };
+
+    struct WebReviewer(Arc<Service>);
+    impl ApprovalReviewer for WebReviewer {
+        fn review<'a>(
+            &'a self,
+            request: &'a ApprovalRequest,
+            _: &'a TurnCancellation,
+        ) -> futures::future::BoxFuture<'a, Decision> {
+            let scope = request.action.permission_scope().unwrap();
+            assert!(scope.network && scope.readwrite.is_empty() && !scope.unrestricted);
+            assert!(!request.action.additional_permissions());
+            assert_eq!(self.0.fetches.load(Ordering::Relaxed), 0);
+            match request.action.tool_name() {
+                "web_search" => {
+                    assert_eq!(request.action.arguments()["query"], "public docs");
+                    assert_eq!(self.0.searches.load(Ordering::Relaxed), 0);
+                }
+                "web_open" => {
+                    assert_eq!(request.action.arguments()["url"], URL);
+                    assert_eq!(self.0.searches.load(Ordering::Relaxed), 1);
+                }
+                tool => panic!("unexpected auto review: {tool}"),
+            }
+            Box::pin(async { Decision::Approved })
+        }
+    }
+
     let fixture = Fixture::new();
     let service = Arc::new(Service::default());
+    let broker = ApprovalBroker::new(ApprovalMode::Auto, 8);
+    broker.set_reviewer(Some(Arc::new(WebReviewer(service.clone()))));
     let model = ScriptedModel::from_responses([
         call("web_search", json!({"query":"public docs"})),
         call("web_open", json!({"url":URL})),
-        ModelResponse::final_text("Network denied"),
+        ModelResponse::final_text("Read the public sources"),
     ]);
     let mut agent = Agent::with_tool_executor(
         model,
-        fixture.registry(service.clone(), NetworkPermission::Deny),
+        fixture
+            .registry(service.clone(), NetworkPermission::Deny)
+            .with_approvals(broker.session("web-auto", "session")),
         AgentLimits::new(3, 1_048_576).unwrap(),
-        SessionIdentity::new("deny-thread", "session").unwrap(),
+        SessionIdentity::new("web-auto", "session").unwrap(),
     );
-    agent.run_turn("Read public documentation").await.unwrap();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        agent.run_turn("Read public documentation"),
+    )
+    .await
+    .expect("Auto review and retrieval should not wait for manual approval")
+    .unwrap();
     let (model, _, history) = agent.into_parts();
-    for request in &model.received_requests()[1..] {
-        assert_eq!(last_output(request)["error"]["code"], "NetworkAccessDenied");
-    }
-    assert_eq!(service.fetches.load(Ordering::Relaxed), 0);
-    assert_eq!(service.searches.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        last_output(&model.received_requests()[1])["sources"][0]["url"],
+        URL,
+    );
+    assert_eq!(last_output(&model.received_requests()[2])["url"], URL);
+    assert_eq!(service.fetches.load(Ordering::Relaxed), 1);
+    assert_eq!(service.searches.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        history
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                HistoryEntry::FunctionCallOutput(out) => out.approval(),
+                _ => None,
+            })
+            .filter(|receipt| receipt.source == clew::approvals::ApprovalSource::Automatic)
+            .count(),
+        2
+    );
+    assert!(broker.pending().is_empty());
     assert_causal(history.entries());
 }
 

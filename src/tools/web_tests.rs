@@ -47,34 +47,18 @@ fn fixture(text: String, cancel_on_fetch: bool) -> (WebTools, Arc<FakeWeb>) {
         service,
     )
 }
-fn call(tools: &WebTools, name: &str, args: Value, network: NetworkPermission) -> ToolResult {
-    tools.prepare(name, &args.to_string(), network).unwrap()(TurnCancellation::new())
+fn call(tools: &WebTools, name: &str, args: Value) -> ToolResult {
+    tools.prepare(name, &args.to_string()).unwrap()(TurnCancellation::new())
 }
 fn value(result: ToolResult) -> Value {
     serde_json::from_str(result.content()).unwrap()
 }
 
 #[test]
-fn denied_network_never_calls_service_and_invalid_urls_do_not_fall_back() {
+fn invalid_urls_do_not_call_service() {
     let (tools, service) = fixture("body".into(), false);
-    for (name, args) in [
-        ("web_search", json!({"query":"official docs"})),
-        ("web_open", json!({"url":"https://example.com/docs"})),
-    ] {
-        let result = call(&tools, name, args, NetworkPermission::Deny);
-        assert!(result.is_error());
-        assert_eq!(value(result)["error"]["code"], "NetworkAccessDenied");
-    }
     for url in ["file:///secret", "https://user:password@example.com/"] {
-        assert!(
-            call(
-                &tools,
-                "web_open",
-                json!({"url":url}),
-                NetworkPermission::Allow
-            )
-            .is_error()
-        );
+        assert!(call(&tools, "web_open", json!({"url":url})).is_error());
     }
     assert_eq!(service.calls.load(Ordering::SeqCst), 0);
 }
@@ -87,7 +71,6 @@ fn acquired_unicode_document_can_be_reassembled_without_further_network() {
         &tools,
         "web_open",
         json!({"url":"https://example.com/docs","limit":19}),
-        NetworkPermission::Allow,
     ));
     let reference = first["doc_ref"].as_str().unwrap();
     let mut combined = first["text"].as_str().unwrap().to_owned();
@@ -97,7 +80,6 @@ fn acquired_unicode_document_can_be_reassembled_without_further_network() {
             &tools,
             "web_open",
             json!({"doc_ref":reference,"offset":offset,"limit":6000}),
-            NetworkPermission::Deny,
         );
         assert!(!result.is_error(), "{}", result.content());
         assert!(result.content().len() <= OUTPUT_BYTES);
@@ -112,14 +94,12 @@ fn acquired_unicode_document_can_be_reassembled_without_further_network() {
         &tools,
         "web_find",
         json!({"doc_ref":reference,"pattern":"END_MARKER"}),
-        NetworkPermission::Deny,
     ));
     let offset = found["matches"][0]["offset"].as_u64().unwrap();
     let tail = value(call(
         &tools,
         "web_open",
         json!({"doc_ref":reference,"offset":offset}),
-        NetworkPermission::Deny,
     ));
     assert_eq!(tail["text"], "END_MARKER");
 }
@@ -131,7 +111,6 @@ fn escaped_control_characters_obey_serialized_output_limit_and_advance() {
         &tools,
         "web_open",
         json!({"url":"https://example.com/docs"}),
-        NetworkPermission::Allow,
     );
     assert!(first.content().len() <= OUTPUT_BYTES);
     let first = value(first);
@@ -145,7 +124,6 @@ fn cancelled_late_fetch_does_not_publish_document_and_new_session_cannot_read_ol
         &tools,
         "web_open",
         json!({"url":"https://example.com/docs"}),
-        NetworkPermission::Allow,
     );
     assert!(cancelled.is_error());
     assert!(value(cancelled).get("doc_ref").is_none());
@@ -155,14 +133,12 @@ fn cancelled_late_fetch_does_not_publish_document_and_new_session_cannot_read_ol
         &first,
         "web_open",
         json!({"url":"https://example.com/docs"}),
-        NetworkPermission::Allow,
     ));
     let (second, _) = fixture("body".into(), false);
     let missing = value(call(
         &second,
         "web_open",
         json!({"doc_ref":page["doc_ref"]}),
-        NetworkPermission::Allow,
     ));
     assert_eq!(missing["error"]["code"], "WebReferenceExpired");
 }
@@ -170,12 +146,7 @@ fn cancelled_late_fetch_does_not_publish_document_and_new_session_cannot_read_ol
 #[test]
 fn search_retains_source_urls_and_malformed_open_is_rejected_without_network() {
     let (tools, service) = fixture("body".into(), false);
-    let search = value(call(
-        &tools,
-        "web_search",
-        json!({"query":"official docs"}),
-        NetworkPermission::Allow,
-    ));
+    let search = value(call(&tools, "web_search", json!({"query":"official docs"})));
     assert_eq!(search["sources"][0]["url"], "https://example.com/docs");
     for args in [
         json!({}),
@@ -183,7 +154,7 @@ fn search_retains_source_urls_and_malformed_open_is_rejected_without_network() {
         json!({"url":"https://example.com/","limit":0}),
         json!({"doc_ref":"old","extra":true}),
     ] {
-        assert!(call(&tools, "web_open", args, NetworkPermission::Allow).is_error());
+        assert!(call(&tools, "web_open", args).is_error());
     }
     assert_eq!(service.calls.load(Ordering::SeqCst), 1);
 }

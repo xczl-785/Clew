@@ -591,8 +591,8 @@ mod native {
     };
     use crate::{
         TurnCancellation,
-        permissions::{EffectivePermissions, NetworkPermission},
-        restricted_execution::Environment,
+        permissions::EffectivePermissions,
+        restricted_execution::{Environment, NetworkMode},
     };
     use backend::{
         execution::{Execution, StartError, StopReason},
@@ -628,7 +628,6 @@ mod native {
             permissions: &EffectivePermissions,
         ) -> Result<Self, McpError> {
             if permissions.is_unrestricted()
-                || permissions.network() != NetworkPermission::Allow
                 || !permissions.can_read(&receipt.executable)
                 || permissions.can_write_declared(&receipt.executable)
                 || receipt.executable.starts_with(permissions.workspace())
@@ -755,7 +754,7 @@ mod native {
                 } else {
                     None
                 };
-                let mut request = request(&receipt, args, &permissions)?;
+                let mut request = request(&receipt, args, &permissions, NetworkMode::Allow)?;
                 if let Some(upload) = &upload {
                     request.filesystem.readonly.push(
                         upload
@@ -964,6 +963,7 @@ mod native {
         receipt: &McpGuidedCliReceipt,
         args: Vec<String>,
         permissions: &EffectivePermissions,
+        network: NetworkMode,
     ) -> Result<crate::restricted_execution::ExecutionRequest, McpError> {
         let config = crate::mcp::McpStdioConfig {
             command: receipt
@@ -975,7 +975,7 @@ mod native {
             cwd: None,
             env_vars: vec![],
         };
-        let mut request = super::super::stdio::prepare_start(&config, permissions)?;
+        let mut request = super::super::stdio::prepare_start(&config, permissions, network)?;
         if request
             .argv
             .first()
@@ -1025,8 +1025,9 @@ mod native {
         let cancellation = cancellation.clone();
         tokio::task::spawn_blocking(move || {
             receipt.verify()?;
-            let mut request = request(&receipt, args, &permissions)?;
-            request.network = crate::restricted_execution::NetworkMode::Deny;
+            // The local readiness probe verifies installed files and auth
+            // state, not provider connectivity.
+            let request = request(&receipt, args, &permissions, NetworkMode::Deny)?;
             execute(
                 request,
                 &cancellation,

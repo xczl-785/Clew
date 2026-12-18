@@ -191,3 +191,70 @@ async fn native_command_continuation_stop_and_scoped_reclamation() {
         assert_eq!(runtime.snapshot().quarantined, 0);
     }
 }
+
+#[path = "fixtures/mcp/http.rs"]
+#[allow(dead_code)] // Other targets use the fixture MCP helpers.
+mod loopback;
+
+#[tokio::test]
+async fn default_shell_network_stays_denied_in_ask_and_auto_but_full_access_connects() {
+    use clew::approvals::{ApprovalBroker, ApprovalMode};
+    for mode in [
+        ApprovalMode::Ask,
+        ApprovalMode::Auto,
+        ApprovalMode::FullAccess,
+    ] {
+        let fixture = Fixture::new();
+        let server = loopback::Server::listen(|request| {
+            assert_eq!(request.path, "/shell-network");
+            loopback::Reply::status("200 OK", "loopback-command-ok")
+        })
+        .await;
+        let broker = ApprovalBroker::new(mode, 8);
+        let mut agent = Agent::with_tool_executor(
+            Commands {
+                script: format!(
+                    "/usr/bin/curl -q --noproxy '*' --max-time 2 --fail --silent --show-error {}",
+                    server.url("/shell-network"),
+                ),
+                stop: false,
+                steps: 0,
+            },
+            fixture
+                .registry()
+                .with_approvals(broker.session("shell-network", "session")),
+            AgentLimits::new(2, 1024 * 1024).unwrap(),
+            SessionIdentity::new("shell-network", "session").unwrap(),
+        )
+        .with_tool_execution_runtime(ToolExecutionRuntime::new(2));
+        tokio::time::timeout(Duration::from_secs(8), agent.run_turn("Read local fixture"))
+            .await
+            .unwrap()
+            .unwrap();
+        let (_, _, history) = agent.into_parts();
+        let last = history
+            .entries()
+            .iter()
+            .rev()
+            .find_map(|entry| match entry {
+                HistoryEntry::FunctionCallOutput(out) => {
+                    serde_json::from_str::<Value>(out.content()).ok()
+                }
+                _ => None,
+            })
+            .expect("terminal run_command outcome");
+        assert_eq!(last["state"], "exited", "{mode:?}: {last}");
+        assert_eq!(last["resources_reclaimed"], true);
+        if mode == ApprovalMode::FullAccess {
+            assert_eq!(last["exit_code"], 0, "{mode:?}: {last}");
+            assert_eq!(server.requests().len(), 1);
+        } else {
+            assert!(
+                last["exit_code"].as_i64().is_some_and(|code| code != 0),
+                "{mode:?}: {last}"
+            );
+            assert!(server.requests().is_empty(), "{mode:?}");
+        }
+        assert!(broker.pending().is_empty());
+    }
+}

@@ -244,8 +244,20 @@ async fn review_with_model<M: Model + Send>(
         usage: UsageSnapshot::default(),
         attempts: 1,
     };
+    // The reviewer may run through a model provider. Show the host-computed
+    // network capability without adding local writable path lists to its input.
+    let permission_scope = request
+        .action
+        .permission_scope()
+        .map(|scope| json!({"network": scope.network, "unrestricted": scope.unrestricted}));
     let input = json!({
-        "action": {"tool": request.action.tool_name(), "arguments": request.action.arguments(), "reason": request.action.reason(), "additional_permissions": request.action.additional_permissions()},
+        "action": {
+            "tool": request.action.tool_name(),
+            "arguments": request.action.arguments(),
+            "reason": request.action.reason(),
+            "additional_permissions": request.action.additional_permissions(),
+            "permission_scope": permission_scope,
+        },
         "conversation_evidence": request.action.context(),
         "authority": {"thread": request.identity.thread_id, "session": request.identity.session_id, "turn": request.identity.turn, "step": request.identity.step, "call": request.identity.call_id, "version": request.version}
     }).to_string();
@@ -523,6 +535,62 @@ mod tests {
             )
         );
         assert!(seen[0].history().iter().any(|entry| matches!(entry, HistoryEntry::UserMessage(text) if text.contains("please build the current project") && text.contains("dependency access"))));
+    }
+
+    #[tokio::test]
+    async fn reviewer_sees_host_network_scope_without_local_writable_paths() {
+        use crate::approvals::PermissionRequestScope;
+
+        for (tool, arguments, readwrite) in [
+            (
+                "call_mcp_tool",
+                json!({"tool":"mcp__fixture__lookup","arguments":{"query":"example"}}),
+                vec![std::path::PathBuf::from("LOCAL_SCOPE_PATH_CANARY")],
+            ),
+            ("web_search", json!({"query":"public docs"}), vec![]),
+        ] {
+            let mut request = request();
+            request.action = Action::new(tool, arguments, None, false).with_permission_scope(
+                PermissionRequestScope {
+                    readwrite,
+                    network: true,
+                    unrestricted: false,
+                },
+            );
+            let (model, seen) = script([Ok(answer("allow"))]);
+            let result = review_with_model(
+                model,
+                tools(),
+                ToolExecutionRuntime::new(2),
+                &request,
+                &TurnCancellation::new(),
+                64 * 1024,
+                REVIEW_TIMEOUT,
+            )
+            .await;
+            assert_eq!(result.decision, Decision::Approved);
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.len(), 1);
+            let action = seen[0]
+                .history()
+                .iter()
+                .find_map(|entry| match entry {
+                    HistoryEntry::UserMessage(text) => {
+                        serde_json::from_str::<serde_json::Value>(text)
+                            .ok()
+                            .and_then(|input| input.get("action").cloned())
+                    }
+                    _ => None,
+                })
+                .expect("captured action provided to reviewer");
+            assert_eq!(action["tool"], tool);
+            assert_eq!(action["additional_permissions"], false);
+            assert_eq!(
+                action["permission_scope"],
+                json!({"network":true,"unrestricted":false})
+            );
+            assert!(!action.to_string().contains("LOCAL_SCOPE_PATH_CANARY"));
+        }
     }
 
     #[tokio::test]

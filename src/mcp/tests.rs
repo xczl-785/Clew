@@ -1,4 +1,5 @@
 use super::*;
+use crate::permissions::NetworkPermission;
 use rmcp::model::RequestId;
 
 #[test]
@@ -2505,6 +2506,9 @@ async fn guided_cli_native_fixture_is_fixed_bounded_and_never_launches_on_discov
     let root = temp.path().canonicalize().unwrap();
     let workspace = root.join("repository");
     std::fs::create_dir(&workspace).unwrap();
+    // Real sockets only to this test-owned loopback listener, never a provider.
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
     let executable = root.join("gwscli");
     let c = root.join("fixture.c");
     std::fs::write(&c, r#"
@@ -2512,10 +2516,28 @@ async fn guided_cli_native_fixture_is_fixed_bounded_and_never_launches_on_discov
         #include <stdlib.h>
         #include <string.h>
         #include <unistd.h>
+        #include <arpa/inet.h>
+        #include <sys/socket.h>
+
+        static int fixture_network_open(void) {
+            int fd = socket(AF_INET, SOCK_STREAM, 0);
+            if (fd < 0) return 0;
+            struct sockaddr_in addr = {0};
+            addr.sin_family = AF_INET;
+            addr.sin_port = htons(FIXTURE_PORT);
+            addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            int connected = connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0;
+            close(fd);
+            return connected;
+        }
         int main(int argc, char **argv) {
             const char *telemetry=getenv("GWSCLI_TELEMETRY_ENABLED");
             if (!telemetry || strcmp(telemetry,"0") || getenv("GWSCLI_OAUTH_TOKEN")) return 99;
-            if (argc==2 && strcmp(argv[1],"version")==0) {puts("fixture 0");return 0;}
+            if (argc==2 && strcmp(argv[1],"version")==0) {
+                if (fixture_network_open()) return 85;
+                puts("fixture 0");
+                return 0;
+            }
             if (argc==3 && strcmp(argv[1],"auth")==0 && strcmp(argv[2],"status")==0) {puts("Not signed in");return 17;}
             if (argc==6 && !strcmp(argv[1],"gmail") && !strcmp(argv[2],"send_message")) {
                 if (!strcmp(argv[5],"--body=provider confirmation")) {
@@ -2548,12 +2570,14 @@ async fn guided_cli_native_fixture_is_fixed_bounded_and_never_launches_on_discov
                 return 0;
             }
             if (strcmp(argv[3],"--query=--oauth_token=synthetic x y")) return 96;
+            if (!fixture_network_open()) return 86;
             puts("{\"files\":[{\"id\":\"fixture-only\"}]}");
             return 0;
         }
     "#).unwrap();
     assert!(
         std::process::Command::new("/usr/bin/cc")
+            .arg(format!("-DFIXTURE_PORT={port}"))
             .arg(&c)
             .arg("-o")
             .arg(&executable)
@@ -2573,9 +2597,8 @@ async fn guided_cli_native_fixture_is_fixed_bounded_and_never_launches_on_discov
     std::fs::write(root.join("outside.txt"), b"unshared fixture").unwrap();
     std::os::unix::fs::symlink(root.join("outside.txt"), workspace.join("linked.txt")).unwrap();
     let cancel = TurnCancellation::new();
-    let permissions = EffectivePermissions::repository_read_only(workspace)
-        .with_action_grants(&[], true)
-        .unwrap();
+    let permissions = EffectivePermissions::repository_read_only(workspace);
+    assert_eq!(permissions.network(), NetworkPermission::Deny);
     let version = guided_cli_probe(&receipt, &permissions, &["version"], &cancel)
         .await
         .unwrap();
@@ -2670,11 +2693,7 @@ async fn guided_cli_native_fixture_is_fixed_bounded_and_never_launches_on_discov
     assert_mcp_failure(&too_large, "McpOutputTooLarge", true, true);
     owner.shutdown().await;
 
-    let scoped_permissions = || {
-        EffectivePermissions::repository_read_only(root.join("repository"))
-            .with_action_grants(&[], true)
-            .unwrap()
-    };
+    let scoped_permissions = || EffectivePermissions::repository_read_only(root.join("repository"));
     let blocked_session =
         McpSession::new_with_permissions(source().unwrap(), scoped_permissions()).unwrap();
     blocked_session.discover(&cancel).await.unwrap();

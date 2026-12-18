@@ -6,7 +6,7 @@ use crate::approvals::{
     PermissionRequestScope,
 };
 use crate::mcp::{McpConfigSource, McpResourceRequest, McpSession, McpToolSnapshot};
-use crate::permissions::{EffectivePermissions, NetworkPermission};
+use crate::permissions::EffectivePermissions;
 use coding_patch::Hunk;
 use std::path::Component;
 
@@ -179,7 +179,7 @@ fn resources(
         return Err(ApprovalError::Denied);
     }
     let mut writable = request.additional.readwrite.clone();
-    let mut network = request.additional.network;
+    let mut network = name == "run_command" && request.additional.network;
     let mut needs_approval = request.sandbox != SandboxPermissions::Default;
     let mut patch_cwd = None;
     if name == "run_command" {
@@ -204,18 +204,21 @@ fn resources(
             }
         }
     } else if let Some(requires_network) = request.web_network(name) {
+        // Neither public retrieval nor a local cached read writes to disk.
+        if !writable.is_empty() {
+            return Err(ApprovalError::Denied);
+        }
         if requires_network.map_err(|_| ApprovalError::Denied)? {
-            if base.network() != NetworkPermission::Allow {
-                network = true;
-                needs_approval = true;
-            }
-        } else if needs_approval || !writable.is_empty() || network {
+            // Report public retrieval in the action scope. Its approval is
+            // independent of the command sandbox's network setting.
+            network = true;
+            needs_approval |= !base.is_unrestricted();
+        } else if needs_approval || network {
             // A local snapshot read cannot use an additional grant.
             return Err(ApprovalError::Denied);
         }
     }
-    let additional =
-        request.sandbox != SandboxPermissions::Default || !writable.is_empty() || network;
+    let additional = request.sandbox != SandboxPermissions::Default || !writable.is_empty();
     let unrestricted = base.is_unrestricted()
         || request.sandbox == SandboxPermissions::RequireEscalated && base.denied().is_empty();
     if !unrestricted
@@ -416,23 +419,23 @@ fn mcp_invocation(
 impl ToolRegistry {
     pub(super) fn mcp_permission_scope(
         &self,
-        uses_network: bool,
+        uses_network_transport: bool,
     ) -> Result<PermissionRequestScope, ApprovalError> {
         let base = self.repository.permissions();
         if base.is_unrestricted() {
             return Err(ApprovalError::Forbidden);
         }
         Ok(PermissionRequestScope {
-            // HTTP receives only arguments. A native process inherits the
-            // existing bounded writable roots, not a new action grant.
-            readwrite: if uses_network {
+            // HTTP receives only arguments. Guided CLI runs read-only. STDIO
+            // keeps the existing bounded writable roots, never a new grant.
+            readwrite: if uses_network_transport {
                 vec![]
             } else {
                 base.readwrite().to_vec()
             },
-            // Report the actual transport capability to the call approver.
-            // This does not grant network access to shell or native launchers.
-            network: uses_network || base.network() == NetworkPermission::Allow,
+            // The saved service can use the network, including native STDIO.
+            // This is activity scope, not a shell permission grant.
+            network: true,
             unrestricted: false,
         })
     }
@@ -796,8 +799,11 @@ impl ToolRegistry {
         let permissions = if resources.unrestricted {
             EffectivePermissions::unrestricted(base.workspace().to_owned())
         } else {
-            base.with_action_grants(&resources.writable, resources.network)
-                .map_err(|_| approval_failure(ApprovalError::Denied))?
+            base.with_action_grants(
+                &resources.writable,
+                action.tool_name() == "run_command" && resources.network,
+            )
+            .map_err(|_| approval_failure(ApprovalError::Denied))?
         };
         let mut view = self.clone();
         view.approvals = None;
@@ -842,6 +848,7 @@ pub(super) fn decorate_spec(spec: &mut ToolSpec) {
 mod tests {
     use super::*;
     use crate::approvals::{ApprovalBroker, Decision};
+    use crate::permissions::NetworkPermission;
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
 
@@ -933,6 +940,22 @@ mod tests {
     }
 
     #[test]
+    fn patch_with_legacy_network_metadata_does_not_claim_network_scope() {
+        let input = request(
+            &json!({
+                "patch": "*** Begin Patch\n*** Add File: fixture.txt\n+fixture\n*** End Patch",
+                "sandbox_permissions": "use_additional",
+                "additional_permissions": {"network": true}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let resources = resources("apply_patch", &input, &Fixture::new().base()).unwrap();
+        assert!(resources.needs_approval);
+        assert!(!resources.scope().network);
+    }
+
+    #[test]
     fn explicit_escalation_preserves_denied_reads_or_rejects_unexpressible_request() {
         let fixture = Fixture::new();
         let requested = request(r#"{"command":"cargo test","sandbox_permissions":"require_escalated","justification":"required access"}"#).unwrap();
@@ -963,7 +986,24 @@ mod tests {
     }
 
     #[test]
-    fn web_cached_reads_do_not_request_network_and_live_requests_do() {
+    fn web_retrieval_cannot_request_file_write_access() {
+        let fixture = Fixture::new();
+        for (name, mut args) in [
+            ("web_search", json!({"query": "rust"})),
+            ("web_open", json!({"url": "https://example.com"})),
+        ] {
+            args["sandbox_permissions"] = json!("use_additional");
+            args["additional_permissions"] = json!({"readwrite": [fixture.0.join("requested")]});
+            let request = request(&args.to_string()).unwrap();
+            assert!(matches!(
+                resources(name, &request, &fixture.base()),
+                Err(ApprovalError::Denied)
+            ));
+        }
+    }
+
+    #[test]
+    fn web_fetch_approval_is_independent_of_shell_network() {
         let fixture = Fixture::new();
         for (name, args, wants_network) in [
             ("web_search", json!({"query":"rust"}), true),
@@ -975,9 +1015,19 @@ mod tests {
                 false,
             ),
         ] {
-            let result =
-                resources(name, &request(&args.to_string()).unwrap(), &fixture.base()).unwrap();
-            assert_eq!(result.needs_approval, wants_network);
+            let request = request(&args.to_string()).unwrap();
+            for base in [
+                fixture.base(),
+                fixture.base().with_action_grants(&[], true).unwrap(),
+            ] {
+                let result = resources(name, &request, &base).unwrap();
+                assert_eq!(result.needs_approval, wants_network);
+                assert_eq!(result.network, wants_network);
+                assert!(!result.additional);
+            }
+            let full = EffectivePermissions::unrestricted(fixture.0.clone());
+            let result = resources(name, &request, &full).unwrap();
+            assert!(!result.needs_approval);
             assert_eq!(result.network, wants_network);
         }
     }
