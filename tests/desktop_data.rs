@@ -2492,12 +2492,6 @@ async fn private_desktop_mcp_probe_eof_is_cooperative_cancellation() {
     })
     .await;
     let c = Case::new();
-    fs::create_dir_all(c.root.path()).unwrap();
-    fs::write(
-        c.root.config_path(),
-        r#"{"permissions":{"network":"allow"}}"#,
-    )
-    .unwrap();
     let v = c.call(json!({"op":"mcpSettings"}), true)["version"].clone();
     let added = c.call(json!({"op":"mcpWrite","version":v,"edit":{
         "action":"add","id":"fixture","destination":{"transport":"streamable_http","url":peer.url("/mcp")}
@@ -2514,7 +2508,7 @@ async fn private_desktop_mcp_probe_eof_is_cooperative_cancellation() {
         .spawn()
         .unwrap();
     let mut pipe = process.stdin.take().unwrap();
-    let request = json!({"op":"mcpCheck","repo":c.repo,"version":added["version"],"id":"fixture"});
+    let request = json!({"op":"mcpCheck","version":added["version"],"id":"fixture"});
     pipe.write_all(format!("{request}\n").as_bytes())
         .await
         .unwrap();
@@ -2607,7 +2601,7 @@ async fn mcp_resources_config_cli_and_probe_only_report_confirmed_declarations()
         out.stdout
     }
 
-    for resource in [Some(true), Some(false), None] {
+    for resource in [true, false] {
         const SESSION: &str = "synthetic-management-session";
         let peer = Server::listen(move |request| {
             assert_eq!(request.path, "/mcp");
@@ -2620,26 +2614,18 @@ async fn mcp_resources_config_cli_and_probe_only_report_confirmed_declarations()
                 "initialize" => Reply::json(json!({
                     "jsonrpc":"2.0","id":request.body["id"],"result":{
                         "protocolVersion":"2025-11-25",
-                        "capabilities":if resource == Some(true) { json!({"resources":{}}) } else { json!({"tools":{}}) },
+                        "capabilities":if resource { json!({"resources":{}}) } else { json!({"tools":{}}) },
                         "serverInfo":{"name":"synthetic-resource-management","version":"1"}
                     }
                 })).with_header("Mcp-Session-Id", SESSION),
                 "notifications/initialized" => Reply::status("202 Accepted", ""),
-                "tools/list" if resource == Some(false) => Reply::json(json!({
+                "tools/list" if !resource => Reply::json(json!({
                     "jsonrpc":"2.0","id":request.body["id"],"result":{"tools":[]}
                 })),
                 _ => panic!("unexpected data-plane call in explicit management Check"),
             }
         }).await;
         let c = Case::new();
-        if resource.is_some() {
-            fs::create_dir_all(c.root.path()).unwrap();
-            fs::write(
-                c.root.config_path(),
-                r#"{"permissions":{"network":"allow"}}"#,
-            )
-            .unwrap();
-        }
         let before = c.call(json!({"op":"mcpSettings"}), true);
         let registered = c.call(json!({"op":"mcpWrite","version":before["version"],"edit":{
             "action":"add","id":"fixture","destination":{"transport":"streamable_http","url":peer.url("/mcp")}
@@ -2651,59 +2637,50 @@ async fn mcp_resources_config_cli_and_probe_only_report_confirmed_declarations()
             !String::from_utf8_lossy(&original).contains("allow_resources"),
             "legacy-compatible disabled resource policy can be omitted from shared config"
         );
-        let report = serde_json::from_slice::<Value>(
-            &cli(&c, &["check", "fixture", "--json"], resource.is_some()).await,
-        )
-        .unwrap();
-        match resource {
-            Some(bool) => {
-                assert_eq!(report["status"], "available");
-                assert_eq!(
-                    report["resources"],
-                    if bool { "advertised" } else { "notAdvertised" }
-                );
-                assert_eq!(report["cleanup"], "transportClosed");
-                assert_eq!(report["tools"], json!([]));
-                let methods = peer
-                    .requests()
-                    .into_iter()
-                    .map(|r| {
-                        if r.method == "DELETE" {
-                            r.method
-                        } else {
-                            r.body["method"].as_str().unwrap().to_owned()
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                if bool {
-                    assert_eq!(
-                        methods,
-                        ["initialize", "notifications/initialized", "DELETE"]
-                    );
+        let report =
+            serde_json::from_slice::<Value>(&cli(&c, &["check", "fixture", "--json"], true).await)
+                .unwrap();
+        assert_eq!(report["status"], "available");
+        assert_eq!(
+            report["resources"],
+            if resource {
+                "advertised"
+            } else {
+                "notAdvertised"
+            }
+        );
+        assert_eq!(report["cleanup"], "transportClosed");
+        assert_eq!(report["tools"], json!([]));
+        let methods = peer
+            .requests()
+            .into_iter()
+            .map(|r| {
+                if r.method == "DELETE" {
+                    r.method
                 } else {
-                    assert_eq!(
-                        methods,
-                        [
-                            "initialize",
-                            "notifications/initialized",
-                            "tools/list",
-                            "DELETE"
-                        ]
-                    );
+                    r.body["method"].as_str().unwrap().to_owned()
                 }
-            }
-            None => {
-                assert_eq!(report["status"], "policyDenied");
-                assert!(
-                    report.get("resources").is_none(),
-                    "policy denial cannot claim not advertised"
-                );
-                assert_eq!(peer.accepted(), 0);
-            }
+            })
+            .collect::<Vec<_>>();
+        if resource {
+            assert_eq!(
+                methods,
+                ["initialize", "notifications/initialized", "DELETE"]
+            );
+        } else {
+            assert_eq!(
+                methods,
+                [
+                    "initialize",
+                    "notifications/initialized",
+                    "tools/list",
+                    "DELETE"
+                ]
+            );
         }
         assert_eq!(fs::read(c.root.config_path()).unwrap(), original);
 
-        if resource == Some(true) {
+        if resource {
             let n = peer.accepted();
             cli(&c, &["set-resources", "fixture", "allow"], true).await;
             let readback = c.call(json!({"op":"mcpSettings","repo":c.repo}), true);
@@ -3470,4 +3447,184 @@ fn vertex_key_uses_the_normal_catalog_job_after_local_service_save() {
     assert!(refreshed["services"][0]["catalogAt"].is_string());
     let reopened = call(json!({"op":"modelSettings"}), true);
     assert_eq!(reopened["profiles"], refreshed["profiles"]);
+}
+
+#[test]
+fn global_plugin_diagnostics_reach_their_proxy_under_default_shell_deny() {
+    use std::{
+        io::{BufRead, BufReader},
+        net::TcpListener,
+        time::{Duration, Instant},
+    };
+    let c = Case::new();
+    let plugin_settings = c.call(json!({"op":"pluginsSettings"}), true);
+    let installed = c.call(
+        json!({
+            "op":"pluginsWrite","version":plugin_settings["version"],
+            "pluginId":"context7","action":"install"
+        }),
+        true,
+    );
+    let source = c.dir.join("external-fixture");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("plugin.json"), r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"fixture-global","version":"1.0.0"}"#).unwrap();
+    fs::write(source.join("mcp.json"), r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"fixture_public":{"type":"streamable-http","url":"https://1.1.1.1/mcp"}}}"#).unwrap();
+    let package = c.call(
+        json!({"op":"pluginsExternalPreview","version":installed["version"],
+        "source":{"kind":"local","path":source}}),
+        true,
+    );
+    let installed = c.call(
+        json!({"op":"pluginsExternalInstall","version":package["version"],
+        "source":{"kind":"local","path":source},"expectedId":package["package"]["id"],
+        "expectedDigest":package["package"]["digest"]}),
+        true,
+    );
+    let before = fs::read(c.root.config_path()).unwrap();
+    let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+    proxy.set_nonblocking(true).unwrap();
+    let address = format!("http://{}", proxy.local_addr().unwrap());
+    let observed = std::thread::spawn(move || {
+        let mut lines = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(25);
+        while lines.len() < 3 && Instant::now() < deadline {
+            let (mut stream, _) = match proxy.accept() {
+                Ok(value) => value,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+                Err(error) => panic!("local proxy accept: {error}"),
+            };
+            stream
+                .set_read_timeout(Some(Duration::from_secs(4)))
+                .unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+            }
+            lines.push(first);
+            // Never tunnel; there is no public request or TLS/data exchange.
+            stream
+                .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+        }
+        lines
+    });
+    let env = [("HTTPS_PROXY", address.as_str())];
+    let checked = c.call_with_env(
+        json!({
+            "op":"pluginsCheck","version":installed["version"],"pluginId":"context7"
+        }),
+        true,
+        &env,
+    );
+    let context7 = checked["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "context7")
+        .unwrap();
+    assert_eq!(context7["mcpStatus"], "error");
+    let preview = c.call_with_env(json!({
+        "op":"pluginsExternalPreview","version":checked["version"],
+        "source":{"kind":"github","repository":"https://github.com/fixture/op-snapshot","reference":"0123456789abcdef0123456789abcdef01234567"}
+    }), false, &env);
+    assert_eq!(preview["error"]["code"], "plugin_fetch_connection");
+    let external = c.call_with_env(
+        json!({
+            "op":"pluginsExternalProbe","version":checked["version"],
+            "pluginId":"fixture-global","serverId":"fixture_public"
+        }),
+        true,
+        &env,
+    );
+    assert_eq!(external["status"], "unavailable");
+    assert_eq!(external["diagnostic"], "McpNetworkProxy");
+    assert_eq!(external["tools"], json!([]));
+    let seen = observed.join().unwrap();
+    assert_eq!(seen.len(), 3, "{seen:?}");
+    assert!(
+        seen[0].starts_with("CONNECT mcp.context7.com:443 "),
+        "{seen:?}"
+    );
+    assert!(
+        seen[1].starts_with("CONNECT ") && seen[1].contains("github"),
+        "{seen:?}"
+    );
+    assert!(seen[2].starts_with("CONNECT 1.1.1.1:443 "), "{seen:?}");
+    assert_eq!(fs::read(c.root.config_path()).unwrap(), before);
+}
+
+#[tokio::test]
+async fn projectless_desktop_stdio_probe_requires_a_project_before_launch() {
+    use std::time::Duration;
+    use tokio::{io::AsyncWriteExt, process::Command as AsyncCommand, time::timeout};
+    let c = Case::new();
+    let added = c.call(
+        json!({
+            "op":"mcpWrite","version":"missing","edit":{
+                "action":"add","id":"fixture","destination":{
+                    "transport":"stdio","command":c.repo.join("must-not-launch")
+                }
+            }
+        }),
+        true,
+    );
+    let mut process = AsyncCommand::from(c.command())
+        .args(["desktop-data", "--mcp-probe"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut pipe = process.stdin.take().unwrap();
+    let request = json!({"op":"mcpCheck","version":added["version"],"id":"fixture"});
+    pipe.write_all(format!("{request}\n").as_bytes())
+        .await
+        .unwrap();
+    let output = timeout(Duration::from_secs(5), process.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    drop(pipe);
+    assert!(!output.status.success());
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["error"]["code"], "mcp_project_required");
+}
+
+#[cfg(unix)]
+#[test]
+fn global_gh_status_rejects_installs_inside_any_registered_project() {
+    use std::os::unix::fs::symlink;
+    let c = Case::new();
+    let initial = c.call(json!({"op":"pluginsSettings"}), true);
+    let installed = c.call(
+        json!({"op":"pluginsWrite","version":initial["version"],
+        "pluginId":"github","action":"install"}),
+        true,
+    );
+    let bin = c.dir.join("bin");
+    fs::create_dir(&bin).unwrap();
+    // If this candidate were launched it would return success regardless of
+    // the gh arguments, rather than the required "unavailable" decision.
+    fs::copy("/usr/bin/true", c.other.join("gh")).unwrap();
+    symlink(c.other.join("gh"), bin.join("gh")).unwrap();
+    let env = [("PATH", bin.to_str().unwrap())];
+    let result = c.call_with_env(
+        json!({
+            "op":"pluginsGhStatus","version":installed["version"],"pluginId":"github",
+            "excludedRepos":[c.repo,c.other]
+        }),
+        true,
+        &env,
+    );
+    assert_eq!(result, json!({"status":"unavailable"}));
 }

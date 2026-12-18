@@ -29,6 +29,7 @@ const item = {
 };
 const revision = "fixture-revision";
 const snapshot = { version: revision, items: [item] };
+const registered = ["/registered/a", "/registered/b"];
 function setup() {
   const calls = [];
   const currentOwner = {};
@@ -37,13 +38,9 @@ function setup() {
     response: snapshot,
     routes: createPluginSettingsHandlers({
       owner: () => currentOwner,
-      resolveRepo: (p) => (p === undefined ? undefined : "/registered"),
-      checkRepo: async (p) => {
-        assert.equal(p, "project");
-        return "/registered";
-      },
-      startOAuth: (project, revision, server, pluginId) => {
-        calls.push({ op: "oauthStart", project, revision, server, pluginId });
+      cliExcludedRepos: () => registered.slice(),
+      startOAuth: (revision, server, pluginId) => {
+        calls.push({ op: "oauthStart", revision, server, pluginId });
         return f.oauth;
       },
       cancelOAuth: async (project, revision, server) => {
@@ -194,7 +191,7 @@ test("guided setup projects only official links, an exact service-only login com
   );
 });
 
-test("guided CLI never opens the private key field or consumes a key; its check uses the real registered project route", async () => {
+test("guided CLI never opens the private key field or consumes a key; its global check excludes all registered paths regardless of current project", async () => {
   const { routes, update, calls } = setup();
   update({ version: revision, items: [guide] });
   await assert.rejects(
@@ -219,10 +216,15 @@ test("guided CLI never opens the private key field or consumes a key; its check 
   );
   assert.deepEqual(calls.at(-1), {
     op: "pluginsCheck",
-    repo: "/registered",
+    excludedRepos: registered,
     version: revision,
     pluginId: guide.id,
   });
+  for (const project of [undefined, "history-only"]) {
+    await routes.pluginsCheck(project, revision, guide.id);
+    assert.equal("repo" in calls.at(-1), false);
+    assert.deepEqual(calls.at(-1).excludedRepos, registered);
+  }
 });
 
 test("only known safe fields go back to ordinary renderer", () => {
@@ -253,23 +255,21 @@ test("only known safe fields go back to ordinary renderer", () => {
   );
 });
 
-test("read/edit/check stay scoped to different explicit routes", async () => {
+test("remote settings read, edit and check are global even with a historical project selected", async () => {
   const { routes, calls } = setup();
   await routes.pluginsSettings();
   await routes.pluginsWrite("project", revision, "context7", "install");
-  await routes.pluginsCheck("project", revision, "context7");
+  await routes.pluginsCheck("history-only", revision, "context7");
   assert.deepEqual(calls, [
-    { op: "pluginsSettings", repo: undefined },
+    { op: "pluginsSettings" },
     {
       op: "pluginsWrite",
-      repo: "/registered",
       version: revision,
       pluginId: "context7",
       action: "install",
     },
     {
       op: "pluginsCheck",
-      repo: "/registered",
       version: revision,
       pluginId: "context7",
     },
@@ -284,8 +284,10 @@ test("read/edit/check stay scoped to different explicit routes", async () => {
     ),
     /invalid_plugin_request/,
   );
+  await routes.pluginsCheck(undefined, revision, "context7");
+  assert.equal("repo" in calls.at(-1), false);
   await assert.rejects(
-    routes.pluginsCheck(undefined, revision, "context7"),
+    routes.pluginsCheck(undefined, revision, "context7", "raw-repo"),
     /invalid_plugin_request/,
   );
 });
@@ -369,10 +371,16 @@ test("per-plugin controls: choices are validated against the scoped catalog, and
     readonly: false,
     toolsets: ["repos", "issues"],
   });
-  assert.deepEqual(
-    await routes.pluginsGhStatus("project", revision, "github"),
-    { status: "notAuthenticated" },
-  );
+  for (const project of [undefined, "project", "history-only"]) {
+    assert.deepEqual(
+      await routes.pluginsGhStatus(project, revision, "github"),
+      {
+        status: "notAuthenticated",
+      },
+    );
+    assert.deepEqual(calls.at(-1).excludedRepos, registered);
+    assert.equal("repo" in calls.at(-1), false);
+  }
 });
 
 test("Notion authorization never accepts a caller-chosen MCP server and cancels only the owned attempt", async () => {
@@ -401,7 +409,7 @@ test("Notion authorization never accepts a caller-chosen MCP server and cancels 
     }),
   );
   const running = routes.pluginsOAuthStart(
-    "project",
+    undefined,
     revision,
     "notion",
     "attempt",

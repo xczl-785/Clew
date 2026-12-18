@@ -16,21 +16,18 @@ import type { ProtectedKeyInput } from "./credential-input.ts";
 type Obj = Record<string, unknown>;
 type Host = {
   owner: () => unknown;
-  resolveRepo: (project: unknown) => string | undefined;
-  checkRepo: (project: string) => Promise<string>;
   query: (body: Obj) => Promise<unknown>;
   protectedInput: () => Pick<
     ProtectedKeyInput,
     "mount" | "consume" | "complete"
   >;
   oauth: (
-    project: string,
     version: string,
     serverId: string,
     pluginId: string,
   ) => Promise<unknown>;
   cancelOAuth: (
-    project: string,
+    project: undefined,
     version: string,
     serverId: string,
   ) => Promise<void>;
@@ -368,7 +365,6 @@ export function createExternalPluginHandlers(host: Host) {
     | {
         id: string;
         owner: unknown;
-        repo: string | undefined;
         version: string;
         review: Review;
       }
@@ -386,23 +382,13 @@ export function createExternalPluginHandlers(host: Host) {
       busy = false;
     }
   };
-  function retain(
-    owner: unknown,
-    repo: string | undefined,
-    version: string,
-    review: Review,
-  ) {
+  function retain(owner: unknown, version: string, review: Review) {
     ownerIs(owner);
-    current = { id: randomUUID(), owner, repo, version, review };
+    current = { id: randomUUID(), owner, version, review };
     return current.id;
   }
-  function exact(owner: unknown, repo: string | undefined, ticket: unknown) {
-    if (
-      !current ||
-      current.owner !== owner ||
-      current.repo !== repo ||
-      current.id !== ticket
-    )
+  function exact(owner: unknown, ticket: unknown) {
+    if (!current || current.owner !== owner || current.id !== ticket)
       throw Error("plugin_review_expired");
     return current;
   }
@@ -420,13 +406,11 @@ export function createExternalPluginHandlers(host: Host) {
   }
   async function preview(
     owner: unknown,
-    repo: string | undefined,
     version: string,
     input: InstallArgs["source"],
   ): Promise<ExternalInstallPreview> {
     const result = await host.query({
       op: "pluginsExternalPreview",
-      repo,
       version,
       source: input,
     });
@@ -449,7 +433,7 @@ export function createExternalPluginHandlers(host: Host) {
     return {
       kind: "package",
       package: pkg,
-      ticket: retain(owner, repo, version, {
+      ticket: retain(owner, version, {
         kind: "install",
         args: {
           source: pinned,
@@ -469,28 +453,18 @@ export function createExternalPluginHandlers(host: Host) {
     };
   }
   const credentialScope = (
-    repo: string | undefined,
     version: string,
     pluginId: string,
     serverId: string,
   ) =>
-    JSON.stringify([
-      "external_plugin_credential",
-      repo ?? null,
-      version,
-      pluginId,
-      serverId,
-    ]);
+    JSON.stringify(["external_plugin_credential", version, pluginId, serverId]);
   async function ownedService(
     owner: unknown,
-    repo: string | undefined,
     version: string,
     pluginId: string,
     serverId: string,
   ) {
-    const snapshot = host.snapshot(
-      await host.query({ op: "pluginsSettings", repo }),
-    );
+    const snapshot = host.snapshot(await host.query({ op: "pluginsSettings" }));
     ownerIs(owner);
     if (snapshot.version !== version) throw Error("version_conflict");
     const plugin = snapshot.items.find(
@@ -506,7 +480,6 @@ export function createExternalPluginHandlers(host: Host) {
     | {
         id: string;
         owner: unknown;
-        project: string;
         serverId: string;
         version?: string;
         cancelled: boolean;
@@ -514,7 +487,7 @@ export function createExternalPluginHandlers(host: Host) {
     | undefined;
   return {
     pluginsExternalPreview(
-      project: unknown,
+      _project: unknown,
       revision: unknown,
       kind: unknown,
       url?: unknown,
@@ -526,21 +499,15 @@ export function createExternalPluginHandlers(host: Host) {
         const version = text(revision, 256);
         if (kind === "local") {
           if (url !== undefined) throw invalid();
-          const repo = host.resolveRepo(project);
           const path = await host.selectDirectory(owner);
           if (!path) return null;
           ownerIs(owner);
-          return preview(owner, repo, version, { kind, path });
+          return preview(owner, version, { kind, path });
         }
-        if (
-          typeof project !== "string" ||
-          (kind !== "github" && kind !== "registry")
-        )
-          throw invalid();
-        const repo = await host.checkRepo(project);
+        if (kind !== "github" && kind !== "registry") throw invalid();
         ownerIs(owner);
         if (kind === "github")
-          return preview(owner, repo, version, {
+          return preview(owner, version, {
             kind,
             repository: repository(url),
           });
@@ -550,7 +517,6 @@ export function createExternalPluginHandlers(host: Host) {
         ]);
         const raw = await host.query({
           op: "pluginsExternalRegistry",
-          repo,
           url: index,
         });
         const entries = parsed(() =>
@@ -575,43 +541,36 @@ export function createExternalPluginHandlers(host: Host) {
         );
         return {
           kind: "registry" as const,
-          ticket: retain(owner, repo, version, { kind: "registry", entries }),
+          ticket: retain(owner, version, { kind: "registry", entries }),
           entries: entries.map(({ id, name }) => ({ id, name })),
         };
       });
     },
     pluginsExternalChoose(
-      project: unknown,
+      _project: unknown,
       ticket: unknown,
       entry: unknown,
       ...extra: unknown[]
     ) {
-      if (extra.length || typeof project !== "string") throw invalid();
+      if (extra.length) throw invalid();
       return run(async (owner) => {
-        const repo = await host.checkRepo(project);
         ownerIs(owner);
-        const staged = exact(owner, repo, ticket);
+        const staged = exact(owner, ticket);
         if (staged.review.kind !== "registry") throw invalid();
         const picked = staged.review.entries.find((it) => it.id === entry);
         if (!picked) throw invalid();
-        return preview(owner, repo, staged.version, picked.source);
+        return preview(owner, staged.version, picked.source);
       });
     },
     pluginsExternalInstall(
-      project: unknown,
+      _project: unknown,
       ticket: unknown,
       ...extra: unknown[]
     ) {
       if (extra.length) throw invalid();
       return run(async (owner) => {
-        const staged = exact(owner, host.resolveRepo(project), ticket);
+        const staged = exact(owner, ticket);
         if (staged.review.kind !== "install") throw invalid();
-        if (
-          staged.review.args.source.kind === "github" &&
-          (typeof project !== "string" ||
-            (await host.checkRepo(project)) !== staged.repo)
-        )
-          throw Error("mcp_project_required");
         ownerIs(owner);
         if (!(await host.confirm(owner, "install", staged.review.title)))
           return null;
@@ -620,7 +579,6 @@ export function createExternalPluginHandlers(host: Host) {
         const result = host.snapshot(
           await host.query({
             op: "pluginsExternalInstall",
-            repo: staged.repo,
             version: staged.version,
             ...staged.review.args,
           }),
@@ -630,7 +588,7 @@ export function createExternalPluginHandlers(host: Host) {
       });
     },
     pluginsExternalAuth(
-      project: unknown,
+      _project: unknown,
       revision: unknown,
       rawId: unknown,
       rawServer: unknown,
@@ -639,8 +597,7 @@ export function createExternalPluginHandlers(host: Host) {
     ) {
       if (extra.length) throw invalid();
       return run(async (owner) => {
-        const repo = host.resolveRepo(project),
-          version = text(revision, 256),
+        const version = text(revision, 256),
           pluginId = extId(rawId),
           serverId = extId(rawServer);
         const action = enumValue(rawAction, [
@@ -648,18 +605,11 @@ export function createExternalPluginHandlers(host: Host) {
           "bearer_save",
           "clear",
         ]);
-        const service = await ownedService(
-          owner,
-          repo,
-          version,
-          pluginId,
-          serverId,
-        );
+        const service = await ownedService(owner, version, pluginId, serverId);
         if (action === "oauth_disconnect" && service.authMode !== "oauth")
           throw invalid();
         const request: Obj = {
           op: "pluginsExternalAuth",
-          repo,
           version,
           pluginId,
           serverId,
@@ -670,7 +620,7 @@ export function createExternalPluginHandlers(host: Host) {
           ownerIs(owner);
           return result;
         }
-        const scope = credentialScope(repo, version, pluginId, serverId);
+        const scope = credentialScope(version, pluginId, serverId);
         const input = host.protectedInput();
         let saved = false;
         try {
@@ -687,7 +637,7 @@ export function createExternalPluginHandlers(host: Host) {
       });
     },
     async pluginsExternalKeyMount(
-      project: unknown,
+      _project: unknown,
       revision: unknown,
       rawId: unknown,
       rawServer: unknown,
@@ -697,29 +647,28 @@ export function createExternalPluginHandlers(host: Host) {
     ) {
       if (extra.length) throw invalid();
       const owner = host.owner(),
-        repo = host.resolveRepo(project),
         version = text(revision, 256),
         pluginId = extId(rawId),
         serverId = extId(rawServer);
-      await ownedService(owner, repo, version, pluginId, serverId);
+      await ownedService(owner, version, pluginId, serverId);
       return host
         .protectedInput()
         .mount(
-          credentialScope(repo, version, pluginId, serverId),
+          credentialScope(version, pluginId, serverId),
           field,
           bounds,
           "bearer",
         );
     },
     pluginsExternalOAuthStart(
-      project: unknown,
+      _project: unknown,
       revision: unknown,
       rawId: unknown,
       rawServer: unknown,
       rawAttempt: unknown,
       ...extra: unknown[]
     ) {
-      if (extra.length || typeof project !== "string") throw invalid();
+      if (extra.length) throw invalid();
       const attempt = text(rawAttempt, 80);
       if (oauth || !/^[A-Za-z0-9-]+$/.test(attempt)) throw invalid();
       return run(async (owner) => {
@@ -729,16 +678,13 @@ export function createExternalPluginHandlers(host: Host) {
         const ticket: NonNullable<typeof oauth> = {
           id: attempt,
           owner,
-          project,
           serverId,
           cancelled: false,
         };
         oauth = ticket;
         try {
-          const repo = await host.checkRepo(project);
           const service = await ownedService(
             owner,
-            repo,
             version,
             pluginId,
             serverId,
@@ -748,7 +694,6 @@ export function createExternalPluginHandlers(host: Host) {
           const prepared = host.snapshot(
             await host.query({
               op: "pluginsExternalAuth",
-              repo,
               version,
               pluginId,
               serverId,
@@ -758,12 +703,10 @@ export function createExternalPluginHandlers(host: Host) {
           ownerIs(owner);
           if (ticket.cancelled) throw Error("oauth_cancelled");
           ticket.version = prepared.version;
-          await host.oauth(project, prepared.version, serverId, pluginId);
+          await host.oauth(prepared.version, serverId, pluginId);
           ownerIs(owner);
           if (ticket.cancelled) throw Error("oauth_cancelled");
-          return host.snapshot(
-            await host.query({ op: "pluginsSettings", repo }),
-          );
+          return host.snapshot(await host.query({ op: "pluginsSettings" }));
         } finally {
           if (oauth === ticket) oauth = undefined;
         }
@@ -776,23 +719,21 @@ export function createExternalPluginHandlers(host: Host) {
         return;
       ticket.cancelled = true;
       if (ticket.version)
-        await host.cancelOAuth(ticket.project, ticket.version, ticket.serverId);
+        await host.cancelOAuth(undefined, ticket.version, ticket.serverId);
     },
     pluginsExternalProbe(
-      project: unknown,
+      _project: unknown,
       revision: unknown,
       rawId: unknown,
       rawServer: unknown,
       ...extra: unknown[]
     ) {
-      if (extra.length || typeof project !== "string") throw invalid();
+      if (extra.length) throw invalid();
       return run(async (owner): Promise<ExternalProbe> => {
         const version = text(revision, 256);
-        const repo = await host.checkRepo(project);
         ownerIs(owner);
         const raw = await host.query({
           op: "pluginsExternalProbe",
-          repo,
           version,
           pluginId: extId(rawId),
           serverId: extId(rawServer),
@@ -820,18 +761,17 @@ export function createExternalPluginHandlers(host: Host) {
       });
     },
     pluginsExternalSetTools(
-      project: unknown,
+      _project: unknown,
       revision: unknown,
       rawId: unknown,
       rawServer: unknown,
       rawTools: unknown,
       ...extra: unknown[]
     ) {
-      if (extra.length || typeof project !== "string") throw invalid();
+      if (extra.length) throw invalid();
       const enabledTools = unique(list(rawTools, 32, toolName), (tool) => tool);
       return run(async (owner) => {
         const version = text(revision, 256);
-        const repo = await host.checkRepo(project);
         const pluginId = extId(rawId);
         const serverId = extId(rawServer);
         ownerIs(owner);
@@ -849,7 +789,6 @@ export function createExternalPluginHandlers(host: Host) {
         const result = host.snapshot(
           await host.query({
             op: "pluginsExternalSetTools",
-            repo,
             version,
             pluginId,
             serverId,
@@ -861,7 +800,7 @@ export function createExternalPluginHandlers(host: Host) {
       });
     },
     pluginsPortableExport(
-      project: unknown,
+      _project: unknown,
       revision: unknown,
       ...extra: unknown[]
     ) {
@@ -870,7 +809,6 @@ export function createExternalPluginHandlers(host: Host) {
         const version = text(revision, 256);
         const raw = await host.query({
           op: "pluginsPortableExport",
-          repo: host.resolveRepo(project),
           version,
         });
         ownerIs(owner);
@@ -886,14 +824,13 @@ export function createExternalPluginHandlers(host: Host) {
       });
     },
     pluginsPortablePreview(
-      project: unknown,
+      _project: unknown,
       revision: unknown,
       ...extra: unknown[]
     ) {
       if (extra.length) throw invalid();
       return run(async (owner): Promise<PluginImportPreview | null> => {
         current = undefined;
-        const repo = host.resolveRepo(project);
         const version = text(revision, 256);
         const content = await host.readPortable(owner);
         if (content === null) return null;
@@ -902,7 +839,6 @@ export function createExternalPluginHandlers(host: Host) {
         ownerIs(owner);
         const raw = await host.query({
           op: "pluginsPortablePreview",
-          repo,
           version,
           content,
         });
@@ -942,7 +878,7 @@ export function createExternalPluginHandlers(host: Host) {
           (row) => row.kind === "add" || row.kind === "update",
         ).length;
         return {
-          ticket: retain(owner, repo, version, {
+          ticket: retain(owner, version, {
             kind: "import",
             content,
             applicable,
@@ -952,13 +888,13 @@ export function createExternalPluginHandlers(host: Host) {
       });
     },
     pluginsPortableImport(
-      project: unknown,
+      _project: unknown,
       ticket: unknown,
       ...extra: unknown[]
     ) {
       if (extra.length) throw invalid();
       return run(async (owner) => {
-        const staged = exact(owner, host.resolveRepo(project), ticket);
+        const staged = exact(owner, ticket);
         if (staged.review.kind !== "import" || !staged.review.applicable)
           throw invalid();
         if (
@@ -974,7 +910,6 @@ export function createExternalPluginHandlers(host: Host) {
         const result = host.snapshot(
           await host.query({
             op: "pluginsPortableImport",
-            repo: staged.repo,
             version: staged.version,
             content: staged.review.content,
           }),

@@ -1238,7 +1238,6 @@ function routes() {
         },
       };
     },
-    settingsRepo: modelSettingsRepo,
     checkRepo: mcpRegisteredRepo,
     query: (request) => {
       modelSettingsWindow();
@@ -1271,8 +1270,9 @@ function routes() {
       (protectedKeyInput ??= new ProtectedKeyInput(modelSettingsWindow())),
   });
   const plugins = createPluginSettingsHandlers({
-    resolveRepo: modelSettingsRepo,
-    checkRepo: mcpRegisteredRepo,
+    // These are exclusion hints, never a CLI cwd or a policy source.
+    cliExcludedRepos: () =>
+      store.registeredProjects().map((project) => project.path),
     owner: modelSettingsWindow,
     query: (request) => query(bin, request),
     startOAuth: mcp.startPluginLogin,
@@ -1286,8 +1286,6 @@ function routes() {
       if (!readyWorkbenchWindow(owner)) throw Error("confirmation_cancelled");
       return workbenchDocument;
     },
-    resolveRepo: modelSettingsRepo,
-    checkRepo: mcpRegisteredRepo,
     query: (request) => query(bin, request),
     snapshot: visiblePluginSnapshot,
     protectedInput: () =>

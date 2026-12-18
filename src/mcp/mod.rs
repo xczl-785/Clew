@@ -284,7 +284,8 @@ impl McpSession {
         }
         let mut endpoints = config.endpoints()?;
         if permissions.network() != NetworkPermission::Allow {
-            endpoints.retain(|endpoint| matches!(endpoint.target, Target::Stdio(_)));
+            // Guided CLI still launches a native process with a network requirement.
+            endpoints.retain(|endpoint| !matches!(endpoint.target, Target::GuidedLocalCli(_)));
         }
         Ok(Self::with_endpoints(endpoints, Some(permissions), auth))
     }

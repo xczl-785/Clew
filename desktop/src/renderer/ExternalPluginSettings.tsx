@@ -197,56 +197,10 @@ export function PackageFacts({ item }: { item: PackageInfo }) {
   );
 }
 
-type LocalFeedback = {
-  policyDenied?: boolean;
-  openPolicy?: () => void;
-  completion?: string;
-};
+type LocalFeedback = { completion?: string };
 
-export function isExternalPolicyDenied(error: unknown) {
-  return (
-    error instanceof Error && /\bplugin_network_denied\b/.test(error.message)
-  );
-}
-
-export function ExternalPolicyNotice({
-  openPolicy,
-}: {
-  openPolicy?: () => void;
-}) {
-  return (
-    <div className="cba-settings-footnote" role="status">
-      {st("当前项目禁止联网。未发起联网请求。")}
-      {openPolicy && (
-        <>
-          {" "}
-          <button
-            type="button"
-            className="clew-plugin-guide-link"
-            onClick={openPolicy}
-          >
-            {st("前往权限与安全")}
-          </button>
-        </>
-      )}
-      {!openPolicy && (
-        <p className="cba-settings-row-description">
-          {st("检查项目配置中的网络权限：")} <code>~/.clew/config.json</code> ·{" "}
-          <code>permissions.network</code>
-        </p>
-      )}
-    </div>
-  );
-}
-
-function OperationFeedback({
-  policyDenied,
-  openPolicy,
-  completion,
-}: LocalFeedback) {
-  return policyDenied ? (
-    <ExternalPolicyNotice openPolicy={openPolicy} />
-  ) : completion ? (
+function OperationFeedback({ completion }: LocalFeedback) {
+  return completion ? (
     <p className="cba-settings-footnote" role="status">
       {completion}
     </p>

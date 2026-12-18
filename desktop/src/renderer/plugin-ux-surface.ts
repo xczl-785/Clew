@@ -1,16 +1,6 @@
 import type { PluginSettings } from "../shared";
 type Plugin = PluginSettings["items"][number];
 
-export function isPluginNetworkDenied(error: unknown) {
-  return /\bplugin_network_denied\b/.test(
-    error instanceof Error
-      ? error.message
-      : typeof error === "string"
-        ? error
-        : "",
-  );
-}
-
 export function pluginNetworkFailure(error: unknown) {
   const value =
     error instanceof Error
@@ -43,23 +33,12 @@ const overview: Record<Plugin["status"], Overview> = {
   auth_expired: { text: "授权已失效", tone: "warning" },
 };
 
-export function pluginOverview(
-  plugin: Plugin,
-  networkDenied = false,
-): Overview {
+export function pluginOverview(plugin: Plugin): Overview {
   if (plugin.cleanupPending || plugin.diagnostic === "plugin_cleanup_pending")
     return { text: "清理未完成", tone: "warning" };
   if (plugin.external?.packageReady === false)
     return { text: "待恢复插件包", tone: "warning" };
-  if (
-    plugin.enabled &&
-    plugin.mcp?.transport === "streamable_http" &&
-    plugin.status !== "needs_setup" &&
-    plugin.status !== "auth_expired" &&
-    (networkDenied || isPluginNetworkDenied(plugin.diagnostic))
-  ) {
-    return { text: "项目禁止联网", tone: "warning" };
-  }
+
   if (
     plugin.enabled &&
     plugin.guided?.state === "ready" &&

@@ -254,9 +254,8 @@ async fn live_config_enables_an_empty_session_then_retires_only_changed_servers(
     let (second, mut second_requests, second_server) = fixture(handler).await;
     let start = McpConfig::default();
     let repo = std::env::current_dir().unwrap();
-    let permissions = EffectivePermissions::repository_read_only(repo)
-        .with_action_grants(&[], true)
-        .unwrap();
+    let permissions = EffectivePermissions::repository_read_only(repo);
+    assert_eq!(permissions.network(), NetworkPermission::Deny);
     let owner = McpSession::new_with_permissions(start.clone(), permissions).unwrap();
     let saved = Arc::new(Mutex::new(start));
     let source: McpConfigSource = Arc::new({
@@ -1192,13 +1191,6 @@ async fn explicit_disabled_probe_reads_actual_catalog_without_calling_or_enablin
     target.enabled = false;
     target.enabled_tools.clear();
     let test_workspace = std::env::current_dir().unwrap();
-    let allowed = PermissionSettings {
-        network: NetworkPermission::Allow,
-        include_temp: false,
-        ..PermissionSettings::default()
-    }
-    .resolve(&test_workspace, &[])
-    .unwrap();
     let blocked = PermissionSettings {
         network: NetworkPermission::Deny,
         include_temp: false,
@@ -1206,36 +1198,81 @@ async fn explicit_disabled_probe_reads_actual_catalog_without_calling_or_enablin
     }
     .resolve(&test_workspace, &[])
     .unwrap();
-    let deny =
-        McpSession::probe_saved("fixture", &target, &blocked, &TurnCancellation::new()).await;
-    assert_eq!(deny.status, McpProbeStatus::PolicyDenied);
-    assert_eq!(deny.cleanup, McpProbeCleanup::NotStarted);
-    assert!(requests.try_recv().is_err());
-    let result =
-        McpSession::probe_saved("fixture", &target, &allowed, &TurnCancellation::new()).await;
-    assert_eq!(result.status, McpProbeStatus::Available);
-    assert_eq!(result.cleanup, McpProbeCleanup::TransportClosed);
-    assert_eq!(
-        result.tools,
-        [
-            McpProbeTool {
-                name: "lookup".into(),
-                schema_supported: true
-            },
-            McpProbeTool {
-                name: "not_supported".into(),
-                schema_supported: false
-            },
-        ]
-    );
-    for method in ["initialize", "notifications/initialized", "tools/list"] {
-        assert_eq!(recv(&mut requests).await.body["method"], method);
+    for permissions in [None, Some(&blocked)] {
+        let result =
+            McpSession::probe_saved("fixture", &target, permissions, &TurnCancellation::new())
+                .await;
+        assert_eq!(result.status, McpProbeStatus::Available);
+        assert_eq!(result.cleanup, McpProbeCleanup::TransportClosed);
+        assert_eq!(
+            result.tools,
+            [
+                McpProbeTool {
+                    name: "lookup".into(),
+                    schema_supported: true
+                },
+                McpProbeTool {
+                    name: "not_supported".into(),
+                    schema_supported: false
+                },
+            ]
+        );
+        for method in ["initialize", "notifications/initialized", "tools/list"] {
+            assert_eq!(recv(&mut requests).await.body["method"], method);
+        }
+        assert_eq!(recv(&mut requests).await.method, "DELETE");
+        assert!(requests.try_recv().is_err());
     }
-    assert_eq!(recv(&mut requests).await.method, "DELETE");
-    assert!(requests.try_recv().is_err());
     assert!(!target.enabled);
     assert!(target.enabled_tools.is_empty());
     server.abort();
+}
+
+#[tokio::test]
+async fn repository_free_probe_cannot_launch_stdio_or_guided_cli() {
+    let executable = std::env::current_exe().unwrap();
+    let cli_name = if cfg!(windows) {
+        "gwscli.exe"
+    } else {
+        "gwscli"
+    };
+    for (id, owner, transport) in [
+        (
+            "fixture",
+            McpOwner::Manual,
+            McpTransport::Stdio(McpStdioConfig {
+                command: executable.to_str().unwrap().to_owned(),
+                args: Vec::new(),
+                cwd: None,
+                env_vars: Vec::new(),
+            }),
+        ),
+        (
+            guided_cli::SERVER,
+            McpOwner::Plugin(guided_cli::OWNER.into()),
+            McpTransport::GuidedLocalCli(McpGuidedCliReceipt {
+                executable: executable.with_file_name(cli_name),
+                sha256: "a".repeat(64),
+                auth_fingerprint: Some("b".repeat(64)),
+                can_drive_write: None,
+                can_gmail_write: None,
+            }),
+        ),
+    ] {
+        let target = McpServerConfig {
+            owner,
+            enabled: false,
+            transport,
+            url: String::new(),
+            enabled_tools: Vec::new(),
+            allow_resources: false,
+            plugin_headers: None,
+        };
+        let result = McpSession::probe_saved(id, &target, None, &TurnCancellation::new()).await;
+        assert_eq!(result.status, McpProbeStatus::PolicyDenied);
+        assert_eq!(result.code, Some(McpError::LaunchDenied.code()));
+        assert_eq!(result.cleanup, McpProbeCleanup::NotStarted);
+    }
 }
 
 fn init_resources(request: &Request, capabilities: Value) -> String {
@@ -1304,7 +1341,7 @@ async fn resources_probe_is_passive_and_report_requires_successful_negotiation_a
     assert!(!target.allow_resources);
     let cancelled = TurnCancellation::new();
     cancelled.cancel();
-    let failed = McpSession::probe_saved("fixture", &target, &allowed, &cancelled).await;
+    let failed = McpSession::probe_saved("fixture", &target, Some(&allowed), &cancelled).await;
     assert_eq!(failed.status, McpProbeStatus::Cancelled);
     assert!(
         serde_json::to_value(&failed)
@@ -1314,7 +1351,7 @@ async fn resources_probe_is_passive_and_report_requires_successful_negotiation_a
     );
     assert!(requests.try_recv().is_err());
     let report =
-        McpSession::probe_saved("fixture", &target, &allowed, &TurnCancellation::new()).await;
+        McpSession::probe_saved("fixture", &target, Some(&allowed), &TurnCancellation::new()).await;
     assert_eq!(report.status, McpProbeStatus::Available);
     assert_eq!(report.cleanup, McpProbeCleanup::TransportClosed);
     assert_eq!(report.resources, Some(McpResourceCapability::Advertised));
@@ -1927,10 +1964,28 @@ async fn protected_http_bearer_uses_the_saved_reference_and_only_exposes_the_all
     let stored = serde_json::to_string(&config).unwrap();
     assert!(!stored.contains("ctx7sk-synthetic"));
     assert_eq!(serde_json::from_str::<McpConfig>(&stored).unwrap(), config);
-    let permissions = EffectivePermissions::repository_read_only(std::env::current_dir().unwrap())
-        .with_action_grants(&[], true)
-        .unwrap();
-    let owner = McpSession::new_with_auth(config, permissions, Arc::new(Host)).unwrap();
+    let host = Arc::new(Host);
+    let probe = McpSession::probe_saved_with_auth(
+        "fixture",
+        &config.servers["fixture"],
+        None,
+        host.clone(),
+        &TurnCancellation::new(),
+    )
+    .await;
+    assert_eq!(probe.status, McpProbeStatus::Available);
+    assert_eq!(
+        probe.tools.len(),
+        2,
+        "diagnostic reports schemas without publishing them"
+    );
+    for _ in 0..3 {
+        recv(&mut wire).await;
+    }
+    assert_eq!(recv(&mut wire).await.method, "DELETE");
+    let permissions = EffectivePermissions::repository_read_only(std::env::current_dir().unwrap());
+    assert_eq!(permissions.network(), NetworkPermission::Deny);
+    let owner = McpSession::new_with_auth(config, permissions, host).unwrap();
     owner.discover(&TurnCancellation::new()).await.unwrap();
     assert_eq!(owner.specifications().len(), 1);
     for _ in 0..3 {

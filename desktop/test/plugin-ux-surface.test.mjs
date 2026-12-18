@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  isPluginNetworkDenied,
   pluginNetworkFailure,
   pluginOverview,
   pluginGroups,
@@ -15,22 +14,6 @@ const builtin = (id, extra = {}) => ({
   enabled: false,
   status: "not_installed",
   ...extra,
-});
-
-test("only exact host policy codes are recognized; provider or generic failures are not labeled denied", () => {
-  assert(
-    isPluginNetworkDenied(
-      new Error("Error invoking remote method: plugin_network_denied"),
-    ),
-  );
-  assert(!isPluginNetworkDenied("McpAccessDenied"));
-  assert(isPluginNetworkDenied("plugin_network_denied"));
-  assert(!isPluginNetworkDenied("oauth_http_denied"));
-  assert(!isPluginNetworkDenied("oauth_policy_denied"));
-  assert(
-    !isPluginNetworkDenied(new Error("invalid_oauth_policy_denied_retry")),
-  );
-  assert(!isPluginNetworkDenied("upstream timed out"));
 });
 
 test("do not represent partial Google readiness as complete or write-ready without read evidence", () => {
@@ -63,31 +46,6 @@ test("do not represent partial Google readiness as complete or write-ready witho
   assert.equal(
     pluginOverview({ ...base, status: "disabled", enabled: false }).text,
     "已停用",
-  );
-});
-
-test("a policy block is not provider failure, but credential repair remains the primary status", () => {
-  const base = builtin("context7", {
-    installed: true,
-    enabled: true,
-    status: "error",
-    diagnostic: "plugin_network_denied",
-    mcp: { transport: "streamable_http" },
-  });
-  assert.deepEqual(pluginOverview(base), {
-    text: "项目禁止联网",
-    tone: "warning",
-  });
-  assert.equal(
-    pluginOverview({ ...base, status: "needs_setup" }, true).text,
-    "待配置",
-  );
-  assert.equal(
-    pluginOverview(
-      { ...base, status: "connected", diagnostic: undefined },
-      true,
-    ).text,
-    "项目禁止联网",
   );
 });
 

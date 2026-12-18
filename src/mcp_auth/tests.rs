@@ -1102,13 +1102,11 @@ fn explicit_external_oauth_is_bound_to_one_projected_server_and_config_version()
 
 #[cfg(any(target_os = "macos", windows))]
 #[tokio::test]
-async fn external_unapproved_service_is_not_runtime_enabled_and_probe_respects_network_policy() {
+async fn external_unapproved_service_is_not_runtime_enabled_and_cancelled_probe_stays_unpublished()
+{
     use clew::mcp::{McpProbeCleanup, McpProbeStatus};
     let f = Fixture::new();
     let (root, _, revision) = external_oauth_fixture(&f);
-    let r = f._temp.path().canonicalize().unwrap().join("project");
-    fs::create_dir(&r).unwrap();
-    let repo = clew::RepositoryBinding::new(r).unwrap();
     let base = f.store.load_unobserved().unwrap();
     let doc = base.document.as_ref().unwrap();
     assert!(
@@ -1116,23 +1114,24 @@ async fn external_unapproved_service_is_not_runtime_enabled_and_probe_respects_n
             .servers
             .contains_key("external-reader")
     );
+    let cancel = TurnCancellation::new();
+    cancel.cancel();
     let report = mcp_management::check_external(
         &f.store,
         &revision,
         "fixture-reader",
         "external-reader",
-        &repo,
         &root,
-        &TurnCancellation::new(),
+        &cancel,
     )
     .await
     .unwrap();
-    assert_eq!(report.status, McpProbeStatus::PolicyDenied);
+    assert_eq!(report.status, McpProbeStatus::Cancelled);
     assert_eq!(report.cleanup, McpProbeCleanup::NotStarted);
     assert!(report.tools.is_empty());
     assert!(
         !root.path().join("mcp-oauth-locks").exists(),
-        "a denied probe must not open the authorization lifecycle"
+        "a cancelled probe must not open the authorization lifecycle"
     );
 }
 

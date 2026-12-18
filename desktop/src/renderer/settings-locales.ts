@@ -1,6 +1,23 @@
 // Authored settings UI only. Never translate provider data, names, paths or diagnostics.
 import { translate } from "./i18n";
 export const settingsCatalog: Record<string, [string, string]> = {
+  "检查未通过服务连接的安全要求。请核对服务地址或连接设置。": [
+    "The check did not meet the connection security requirements. Verify the service address or connection settings.",
+    "檢查未符合連線安全要求。請核對服務位址或連線設定。",
+  ],
+  "本地 STDIO MCP 服务需要已登记的项目作为工作目录。请在工作台通过「打开文件夹」登记项目后重试。":
+    [
+      "A local STDIO MCP server needs a registered project as its working directory. Use Open Folder in the workbench to register a project, then try again.",
+      "本機 STDIO MCP 服務需要已登記的專案作為工作目錄。請在工作台透過「開啟資料夾」登記專案後再試。",
+    ],
+  "访问为当前服务所禁止。请检查服务地址或服务安全设置。": [
+    "Access to this service is blocked. Check its address or security settings.",
+    "無法存取此服務。請檢查服務位址或安全設定。",
+  ],
+  "本次授权不符合服务的连接安全要求，未继续。": [
+    "Authorization stopped because the connection did not meet the service security requirements.",
+    "由於連線不符合服務的安全要求，已停止授權。",
+  ],
   免配置查阅最新官方文档和代码示例: [
     "Latest official docs and code examples, no setup needed",
     "免設定即可查閱最新官方文件和程式碼範例",
@@ -44,37 +61,9 @@ export const settingsCatalog: Record<string, [string, string]> = {
   插件操作: ["Plugin actions", "外掛程式操作"],
   "更多插件操作：": ["More actions: ", "更多外掛程式操作："],
   "查看插件：": ["View plugin: ", "查看外掛程式："],
-  "当前项目禁止联网。未发起授权。": [
-    "Networking is blocked for this project. Authorization was not started.",
-    "目前的專案禁止連網。未開始授權。",
-  ],
-  "当前项目禁止联网。未检查 gh 状态。": [
-    "Networking is blocked for this project. gh status was not checked.",
-    "目前的專案禁止連網。未檢查 gh 狀態。",
-  ],
-  "当前项目禁止联网。未发送测试请求。": [
-    "Networking is blocked for this project. No test request was sent.",
-    "目前的專案禁止連網。未送出測試請求。",
-  ],
-  "当前项目禁止联网。未发起联网请求。": [
-    "Networking is blocked for this project. No network request was made.",
-    "目前的專案禁止連網。未發出連網請求。",
-  ],
-  "检查 Clew 本机配置中的网络权限：": [
-    "Check network access in Clew’s local configuration:",
-    "檢查 Clew 本機設定中的網路權限：",
-  ],
-  "检查项目配置中的网络权限：": [
-    "Check network access in Clew’s local configuration:",
-    "檢查 Clew 本機設定中的網路權限：",
-  ],
   "联网由 Clew 本机配置的 permissions.network 控制。": [
     "Network access is controlled by permissions.network in Clew’s local configuration.",
     "連網由 Clew 本機設定的 permissions.network 控制。",
-  ],
-  "访问为当前服务所禁止。请检查项目权限或服务安全设置。": [
-    "Access to this service is blocked. Check project permissions or the service’s security settings.",
-    "目前的服務禁止存取。請檢查專案權限或服務安全設定。",
   ],
   前往权限与安全: ["Open Permissions & Safety", "前往權限與安全"],
   项目禁止联网: ["Project network access blocked", "專案禁止連網"],
@@ -93,10 +82,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   "检查连接和可用工具，不调用工具。": [
     "Check the connection and discover available tools without calling them.",
     "檢查連線及可用工具，不呼叫工具。",
-  ],
-  "打开一个项目后可以检查 gh 状态。": [
-    "Open a project to check gh status.",
-    "開啟一個專案後即可檢查 gh 狀態。",
   ],
   连接测试: ["Connection test", "連線測試"],
   未检测: ["Not checked", "未檢查"],
@@ -301,10 +286,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "The service did not return usable tools.",
     "服務未傳回可用工具。",
   ],
-  "当前项目禁止联网。未发出请求。": [
-    "Network access is disabled for this project. No request was sent.",
-    "目前專案禁止連線。沒有送出請求。",
-  ],
   "此服务需要认证。认证后重新发现工具。": [
     "This service needs authentication. Discover tools again after signing in.",
     "此服務需要驗證。完成驗證後請重新探索工具。",
@@ -316,10 +297,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   "未返回工具。请检查服务连接与认证。": [
     "No tools returned. Check the service connection and authentication.",
     "未傳回工具。請檢查服務連線與驗證。",
-  ],
-  "打开一个项目后可以连接外部 MCP 服务。": [
-    "Open a project before connecting to an external MCP service.",
-    "開啟專案後即可連線至外部 MCP 服務。",
   ],
   配置服务认证: ["Configure service authentication", "設定服務驗證"],
   "输入 Bearer 令牌": ["Enter bearer token", "輸入 Bearer 權杖"],
@@ -913,10 +890,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "Workspace permissions could not be read. No connection was made.",
     "無法讀取工作區的有效權限，本次沒有連接。",
   ],
-  "请从工作台打开项目文件夹，再检查此服务。": [
-    "Open a project folder from the workbench before checking this server.",
-    "請從工作台開啟專案資料夾，再檢查此服務。",
-  ],
   "检查未在限时内完成。不会将此服务标为可用。": [
     "The check timed out. This server will not be marked available.",
     "檢查未在限時內完成。不會將此服務標為可用。",
@@ -928,10 +901,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   "配置或检查正被使用，请稍后重试。": [
     "Configuration or a check is busy. Retry later.",
     "設定或檢查正被使用，請稍後重試。",
-  ],
-  "本次授权不符合当前工作区权限或服务的安全要求，未继续。": [
-    "Authorization does not meet workspace permissions or server security requirements. Stopped.",
-    "本次授權不符合目前工作區權限或服務安全要求，未繼續。",
   ],
   "本机受保护的授权存储不可用。": [
     "Protected authorization storage is unavailable on this computer.",
@@ -1130,10 +1099,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "Complete authorization in your system browser, or cancel here.",
     "請在系統瀏覽器完成授權，或在此取消。",
   ],
-  "打开已登记的工作区后，才能开始授权。": [
-    "Open a registered workspace before starting authorization.",
-    "開啟已登記的工作區後，才能開始授權。",
-  ],
   "授权已存于本机，不代表服务已连接。": [
     "Authorization is stored locally; this does not mean the server is connected.",
     "授權已存於本機，不代表服務已連接。",
@@ -1146,10 +1111,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   " 的本机授权": ["'s local authorization", " 的本機授權"],
   移除本机授权: ["Remove local authorization", "移除本機授權"],
   检查与工具: ["Check and tools", "檢查與工具"],
-  "打开已登记的工作区后，才能检查连接。": [
-    "Open a registered workspace before checking a connection.",
-    "開啟已登記的工作區後，才能檢查連接。",
-  ],
   "正在检查连接…": ["Checking connection…", "正在檢查連接…"],
   "检查只核对服务声明和工具目录，不调用工具、不访问资源。": [
     "Checks only server declarations and the tool catalog. Does not call tools or access resources.",
@@ -1362,10 +1323,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   "添加 API Key": ["Add API key", "新增 API Key"],
   "保存 API Key": ["Save API key", "儲存 API Key"],
   "移除 Key": ["Remove key", "移除 Key"],
-  "打开一个项目后可以测试连接。": [
-    "Open a project to test the connection.",
-    "開啟專案後可以測試連線。",
-  ],
   测试连接: ["Test connection", "測試連線"],
   停用插件: ["Disable plugin", "停用外掛"],
   启用插件: ["Enable plugin", "啟用外掛"],
@@ -1420,10 +1377,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "A key is optional and can increase rate limits.",
     "不填也能連線。新增 API Key 可提高限額。",
   ],
-  "当前项目禁止联网。未发送测试请求。请开启项目的网络访问后重试。": [
-    "This project disallows network access. No test request was sent. Enable network access for the project, then retry.",
-    "目前專案禁止連線。未傳送測試請求。請開啟專案的網路存取後重試。",
-  ],
   "API Key 可选": ["Optional API key", "API Key 選用"],
   "需要 PAT": ["PAT required", "需要 PAT"],
   "OAuth 授权": ["OAuth authorization", "OAuth 授權"],
@@ -1461,10 +1414,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "正在等待瀏覽器授權…",
   ],
   已授权: ["Authorized", "已授權"],
-  "打开项目后可以授权。": [
-    "Open a project to authorize access.",
-    "開啟專案後可以授權。",
-  ],
   "通过系统浏览器授权，可在此断开。": [
     "Authorize in your browser. Revoke this connection here.",
     "透過系統瀏覽器授權，可在此中斷連線。",
@@ -1491,10 +1440,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   "手动配置的 MCP 服务已达到 8 个上限。": [
     "The limit of eight manually configured MCP servers has been reached.",
     "手動設定的 MCP 服務已達八個上限。",
-  ],
-  "项目禁止联网，未检查 gh 状态": [
-    "Project network access is blocked; gh status was not checked",
-    "專案禁止連線，未檢查 gh 狀態",
   ],
   "当前平台不支持 OAuth 登录": [
     "OAuth sign-in is not supported on this platform",
@@ -1539,10 +1484,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   "启用插件后，可在这里检测。": [
     "Enable the plugin to run a check here.",
     "啟用外掛後，可在此檢查。",
-  ],
-  "打开一个项目后可检测。": [
-    "Open a project to run a check.",
-    "開啟專案後即可檢查。",
   ],
   "先完成第一步，再回来检测。": [
     "Complete step 1, then check again.",

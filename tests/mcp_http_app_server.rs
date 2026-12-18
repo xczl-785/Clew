@@ -531,10 +531,10 @@ fn check_ask(req: &Value, prompt: &str) {
 }
 
 #[tokio::test]
-async fn http_mcp_discovery_manual_approval_and_history_through_real_stdio() {
+async fn http_mcp_discovery_manual_approval_and_history_with_shell_network_denied() {
     let peer = mcp(Behavior::Ok).await;
     let provider = model(Some(TOOL), TOOL).await;
-    let case = Case::new(&provider, &peer, true, "allow");
+    let case = Case::new(&provider, &peer, true, "deny");
     let mut client = connect(&case, None).await;
     assert_eq!(
         peer.accepted(),
@@ -750,11 +750,10 @@ async fn http_mcp_pattern_is_preserved_and_checked_before_approval() {
 }
 
 #[tokio::test]
-async fn denied_network_disabled_server_and_unknown_alias_are_non_executing() {
+async fn disabled_server_and_unknown_alias_are_non_executing_with_shell_network_denied() {
     for (enabled, network, expected, invoked) in [
-        (true, "deny", None, TOOL),
-        (false, "allow", None, TOOL),
-        (true, "allow", Some(TOOL), HIDDEN_TOOL),
+        (false, "deny", None, TOOL),
+        (true, "deny", Some(TOOL), HIDDEN_TOOL),
     ] {
         let peer = mcp(Behavior::Ok).await;
         let provider = model(expected, invoked).await;
@@ -773,7 +772,7 @@ async fn denied_network_disabled_server_and_unknown_alias_are_non_executing() {
             assert_eq!(
                 peer.accepted(),
                 0,
-                "network denied or server disabled: no socket, handshake or list"
+                "server disabled: no socket, handshake or list"
             );
         } else {
             assert_eq!(starts(&peer), 1);

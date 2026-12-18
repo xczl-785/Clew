@@ -260,23 +260,8 @@ impl McpSession {
             .as_ref()
             .map_err(|error| *error)
             .and_then(McpConfig::endpoints);
-        let mut desired = endpoints.as_ref().map_or_else(|_| Vec::new(), Clone::clone);
-        if self
-            .0
-            .permissions
-            .as_ref()
-            .is_some_and(|p| p.network() != NetworkPermission::Allow)
-        {
-            desired.retain(|endpoint| !endpoint.target.is_http());
-        }
+        let desired = endpoints.as_ref().map_or_else(|_| Vec::new(), Clone::clone);
         let mut failure = endpoints.as_ref().err().copied();
-        if desired.is_empty()
-            && endpoints
-                .as_ref()
-                .is_ok_and(|endpoints| !endpoints.is_empty())
-        {
-            failure = Some(McpError::AccessDenied);
-        }
         {
             let mut state = self.0.state.lock().unwrap();
             state.live.refreshing = true;

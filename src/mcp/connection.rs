@@ -7,10 +7,7 @@ use super::{
     resource::{ListPage, ReadPage},
     transport::{self, DispatchAdmission, MAX_WIRE_BYTES},
 };
-use crate::{
-    TurnCancellation,
-    permissions::{EffectivePermissions, NetworkPermission},
-};
+use crate::{TurnCancellation, permissions::EffectivePermissions};
 use rmcp::model::{
     CallToolRequest, CallToolRequestParams, CallToolResult, ClientCapabilities,
     ClientJsonRpcMessage, ClientNotification, ClientRequest, Implementation, InitializeRequest,
@@ -83,29 +80,25 @@ impl Connection {
         if permissions.is_some_and(EffectivePermissions::is_unrestricted) {
             return Err(McpError::LaunchDenied);
         }
+        // HTTP requests are made by Clew for the admitted saved service.
+        // The repository sandbox policy below authorizes local process launches,
+        // not requests by the host's HTTP transport.
         match target {
             Target::Http {
                 url,
                 headers,
                 public_only,
-                catalog,
-            } => {
-                if permissions.map_or(*public_only || *catalog, |p| {
-                    p.network() != NetworkPermission::Allow
-                }) {
-                    return Err(McpError::AccessDenied);
-                }
-                Ok(Self::Http(
-                    transport::Connection::new(
-                        http.ok_or(McpError::Unavailable)?.clone(),
-                        url.clone(),
-                        handle.clone(),
-                        observe_resource_changes,
-                    )
-                    .with_plugin_headers(headers.clone())
-                    .with_managed(*public_only),
-                ))
-            }
+                catalog: _,
+            } => Ok(Self::Http(
+                transport::Connection::new(
+                    http.ok_or(McpError::Unavailable)?.clone(),
+                    url.clone(),
+                    handle.clone(),
+                    observe_resource_changes,
+                )
+                .with_plugin_headers(headers.clone())
+                .with_managed(*public_only),
+            )),
             Target::BearerHttp {
                 url,
                 id,
@@ -114,32 +107,24 @@ impl Connection {
                 managed,
                 public_only: _,
                 catalog: _,
-            } => {
-                if permissions.is_none_or(|p| p.network() != NetworkPermission::Allow) {
-                    return Err(McpError::AccessDenied);
-                }
-                Ok(Self::Http(
-                    transport::Connection::new_bearer(
-                        http.ok_or(McpError::Unavailable)?.clone(),
-                        url.clone(),
-                        handle.clone(),
-                        id.clone(),
-                        reference.clone(),
-                        auth.ok_or(McpError::AuthRequired)?.clone(),
-                        observe_resource_changes,
-                    )
-                    .with_plugin_headers(headers.clone())
-                    .with_managed(*managed),
-                ))
-            }
+            } => Ok(Self::Http(
+                transport::Connection::new_bearer(
+                    http.ok_or(McpError::Unavailable)?.clone(),
+                    url.clone(),
+                    handle.clone(),
+                    id.clone(),
+                    reference.clone(),
+                    auth.ok_or(McpError::AuthRequired)?.clone(),
+                    observe_resource_changes,
+                )
+                .with_plugin_headers(headers.clone())
+                .with_managed(*managed),
+            )),
             Target::OAuthHttp {
                 url,
                 binding,
                 managed,
             } => {
-                if permissions.is_none_or(|p| p.network() != NetworkPermission::Allow) {
-                    return Err(McpError::AccessDenied);
-                }
                 let auth = auth.ok_or(McpError::AuthRequired)?;
                 Ok(Self::Http(
                     transport::Connection::new_authorized(

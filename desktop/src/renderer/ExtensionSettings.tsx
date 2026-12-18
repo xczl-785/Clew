@@ -22,7 +22,6 @@ import { settingsText as st } from "./settings-locales";
 import { Icon } from "./parts";
 import { CopyText } from "./rich";
 import {
-  isPluginNetworkDenied,
   isPluginInstalled,
   pluginNetworkFailure,
   pluginGroups,
@@ -31,7 +30,7 @@ import {
 import { GuidedPluginSetup } from "./GuidedPluginSetup";
 import { PluginStatusBadge as Badge } from "./PluginStatusBadge";
 import { PluginActionMenu } from "./PluginActionMenu";
-import { McpSettingsPane } from "./McpSettingsPane";
+import { McpSettingsPane, stdioProjectRequired } from "./McpSettingsPane";
 import { ProtectedKeyField } from "./ProtectedKeyField";
 import { Skills } from "./SkillsPanel";
 import { builtinPluginSkillDescription } from "./builtin-plugin-skill-copy";
@@ -61,7 +60,6 @@ const ghLabels = {
   notAuthenticated: "gh 尚未登录",
   authenticated: "gh 已登录",
   unavailable: "无法读取 gh 状态",
-  networkDenied: "未检测",
 } as const;
 
 const catalogText = (copy: string, zh?: string) =>
@@ -135,14 +133,8 @@ const skillStates = {
   error: "加载失败",
 } as const;
 
-function PluginBadge({
-  value,
-  networkDenied,
-}: {
-  value: Plugin;
-  networkDenied?: boolean;
-}) {
-  const { text, tone } = pluginOverview(value, networkDenied);
+function PluginBadge({ value }: { value: Plugin }) {
+  const { text, tone } = pluginOverview(value);
   return (
     <Badge
       text={text}
@@ -157,31 +149,9 @@ type InlineResult = {
   pluginId: string;
   action: SetupAction;
   optionId?: string;
-  phase: "working" | "success" | "failure" | "network";
+  phase: "working" | "success" | "failure";
   text: string;
 };
-
-const networkCopy = {
-  authorize: "当前项目禁止联网。未发起授权。",
-  check: "当前项目禁止联网。未发送测试请求。",
-  probe_gh: "当前项目禁止联网。未检查 gh 状态。",
-} as const;
-
-function NetworkPolicy({ action }: { action: keyof typeof networkCopy }) {
-  return (
-    <div
-      className="clew-plugin-inline-result warning"
-      role="status"
-      data-testid={"plugin-network-denied-" + action}
-    >
-      <p>{st(networkCopy[action])}</p>
-      <p>
-        {st("检查 Clew 本机配置中的网络权限：")}{" "}
-        <code>~/.clew/config.json</code> · <code>permissions.network</code>
-      </p>
-    </div>
-  );
-}
 
 function ActionResult({
   result,
@@ -198,8 +168,6 @@ function ActionResult({
     result.optionId !== optionId
   )
     return null;
-  if (result.phase === "network" && result.action in networkCopy)
-    return <NetworkPolicy action={result.action as keyof typeof networkCopy} />;
   if (
     !result.text ||
     (result.phase === "working" &&
@@ -227,7 +195,6 @@ function checkMessage(plugin?: Plugin) {
   if (plugin?.guided) {
     if (plugin.diagnostic === "plugin_mcp_owner_conflict")
       return st("同名的手动 MCP 服务仍在使用。没有修改该服务。");
-    if (isPluginNetworkDenied(plugin.diagnostic)) return st(networkCopy.check);
     return ""; // The checklist projects the classified results in their own rows.
   }
   if (plugin?.mcpStatus === "connected") return st("连接测试通过。");
@@ -237,7 +204,6 @@ function checkMessage(plugin?: Plugin) {
   )
     return st("请先完成鉴权，再测试连接。");
   if (plugin?.status === "auth_expired") return st("授权已失效，请重新授权。");
-  if (isPluginNetworkDenied(plugin?.diagnostic)) return st(networkCopy.check);
   if (plugin?.diagnostic === "plugin_mcp_owner_conflict")
     return st("同名的手动 MCP 服务仍在使用。没有修改该服务。");
   const connectionFailure = pluginNetworkFailure(plugin?.diagnostic);
@@ -248,9 +214,9 @@ function checkMessage(plugin?: Plugin) {
 
 function messageFor(error: unknown, checking: boolean) {
   const code = error instanceof Error ? error.message : "";
-  if (isPluginNetworkDenied(code)) return st(networkCopy.check);
   const connectionFailure = pluginNetworkFailure(code);
   if (connectionFailure) return st(connectionFailure);
+  if (/\bmcp_project_required\b/.test(code)) return st(stdioProjectRequired);
   if (code.includes("version_conflict"))
     return st("共享配置已更改，已重新读取。请核对后再操作。");
   if (
@@ -265,7 +231,6 @@ function messageFor(error: unknown, checking: boolean) {
 function PluginDetails({
   plugin,
   version,
-  projectId,
   pending,
   checking,
   action,
@@ -280,7 +245,6 @@ function PluginDetails({
 }: {
   plugin: Plugin & { mcp: NonNullable<Plugin["mcp"]> };
   version: string;
-  projectId?: string;
   pending: boolean;
   checking: boolean;
   action: (
@@ -329,14 +293,9 @@ function PluginDetails({
         : "添加 PAT 后可以测试连接。"
       : oauth && !connected
         ? "完成授权后可以测试连接。"
-        : !projectId
-          ? "打开一个项目后可以测试连接。"
-          : undefined;
-  const knownNetworkBlock =
-    isPluginNetworkDenied(plugin.diagnostic) || outcome?.phase === "network";
+        : undefined;
   const checkOutcome = outcome?.action === "check" ? outcome : undefined;
-  const canCheckGuided =
-    !!projectId && plugin.installed && plugin.enabled && !pending;
+  const canCheckGuided = plugin.installed && plugin.enabled && !pending;
   const canStartOAuth =
     plugin.authorization === "signedOut" || plugin.authorization === "expired";
   const authTitle = authorizing
@@ -362,14 +321,14 @@ function PluginDetails({
   const protectedAPI = useMemo(
     () => ({
       protectedKeyMount: (
-        project: string | undefined,
+        _project: string | undefined,
         expected: string,
         _target: unknown,
         field: string,
         bounds: Parameters<typeof api.pluginProtectedKeyMount>[4],
       ) =>
         api.pluginProtectedKeyMount(
-          project,
+          undefined,
           expected,
           plugin.id,
           field,
@@ -442,7 +401,7 @@ function PluginDetails({
             <span className="clew-plugin-muted">v{plugin.version}</span>
           </div>
           <p className="cba-settings-row-description">{pluginCopy(plugin)}</p>
-          <PluginBadge value={plugin} networkDenied={knownNetworkBlock} />
+          <PluginBadge value={plugin} />
           {guided && outcome?.phase !== "working" && (
             <ActionResult result={outcome} actions={["install"]} />
           )}
@@ -488,7 +447,6 @@ function PluginDetails({
         <GuidedPluginSetup
           plugin={plugin}
           setup={guided}
-          projectId={projectId}
           pending={pending}
           checking={checking}
           onCheck={() => void check()}
@@ -559,7 +517,6 @@ function PluginDetails({
                 <div className="clew-plugin-key-field">
                   <ProtectedKeyField
                     api={protectedAPI}
-                    projectId={projectId}
                     version={version}
                     draft={{ serviceId: plugin.id }}
                     pat={required}
@@ -603,17 +560,13 @@ function PluginDetails({
                 {st(ghLabels[ghStatus])}
               </div>
               <p className="cba-settings-row-description">
-                {st(
-                  projectId
-                    ? "检查可能联网，不会登录或更改 gh 配置。"
-                    : "打开一个项目后可以检查 gh 状态。",
-                )}
+                {st("检查可能联网，不会登录或更改 gh 配置。")}
               </p>
             </div>
             <button
               type="button"
               className="cba-settings-secondary"
-              disabled={pending || !plugin.installed || !projectId}
+              disabled={pending || !plugin.installed}
               aria-busy={
                 outcome?.action === "probe_gh" && outcome.phase === "working"
               }
@@ -626,11 +579,7 @@ function PluginDetails({
               )}
             </button>
           </div>
-          {outcome?.action === "probe_gh" ? (
-            <ActionResult result={outcome} actions={["probe_gh"]} />
-          ) : (
-            ghStatus === "networkDenied" && <NetworkPolicy action="probe_gh" />
-          )}
+          <ActionResult result={outcome} actions={["probe_gh"]} />
         </section>
       )}
 
@@ -644,11 +593,7 @@ function PluginDetails({
             <div className="cba-settings-row-copy">
               <div className="cba-settings-row-title">{st(authTitle)}</div>
               <p className="cba-settings-row-description">
-                {st(
-                  !projectId
-                    ? "打开项目后可以授权。"
-                    : "通过系统浏览器授权，可在此断开。",
-                )}
+                {st("通过系统浏览器授权，可在此断开。")}
               </p>
             </div>
             <div className="cba-settings-row-control">
@@ -668,7 +613,6 @@ function PluginDetails({
                       className="cba-settings-primary"
                       disabled={
                         pending ||
-                        !projectId ||
                         !plugin.installed ||
                         !plugin.enabled ||
                         !canStartOAuth
@@ -711,25 +655,11 @@ function PluginDetails({
               </p>
             </div>
             <Badge
-              text={
-                plugin.installed
-                  ? !guided &&
-                    (isPluginNetworkDenied(plugin.diagnostic) ||
-                      checkOutcome?.phase === "network")
-                    ? "未检测"
-                    : mcpStates[plugin.mcpStatus]
-                  : "未安装"
-              }
-              positive={
-                !knownNetworkBlock &&
-                ["connected", "ready"].includes(plugin.mcpStatus)
-              }
-              warning={
-                !knownNetworkBlock &&
-                ["error", "needs_setup", "auth_expired"].includes(
-                  plugin.mcpStatus,
-                )
-              }
+              text={plugin.installed ? mcpStates[plugin.mcpStatus] : "未安装"}
+              positive={["connected", "ready"].includes(plugin.mcpStatus)}
+              warning={["error", "needs_setup", "auth_expired"].includes(
+                plugin.mcpStatus,
+              )}
             />
           </div>
           {plugin.skill && (
@@ -991,13 +921,7 @@ function PluginDetails({
               >
                 {st(checkBlocked ?? "检查连接和可用工具，不调用工具。")}
               </p>
-              {checkOutcome ? (
-                <ActionResult result={checkOutcome} actions={["check"]} />
-              ) : (
-                isPluginNetworkDenied(plugin.diagnostic) && (
-                  <NetworkPolicy action="check" />
-                )
-              )}
+              <ActionResult result={checkOutcome} actions={["check"]} />
             </div>
             <button
               type="button"
@@ -1068,7 +992,6 @@ export function ExtensionSettings({
   const [state, setState] = useState<PluginSettings>();
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [flowPolicy, setFlowPolicy] = useState(false);
   const [outcome, setOutcome] = useState<InlineResult>();
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
@@ -1077,10 +1000,7 @@ export function ExtensionSettings({
   const oauthAttempt = useRef<{ id: string; cancelled: boolean } | undefined>(
     undefined,
   );
-  const [gh, setGh] = useState<{
-    projectId: string;
-    items: Record<string, PluginGhStatus>;
-  }>();
+  const [gh, setGh] = useState<Record<string, PluginGhStatus>>({});
 
   const busy = useRef(false);
   const writing = useRef(onWriting);
@@ -1102,7 +1022,7 @@ export function ExtensionSettings({
   useEffect(() => {
     let active = true;
     void api
-      .pluginsSettings(projectId)
+      .pluginsSettings()
       .then(
         (result) => {
           if (active) setState(result);
@@ -1117,7 +1037,7 @@ export function ExtensionSettings({
     return () => {
       active = false;
     };
-  }, [api, projectId, retry]);
+  }, [api, retry]);
 
   useEffect(() => {
     writing.current(pending || childBusy);
@@ -1125,10 +1045,7 @@ export function ExtensionSettings({
   }, [pending, childBusy]);
 
   const selectedPlugin = state?.items.find((item) => item.id === selectedId);
-  const ghStatus =
-    selectedPlugin && gh && gh.projectId === projectId
-      ? gh.items[selectedPlugin.id]
-      : undefined;
+  const ghStatus = selectedPlugin && gh[selectedPlugin.id];
   const plugin =
     selectedPlugin && ghStatus
       ? { ...selectedPlugin, ghStatus }
@@ -1143,7 +1060,6 @@ export function ExtensionSettings({
     setSelectedId(id);
     setError("");
     setOutcome(undefined);
-    setFlowPolicy(false);
     setMessage("");
   }
   function closeDetail() {
@@ -1158,7 +1074,6 @@ export function ExtensionSettings({
     setMessage("");
     setError("");
     setOutcome(undefined);
-    setFlowPolicy(false);
   }
   useLayoutEffect(() => {
     const scroll = pane.current?.closest(".cba-settings-main");
@@ -1214,21 +1129,16 @@ export function ExtensionSettings({
     setPortablePreview(undefined);
     setError("");
     setOutcome(undefined);
-    setFlowPolicy(false);
     setMessage("");
   }
 
   function externalProblem(problem: unknown) {
     const code = problem instanceof Error ? problem.message : "";
     if (code.includes("confirmation_cancelled")) return;
-    if (isPluginNetworkDenied(code)) {
-      setFlowPolicy(true);
-      return;
-    }
     if (code.includes("version_conflict")) {
       setExternalPreview(undefined);
       setPortablePreview(undefined);
-      void api.pluginsSettings(projectId).then(setState, () => {});
+      void api.pluginsSettings().then(setState, () => {});
       setError(messageFor(problem, false));
       return;
     }
@@ -1240,15 +1150,12 @@ export function ExtensionSettings({
     const copy: [RegExp, string][] = [
       [
         /oauth_policy_denied/,
-        "访问为当前服务所禁止。请检查项目权限或服务安全设置。",
+        "访问为当前服务所禁止。请检查服务地址或服务安全设置。",
       ],
       [/plugin_review_expired/, "此预览已过期，请重新读取。"],
       [/plugin_export_exists/, "文件已存在。请另选一个文件名。"],
       [/plugin_import_too_large/, "JSON 文件超过允许大小。"],
-      [
-        /(?:mcp|plugin)_project_required/,
-        "打开一个项目后可以连接外部 MCP 服务。",
-      ],
+      [/\bmcp_project_required\b/, stdioProjectRequired],
       [
         /owner_conflict|collision|mcp_server_exists/,
         "插件或服务的标识冲突。未覆盖现有设置。",
@@ -1274,7 +1181,6 @@ export function ExtensionSettings({
     busy.current = true;
     setPending(true);
     setError("");
-    setFlowPolicy(false);
     setMessage("");
     try {
       const result = await request();
@@ -1289,15 +1195,11 @@ export function ExtensionSettings({
   }
 
   function inspect(kind: ExternalSourceKind, url?: string) {
-    if (kind !== "local" && !projectId) {
-      setError(st("打开一个项目后可以连接外部 MCP 服务。"));
-      return;
-    }
     setExternalPreview(undefined);
     void runExternal(
       () =>
         api.pluginsExternalPreview(
-          projectId,
+          undefined,
           state!.version,
           kind,
           kind === "local" ? undefined : url,
@@ -1310,7 +1212,7 @@ export function ExtensionSettings({
 
   function pickPortable() {
     void runExternal(
-      () => api.pluginsPortablePreview(projectId, state!.version),
+      () => api.pluginsPortablePreview(undefined, state!.version),
       (result) => {
         if (result) setPortablePreview(result);
       },
@@ -1335,20 +1237,16 @@ export function ExtensionSettings({
     kind: DetailAction | "check",
     options?: Record<string, PluginOptionValue>,
   ) {
-    if (busy.current || !state || (kind === "check" && !projectId))
-      return false;
+    if (busy.current || !state) return false;
     busy.current = true;
     setPending(true);
     setChecking(kind === "check");
     setError("");
     setMessage("");
-    setFlowPolicy(false);
     const optionId = options && Object.keys(options)[0];
     const feedback = (phase: InlineResult["phase"], text: string) => {
       if (!item.external) {
         setOutcome({ pluginId: item.id, action: kind, optionId, phase, text });
-      } else if (phase === "network") {
-        setFlowPolicy(true);
       } else if (phase === "failure") {
         setError(text);
       } else if (phase === "success") {
@@ -1370,34 +1268,26 @@ export function ExtensionSettings({
     try {
       if (kind === "probe_gh") {
         const result = await api.pluginsGhStatus(
-          projectId,
+          undefined,
           state.version,
           item.id,
         );
-        if (projectId) {
-          setGh((previous) => ({
-            projectId,
-            items: {
-              ...(previous?.projectId === projectId ? previous.items : {}),
-              [item.id]: result.status,
-            },
-          }));
-        }
-        feedback(result.status === "networkDenied" ? "network" : "success", "");
+        setGh((previous) => ({ ...previous, [item.id]: result.status }));
+        feedback("success", "");
         return true;
       }
       const next =
         kind === "check"
-          ? await api.pluginsCheck(projectId!, state.version, item.id)
+          ? await api.pluginsCheck(undefined, state.version, item.id)
           : options
             ? await api.pluginsWrite(
-                projectId,
+                undefined,
                 state.version,
                 item.id,
                 kind,
                 options,
               )
-            : await api.pluginsWrite(projectId, state.version, item.id, kind);
+            : await api.pluginsWrite(undefined, state.version, item.id, kind);
       setState(next);
       const result = next.items.find((e) => e.id === item.id);
       if (kind === "uninstall" && result?.cleanupPending) {
@@ -1411,13 +1301,9 @@ export function ExtensionSettings({
         return true;
       }
       if (kind === "check") {
-        if (isPluginNetworkDenied(result?.diagnostic)) {
-          feedback("network", "");
-        } else {
-          const ok =
-            result?.mcpStatus === "connected" || result?.mcpStatus === "ready";
-          feedback(ok ? "success" : "failure", checkMessage(result));
-        }
+        const ok =
+          result?.mcpStatus === "connected" || result?.mcpStatus === "ready";
+        feedback(ok ? "success" : "failure", checkMessage(result));
       } else {
         feedback(
           "success",
@@ -1449,12 +1335,10 @@ export function ExtensionSettings({
         problem instanceof Error &&
         problem.message.includes("version_conflict")
       ) {
-        const actual = await api.pluginsSettings(projectId).catch(() => null);
+        const actual = await api.pluginsSettings().catch(() => null);
         if (actual) setState(actual);
       }
-      if (kind === "check" && isPluginNetworkDenied(problem))
-        feedback("network", "");
-      else feedback("failure", messageFor(problem, kind === "check"));
+      feedback("failure", messageFor(problem, kind === "check"));
       return false;
     } finally {
       busy.current = false;
@@ -1464,7 +1348,7 @@ export function ExtensionSettings({
   }
 
   async function startAuthorization(item: Plugin) {
-    if (!state || !projectId || busy.current) return;
+    if (!state || busy.current) return;
     const attempt = { id: crypto.randomUUID(), cancelled: false };
     oauthAttempt.current = attempt;
     busy.current = true;
@@ -1477,7 +1361,7 @@ export function ExtensionSettings({
     feedback("working", "");
     try {
       const next = await api.pluginsOAuthStart(
-        projectId,
+        undefined,
         state.version,
         item.id,
         attempt.id,
@@ -1498,12 +1382,11 @@ export function ExtensionSettings({
           /(?:confirmation|oauth)_cancelled/.test(problem.message))
       )
         feedback("success", st("已取消授权。"));
-      else if (isPluginNetworkDenied(problem)) feedback("network", "");
       else if (
         problem instanceof Error &&
         problem.message.includes("version_conflict")
       ) {
-        const next = await api.pluginsSettings(projectId).catch(() => null);
+        const next = await api.pluginsSettings().catch(() => null);
         if (next) setState(next);
         feedback("failure", messageFor(problem, false));
       } else if (
@@ -1512,7 +1395,7 @@ export function ExtensionSettings({
       )
         feedback(
           "failure",
-          st("访问为当前服务所禁止。请检查项目权限或服务安全设置。"),
+          st("访问为当前服务所禁止。请检查服务地址或服务安全设置。"),
         );
       else
         feedback(
@@ -1579,7 +1462,6 @@ export function ExtensionSettings({
           <InstallExternal
             preview={externalPreview}
             pending={pending}
-            policyDenied={flowPolicy}
             completion={message}
             back={closeDetail}
             inspect={inspect}
@@ -1588,7 +1470,7 @@ export function ExtensionSettings({
               void runExternal(
                 () =>
                   api.pluginsExternalChoose(
-                    projectId,
+                    undefined,
                     externalPreview.ticket,
                     entry,
                   ),
@@ -1599,7 +1481,7 @@ export function ExtensionSettings({
               if (externalPreview?.kind !== "package") return;
               void runExternal(
                 () =>
-                  api.pluginsExternalInstall(projectId, externalPreview.ticket),
+                  api.pluginsExternalInstall(undefined, externalPreview.ticket),
                 (next) => {
                   if (!next) return;
                   setState(next);
@@ -1618,7 +1500,6 @@ export function ExtensionSettings({
             mode={workflow}
             preview={portablePreview}
             pending={pending}
-            policyDenied={flowPolicy}
             completion={message}
             back={closeDetail}
             choose={pickPortable}
@@ -1626,7 +1507,7 @@ export function ExtensionSettings({
               if (!portablePreview) return;
               void runExternal(
                 () =>
-                  api.pluginsPortableImport(projectId, portablePreview.ticket),
+                  api.pluginsPortableImport(undefined, portablePreview.ticket),
                 (next) => {
                   if (!next) return;
                   setState(next);
@@ -1637,7 +1518,7 @@ export function ExtensionSettings({
             }}
             save={() =>
               void runExternal(
-                () => api.pluginsPortableExport(projectId, state.version),
+                () => api.pluginsPortableExport(undefined, state.version),
                 (saved) => {
                   if (saved) setMessage(st("插件配置已保存为 JSON 文件。"));
                 },
@@ -2029,14 +1910,12 @@ export function ExtensionSettings({
             key={plugin.id}
             item={plugin.external}
             version={state.version}
-            projectId={projectId}
             pending={pending}
             installed={plugin.installed}
             enabled={plugin.enabled}
             cleanupPending={plugin.cleanupPending}
             pluginStatus={plugin.status}
             initialUninstall={initialUninstall}
-            policyDenied={flowPolicy}
             completion={message}
             problem={externalProblem}
             update={setState}
@@ -2051,7 +1930,6 @@ export function ExtensionSettings({
               key={plugin.id}
               plugin={{ ...plugin, mcp: plugin.mcp }}
               version={state.version}
-              projectId={projectId}
               pending={pending}
               checking={checking}
               action={(kind, options) => change(plugin, kind, options)}

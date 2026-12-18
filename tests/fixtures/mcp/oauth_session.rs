@@ -394,7 +394,7 @@ fn live_agent(
 ) {
     let config = config(RESOURCE);
     let vault = vault(&config, 1);
-    let (repo, permissions) = permissions(true);
+    let (repo, permissions) = permissions(false);
     let owner = session(config, permissions.clone(), vault.clone(), peer);
     let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
     let mut tools = ToolRegistry::new(repo)
@@ -458,11 +458,12 @@ async fn decide(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn oauth_mcp_no_grant_wrong_binding_or_network_denial_never_connect() {
+async fn oauth_mcp_no_grant_or_wrong_binding_never_connect_under_either_shell_policy() {
     for (epoch, network, resource) in [
         (0, true, RESOURCE),
         (1, true, "https://mcp.example.test/different-mcp"),
-        (1, false, RESOURCE),
+        (0, false, RESOURCE),
+        (1, false, "https://mcp.example.test/different-mcp"),
     ] {
         let peer = Peer::listen(OnCall::Ok).await;
         let authorized = config(RESOURCE);
@@ -470,13 +471,8 @@ async fn oauth_mcp_no_grant_wrong_binding_or_network_denial_never_connect() {
         let (_, permissions) = permissions(network);
         let owner = session(config(resource), permissions, auth.clone(), &peer);
         let opened = owner.discover(&TurnCancellation::new()).await;
-        if network {
-            assert_eq!(opened.unwrap_err().code(), McpError::AuthRequired.code());
-            assert_eq!(auth.requested.load(Ordering::SeqCst), 1);
-        } else {
-            opened.unwrap();
-            assert_eq!(auth.requested.load(Ordering::SeqCst), 0);
-        }
+        assert_eq!(opened.unwrap_err().code(), McpError::AuthRequired.code());
+        assert_eq!(auth.requested.load(Ordering::SeqCst), 1);
         assert!(owner.specifications().is_empty());
         owner.shutdown().await;
         assert_eq!(peer.accepted(), 0);
@@ -484,7 +480,7 @@ async fn oauth_mcp_no_grant_wrong_binding_or_network_denial_never_connect() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn oauth_mcp_real_ask_and_bound_single_call_are_independent() {
+async fn oauth_mcp_real_ask_and_bound_single_call_work_with_shell_network_denied() {
     let peer = Peer::listen(OnCall::Ok).await;
     let (mut agent, broker, _) = live_agent(&peer);
     decide(&mut agent, &broker, &peer, "deny", Decision::Denied, || {}).await;

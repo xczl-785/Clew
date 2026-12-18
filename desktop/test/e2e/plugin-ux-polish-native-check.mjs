@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,7 +34,25 @@ await mkdir(out, { recursive: true });
 
 const f = await newFixture();
 let app;
+const rejectedConnections = [];
+const proxySockets = new Set();
+let manualHttpPosts = 0;
+const proxy = createServer((req, res) => {
+  if (req.method === "POST" && req.url === "/manual-mcp") manualHttpPosts++;
+  res.writeHead(502).end();
+});
+proxy.on("connection", (socket) => {
+  proxySockets.add(socket);
+  socket.once("close", () => proxySockets.delete(socket));
+});
+proxy.on("connect", (req, socket) => {
+  rejectedConnections.push(req.url);
+  socket.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
+});
 try {
+  proxy.listen(0, "127.0.0.1");
+  await once(proxy, "listening");
+  const proxyUrl = "http://127.0.0.1:" + proxy.address().port;
   const config = path.join(f.home, ".clew", "config.json");
   const nativeConfig = JSON.parse(await readFile(config, "utf8"));
   nativeConfig.permissions.network = "deny";
@@ -55,6 +75,15 @@ try {
 #include <stdlib.h>
 #include <string.h>
 int main(int argc, char **argv) {
+  const char *program = strrchr(argv[0], '/');
+  if (program && !strcmp(program, "/gh")) {
+    if (getenv("GH_TOKEN") || getenv("GITHUB_TOKEN") || !getenv("GH_PROMPT_DISABLED"))
+      return 92;
+    if (argc==6 && !strcmp(argv[1],"auth") && !strcmp(argv[2],"status") &&
+        !strcmp(argv[3],"--hostname") && !strcmp(argv[4],"github.com") &&
+        !strcmp(argv[5],"--active")) return 1;
+    return 94;
+  }
   if(!getenv("HOME") || !getenv("GWSCLI_TELEMETRY_ENABLED") ||
      strcmp(getenv("GWSCLI_TELEMETRY_ENABLED"),"0") ||
      getenv("GWSCLI_OAUTH_TOKEN")) return 92;
@@ -69,10 +98,12 @@ int main(int argc, char **argv) {
 }
 `,
   );
-  execFileSync("/usr/bin/cc", [source, "-o", path.join(bin, "gwscli")], {
-    env: f.env,
-    stdio: "inherit",
-  });
+  for (const name of ["gwscli", "gh"]) {
+    execFileSync("/usr/bin/cc", [source, "-o", path.join(bin, name)], {
+      env: f.env,
+      stdio: "inherit",
+    });
+  }
 
   const plugin = path.join(f.root, "demo-plugin");
   const skill = path.join(plugin, "skills", "project-reader");
@@ -133,6 +164,12 @@ int main(int argc, char **argv) {
     cwd: desktop,
     env: {
       ...f.env,
+      HTTPS_PROXY: proxyUrl,
+      https_proxy: proxyUrl,
+      HTTP_PROXY: proxyUrl,
+      http_proxy: proxyUrl,
+      NO_PROXY: "",
+      no_proxy: "",
       PATH: [bin, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(
         path.delimiter,
       ),
@@ -144,16 +181,11 @@ int main(int argc, char **argv) {
   page.on("pageerror", (e) => pageErrors.push(e.message));
   await app.evaluate(
     ({ BrowserWindow, dialog }, paths) => {
-      let projectPicker = true;
       dialog.showOpenDialog = async (_owner, options) => {
         if (
           options.filters?.some((filter) => filter.extensions.includes("json"))
         )
           return { canceled: false, filePaths: [paths.importPath] };
-        if (projectPicker) {
-          projectPicker = false;
-          return { canceled: false, filePaths: [paths.repo] };
-        }
         return { canceled: false, filePaths: [paths.plugin] };
       };
       dialog.showSaveDialog = async () => ({
@@ -162,7 +194,7 @@ int main(int argc, char **argv) {
       });
       BrowserWindow.getAllWindows()[0].setContentSize(1220, 990);
     },
-    { importPath, exportPath, repo: f.repo, plugin },
+    { importPath, exportPath, plugin },
   );
   await observeConfirmations(app, {
     accept: ({ message }) =>
@@ -257,11 +289,6 @@ int main(int argc, char **argv) {
     return expected;
   };
 
-  await by("project-open").click();
-  await page
-    .getByText(path.basename(f.repo), { exact: true })
-    .first()
-    .waitFor();
   await page
     .getByRole("navigation", { name: "项目与会话" })
     .getByRole("button", { name: "设置", exact: true })
@@ -302,25 +329,33 @@ int main(int argc, char **argv) {
     await button("停用插件", details).waitFor();
     if (id === "notion") {
       const login = button("登录并授权", details);
-      if (await login.isEnabled()) await login.click();
-      const oauth = by("plugin-oauth-section").getByTestId(
-        "plugin-network-denied-authorize",
+      assert(await login.isEnabled());
+      await login.click();
+      const oauth = by("plugin-oauth-section");
+      await visible(
+        oauth,
+        /未能通过代理|无法解析服务域名|未能完成授权|未连接服务/,
       );
-      await oauth.waitFor();
-      await visible(oauth, /项目禁止联网/);
-      await visible(oauth, /未发起授权/);
-      await visible(oauth, /权限|permissions\.network/);
+      assert.equal(
+        await oauth.getByText(/项目禁止联网|permissions\.network/).count(),
+        0,
+      );
       await noAuthEscape();
       await screenshot("clew-polish-02-notion-offline.png");
     }
     if (id === "context7") {
       const check = button("测试连接", details);
-      if (await check.isEnabled()) await check.click();
-      const feedback = by("plugin-network-check").getByTestId(
-        "plugin-network-denied-check",
+      assert(await check.isEnabled());
+      await check.click();
+      const feedback = by("plugin-network-check");
+      await visible(
+        feedback,
+        /未能通过代理|无法解析服务域名|连接测试未通过|未连接服务/,
       );
-      await visible(feedback, /项目禁止联网/);
-      await visible(feedback, /未发起.*检测|未发出请求|未发送测试请求/);
+      assert.equal(
+        await feedback.getByText(/项目禁止联网|permissions\.network/).count(),
+        0,
+      );
       await noAuthEscape();
     }
     if (id === "github") {
@@ -329,11 +364,9 @@ int main(int argc, char **argv) {
       assert(await button("测试连接", details).isDisabled());
       const gh = by("plugin-gh-section");
       const ghDetect = button("检查 gh 状态", gh);
-      if (await ghDetect.isEnabled()) await ghDetect.click();
-      await visible(
-        gh.getByTestId("plugin-network-denied-probe_gh"),
-        /项目禁止联网.*未检查 gh 状态/,
-      );
+      assert(await ghDetect.isEnabled());
+      await ghDetect.click();
+      await visible(gh, "gh 尚未登录");
       await screenshot("clew-polish-07-github-pat.png");
     }
     if (id === "google-workspace") {
@@ -420,9 +453,16 @@ int main(int argc, char **argv) {
   await by("external-plugin-detail").waitFor();
   await visible(area, "插件已安装。");
   const probe = button(/发现工具|重新检测/).first();
-  if (await probe.isEnabled()) await probe.click();
-  await visible(area, /当前项目禁止联网/);
-  await visible(area, /未发起.*检测|未发起联网请求|未发出请求/);
+  assert(await probe.isEnabled());
+  await probe.click();
+  await visible(
+    area,
+    /无法解析服务域名|DNS 未返回可校验|未返回工具|未能通过代理/,
+  );
+  assert.equal(
+    await area.getByText(/项目禁止联网|permissions\.network/).count(),
+    0,
+  );
   assert.equal(await button("保存工具白名单").count(), 0);
   await noAuthEscape();
   await back();
@@ -553,6 +593,37 @@ int main(int argc, char **argv) {
   );
   await screenshot("clew-polish-05-external-unrestored.png");
   await noAuthEscape();
+
+  // The same first-run Settings surface can save and check a manual HTTP MCP
+  // with no project, but cannot start a saved local command.
+  await back();
+  await area.getByRole("tab", { name: "MCP 服务", exact: true }).click();
+  await by("mcp-add").click();
+  await by("mcp-server-name").fill("manual-http");
+  await by("mcp-type-http").click();
+  await by("mcp-http-url").fill(proxyUrl + "/manual-mcp");
+  await by("mcp-save").click();
+  await by("mcp-server-manual-http").getByTestId("mcp-details").click();
+  assert(await by("mcp-check").isEnabled());
+  await by("mcp-check").click();
+  await by("mcp-check-result").getByText("上次检查未通过。").waitFor();
+  assert(
+    manualHttpPosts > 0,
+    "the projectless HTTP check reached its saved endpoint",
+  );
+  await by("mcp-back").click();
+  await by("mcp-add").click();
+  await by("mcp-server-name").fill("manual-stdio");
+  await by("mcp-stdio-command").fill("/usr/bin/false");
+  await by("mcp-save").click();
+  await by("mcp-server-manual-stdio").getByTestId("mcp-details").click();
+  assert(await by("mcp-check").isDisabled());
+  await visible(area, /STDIO MCP 服务需要已登记的项目作为工作目录/);
+
+  assert(
+    rejectedConnections.length > 0,
+    "the native request reached the loopback guard",
+  );
   assert.equal(await sha(), expected);
   assert.deepEqual(pageErrors, []);
   await writeFile(
@@ -568,7 +639,10 @@ int main(int argc, char **argv) {
         noRealCredentialOrKeychain: true,
         firstUseAndNoResultDistinct: true,
         localPreviewInstallAndExportActionHierarchy: true,
-        policyBeforeNotionContext7AndExternalProbe: true,
+        globalOperationsWithoutProjectEvenWithWorkspaceNetworkDenied: true,
+        rejectedProxyConnections: rejectedConnections.length,
+        manualHttpPosts,
+        localStdioNeedsRegisteredProject: true,
         missingGithubPat: true,
         importPreviewBeforeUpdateAndNoGrants: true,
         externalLocalPackageUnavailable: true,
@@ -578,7 +652,7 @@ int main(int argc, char **argv) {
     ) + "\n",
   );
   console.log(
-    "PASS native plugin UX polish: state diff, policy, visual actions, Google partial scope, restoration and catalog",
+    "PASS native plugin UX polish: projectless plugin operations, state diff, visual actions, Google partial scope, restoration and catalog",
   );
 } catch (error) {
   if (app) {
@@ -589,6 +663,13 @@ int main(int argc, char **argv) {
   }
   throw error;
 } finally {
-  if (app) await app.close();
-  await f.clean();
+  try {
+    if (app) await app.close();
+  } finally {
+    if (proxy.listening) {
+      for (const socket of proxySockets) socket.destroy();
+      await new Promise((resolve) => proxy.close(resolve));
+    }
+    await f.clean();
+  }
 }

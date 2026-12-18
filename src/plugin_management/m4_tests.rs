@@ -12,7 +12,6 @@ struct Fixture {
     _temp: TempDir,
     root: LocalDataRoot,
     store: ConfigStore,
-    repository: RepositoryBinding,
     source: std::path::PathBuf,
 }
 impl Fixture {
@@ -38,7 +37,6 @@ impl Fixture {
             _temp: temp,
             root,
             store,
-            repository,
             source,
         };
         fixture.skill("Original fixture");
@@ -66,13 +64,12 @@ impl Fixture {
         document(&self.snap()).unwrap().clone()
     }
     async fn preview(&self, version: &str) -> Result<Value, &'static str> {
-        external_preview(&self.store, &self.root, None, version, &self.local()).await
+        external_preview(&self.store, version, &self.local()).await
     }
     async fn install(&self, preview: &Value) -> Reply {
         external_install(
             &self.store,
             &self.root,
-            None,
             preview["version"].as_str().unwrap(),
             &self.local(),
             preview["package"]["id"].as_str().unwrap(),
@@ -135,7 +132,6 @@ async fn exact_preview_confirm_keeps_tools_off_then_revokes_mount_and_owned_row(
         external_set_tools(
             &f.store,
             &f.root,
-            &f.repository,
             &f.version(),
             "m4-fixture",
             "m4_reader",
@@ -144,38 +140,23 @@ async fn exact_preview_confirm_keeps_tools_off_then_revokes_mount_and_owned_row(
         .await,
         Err("invalid_external_tool_selection")
     );
-    let denied = external_probe(
+    // Preparing OAuth is a global configuration edit, independent of Shell deny.
+    let version_before_auth = f.version();
+    external_edit_auth(
         &f.store,
         &f.root,
-        &f.repository,
-        &f.version(),
+        &version_before_auth,
         "m4-fixture",
         "m4_reader",
+        ExternalAuthAction::OAuthPrepare,
+        None,
     )
-    .await
     .unwrap();
-    assert_eq!(denied["status"], "policy_denied");
-    assert_eq!(denied["diagnostic"], "plugin_network_denied");
-    assert_eq!(denied["tools"], json!([]));
-    let version_before_auth = f.version();
-    assert_eq!(
-        external_edit_auth(
-            &f.store,
-            &f.root,
-            Some(&f.repository),
-            &version_before_auth,
-            "m4-fixture",
-            "m4_reader",
-            ExternalAuthAction::OAuthPrepare,
-            None
-        ),
-        Err("plugin_network_denied")
-    );
-    assert_eq!(f.version(), version_before_auth);
-    assert_eq!(
+    assert_ne!(f.version(), version_before_auth);
+    assert!(matches!(
         f.config().mcp.servers["m4_reader"].transport,
-        McpTransport::StreamableHttp
-    );
+        McpTransport::OAuthHttp(_)
+    ));
 
     let digest = config.plugins.external["m4-fixture"].digest.as_str();
     let path = plugins::external_directory(&f.root, "m4-fixture", digest);
@@ -422,17 +403,12 @@ async fn external_explicit_public_probe_and_named_grant_live() {
         ),
     )
     .unwrap();
-    let base = source.snap();
-    let mut config = document(&base).unwrap().clone();
-    config.permissions.network = clew::permissions::NetworkPermission::Allow;
-    save(&source.store, &base, &config).unwrap();
     let preview = source.preview(&source.version()).await.unwrap();
     source.install(&preview).await.unwrap();
     let version = source.version();
     let probe = external_probe(
         &source.store,
         &source.root,
-        &source.repository,
         &version,
         "m4-fixture",
         "m4_reader",
@@ -455,7 +431,6 @@ async fn external_explicit_public_probe_and_named_grant_live() {
     external_set_tools(
         &source.store,
         &source.root,
-        &source.repository,
         &version,
         "m4-fixture",
         "m4_reader",

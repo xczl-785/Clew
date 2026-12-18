@@ -45,6 +45,7 @@ function fixture() {
   let consent = async () => true;
   let repo = "/synthetic/registered";
   let launch;
+  let reading;
   const handler = createMcpSettingsHandlers({
     owner: () => {
       const before = epoch;
@@ -62,18 +63,13 @@ function fixture() {
         },
       };
     },
-    settingsRepo: (id) => {
-      if (id === undefined) return undefined;
-      if (id === "registered" || id === "history-only")
-        return "/synthetic/registered";
-      throw Error("unknown_project");
-    },
     checkRepo: async (id) => {
       if (id !== "registered" || !repo) throw Error("mcp_project_required");
       return repo;
     },
     query: async (body) => {
       calls.push([body.op, body]);
+      if (body.op === "mcpSettings") await reading;
       if (body.op === "mcpWrite" && body.version !== settings.version)
         throw Error("version_conflict");
       return settings;
@@ -109,6 +105,9 @@ function fixture() {
     ...handler,
     calls,
     launch: () => launch,
+    pauseRead: (value) => {
+      reading = value;
+    },
     refresh: () => epoch++,
     settings: (s) => {
       settings = s;
@@ -213,16 +212,16 @@ test("global and historical-scope inventory/saves are passive and project paths 
     /mcp_project_required/,
   );
   await assert.rejects(
-    f.routes.mcpCheck(undefined, version, "online"),
+    f.routes.mcpCheck(undefined, version, "local"),
     /mcp_project_required/,
   );
   await assert.rejects(
-    f.routes.mcpCheck("/synthetic/other", version, "online"),
+    f.routes.mcpCheck("/synthetic/other", version, "local"),
     /mcp_project_required/,
   );
   assert.deepEqual(
     f.calls.map(([k]) => k),
-    ["mcpSettings", "mcpWrite"],
+    ["mcpSettings", "mcpWrite", "mcpSettings", "mcpSettings", "mcpSettings"],
   );
 });
 
@@ -230,8 +229,14 @@ test("STDIO check/enable host confirmation is cancel-safe and revalidates exact 
   const f = fixture();
   f.consent(async () => false);
   const enable = { action: "setEnabled", id: "local", enabled: true };
+  for (const project of [undefined, "history-only"]) {
+    await assert.rejects(
+      f.routes.mcpWrite(project, version, enable),
+      /mcp_project_required/,
+    );
+  }
   await assert.rejects(
-    f.routes.mcpWrite(undefined, version, enable),
+    f.routes.mcpWrite("registered", version, enable),
     /confirmation_cancelled/,
   );
   await assert.rejects(
@@ -240,14 +245,21 @@ test("STDIO check/enable host confirmation is cancel-safe and revalidates exact 
   );
   assert.deepEqual(
     f.calls.map(([k]) => k),
-    ["mcpSettings", "confirm", "mcpSettings", "confirm"],
+    [
+      "mcpSettings",
+      "mcpSettings",
+      "mcpSettings",
+      "confirm",
+      "mcpSettings",
+      "confirm",
+    ],
   );
   f.consent(async () => {
     f.settings({ version: newer, servers: [local] });
     return true;
   });
   await assert.rejects(
-    f.routes.mcpWrite(undefined, version, enable),
+    f.routes.mcpWrite("registered", version, enable),
     /version_conflict/,
   );
   const before = f.calls.length;
@@ -282,13 +294,13 @@ test("old document or replaced registered root cannot start probe after native c
 
 test("HTTP uses saved policy without STDIO dialog; one in-flight result stays fenced to its real close", async () => {
   const f = fixture();
-  const checking = f.routes.mcpCheck("registered", version, "online");
+  const checking = f.routes.mcpCheck("history-only", version, "online");
   await tick();
   assert.deepEqual(
     f.calls.map(([k]) => k),
     ["mcpSettings", "probe"],
   );
-  assert.equal(f.calls[1][1].repo, "/synthetic/registered");
+  assert.equal("repo" in f.calls[1][1], false);
   assert.equal(f.calls[1][1].version, version);
   await assert.rejects(
     f.routes.mcpCheck("registered", version, "online"),
@@ -303,6 +315,23 @@ test("HTTP uses saved policy without STDIO dialog; one in-flight result stays fe
   );
   f.launch().c.resolve();
   await tick();
+});
+
+test("a project detach does not cancel global HTTP discovery while loading its saved transport", async () => {
+  const f = fixture();
+  const reading = deferred();
+  f.pauseRead(reading.promise);
+  const checking = f.routes.mcpCheck("registered", version, "online");
+  await f.cancel("registered");
+  reading.resolve();
+  await tick();
+  const flight = f.launch();
+  await f.cancel("registered");
+  assert(!f.calls.some(([k]) => k === "EOF"));
+  const actual = { ...result, cleanup: "transportClosed" };
+  flight.r.resolve(actual);
+  flight.c.resolve();
+  assert.deepEqual(await checking, actual);
 });
 
 test("navigation/closure cancels only its owned probe, awaits close, and never adopts stale status", async () => {
@@ -332,7 +361,7 @@ test("a late native yes cannot open the browser after its login owner fails", as
   f.settings({ version, servers: [{ ...online, authorization: "signedOut" }] });
   const modal = deferred();
   f.consent(() => modal.promise);
-  const login = f.routes.mcpLogin("registered", version, "online");
+  const login = f.routes.mcpLogin(undefined, version, "online");
   const failed = assert.rejects(login, /oauth_timeout/);
   await tick();
   const owner = f.launch();
@@ -369,7 +398,7 @@ test("resource grant is a strict setting and resource-only STDIO still needs nat
     version,
     servers: [{ ...local, enabledTools: [], allowResources: true }],
   });
-  const enabled = await f.routes.mcpWrite(undefined, version, {
+  const enabled = await f.routes.mcpWrite("registered", version, {
     action: "setEnabled",
     id: "local",
     enabled: true,
@@ -439,7 +468,7 @@ test("OAuth handoff never switches ownership between a plugin and a same-name ma
   };
   f.settings({ version, servers: [collision] });
   await assert.rejects(
-    f.startPluginLogin("registered", version, "clew_notion", "notion"),
+    f.startPluginLogin(version, "clew_notion", "notion"),
     /mcp_plugin_owner_mismatch/,
   );
   assert.equal(f.calls.filter(([op]) => op === "login-private-pipe").length, 0);
@@ -457,15 +486,9 @@ test("OAuth handoff never switches ownership between a plugin and a same-name ma
     f.routes.mcpLogout("registered", version, "clew_notion"),
     /mcp_plugin_managed/,
   );
-  const result = f.startPluginLogin(
-    "registered",
-    version,
-    "clew_notion",
-    "notion",
-  );
+  const result = f.startPluginLogin(version, "clew_notion", "notion");
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(f.calls.find(([op]) => op === "login-private-pipe")[1], {
-    repo: "/synthetic/registered",
     version,
     id: "clew_notion",
     pluginId: "notion",

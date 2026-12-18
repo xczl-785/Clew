@@ -659,8 +659,8 @@ impl ToolRegistry {
         u64,
     )> {
         // Never use current_permissions(): Full Access and action-local grants
-        // cannot widen the owner snapshot. A restricted, offline native server
-        // does not require the HTTP transport's network privilege.
+        // cannot widen the owner snapshot. The allowed HTTP transport is not
+        // a network grant to the repository's sandboxed processes.
         if self.repository.permissions().is_unrestricted() {
             return None;
         }

@@ -437,7 +437,7 @@ export type McpProbeFlight = {
 
 export function startMcpProbe(
   file: string,
-  request: { repo: string; version: string; id: string },
+  request: { repo?: string; version: string; id: string },
 ): McpProbeFlight {
   const { repo, version, id } = request;
   const input = Buffer.from(
@@ -512,14 +512,13 @@ export function startMcpProbe(
 // The public renderer never receives these frames or a transport handle.
 export function startMcpLogin(
   file: string,
-  request: { repo: string; version: string; id: string; pluginId?: string },
+  request: { version: string; id: string; pluginId?: string },
   open: (url: string) => Promise<void>,
 ): McpProbeFlight {
-  const { repo, version, id, pluginId } = request;
+  const { version, id, pluginId } = request;
   const input = Buffer.from(
     JSON.stringify({
       op: "mcpLogin",
-      repo,
       version,
       id,
       ...(pluginId === undefined ? {} : { pluginId }),

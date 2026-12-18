@@ -205,7 +205,7 @@ try {
   await take("clew-m4-external-detail.png");
   await button("发现工具").click();
   await area
-    .getByText("当前项目禁止联网。未发出请求。", { exact: true })
+    .getByText(/无法解析服务域名|DNS 未返回可校验|未返回工具|未能通过代理/)
     .waitFor();
   assert.equal(await button("保存工具白名单").count(), 0);
   await button("配置服务认证").click();

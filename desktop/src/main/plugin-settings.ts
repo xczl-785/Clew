@@ -10,18 +10,16 @@ import type { ProtectedKeyInput } from "./credential-input.ts";
 
 type RecordValue = Record<string, unknown>;
 type Options = {
-  resolveRepo: (project: unknown) => string | undefined;
-  checkRepo: (project: string) => Promise<string>;
+  cliExcludedRepos(): string[];
   owner: () => unknown;
   query: (body: RecordValue) => Promise<unknown>;
   startOAuth: (
-    project: string,
     version: string,
     server: string,
     pluginId: string,
   ) => Promise<unknown>;
   cancelOAuth: (
-    project: string,
+    project: undefined,
     version: string,
     server: string,
   ) => Promise<void>;
@@ -35,7 +33,6 @@ type OAuthTicket = {
   attemptId: string;
   server?: string;
   version: string;
-  project: string;
   cancelled: boolean;
 };
 const actions: PluginAction[] = [
@@ -103,7 +100,6 @@ const ghStates = [
   "notAuthenticated",
   "authenticated",
   "unavailable",
-  "networkDenied",
 ] as const;
 const authorizationStates = [
   "signedOut",
@@ -381,21 +377,16 @@ export function visiblePluginSnapshot(raw: unknown): PluginSettings {
 }
 
 export function createPluginSettingsHandlers(deps: Options) {
-  const snapshot = async (repo: string | undefined) =>
-    visiblePluginSnapshot(await deps.query({ op: "pluginsSettings", repo }));
+  const snapshot = async () =>
+    visiblePluginSnapshot(await deps.query({ op: "pluginsSettings" }));
   const owned = (owner: unknown) => {
     if (owner !== deps.owner()) throw Error("confirmation_cancelled");
   };
-  const scope = (repo: string | undefined, version: string, pluginId: string) =>
-    JSON.stringify(["plugin_credential", repo ?? null, version, pluginId]);
+  const scope = (version: string, pluginId: string) =>
+    JSON.stringify(["plugin_credential", version, pluginId]);
 
-  async function installed(
-    owner: unknown,
-    repo: string | undefined,
-    version: string,
-    pluginId: string,
-  ) {
-    const current = await snapshot(repo);
+  async function installed(owner: unknown, version: string, pluginId: string) {
+    const current = await snapshot();
     owned(owner);
     if (current.version !== version) throw Error("version_conflict");
     const item = current.items.find(
@@ -407,22 +398,21 @@ export function createPluginSettingsHandlers(deps: Options) {
 
   let oauth: OAuthTicket | undefined;
   return {
-    async pluginsSettings(project: unknown, ...extra: unknown[]) {
+    async pluginsSettings(_project: unknown, ...extra: unknown[]) {
       if (extra.length) throw invalid();
       const owner = deps.owner();
-      const result = await snapshot(deps.resolveRepo(project));
+      const result = await snapshot();
       owned(owner);
       return result;
     },
     async pluginsWrite(
-      project: unknown,
+      _project: unknown,
       revision: unknown,
       rawId: unknown,
       rawAction: unknown,
       ...extra: unknown[]
     ) {
       const owner = deps.owner(),
-        repo = deps.resolveRepo(project),
         version = text(revision, 256);
       const pluginId = id(rawId),
         action = state(rawAction, actions);
@@ -430,13 +420,12 @@ export function createPluginSettingsHandlers(deps: Options) {
         throw invalid();
       const request: RecordValue = {
         op: "pluginsWrite",
-        repo,
         version,
         pluginId,
         action,
       };
       if (action === "set_options") {
-        const item = await installed(owner, repo, version, pluginId);
+        const item = await installed(owner, version, pluginId);
         request.options = optionsDraft(extra[0], item.options);
       }
       if (action !== "credential_save") {
@@ -444,10 +433,10 @@ export function createPluginSettingsHandlers(deps: Options) {
         owned(owner);
         return result;
       }
-      const item = await installed(owner, repo, version, pluginId);
+      const item = await installed(owner, version, pluginId);
       if (!usesProtectedKey(item.authKind)) throw invalid();
       const field = deps.protectedInput(),
-        target = scope(repo, version, pluginId);
+        target = scope(version, pluginId);
       let saved = false;
       try {
         request.secret = await field.consume(target);
@@ -462,50 +451,61 @@ export function createPluginSettingsHandlers(deps: Options) {
       }
     },
     async pluginsCheck(
-      project: unknown,
-      revision: unknown,
-      rawId: unknown,
-      ...extra: unknown[]
-    ) {
-      if (extra.length || typeof project !== "string") throw invalid();
-      const owner = deps.owner(),
-        version = text(revision, 256),
-        pluginId = id(rawId);
-      const repo = await deps.checkRepo(project);
-      owned(owner);
-      const result = visiblePluginSnapshot(
-        await deps.query({ op: "pluginsCheck", repo, version, pluginId }),
-      );
-      owned(owner);
-      return result;
-    },
-    async pluginsGhStatus(
-      project: unknown,
+      _project: unknown,
       revision: unknown,
       rawId: unknown,
       ...extra: unknown[]
     ) {
       if (extra.length) throw invalid();
       const owner = deps.owner(),
-        repo = deps.resolveRepo(project),
         version = text(revision, 256),
         pluginId = id(rawId);
-      const item = await installed(owner, repo, version, pluginId);
+      owned(owner);
+      const excludedRepos =
+        pluginId === "google-workspace" ? deps.cliExcludedRepos() : [];
+      const result = visiblePluginSnapshot(
+        await deps.query({
+          op: "pluginsCheck",
+          ...(excludedRepos.length ? { excludedRepos } : {}),
+          version,
+          pluginId,
+        }),
+      );
+      owned(owner);
+      return result;
+    },
+    async pluginsGhStatus(
+      _project: unknown,
+      revision: unknown,
+      rawId: unknown,
+      ...extra: unknown[]
+    ) {
+      if (extra.length) throw invalid();
+      const owner = deps.owner(),
+        version = text(revision, 256),
+        pluginId = id(rawId);
+      const item = await installed(owner, version, pluginId);
       if (!item.localCli || item.authKind !== "requiredKey") throw invalid();
+      const excludedRepos = deps.cliExcludedRepos();
       const result = record(
-        await deps.query({ op: "pluginsGhStatus", repo, version, pluginId }),
+        await deps.query({
+          op: "pluginsGhStatus",
+          ...(excludedRepos.length ? { excludedRepos } : {}),
+          version,
+          pluginId,
+        }),
       );
       owned(owner);
       return { status: state(result.status, ghStates) };
     },
     async pluginsOAuthStart(
-      project: unknown,
+      _project: unknown,
       revision: unknown,
       rawId: unknown,
       rawAttempt: unknown,
       ...extra: unknown[]
     ) {
-      if (extra.length || typeof project !== "string") throw invalid();
+      if (extra.length) throw invalid();
       const owner = deps.owner(),
         version = text(revision, 256),
         pluginId = id(rawId),
@@ -515,13 +515,11 @@ export function createPluginSettingsHandlers(deps: Options) {
       const ticket: OAuthTicket = {
         attemptId,
         version,
-        project,
         cancelled: false,
       };
       oauth = ticket;
       try {
-        const repo = await deps.checkRepo(project);
-        const item = await installed(owner, repo, version, pluginId);
+        const item = await installed(owner, version, pluginId);
         if (
           item.authKind !== "oauth" ||
           !item.mcp ||
@@ -532,10 +530,10 @@ export function createPluginSettingsHandlers(deps: Options) {
           throw invalid();
         if (ticket.cancelled) throw Error("oauth_cancelled");
         ticket.server = item.mcp.id;
-        await deps.startOAuth(project, version, ticket.server, item.id);
+        await deps.startOAuth(version, ticket.server, item.id);
         owned(owner);
         if (ticket.cancelled) throw Error("oauth_cancelled");
-        const result = await snapshot(repo);
+        const result = await snapshot();
         owned(owner);
         return result;
       } finally {
@@ -548,10 +546,10 @@ export function createPluginSettingsHandlers(deps: Options) {
       if (oauth?.attemptId !== attemptId) return;
       oauth.cancelled = true;
       if (oauth.server)
-        await deps.cancelOAuth(oauth.project, oauth.version, oauth.server);
+        await deps.cancelOAuth(undefined, oauth.version, oauth.server);
     },
     async pluginProtectedKeyMount(
-      project: unknown,
+      _project: unknown,
       revision: unknown,
       rawId: unknown,
       fieldId: unknown,
@@ -560,16 +558,15 @@ export function createPluginSettingsHandlers(deps: Options) {
     ) {
       if (extra.length) throw invalid();
       const owner = deps.owner(),
-        repo = deps.resolveRepo(project),
         version = text(revision, 256),
         pluginId = id(rawId);
-      const item = await installed(owner, repo, version, pluginId);
+      const item = await installed(owner, version, pluginId);
       if (!usesProtectedKey(item.authKind)) throw invalid();
       // The existing native WebContents validates field identity and viewport bounds.
       return deps
         .protectedInput()
         .mount(
-          scope(repo, version, pluginId),
+          scope(version, pluginId),
           fieldId,
           bounds,
           item.authKind === "requiredKey" ? "pat" : "apiKey",

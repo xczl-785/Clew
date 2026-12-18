@@ -494,8 +494,7 @@ export type PluginGhStatus =
   | "notInstalled"
   | "notAuthenticated"
   | "authenticated"
-  | "unavailable"
-  | "networkDenied";
+  | "unavailable";
 export type PluginOptionValue = boolean | string[];
 export type PluginOption = {
   id: string;
@@ -1109,7 +1108,7 @@ export interface DesktopAPI {
     bounds: { x: number; y: number; width: number; height: number },
   ): Promise<{ ready: boolean; hasValue: boolean }>;
   pluginsExternalOAuthStart(
-    projectId: string,
+    projectId: string | undefined,
     version: string,
     pluginId: string,
     serverId: string,
@@ -1117,13 +1116,13 @@ export interface DesktopAPI {
   ): Promise<PluginSettings>;
   pluginsExternalOAuthCancel(attempt: string): Promise<void>;
   pluginsExternalProbe(
-    projectId: string,
+    projectId: string | undefined,
     version: string,
     pluginId: string,
     serverId: string,
   ): Promise<ExternalProbe>;
   pluginsExternalSetTools(
-    projectId: string,
+    projectId: string | undefined,
     version: string,
     pluginId: string,
     serverId: string,
@@ -1150,7 +1149,7 @@ export interface DesktopAPI {
     options?: Record<string, PluginOptionValue>,
   ): Promise<PluginSettings>;
   pluginsOAuthStart(
-    projectId: string,
+    projectId: string | undefined,
     version: string,
     pluginId: string,
     attemptId: string,
@@ -1162,7 +1161,7 @@ export interface DesktopAPI {
     pluginId: string,
   ): Promise<{ status: PluginGhStatus }>;
   pluginsCheck(
-    projectId: string,
+    projectId: string | undefined,
     version: string,
     pluginId: string,
   ): Promise<PluginSettings>;
@@ -1181,12 +1180,12 @@ export interface DesktopAPI {
     edit: McpEdit,
   ): Promise<McpSettings>;
   mcpCheck(
-    projectId: string,
+    projectId: string | undefined,
     version: string,
     id: string,
   ): Promise<McpProbeReport>;
   mcpLogin(
-    projectId: string,
+    projectId: string | undefined,
     version: string,
     id: string,
   ): Promise<McpSettings>;
@@ -1195,7 +1194,11 @@ export interface DesktopAPI {
     version: string,
     id: string,
   ): Promise<McpSettings>;
-  mcpCancelLogin(projectId: string, version: string, id: string): Promise<void>;
+  mcpCancelLogin(
+    projectId: string | undefined,
+    version: string,
+    id: string,
+  ): Promise<void>;
   modelSettings(projectId?: string): Promise<ModelSetup>;
   chatgptLogin(
     projectId: string | undefined,

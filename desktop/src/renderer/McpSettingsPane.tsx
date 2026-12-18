@@ -25,18 +25,19 @@ type Check = { id: string; version: string; report: McpProbeReport };
 type Pending = "read" | "write" | "check" | "login" | "logout";
 type Authorization = NonNullable<Server["authorization"]>;
 type LoginAttempt = {
-  projectId: string;
   version: string;
   id: string;
   cancelling: boolean;
 };
 type AuthorizationActions = {
-  projectReady: boolean;
   attempt: LoginAttempt | undefined;
   login: (id: string) => void;
   cancel: () => void;
   logout: (id: string) => void;
 };
+
+export const stdioProjectRequired =
+  "本地 STDIO MCP 服务需要已登记的项目作为工作目录。请在工作台通过「打开文件夹」登记项目后重试。";
 
 const toolLimit = 32;
 const manualServerLimit = 8;
@@ -88,8 +89,7 @@ function operationError(error: unknown, operation: Pending) {
     return st("该配置路径受保护，未写入任何更改。");
   if (errorHas(error, "mcp_policy_unavailable"))
     return st("无法读取工作区的有效权限，本次没有连接。");
-  if (errorHas(error, "mcp_project_required"))
-    return st("请从工作台打开项目文件夹，再检查此服务。");
+  if (errorHas(error, "mcp_project_required")) return st(stdioProjectRequired);
   if (errorHas(error, "mcp_probe_timeout"))
     return st("检查未在限时内完成。不会将此服务标为可用。");
   if (errorHas(error, "mcp_server_not_found"))
@@ -101,7 +101,7 @@ function operationError(error: unknown, operation: Pending) {
   )
     return st("配置或检查正被使用，请稍后重试。");
   if (errorHas(error, "oauth_policy_denied"))
-    return st("本次授权不符合当前工作区权限或服务的安全要求，未继续。");
+    return st("本次授权不符合服务的连接安全要求，未继续。");
   if (errorHas(error, "oauth_storage") || errorHas(error, "oauth_unsupported"))
     return st("本机受保护的授权存储不可用。");
   if (errorHas(error, "oauth_timeout")) return st("等待授权超时，可重试。");
@@ -147,11 +147,18 @@ function resourceCapability(report?: McpProbeReport) {
     : undefined;
 }
 
-function checkDescription(report: McpProbeReport) {
+function checkDescription(
+  report: McpProbeReport,
+  transport: Server["transport"],
+) {
   if (report.cleanup === "unconfirmed")
     return st("本次没有确认连接或进程已关闭，不会将服务标为可用。");
   if (report.status === "policyDenied")
-    return st("检查未获得当前工作区的权限。没有提高权限或绕过限制。");
+    return st(
+      transport === "stdio"
+        ? "检查未获得当前工作区的权限。没有提高权限或绕过限制。"
+        : "检查未通过服务连接的安全要求。请核对服务地址或连接设置。",
+    );
   if (report.status === "unsupportedPlatform")
     return st("此平台不支持运行该传输。");
   if (report.status === "unavailable")
@@ -216,8 +223,7 @@ function AuthorizationButton({
       className="cba-settings-secondary cba-mcp-auth-action"
       aria-label={label + " " + id}
       data-testid={(attempt ? "mcp-oauth-cancel-" : "mcp-authenticate-") + id}
-      disabled={attempt ? attempt.cancelling : working || !actions.projectReady}
-      title={!actions.projectReady ? st("请先从工作台打开工作区") : undefined}
+      disabled={attempt ? attempt.cancelling : working}
       onClick={attempt ? actions.cancel : () => actions.login(id)}
     >
       {label}
@@ -699,11 +705,9 @@ function ServerDetails({
             <p className="cba-mcp-note">
               {loginAttempt
                 ? st("请在系统浏览器完成授权，或在这里取消。")
-                : !projectId && authorization !== "authorized"
-                  ? st("打开已登记的工作区后，才能开始授权。")
-                  : authorization === "authorized"
-                    ? st("授权已存于本机，不代表服务已连接。")
-                    : st("授权不调用工具，也不启用服务。")}
+                : authorization === "authorized"
+                  ? st("授权已存于本机，不代表服务已连接。")
+                  : st("授权不调用工具，也不启用服务。")}
             </p>
           </div>
           <div className="cba-mcp-controls">
@@ -738,12 +742,12 @@ function ServerDetails({
           <div>
             <h3>{st("检查与工具")}</h3>
             <p className="cba-mcp-note">
-              {!projectId
-                ? st("打开已登记的工作区后，才能检查连接。")
+              {server.transport === "stdio" && !projectId
+                ? st(stdioProjectRequired)
                 : pending === "check"
                   ? st("正在检查连接…")
                   : report
-                    ? checkDescription(report)
+                    ? checkDescription(report, server.transport)
                     : st(
                         "检查只核对服务声明和工具目录，不调用工具、不访问资源。",
                       )}
@@ -752,7 +756,11 @@ function ServerDetails({
           <button
             type="button"
             className="cba-settings-secondary"
-            disabled={working || !projectId || view === "remove"}
+            disabled={
+              working ||
+              (server.transport === "stdio" && !projectId) ||
+              view === "remove"
+            }
             data-testid="mcp-check"
             onClick={check}
           >
@@ -1173,7 +1181,7 @@ export function McpSettingsPane({
   }
 
   function check(id: string) {
-    if (!snapshot || !projectId) return;
+    if (!snapshot) return;
     const version = snapshot.version;
     const hasAuthorization = snapshot.servers.some(
       (row) => row.id === id && row.authorization !== undefined,
@@ -1211,9 +1219,8 @@ export function McpSettingsPane({
   }
 
   function login(id: string) {
-    if (!snapshot || !projectId || busy.current) return;
+    if (!snapshot || busy.current) return;
     const attempt = {
-      projectId,
       version: snapshot.version,
       id,
       cancelling: false,
@@ -1223,7 +1230,7 @@ export function McpSettingsPane({
       activeLogin.current = attempt;
       setLoginAttempt(attempt);
       try {
-        const next = await api.mcpLogin(attempt.projectId, attempt.version, id);
+        const next = await api.mcpLogin(undefined, attempt.version, id);
         acceptAuthorization(next, id);
       } finally {
         if (activeLogin.current === attempt) activeLogin.current = undefined;
@@ -1239,7 +1246,7 @@ export function McpSettingsPane({
     setLoginAttempt({ ...attempt });
     // Only the login resolution/its protected snapshot can settle the UI.
     void api
-      .mcpCancelLogin(attempt.projectId, attempt.version, attempt.id)
+      .mcpCancelLogin(undefined, attempt.version, attempt.id)
       .catch(() => {
         if (!alive.current || activeLogin.current !== attempt) return;
         attempt.cancelling = false;
@@ -1266,7 +1273,6 @@ export function McpSettingsPane({
   }
 
   const authorizationActions: AuthorizationActions = {
-    projectReady: !!projectId,
     attempt: loginAttempt,
     login,
     cancel: cancelLogin,

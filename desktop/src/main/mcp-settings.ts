@@ -7,7 +7,8 @@ import type {
 import type { McpProbeFlight } from "./transport.ts";
 
 type Obj = Record<string, unknown>;
-type ProbeRequest = { repo: string; version: string; id: string };
+type ProbeRequest = { repo?: string; version: string; id: string };
+type CheckAttempt = { projectId?: string; cancelled: boolean };
 type Intent = "check" | "enable";
 type Owner = {
   valid(): boolean;
@@ -20,7 +21,6 @@ type Owner = {
 };
 type Dependencies = {
   owner(): Owner;
-  settingsRepo(projectId: unknown): string | undefined;
   checkRepo(projectId: string): Promise<string>;
   query(request: Obj): Promise<unknown>;
   startProbe(request: ProbeRequest): McpProbeFlight;
@@ -319,11 +319,9 @@ export function checkedMcpAuthorizationUrl(raw: string): URL {
 }
 
 export function createMcpSettingsHandlers(deps: Dependencies) {
-  let checking: { projectId: string; cancelled: boolean } | undefined;
-  let login:
-    | { projectId: string; version: string; id: string; cancelled: boolean }
-    | undefined;
-  let flight: { projectId: string; ticket: McpProbeFlight } | undefined;
+  let checking: CheckAttempt | undefined;
+  let login: { version: string; id: string; cancelled: boolean } | undefined;
+  let flight: { projectId?: string; ticket: McpProbeFlight } | undefined;
   let confirming = false;
 
   const assertOwner = (owner: Owner) => {
@@ -335,8 +333,7 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
       (projectId === undefined || checking.projectId === projectId)
     )
       checking.cancelled = true;
-    if (login && (projectId === undefined || login.projectId === projectId))
-      login.cancelled = true;
+    if (login && projectId === undefined) login.cancelled = true;
     if (flight && (projectId === undefined || flight.projectId === projectId)) {
       flight.ticket.cancel();
       return flight.ticket.closed;
@@ -355,10 +352,10 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
       confirming = false;
     }
   }
-  const snapshot = async (repo: string | undefined) =>
-    visibleSnapshot(await deps.query({ op: "mcpSettings", repo }));
-  async function saved(repo: string | undefined, version: string, id: string) {
-    const state = await snapshot(repo);
+  const snapshot = async () =>
+    visibleSnapshot(await deps.query({ op: "mcpSettings" }));
+  async function saved(version: string, id: string) {
+    const state = await snapshot();
     if (state.version !== version) throw Error("version_conflict");
     const selected = state.servers.find((server) => server.id === id);
     if (!selected) throw Error("mcp_server_not_found");
@@ -367,19 +364,16 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
 
   // Only the trusted plugin route can provide an expected plugin owner.
   async function loginServer(
-    rawProject: unknown,
     rawVersion: unknown,
     rawId: unknown,
     pluginId?: string,
     expectedOwner?: string,
   ) {
-    if (typeof rawProject !== "string") throw Error("mcp_project_required");
-    const projectId = rawProject;
     const version = revision(rawVersion),
       id = name(rawId),
       owner = deps.owner();
     if (checking || login || flight) throw Error("mcp_check_in_progress");
-    const request = { projectId, version, id, cancelled: false };
+    const request = { version, id, cancelled: false };
     login = request;
     let browserHandoffLive = true;
     const current = () => {
@@ -391,10 +385,8 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
       if (!browserHandoffLive) throw Error("oauth_cancelled");
     };
     try {
-      const repo = await deps.checkRepo(projectId);
-      current();
       const owned = async () => {
-        const state = await saved(repo, version, id);
+        const state = await saved(version, id);
         if (
           expectedOwner ? state.owner !== expectedOwner : managed(state.owner)
         )
@@ -402,20 +394,19 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
         return state;
       };
       const state = await owned();
-      if (!state.authorization) throw Error("oauth_invalid_configuration");
+      if (state.transport !== "streamable_http" || !state.authorization)
+        throw Error("oauth_invalid_configuration");
       if (state.authorization === "authorized")
         throw Error("oauth_already_authorized");
       if (state.authorization === "unavailable") throw Error("oauth_storage");
       current();
       const checked = async () => {
         currentBrowser();
-        if (repo !== (await deps.checkRepo(projectId)))
-          throw Error("mcp_project_required");
         await owned();
         currentBrowser();
       };
       const started = deps.startLogin(
-        { repo, version, id, ...(pluginId === undefined ? {} : { pluginId }) },
+        { version, id, ...(pluginId === undefined ? {} : { pluginId }) },
         async (url) => {
           current();
           const safe = checkedMcpAuthorizationUrl(url);
@@ -430,7 +421,7 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
           current();
         },
       );
-      flight = { projectId, ticket: started };
+      flight = { ticket: started };
       void started.closed.then(() => {
         browserHandoffLive = false;
         if (flight?.ticket === started) flight = undefined;
@@ -438,9 +429,6 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
       const result = visibleSnapshot(await started.result);
       current();
       if (result.version !== version) throw Error("version_conflict");
-      if (repo !== (await deps.checkRepo(projectId)))
-        throw Error("mcp_project_required");
-      current();
       return result;
     } finally {
       browserHandoffLive = false;
@@ -449,10 +437,10 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
   }
 
   const routes = {
-    mcpSettings: async (projectId: unknown, ...extra: unknown[]) => {
+    mcpSettings: async (_projectId: unknown, ...extra: unknown[]) => {
       if (extra.length) throw invalid();
       const owner = deps.owner();
-      const data = await snapshot(deps.settingsRepo(projectId));
+      const data = await snapshot();
       assertOwner(owner);
       return data;
     },
@@ -464,36 +452,46 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
     ) => {
       if (extra.length) throw invalid();
       const owner = deps.owner();
-      const repo = deps.settingsRepo(projectId);
+      let repo: string | undefined;
       const version = revision(rawVersion);
       const edit = checkedMcpEdit(rawEdit);
       if (edit.action === "setEnabled" && edit.enabled) {
-        const state = await saved(repo, version, edit.id);
+        const state = await saved(version, edit.id);
         assertOwner(owner);
         if (!state.enabled && state.transport === "stdio") {
           if (!state.enabledTools.length && !state.allowResources)
             throw Error("mcp_tools_required");
+          if (typeof projectId !== "string")
+            throw Error("mcp_project_required");
+          repo = await deps.checkRepo(projectId);
           await ask(owner, "enable", state.id);
+          if (repo !== (await deps.checkRepo(projectId)))
+            throw Error("mcp_project_required");
         }
       }
       assertOwner(owner);
       // The confirmation authorizes exactly the saved version, not whatever
       // another writer might replace while the dialog is showing.
       return visibleSnapshot(
-        await deps.query({ op: "mcpWrite", repo, version, edit }),
+        await deps.query({
+          op: "mcpWrite",
+          ...(repo ? { repo } : {}),
+          version,
+          edit,
+        }),
       );
     },
     mcpLogin: async (
-      project: unknown,
+      _project: unknown,
       version: unknown,
       id: unknown,
       ...extra: unknown[]
     ) => {
       if (extra.length) throw invalid();
-      return loginServer(project, version, id);
+      return loginServer(version, id);
     },
     mcpCancelLogin: async (
-      rawProject: unknown,
+      _project: unknown,
       rawVersion: unknown,
       rawId: unknown,
       ...extra: unknown[]
@@ -502,33 +500,28 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
       const version = revision(rawVersion),
         id = name(rawId);
       const attempt = login;
-      if (
-        attempt &&
-        attempt.projectId === rawProject &&
-        attempt.version === version &&
-        attempt.id === id
-      )
-        await cancel(attempt.projectId);
+      if (attempt && attempt.version === version && attempt.id === id)
+        await cancel();
     },
     mcpLogout: async (
-      projectId: unknown,
+      _projectId: unknown,
       rawVersion: unknown,
       rawId: unknown,
       ...extra: unknown[]
     ) => {
       if (extra.length) throw invalid();
-      const owner = deps.owner(),
-        repo = deps.settingsRepo(projectId);
+      const owner = deps.owner();
       const version = revision(rawVersion),
         id = name(rawId);
-      const state = await saved(repo, version, id);
+      const state = await saved(version, id);
       if (managed(state.owner)) throw Error("mcp_plugin_managed");
-      if (!state.authorization) throw Error("oauth_invalid_configuration");
+      if (state.transport !== "streamable_http" || !state.authorization)
+        throw Error("oauth_invalid_configuration");
       assertOwner(owner);
       // Login completion is separately fenced by the authoritative local vault.
-      if (login?.id === id) void cancel(login.projectId);
+      if (login?.id === id) void cancel();
       return visibleSnapshot(
-        await deps.query({ op: "mcpLogout", repo, version, id }),
+        await deps.query({ op: "mcpLogout", version, id }),
       );
     },
     mcpCheck: async (
@@ -538,37 +531,49 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
       ...extra: unknown[]
     ) => {
       if (extra.length) throw invalid();
-      if (typeof rawProject !== "string") throw Error("mcp_project_required");
-      const projectId = rawProject;
+      const projectId = typeof rawProject === "string" ? rawProject : undefined;
       const version = revision(rawVersion);
       const id = name(rawId);
       const owner = deps.owner();
       if (checking || flight || login) throw Error("mcp_check_in_progress");
-      const request = { projectId, cancelled: false };
+      const request: CheckAttempt = { cancelled: false };
       checking = request;
       const current = () => {
         if (request.cancelled) throw Error("confirmation_cancelled");
         assertOwner(owner);
       };
       try {
-        const repo = await deps.checkRepo(projectId);
-        current();
-        const state = await saved(repo, version, id);
+        const state = await saved(version, id);
         current();
         if (state.transport === "guided_cli" || externalManaged(state.owner))
           throw Error("mcp_plugin_managed");
-        if (state.transport === "stdio") await ask(owner, "check", state.id);
-        if (repo !== (await deps.checkRepo(projectId)))
-          throw Error("mcp_project_required");
+        // Only a saved local command gets a project path. The renderer
+        // cannot supply a destination or LAN/STDIO execution authority.
+        let repo: string | undefined;
+        const registered = async () => {
+          if (projectId === undefined) throw Error("mcp_project_required");
+          return deps.checkRepo(projectId);
+        };
+        if (state.transport === "stdio") {
+          request.projectId = projectId;
+          repo = await registered();
+          await ask(owner, "check", state.id);
+          if (repo !== (await registered()))
+            throw Error("mcp_project_required");
+        }
         current();
-        const started = deps.startProbe({ repo, version, id });
-        flight = { projectId, ticket: started };
+        const started = deps.startProbe({
+          ...(repo ? { repo } : {}),
+          version,
+          id,
+        });
+        flight = { projectId: repo ? projectId : undefined, ticket: started };
         void started.closed.then(() => {
           if (flight?.ticket === started) flight = undefined;
         });
         const report = visibleReport(await started.result);
         current();
-        if (repo !== (await deps.checkRepo(projectId)))
+        if (repo !== undefined && repo !== (await registered()))
           throw Error("mcp_project_required");
         current();
         if (
@@ -588,23 +593,17 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
   return {
     routes,
     cancel,
-    startPluginLogin(
-      project: string,
-      version: string,
-      server: string,
-      pluginId: string,
-    ) {
+    startPluginLogin(version: string, server: string, pluginId: string) {
       const id = name(pluginId, 96);
-      return loginServer(project, version, server, id, "plugin:" + id);
+      return loginServer(version, server, id, "plugin:" + id);
     },
     startExternalPluginLogin(
-      project: string,
       version: string,
       server: string,
       pluginId: string,
     ) {
       const id = name(pluginId, 96);
-      return loginServer(project, version, server, id, "external-plugin:" + id);
+      return loginServer(version, server, id, "external-plugin:" + id);
     },
   };
 }

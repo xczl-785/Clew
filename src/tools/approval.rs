@@ -419,8 +419,7 @@ impl ToolRegistry {
         uses_network: bool,
     ) -> Result<PermissionRequestScope, ApprovalError> {
         let base = self.repository.permissions();
-        let network = base.network() == NetworkPermission::Allow;
-        if base.is_unrestricted() || (uses_network && !network) {
+        if base.is_unrestricted() {
             return Err(ApprovalError::Forbidden);
         }
         Ok(PermissionRequestScope {
@@ -431,7 +430,9 @@ impl ToolRegistry {
             } else {
                 base.readwrite().to_vec()
             },
-            network,
+            // Report the actual transport capability to the call approver.
+            // This does not grant network access to shell or native launchers.
+            network: uses_network || base.network() == NetworkPermission::Allow,
             unrestricted: false,
         })
     }

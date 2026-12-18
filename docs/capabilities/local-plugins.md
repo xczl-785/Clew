@@ -22,8 +22,9 @@ the Manage menu stay available in either filter.
 The GitHub toolset picker and read-only switch update a named local tool allowlist
 as well as [GitHub's documented optional request headers](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md#optional-headers). The GitHub CLI status
 button explicitly runs the installed CLI's read-only auth check for GitHub.com;
-it can contact GitHub under the project's existing network policy. It does not
-show, export, or import a CLI token. A PAT's actual permissions still apply. The
+it can contact GitHub without a registered project. Like the Google readiness
+check, it excludes executables under registered project roots and the Clew
+data directory. It does not show, export, or import a CLI token. A PAT's actual permissions still apply. The
 [Notion writing toggle limits access to specific documented editing tools](https://developers.notion.com/guides/mcp/tools-faqs), not all server tools or
 silent approval. Use Notion's own connection settings to revoke access remotely;
 Clew's disconnect ends the saved local authorization. Notion OAuth uses the
@@ -32,18 +33,14 @@ platforms supported in [MCP-006](mcp-client.md#mcp-006-http-oauth-显式授权).
 - Install enables the packaged Skill independently of setup, authorization expiry,
   and remote connectivity. An installed plugin that still needs a credential
   clearly says so. Confirmed HTTP 401 rejects the exact previously sent credential;
-  denied network, missing scopes, and 403 are not represented as expired keys.
+  connection failures, missing scopes, and 403 are not represented as expired keys.
 - Check Connection negotiates with the currently saved service and reads its
   available tool schemas; it does not execute any tool. The result is temporary,
-  separate from intent and credential state. Installing cannot turn networking on.
-  If policy forbids networking for the bound project, the operation stops before
-  contacting the provider or opening an OAuth browser. The action shows the
-  policy reason in its card instead of claiming a connection failed. A required
-  PAT must be added through the protected field before testing its service.
-  Ask / Auto does not switch networking on; the configured policy is controlled
-  by `permissions.network` in the local Clew configuration (normally
-  `~/.clew/config.json`). Changing it is a separate decision, not a side effect
-  of clicking Test Connection.
+  separate from intent and credential state. HTTP connection checks and explicit
+  OAuth authorization are user-level actions, independent of project registration.
+  A required PAT must still be added through the protected field before testing
+  its service. The Shell sandbox's `permissions.network` remains deny by default;
+  installing or checking a plugin does not change it.
 - Disable unmounts the Skill and the service at their existing safe refresh
   boundaries; retained options and credentials are available when re-enabled.
   Removing write options denies stale tools from earlier runtime catalogs.
@@ -64,7 +61,8 @@ platforms supported in [MCP-006](mcp-client.md#mcp-006-http-oauth-显式授权).
    CLI level; it does not turn on writing in Clew. Use a current
    [Google CLI release](https://developers.google.com/workspace/cli/release-notes).
 3. Choose **Recheck**. The local check reads the CLI's readiness and declared
-   scopes under a network-denied policy, without logging in or reading Google
+   scopes in an isolated, network-denied sandbox without a registered project,
+   without logging in or reading Google
    documents or messages. **Ready** means a local check passed, not that your
    Google account or APIs have been tested. Changing the selected services or
    replacing the CLI binary or authorization files requires a fresh check.
@@ -147,8 +145,8 @@ directory (including a directory copied from another machine), enter a GitHub
 repository URL optionally pinned to a ref or full commit, or pick an entry from
 a static GitHub registry. The registry is a small JSON file with
 `{"version":1,"plugins":[{"id":"example","repository":"https://github.com/acme/example","reference":"v1"}]}`.
-Public GitHub URLs are read only during an explicit operation under the current
-project's network policy. The repository root is the package; a GitHub
+Public GitHub URLs are read only during an explicit user-level operation,
+without a registered project. The repository root is the package; a GitHub
 `/tree/…` URL names a ref, not a monorepo subdirectory. The preview identifies
 the source, resolved commit/content digest, service declarations, and Skills
 before anything is installed. Confirmation rechecks the exact package identity.
@@ -173,8 +171,8 @@ negotiates and lists tools. Select and confirm individual tools before any enter
 the runtime; a tool list is never granted by the package itself. The application
 keeps credentials in the protected local path; for endpoints that require it,
 choose the existing OAuth browser flow or provide a token in the protected
-credential input. Neither setup nor a plugin allowlist bypasses per-project
-network and per-call tool permission. Disable or uninstall applies to the
+credential input. Neither setup nor a plugin allowlist bypasses per-call tool approval.
+HTTP runtime connections do not change the Shell sandbox network policy. Disable or uninstall applies to the
 plugin's own services and Skill mounts, not to matching manual entries.
 
 ## Move desired state between devices

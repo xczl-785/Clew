@@ -528,14 +528,15 @@ fn assert_pair(log: &[Value], thread: &str, request: &Value, prompt: &str, error
 }
 
 #[tokio::test]
-async fn resource_only_service_uses_real_ask_and_owner_bound_handles_through_model_and_history() {
+async fn resource_only_service_preserves_real_ask_and_owner_bound_handles_with_shell_network_denied()
+ {
     let fake_url_target =
         Server::listen(|_| Reply::status("400 Bad Request", "must never open resource links"))
             .await;
     let service = peer(fake_url_target.url(&format!("/{URI_MARKER}")), true, false).await;
     let reference = Remembered::default();
     let model_peer = model(true, reference.clone()).await;
-    let case = Case::new(&model_peer, &service, true, false, "allow");
+    let case = Case::new(&model_peer, &service, true, false, "deny");
     let mut client = connect(&case, None).await;
     assert_eq!(service.accepted(), 0, "idle/open app server is passive");
 
@@ -663,12 +664,10 @@ async fn resource_only_service_uses_real_ask_and_owner_bound_handles_through_mod
 }
 
 #[tokio::test]
-async fn resource_tools_are_absent_without_explicit_opt_in_advertisement_or_network() {
-    for (resource_permission, resource_capability, ordinary_tools, network) in [
-        (false, true, true, "allow"),
-        (true, false, true, "allow"),
-        (true, true, false, "deny"),
-    ] {
+async fn resource_tools_are_absent_without_explicit_opt_in_or_advertisement() {
+    for (resource_permission, resource_capability, ordinary_tools, network) in
+        [(false, true, true, "deny"), (true, false, true, "deny")]
+    {
         let uri = format!("file:///{URI_MARKER}");
         let service = peer(uri, resource_capability, ordinary_tools).await;
         let model_peer = model(false, Remembered::default()).await;
@@ -685,14 +684,10 @@ async fn resource_tools_are_absent_without_explicit_opt_in_advertisement_or_netw
         close(client).await;
         assert_eq!(count(&service, "resources/list"), 0);
         assert_eq!(count(&service, "resources/read"), 0);
-        if network == "deny" {
-            assert_eq!(service.accepted(), 0);
-        } else {
-            assert_eq!(
-                count(&service, "tools/list"),
-                1,
-                "ordinary configured tool still discovered"
-            );
-        }
+        assert_eq!(
+            count(&service, "tools/list"),
+            1,
+            "ordinary configured tool still discovered"
+        );
     }
 }

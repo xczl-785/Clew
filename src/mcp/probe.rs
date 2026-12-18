@@ -9,10 +9,7 @@ use super::{
     schema,
     transport::{self, CLOSE_TIMEOUT},
 };
-use crate::{
-    TurnCancellation,
-    permissions::{EffectivePermissions, NetworkPermission},
-};
+use crate::{TurnCancellation, permissions::EffectivePermissions};
 use serde::Serialize;
 use serde_json::Value;
 use std::sync::Arc;
@@ -92,10 +89,12 @@ impl McpSession {
     /// This entry is for an explicit user operation against an already saved
     /// entry loaded by the host. It deliberately disregards the entry's
     /// enable bit for this discovery only, and never calls a server tool.
+    /// HTTP discovery needs no repository permission snapshot; a local
+    /// process still requires a restricted snapshot for its launch.
     pub async fn probe_saved(
         id: &str,
         config: &McpServerConfig,
-        permissions: &EffectivePermissions,
+        permissions: Option<&EffectivePermissions>,
         cancellation: &TurnCancellation,
     ) -> McpProbeReport {
         Self::probe_with_context(id, config, permissions, None, cancellation).await
@@ -104,7 +103,7 @@ impl McpSession {
     pub async fn probe_saved_with_auth(
         id: &str,
         config: &McpServerConfig,
-        permissions: &EffectivePermissions,
+        permissions: Option<&EffectivePermissions>,
         auth: Arc<dyn OAuthAuthContext>,
         cancellation: &TurnCancellation,
     ) -> McpProbeReport {
@@ -114,7 +113,7 @@ impl McpSession {
     async fn probe_with_context(
         id: &str,
         config: &McpServerConfig,
-        permissions: &EffectivePermissions,
+        permissions: Option<&EffectivePermissions>,
         auth: Option<Arc<dyn OAuthAuthContext>>,
         cancellation: &TurnCancellation,
     ) -> McpProbeReport {
@@ -125,13 +124,10 @@ impl McpSession {
         if cancellation.is_cancelled() {
             return McpProbeReport::failed(McpError::Cancelled, McpProbeCleanup::NotStarted);
         }
-        if permissions.is_unrestricted() {
+        if permissions.is_some_and(EffectivePermissions::is_unrestricted) {
             return McpProbeReport::failed(McpError::LaunchDenied, McpProbeCleanup::NotStarted);
         }
         let http = if endpoint.target.is_http() {
-            if permissions.network() != NetworkPermission::Allow {
-                return McpProbeReport::failed(McpError::AccessDenied, McpProbeCleanup::NotStarted);
-            }
             let http = if endpoint.target.needs_public_client() {
                 if matches!(endpoint.target, Target::OAuthHttp { .. }) && auth.is_none() {
                     return McpProbeReport::failed(
@@ -155,7 +151,7 @@ impl McpSession {
         let deadline = tokio::time::Instant::now() + DISCOVERY_TIMEOUT;
         let mut connection = match Connection::open(
             &endpoint.target,
-            Some(permissions),
+            permissions,
             http.as_ref(),
             auth.as_ref(),
             &Handle::current(),

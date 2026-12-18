@@ -60,20 +60,18 @@ function OfficialGuide({
 export function GuidedPluginSetup({
   plugin,
   setup,
-  projectId,
   pending,
   checking,
   onCheck,
 }: {
   plugin: PluginSettings["items"][number];
   setup: GuidedCliSetup;
-  projectId?: string;
   pending: boolean;
   checking: boolean;
   onCheck: () => void;
 }) {
   const inactive = !plugin.installed || !plugin.enabled;
-  const canCheck = projectId && !inactive && !pending;
+  const canCheck = !inactive && !pending;
   const [cli, auth, connection] = states[setup.state];
   const writeStates = Object.values(setup.writeState);
   const readsReady = setup.state === "ready" && plugin.mcpStatus === "ready";
@@ -91,20 +89,18 @@ export function GuidedPluginSetup({
     ? "安装插件后，可在这里检测。"
     : !plugin.enabled
       ? "启用插件后，可在这里检测。"
-      : !projectId
-        ? "打开一个项目后可检测。"
-        : authChanged
-          ? "本机 CLI 授权发生变化。确认当前账号后重新检测。"
-          : setup.state === "cliMissing"
-            ? "先完成第一步，再回来检测。"
-            : setup.state === "needsAuthorization" ||
-                setup.state === "scopeInsufficient"
-              ? "完成第二步的本机授权后，再回来检测。"
-              : setup.state === "unavailable"
-                ? "未能完成本机检查。确认原生 CLI 能在终端运行，再回来检测。"
-                : setup.state === "ready" && plugin.mcpStatus === "ready"
-                  ? "已核对本机授权。检测不会读取文件或邮件。"
-                  : "仅检查本机 CLI 和所选服务的授权。不会安装 CLI 或代你登录。";
+      : authChanged
+        ? "本机 CLI 授权发生变化。确认当前账号后重新检测。"
+        : setup.state === "cliMissing"
+          ? "先完成第一步，再回来检测。"
+          : setup.state === "needsAuthorization" ||
+              setup.state === "scopeInsufficient"
+            ? "完成第二步的本机授权后，再回来检测。"
+            : setup.state === "unavailable"
+              ? "未能完成本机检查。确认原生 CLI 能在终端运行，再回来检测。"
+              : setup.state === "ready" && plugin.mcpStatus === "ready"
+                ? "已核对本机授权。检测不会读取文件或邮件。"
+                : "仅检查本机 CLI 和所选服务的授权。不会安装 CLI 或代你登录。";
   const checkState: Badge = checking
     ? ["检测中…"]
     : inactive

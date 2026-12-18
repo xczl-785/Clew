@@ -6,10 +6,10 @@ use crate::mcp_auth::{AuthorizationStatus, McpAuthVault, ReserveError};
 use clew::approvals::ApprovalMode;
 use clew::local_data_root::LocalDataRoot;
 use clew::mcp::{
-    McpOwner, McpProbeCleanup, McpProbeReport, McpProbeStatus, McpServerConfig, McpSession,
-    McpStdioConfig, McpTransport,
+    McpOwner, McpProbeReport, McpServerConfig, McpSession, McpStdioConfig, McpTransport,
     oauth::{OAuthBinding, OAuthClient, OAuthConfig, OAuthError},
 };
+use clew::permissions::{EffectivePermissions, PermissionSettings};
 use clew::{RepositoryBinding, TurnCancellation};
 use serde::{Deserialize, Serialize};
 use std::{future::Future, sync::Arc};
@@ -143,7 +143,7 @@ pub(crate) enum EditError {
     ToolsRequired,
     StopBeforeRevoking,
     PolicyUnavailable,
-    PluginNetworkDenied,
+    ProjectRequired,
     Authorization(OAuthError),
     AuthorizationUnsupported,
     AlreadyAuthorized,
@@ -165,7 +165,7 @@ impl EditError {
             Self::ToolsRequired => "mcp_tools_required",
             Self::StopBeforeRevoking => "mcp_stop_before_revoking",
             Self::PolicyUnavailable => "mcp_policy_unavailable",
-            Self::PluginNetworkDenied => "plugin_network_denied",
+            Self::ProjectRequired => "mcp_project_required",
             Self::AuthorizationUnsupported => "oauth_unsupported",
             Self::AlreadyAuthorized => "oauth_already_authorized",
             Self::Authorization(error) => match error {
@@ -439,45 +439,13 @@ pub(crate) fn apply_with_auth(
     view(&saved, vault)
 }
 
-pub(crate) fn require_plugin_network(
-    permissions: &clew::permissions::EffectivePermissions,
-) -> Result<(), EditError> {
-    if permissions.network() == clew::permissions::NetworkPermission::Allow {
-        Ok(())
-    } else {
-        Err(EditError::PluginNetworkDenied)
-    }
-}
-
-fn plugin_probe_blocked(
-    saved: &McpServerConfig,
-    permissions: &clew::permissions::EffectivePermissions,
-) -> Option<McpProbeReport> {
-    if saved.owner.is_manual()
-        || !matches!(
-            saved.transport,
-            McpTransport::StreamableHttp | McpTransport::BearerHttp(_) | McpTransport::OAuthHttp(_)
-        )
-    {
-        return None;
-    }
-    let reason = require_plugin_network(permissions).err()?;
-    Some(McpProbeReport {
-        status: McpProbeStatus::PolicyDenied,
-        tools: Vec::new(),
-        resources: None,
-        code: Some(reason.code()),
-        cleanup: McpProbeCleanup::NotStarted,
-    })
-}
-
 /// Explicit user diagnostics for a saved definition, never for a draft. The
 /// kernel owns bounded discovery and transport cleanup. No tool is invoked.
 pub(crate) async fn check(
     store: &ConfigStore,
     expected_version: &str,
     id: &str,
-    repository: &RepositoryBinding,
+    repository: Option<&RepositoryBinding>,
     data_root: Option<&LocalDataRoot>,
     cancellation: &TurnCancellation,
 ) -> Result<McpProbeReport, EditError> {
@@ -491,18 +459,26 @@ pub(crate) async fn check(
         effective = crate::plugin_management::effective_mcp(document, data_root);
         effective.servers.get(id).ok_or(EditError::PluginManaged)?
     };
-    let permissions = restricted_scope(store, document, repository, data_root)?;
-    if let Some(blocked) = plugin_probe_blocked(saved, &permissions) {
-        return Ok(blocked);
-    }
+    // A saved HTTP definition owns no working directory and never borrows the
+    // shell sandbox. Local launchers still require the exact project scope.
+    let permissions = match saved.transport {
+        McpTransport::Stdio(_) | McpTransport::GuidedLocalCli(_) => Some(restricted_scope(
+            store,
+            &document.permissions,
+            repository.ok_or(EditError::ProjectRequired)?,
+            data_root,
+        )?),
+        _ => None,
+    };
     let vault = data_root.map(|root| {
         Arc::new(McpAuthVault::system(root, store)) as Arc<dyn clew::mcp::oauth::OAuthAuthContext>
     });
     let report = match vault {
         Some(vault) => {
-            McpSession::probe_saved_with_auth(id, saved, &permissions, vault, cancellation).await
+            McpSession::probe_saved_with_auth(id, saved, permissions.as_ref(), vault, cancellation)
+                .await
         }
-        None => McpSession::probe_saved(id, saved, &permissions, cancellation).await,
+        None => McpSession::probe_saved(id, saved, permissions.as_ref(), cancellation).await,
     };
     // A check is not authoritative for a replacement config written meanwhile.
     load_expected(store, expected_version)?;
@@ -517,7 +493,6 @@ pub(crate) async fn check_external(
     expected: &str,
     plugin_id: &str,
     id: &str,
-    repository: &RepositoryBinding,
     root: &LocalDataRoot,
     cancellation: &TurnCancellation,
 ) -> Result<McpProbeReport, EditError> {
@@ -525,13 +500,8 @@ pub(crate) async fn check_external(
     let doc = document(&base)?;
     let saved = crate::plugin_management::external_mcp_authority(doc, root, plugin_id, id)
         .ok_or(EditError::PluginManaged)?;
-    let permissions = restricted_scope(store, doc, repository, Some(root))?;
-    if let Some(blocked) = plugin_probe_blocked(saved, &permissions) {
-        return Ok(blocked);
-    }
     let vault = Arc::new(McpAuthVault::system(root, store).for_external_probe(id, expected));
-    let report =
-        McpSession::probe_saved_with_auth(id, saved, &permissions, vault, cancellation).await;
+    let report = McpSession::probe_saved_with_auth(id, saved, None, vault, cancellation).await;
 
     let current = load_expected(store, expected)?;
     if crate::plugin_management::external_mcp_authority(document(&current)?, root, plugin_id, id)
@@ -561,10 +531,10 @@ pub(crate) fn check_external_oauth_claim(
 
 pub(crate) fn restricted_scope(
     store: &ConfigStore,
-    document: &ConfigFile,
+    settings: &PermissionSettings,
     repository: &RepositoryBinding,
     data_root: Option<&LocalDataRoot>,
-) -> Result<clew::permissions::EffectivePermissions, EditError> {
+) -> Result<EffectivePermissions, EditError> {
     if store.path().starts_with(repository.root()) || store.ensure_writable().is_err() {
         return Err(EditError::ProtectedPath);
     }
@@ -580,7 +550,7 @@ pub(crate) fn restricted_scope(
             .ok_or(EditError::PolicyUnavailable)?
             .to_path_buf(),
     );
-    let mut settings = document.permissions.clone();
+    let mut settings = settings.clone();
     // Like SessionFactory::session_policy, use the restricted ceiling, not the
     // user's default interactive approval mode as a grant of unrestricted OS access.
     settings.mode = ApprovalMode::Ask;
@@ -600,7 +570,6 @@ pub(crate) async fn login<F, Fut>(
     store: &ConfigStore,
     expected: &str,
     id: &str,
-    repository: &RepositoryBinding,
     root: &LocalDataRoot,
     cancel: &TurnCancellation,
     launch: F,
@@ -631,13 +600,11 @@ where
             Some(owner.as_str())
         }
     };
-    let permissions = restricted_scope(store, doc, repository, Some(root))?;
-    if let Err(blocked) = require_plugin_network(&permissions) {
-        return Err(if doc.mcp.servers[id].owner.is_manual() {
-            EditError::Authorization(OAuthError::PolicyDenied)
-        } else {
-            blocked
-        });
+    store
+        .ensure_writable()
+        .map_err(|_| EditError::ProtectedPath)?;
+    if cancel.is_cancelled() {
+        return Err(EditError::Authorization(OAuthError::Cancelled));
     }
     let vault = McpAuthVault::system(root, store);
     let vault = if external_owner.is_some() {
@@ -959,11 +926,27 @@ mod tests {
         let repository = RepositoryBinding::new(workspace).unwrap();
         let cancel = TurnCancellation::new();
         assert!(matches!(
-            check(&store, "old-version", "missing", &repository, None, &cancel).await,
+            check(
+                &store,
+                "old-version",
+                "missing",
+                Some(&repository),
+                None,
+                &cancel
+            )
+            .await,
             Err(EditError::VersionConflict)
         ));
         assert!(matches!(
-            check(&store, "missing", "missing", &repository, None, &cancel).await,
+            check(
+                &store,
+                "missing",
+                "missing",
+                Some(&repository),
+                None,
+                &cancel
+            )
+            .await,
             Err(EditError::NotFound)
         ));
         assert!(!store.path().exists());

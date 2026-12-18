@@ -64,11 +64,6 @@ function fixture(overrides = {}) {
   const scope = [];
   const handlers = createExternalPluginHandlers({
     owner: () => owner,
-    resolveRepo: (project) => (project === "abc" ? "/allowed" : undefined),
-    checkRepo: async (project) => {
-      if (project !== "abc") throw Error("mcp_project_required");
-      return "/allowed";
-    },
     query: async (request) => {
       calls.push({ ...request });
       switch (request.op) {
@@ -192,7 +187,7 @@ test("preview cannot install, confirmation pins SHA and digest, only native loca
     /invalid_plugin_request/,
   );
   const preview = await handlers.pluginsExternalPreview(
-    "abc",
+    "history-only",
     "rev1",
     "github",
     "https://github.com/example/repo/tree/main",
@@ -203,15 +198,12 @@ test("preview cannot install, confirmation pins SHA and digest, only native loca
     ["pluginsExternalPreview"],
   );
   assert.equal(prompts.length, 0);
-  await assert.rejects(
-    handlers.pluginsExternalInstall(undefined, preview.ticket),
-    /plugin_review_expired/,
-  );
-  await handlers.pluginsExternalInstall("abc", preview.ticket);
+  // The native review ticket is still bound to document and payload, not to
+  // a project. Changing the selected project does not change that authority.
+  await handlers.pluginsExternalInstall(undefined, preview.ticket);
   assert.equal(prompts.length, 1);
   assert.deepEqual(calls[1], {
     op: "pluginsExternalInstall",
-    repo: "/allowed",
     version: "rev1",
     source: {
       kind: "github",
@@ -264,7 +256,7 @@ test("registry entries only select the original repository and explicit ref", as
     ),
   );
   const preview = await handlers.pluginsExternalPreview(
-    "abc",
+    undefined,
     "rev1",
     "registry",
     "https://raw.githubusercontent.com/example/a/main/index.json",
@@ -415,7 +407,6 @@ test("Bearer data never comes from the renderer and is bound to a single install
   assert.equal(submitted.secret, "fixture-only-bearer");
   assert.deepEqual(JSON.parse(scope[0]), [
     "external_plugin_credential",
-    "/allowed",
     "rev1",
     data.id,
     "weather",

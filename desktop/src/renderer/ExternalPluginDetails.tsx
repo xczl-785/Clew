@@ -6,12 +6,7 @@ import {
 import { PluginStatusBadge as Badge } from "./PluginStatusBadge";
 import { settingsText as st } from "./settings-locales";
 import { pluginNetworkFailure } from "./plugin-ux-surface";
-import {
-  ExternalPane,
-  PackageFacts,
-  ExternalPolicyNotice,
-  isExternalPolicyDenied,
-} from "./ExternalPluginSettings";
+import { ExternalPane, PackageFacts } from "./ExternalPluginSettings";
 import type {
   ExternalPackage as PackageInfo,
   ExternalProbe,
@@ -21,7 +16,6 @@ import type {
 export function ExternalDetails({
   item,
   pending,
-  projectId,
   version,
   back,
   action,
@@ -34,18 +28,13 @@ export function ExternalDetails({
   cleanupPending,
   update,
   onWorking,
-  openPolicy,
-  policyDenied,
   completion,
 }: {
   item: PackageInfo;
   pending: boolean;
-  projectId?: string;
   version: string;
   pluginStatus: string;
   initialUninstall?: boolean;
-  openPolicy?: () => void;
-  policyDenied?: boolean;
   completion?: string;
   installed: boolean;
   enabled: boolean;
@@ -65,7 +54,6 @@ export function ExternalDetails({
   const [selections, setSelections] = useState<Record<string, string[]>>({});
   const [notice, setNotice] = useState("");
   const [noticeId, setNoticeId] = useState("");
-  const [policyId, setPolicyId] = useState("");
   const packageMissing =
     installed &&
     (item.packageReady === false ||
@@ -80,10 +68,10 @@ export function ExternalDetails({
   const protectedAPI = useMemo<ProtectedKeyFieldAPI>(
     () => ({
       ...window.clew,
-      protectedKeyMount: (project, revision, _draft, field, bounds) => {
+      protectedKeyMount: (_project, revision, _draft, field, bounds) => {
         if (!editingKey) return Promise.reject(Error("invalid_plugin_request"));
         return window.clew.pluginsExternalKeyMount(
-          project,
+          undefined,
           revision,
           item.id,
           editingKey,
@@ -104,17 +92,16 @@ export function ExternalDetails({
   }, [version]);
   const operating = pending || working;
   async function probe(server: PackageInfo["services"][number]) {
-    if (!projectId || operating) return;
+    if (operating) return;
     setWorking(true);
     onWorking(true);
     setBusyId(server.id);
     setBusyOperation("probe");
     setNoticeId(server.id);
-    setPolicyId("");
     setNotice("");
     try {
       const result = await window.clew.pluginsExternalProbe(
-        projectId,
+        undefined,
         version,
         item.id,
         server.id,
@@ -128,17 +115,10 @@ export function ExternalDetails({
       }));
       if (result.status === "needs_authorization")
         setCredentialService(server.id);
-      if (
-        result.status === "policy_denied" &&
-        result.diagnostic === "plugin_network_denied"
-      ) {
-        setPolicyId(server.id);
-        return;
-      }
       const message = (
         {
           needs_authorization: "此服务需要认证。认证后重新发现工具。",
-          policy_denied: "访问为当前服务所禁止。请检查项目权限或服务安全设置。",
+          policy_denied: "访问为当前服务所禁止。请检查服务地址或服务安全设置。",
           insufficient_scope: "当前授权范围不足，未启用新工具。",
           unavailable: "未返回工具。请检查服务连接与认证。",
           cancelled: "已取消发现工具。",
@@ -155,8 +135,7 @@ export function ExternalDetails({
       );
     } catch (error) {
       const connectionFailure = pluginNetworkFailure(error);
-      if (isExternalPolicyDenied(error)) setPolicyId(server.id);
-      else if (connectionFailure) setNotice(st(connectionFailure));
+      if (connectionFailure) setNotice(st(connectionFailure));
       else problem(error);
     } finally {
       setWorking(false);
@@ -166,17 +145,16 @@ export function ExternalDetails({
     }
   }
   async function save(server: PackageInfo["services"][number], clear = false) {
-    if (!projectId || operating) return;
+    if (operating) return;
     setWorking(true);
     onWorking(true);
     setBusyId(server.id);
     setBusyOperation("save");
     setNoticeId(server.id);
-    setPolicyId("");
     setNotice("");
     try {
       const result = await window.clew.pluginsExternalSetTools(
-        projectId,
+        undefined,
         version,
         item.id,
         server.id,
@@ -203,26 +181,25 @@ export function ExternalDetails({
     service: string,
     operation: "oauth" | "oauth_disconnect" | "bearer_save" | "clear",
   ) {
-    if (operating || (operation === "oauth" && !projectId)) return;
+    if (operating) return;
     setWorking(true);
     onWorking(true);
     setNotice("");
     setNoticeId(service);
-    setPolicyId("");
     try {
       const attempt = operation === "oauth" ? crypto.randomUUID() : undefined;
       if (attempt) setOAuthTicket({ id: attempt, server: service });
       const result =
         operation === "oauth"
           ? await window.clew.pluginsExternalOAuthStart(
-              projectId!,
+              undefined,
               version,
               item.id,
               service,
               attempt!,
             )
           : await window.clew.pluginsExternalAuth(
-              projectId,
+              undefined,
               version,
               item.id,
               service,
@@ -248,7 +225,6 @@ export function ExternalDetails({
         /oauth_cancelled|confirmation_cancelled/.test(error.message)
       )
         setNotice(st("已取消授权。"));
-      else if (isExternalPolicyDenied(error)) setPolicyId(service);
       else {
         const connectionFailure = pluginNetworkFailure(error);
         if (connectionFailure) setNotice(st(connectionFailure));
@@ -358,7 +334,6 @@ export function ExternalDetails({
           <p className="cba-settings-footnote">
             {st("恢复后才能查看此插件声明的组件。")}
           </p>
-          {policyDenied && <ExternalPolicyNotice openPolicy={openPolicy} />}
         </section>
       )}
       <PackageFacts
@@ -507,7 +482,6 @@ export function ExternalDetails({
                               <ProtectedKeyField
                                 api={protectedAPI}
                                 bearer
-                                projectId={projectId}
                                 version={version}
                                 draft={{ serviceId: service.id }}
                                 disabled={operating}
@@ -538,7 +512,6 @@ export function ExternalDetails({
                                 className="cba-settings-secondary"
                                 disabled={
                                   operating ||
-                                  !projectId ||
                                   service.authorization === "authorized"
                                 }
                                 onClick={() => void auth(service.id, "oauth")}
@@ -576,17 +549,12 @@ export function ExternalDetails({
                       )}
                     </div>
                   )}
-                {!projectId && (
-                  <p className="cba-settings-footnote">
-                    {st("打开一个项目后可以连接外部 MCP 服务。")}
-                  </p>
-                )}
                 <div className="clew-plugin-actions">
                   {service.enabledTools.length > 0 && (
                     <button
                       type="button"
                       className="cba-settings-secondary"
-                      disabled={operating || !projectId}
+                      disabled={operating}
                       onClick={() => void save(service, true)}
                     >
                       {st("清除工具白名单")}
@@ -595,7 +563,7 @@ export function ExternalDetails({
                   <button
                     type="button"
                     className="cba-settings-secondary"
-                    disabled={!projectId || !enabled || operating}
+                    disabled={!enabled || operating}
                     aria-busy={
                       busyId === service.id && busyOperation === "probe"
                     }
@@ -611,7 +579,7 @@ export function ExternalDetails({
                     <button
                       type="button"
                       className="cba-settings-primary"
-                      disabled={operating || !projectId}
+                      disabled={operating}
                       aria-busy={
                         busyId === service.id && busyOperation === "save"
                       }
@@ -625,9 +593,7 @@ export function ExternalDetails({
                     </button>
                   ) : null}
                 </div>
-                {policyId === service.id ? (
-                  <ExternalPolicyNotice openPolicy={openPolicy} />
-                ) : noticeId === service.id && notice ? (
+                {noticeId === service.id && notice ? (
                   <p className="cba-settings-footnote" role="status">
                     {notice}
                   </p>

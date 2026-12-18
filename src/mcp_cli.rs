@@ -317,13 +317,12 @@ pub(crate) async fn run(
             return Ok(());
         }
         Action::Check { id, json } => {
-            let repository = repository.as_ref().ok_or_else(workspace_error)?;
             let cancellation = TurnCancellation::new();
             let check = mcp_management::check(
                 &store,
                 &snapshot.version,
                 &id,
-                repository,
+                repository.as_ref(),
                 data_root,
                 &cancellation,
             );
@@ -385,14 +384,12 @@ pub(crate) async fn run(
             };
         }
         Action::Login { id } => {
-            let repository = repository.as_ref().ok_or_else(workspace_error)?;
             let root = data_root.ok_or_else(|| locale.format(&messages::cli_data_unavailable()))?;
             let cancellation = TurnCancellation::new();
             let auth = mcp_management::login(
                 &store,
                 &snapshot.version,
                 &id,
-                repository,
                 root,
                 &cancellation,
                 |url| async move { crate::mcp_auth::open_system_browser(&url) },

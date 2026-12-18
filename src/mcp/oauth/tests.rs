@@ -578,7 +578,6 @@ async fn oauth_rejects_wrong_prm_binding_and_missing_pkce_before_browser_or_regi
 #[tokio::test]
 async fn saved_anonymous_check_classifies_actual_bearer_only_without_login_or_tools() {
     use crate::mcp::{McpProbeStatus, McpSession, McpTransport};
-    use crate::permissions::{NetworkPermission, PermissionSettings};
     let peer = peer(|_, request| {
         assert_eq!(request.method, "POST");
         let rpc: Value = serde_json::from_str(&request.body).unwrap();
@@ -589,14 +588,6 @@ async fn saved_anonymous_check_classifies_actual_bearer_only_without_login_or_to
             _ => reply("401 Unauthorized", "", ""),
         }
     }).await;
-    let cwd = std::env::current_dir().unwrap();
-    let permissions = PermissionSettings {
-        network: NetworkPermission::Allow,
-        include_temp: false,
-        ..PermissionSettings::default()
-    }
-    .resolve(&cwd, &[])
-    .unwrap();
     for (path, status) in [
         ("/bearer", McpProbeStatus::NeedsAuthorization),
         ("/basic", McpProbeStatus::Unavailable),
@@ -612,8 +603,7 @@ async fn saved_anonymous_check_classifies_actual_bearer_only_without_login_or_to
             allow_resources: false,
         };
         let result =
-            McpSession::probe_saved("fixture", &config, &permissions, &TurnCancellation::new())
-                .await;
+            McpSession::probe_saved("fixture", &config, None, &TurnCancellation::new()).await;
         assert_eq!(result.status, status);
     }
     assert_eq!(peer.requests.lock().unwrap().len(), 3);

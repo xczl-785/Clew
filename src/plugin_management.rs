@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use std::{
     fs::{self, File, OpenOptions},
     io::ErrorKind,
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -232,7 +232,6 @@ enum Check {
     Connected,
     Guided(GuidedState),
     AuthExpired,
-    NetworkDenied,
     Error(&'static str),
 }
 
@@ -291,7 +290,6 @@ fn view(
             else if no_setup {("needs_setup",(plugin.auth==AuthKind::RequiredKey).then_some("plugin_credential_required"))}
             else {match check {
                 Some(Check::Connected)=>("connected",None),
-                Some(Check::NetworkDenied)=>("not_checked",Some("plugin_network_denied")),
                 Some(Check::Error(code))=>("error",Some(code)),
                 _=>("not_checked",None),
             }};
@@ -730,7 +728,7 @@ pub(crate) fn verify_manual_oauth(
 pub(crate) async fn check(
     store: &ConfigStore,
     root: &LocalDataRoot,
-    repo: &RepositoryBinding,
+    excluded_repos: &[PathBuf],
     version: &str,
     id: &str,
 ) -> Reply {
@@ -752,10 +750,23 @@ pub(crate) async fn check(
         {
             return view(&base, root, None, &vault);
         }
-        let permissions = crate::mcp_management::restricted_scope(store, doc, repo, Some(root))
-            .map_err(crate::mcp_management::EditError::code)?;
+        // Only fixed version/auth-status calls use this isolated workspace.
+        // Keep the native restricted launcher and its network-denied probe.
+        let scratch = tempfile::Builder::new()
+            .prefix("clew-guided-check-")
+            .tempdir()
+            .map_err(|_| "mcp_policy_unavailable")?;
+        let scope = RepositoryBinding::new(scratch.path()).map_err(|_| "mcp_policy_unavailable")?;
+        let mut settings = doc.permissions.clone();
+        // The explicit check already has its own empty cwd. Don't grant the
+        // wider system temp tree or leak project write paths into that cwd.
+        settings.include_temp = false;
+        let permissions =
+            crate::mcp_management::restricted_scope(store, &settings, &scope, Some(root))
+                .map_err(crate::mcp_management::EditError::code)?;
         let (mut state, receipt) =
-            guided_workspace::inspect(repo, &wanted.options, &permissions).await;
+            guided_workspace::inspect(excluded_repos, root.path(), &wanted.options, &permissions)
+                .await;
         let _lock = lifecycle_lock(root)?;
         // Do not commit a result for an enabled selection that changed during the probe.
         let current = load(store, Some(version))?;
@@ -804,7 +815,7 @@ pub(crate) async fn check(
         store,
         version,
         plugin.server,
-        repo,
+        None,
         Some(root),
         &TurnCancellation::new(),
     )
@@ -826,9 +837,6 @@ pub(crate) async fn check(
             Check::Connected
         }
         McpProbeStatus::NeedsAuthorization => Check::AuthExpired,
-        McpProbeStatus::PolicyDenied if report.code == Some("plugin_network_denied") => {
-            Check::NetworkDenied
-        }
         _ => Check::Error(report.code.unwrap_or("plugin_tools_unavailable")),
     };
     view(
@@ -843,7 +851,7 @@ pub(crate) async fn gh_status(
     version: &str,
     id: &str,
     root: &LocalDataRoot,
-    repo: Option<&RepositoryBinding>,
+    excluded_repos: &[PathBuf],
 ) -> Reply {
     let plugin = plugins::by_id(id)
         .filter(|p| p.local_cli)
@@ -868,19 +876,13 @@ pub(crate) async fn gh_status(
     else {
         return Ok(json!({"status":"notInstalled"}));
     };
-    let Some(repo) = repo else {
-        return Ok(json!({"status":"unavailable"}));
-    };
     let home = fs::canonicalize(&gh).map_err(|_| "plugin_gh_unavailable")?;
-    if home.starts_with(repo.root()) {
+    if !guided_workspace::is_cli_install_path(&gh, &home, excluded_repos, root.path()) {
         return Ok(json!({"status":"unavailable"}));
     }
-    // gh auth status may contact GitHub to verify its own local account.
-    let policy = crate::mcp_management::restricted_scope(store, doc, repo, Some(root))
-        .map_err(crate::mcp_management::EditError::code)?;
-    if policy.network() != clew::permissions::NetworkPermission::Allow {
-        return Ok(json!({"status":"networkDenied"}));
-    }
+    // This explicit fixed status check may contact GitHub to verify its account.
+    // It is not an agent-issued command and cannot run user-supplied arguments.
+    store.ensure_writable().map_err(|_| "protected_path")?;
     // No shell, no interactive input, no environment override tokens and no output leakage.
     let mut command = tokio::process::Command::new(home);
     command
@@ -1046,59 +1048,44 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ux_policy_preflight_keeps_diagnostics_local_without_claiming_a_connection_failure() {
+    async fn global_plugin_management_preserves_setup_and_registry_validation_under_shell_deny() {
         let f = Fixture::new();
-        f.edit_plugin("context7", Action::Install, None, None)
-            .unwrap();
         f.edit_plugin("github", Action::Install, None, None)
             .unwrap();
         let version = f.version();
-        let context = check(&f.store, &f.root, &f.repo, &version, "context7")
-            .await
-            .unwrap();
-        let row = item(&context, "context7");
-        assert_eq!(row["mcpStatus"], "not_checked");
-        assert_eq!(row["diagnostic"], "plugin_network_denied");
-        let github = check(&f.store, &f.root, &f.repo, &version, "github")
+        let github = check(&f.store, &f.root, &[], &version, "github")
             .await
             .unwrap();
         let row = item(&github, "github");
         assert_eq!(row["mcpStatus"], "needs_setup");
         assert_eq!(row["diagnostic"], "plugin_credential_required");
-        let registry = external_registry(
-            &f.store,
-            &f.root,
-            Some(&f.repo),
-            "https://raw.githubusercontent.com/clew-test/never-read/HEAD/registry.json",
-        )
-        .await;
-        assert_eq!(registry, Err("plugin_network_denied"));
+        // Reaches source validation with default shell deny; no public request is made.
+        assert_eq!(
+            external_registry(&f.store, "https://not-github.example/registry.json").await,
+            Err("invalid_plugin_source"),
+        );
         assert_eq!(f.version(), version);
     }
 
     #[cfg(any(target_os = "macos", windows))]
     #[tokio::test]
-    async fn ux_policy_preflight_managed_oauth_does_not_prepare_or_open_browser() {
+    async fn managed_oauth_has_global_admission_under_default_shell_deny() {
         let f = Fixture::new();
         f.edit_plugin("notion", Action::Install, None, None)
             .unwrap();
         let version = f.version();
-        let opened = Cell::new(false);
+        let cancel = TurnCancellation::new();
+        cancel.cancel();
         let result = crate::mcp_management::login(
             &f.store,
             &version,
             "clew_notion",
-            &f.repo,
             &f.root,
-            &TurnCancellation::new(),
-            |_| {
-                opened.set(true);
-                async { Ok(()) }
-            },
+            &cancel,
+            |_| async { panic!("cancelled login must not launch a browser") },
         )
         .await;
-        assert!(!opened.get(), "policy denial must precede browser handoff");
-        assert_eq!(result.unwrap_err().code(), "plugin_network_denied");
+        assert_eq!(result.unwrap_err().code(), "oauth_cancelled");
         assert_eq!(f.version(), version);
     }
 

@@ -1,13 +1,16 @@
 //! Explicit on-device setup diagnostics for the official Google Workspace CLI.
 //! This module never starts login, reads a token file, or calls a Workspace data API.
 use clew::{
-    RepositoryBinding, TurnCancellation,
+    TurnCancellation,
     mcp::{McpGuidedCliReceipt, guided_cli_probe},
     permissions::EffectivePermissions,
     plugins::PluginOptions,
 };
 use serde::Serialize;
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 const DRIVE_READ: &str = "https://www.googleapis.com/auth/drive.readonly";
 const GMAIL_READ: &str = "https://www.googleapis.com/auth/gmail.readonly";
@@ -145,29 +148,48 @@ fn user_cli_candidates() -> Vec<PathBuf> {
     paths.into_iter().map(|p| p.join(name)).collect()
 }
 
-fn find_cli(repo: &RepositoryBinding) -> Option<McpGuidedCliReceipt> {
-    user_cli_candidates()
-        .into_iter()
-        .filter(|candidate| !candidate.starts_with(repo.root()))
-        .find_map(|candidate| {
-            #[cfg(windows)]
-            let canonical = dunce::canonicalize(&candidate).ok()?;
-            #[cfg(not(windows))]
-            let canonical = std::fs::canonicalize(&candidate).ok()?;
-            // Resolve only user-installed native executables; never run a gws/Node/npm shim.
-            if canonical.starts_with(repo.root()) {
-                return None;
-            }
-            McpGuidedCliReceipt::inspect(&canonical).ok()
-        })
+/// Local CLI discovery only uses the host's installation paths, never package
+/// paths or renderer-supplied commands. Check aliases and final targets.
+pub(crate) fn is_cli_install_path(
+    candidate: &Path,
+    canonical: &Path,
+    excluded_repos: &[PathBuf],
+    data_root: &Path,
+) -> bool {
+    fn under(path: &Path, root: &Path) -> bool {
+        #[cfg(windows)]
+        let (path, root) = (dunce::simplified(path), dunce::simplified(root));
+        path.starts_with(root)
+    }
+    ![candidate, canonical].iter().any(|path| {
+        under(path, data_root)
+            || excluded_repos
+                .iter()
+                .any(|repo| repo.is_absolute() && under(path, repo))
+    })
+}
+
+fn find_cli(excluded_repos: &[PathBuf], data_root: &Path) -> Option<McpGuidedCliReceipt> {
+    user_cli_candidates().into_iter().find_map(|candidate| {
+        #[cfg(windows)]
+        let canonical = dunce::canonicalize(&candidate).ok()?;
+        #[cfg(not(windows))]
+        let canonical = std::fs::canonicalize(&candidate).ok()?;
+        // Resolve only user-installed native executables; never run a gws/Node/npm shim.
+        if !is_cli_install_path(&candidate, &canonical, excluded_repos, data_root) {
+            return None;
+        }
+        McpGuidedCliReceipt::inspect(&canonical).ok()
+    })
 }
 
 pub(crate) async fn inspect(
-    repo: &RepositoryBinding,
+    excluded_repos: &[PathBuf],
+    data_root: &Path,
     options: &PluginOptions,
     permissions: &EffectivePermissions,
 ) -> (State, Option<McpGuidedCliReceipt>) {
-    let Some(mut receipt) = find_cli(repo) else {
+    let Some(mut receipt) = find_cli(excluded_repos, data_root) else {
         return (State::CliMissing, None);
     };
     let auth_before = McpGuidedCliReceipt::local_auth_fingerprint().ok();
@@ -279,6 +301,35 @@ fn granted_scopes(data: &[u8]) -> Option<BTreeSet<&str>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn global_cli_candidates_still_exclude_project_and_plugin_paths() {
+        let scratch = tempfile::tempdir().unwrap();
+        let base = scratch.path().canonicalize().unwrap();
+        let repo = base.join("repo");
+        let root = base.join("data");
+        let installed = base.join("bin/gh");
+        std::fs::create_dir(&repo).unwrap();
+        let excluded = [base.join("other-project"), repo.clone()];
+        let plugin_path = root.join("plugins/gh");
+        assert!(is_cli_install_path(
+            &installed, &installed, &excluded, &root
+        ));
+        assert!(!is_cli_install_path(&installed, &plugin_path, &[], &root));
+        assert!(!is_cli_install_path(&plugin_path, &installed, &[], &root));
+        assert!(!is_cli_install_path(
+            &installed,
+            &repo.join("gh"),
+            &excluded,
+            &root
+        ));
+        assert!(!is_cli_install_path(
+            &repo.join("gh"),
+            &installed,
+            &excluded,
+            &root
+        ));
+    }
 
     fn report(scopes: &[&str]) -> String {
         format!("Granted the following scopes:\n{}", scopes.join("\n"))

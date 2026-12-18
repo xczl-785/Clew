@@ -218,12 +218,16 @@ enum Query {
     },
     PluginsGhStatus {
         repo: Option<PathBuf>,
+        #[serde(default, rename = "excludedRepos")]
+        excluded_repos: Vec<PathBuf>,
         version: String,
         #[serde(rename = "pluginId")]
         plugin_id: String,
     },
     PluginsCheck {
-        repo: PathBuf,
+        repo: Option<PathBuf>,
+        #[serde(default, rename = "excludedRepos")]
+        excluded_repos: Vec<PathBuf>,
         version: String,
         #[serde(rename = "pluginId")]
         plugin_id: String,
@@ -247,7 +251,7 @@ enum Query {
         expected_digest: String,
     },
     PluginsExternalProbe {
-        repo: PathBuf,
+        repo: Option<PathBuf>,
         version: String,
         #[serde(rename = "pluginId")]
         plugin_id: String,
@@ -255,7 +259,7 @@ enum Query {
         server_id: String,
     },
     PluginsExternalSetTools {
-        repo: PathBuf,
+        repo: Option<PathBuf>,
         version: String,
         #[serde(rename = "pluginId")]
         plugin_id: String,
@@ -353,7 +357,7 @@ enum Query {
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum ProbeQuery {
     McpCheck {
-        repo: PathBuf,
+        repo: Option<PathBuf>,
         version: String,
         id: String,
     },
@@ -363,7 +367,7 @@ enum ProbeQuery {
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum LoginQuery {
     McpLogin {
-        repo: PathBuf,
+        repo: Option<PathBuf>,
         version: String,
         id: String,
         #[serde(rename = "pluginId")]
@@ -424,13 +428,13 @@ pub(crate) async fn run_mcp_probe(root: Option<&LocalDataRoot>) -> ExitCode {
         let (ProbeQuery::McpCheck { repo, version, id }, cancellation) =
             read_managed_request().await?;
         let root = root.ok_or("data_root_unavailable")?;
-        let repository = exact_binding(&repo)?;
-        let store = config_store(root, Some(repository.root()))?;
+        let repository = repo.as_deref().map(exact_binding).transpose()?;
+        let store = config_store(root, repository.as_ref().map(RepositoryBinding::root))?;
         let report = mcp_management::check(
             &store,
             &version,
             &id,
-            &repository,
+            repository.as_ref(),
             Some(root),
             &cancellation,
         )
@@ -454,8 +458,7 @@ pub(crate) async fn run_mcp_login(root: Option<&LocalDataRoot>) -> ExitCode {
             cancellation,
         ) = read_managed_request().await?;
         let root = root.ok_or("data_root_unavailable")?;
-        let repository = exact_binding(&repo)?;
-        let store = config_store(root, Some(repository.root()))?;
+        let store = config_store(root, repo.as_deref())?;
         if let Some(plugin_id) = plugin_id.as_deref() {
             crate::plugin_management::verify_oauth_claim(&store, root, &version, plugin_id, &id)?;
         } else {
@@ -465,7 +468,6 @@ pub(crate) async fn run_mcp_login(root: Option<&LocalDataRoot>) -> ExitCode {
             &store,
             &version,
             &id,
-            &repository,
             root,
             &cancellation,
             |url| async move {
@@ -1123,27 +1125,33 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
         }
         Query::PluginsGhStatus {
             repo,
+            mut excluded_repos,
             version,
             plugin_id,
         } => {
-            let repo = repo.as_deref().map(exact_binding).transpose()?;
-            let store = config_store(root, repo.as_ref().map(|r| r.root()))?;
-            crate::plugin_management::gh_status(&store, &version, &plugin_id, root, repo.as_ref())
+            // The Desktop host supplies paths canonicalized at registration.
+            // These are only exclusion hints, not cwd or config authority, so
+            // detached/missing project drives do not require any I/O here.
+            excluded_repos.extend(repo.into_iter().filter(|path| path.is_absolute()));
+            let store = config_store(root, None)?;
+            crate::plugin_management::gh_status(&store, &version, &plugin_id, root, &excluded_repos)
                 .await
         }
         Query::PluginsCheck {
             repo,
+            mut excluded_repos,
             version,
             plugin_id,
         } => {
-            let repository = exact_binding(&repo)?;
-            let store = config_store(root, Some(repository.root()))?;
-            crate::plugin_management::check(&store, root, &repository, &version, &plugin_id).await
+            excluded_repos.extend(repo.into_iter().filter(|path| path.is_absolute()));
+            let store = config_store(root, None)?;
+            crate::plugin_management::check(&store, root, &excluded_repos, &version, &plugin_id)
+                .await
         }
         Query::PluginsExternalRegistry { repo, url } => {
             let repo = repo.as_deref().map(exact_binding).transpose()?;
             let store = config_store(root, repo.as_ref().map(RepositoryBinding::root))?;
-            crate::plugin_management::external_registry(&store, root, repo.as_ref(), &url).await
+            crate::plugin_management::external_registry(&store, &url).await
         }
         Query::PluginsExternalPreview {
             repo,
@@ -1152,14 +1160,7 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
         } => {
             let repo = repo.as_deref().map(exact_binding).transpose()?;
             let store = config_store(root, repo.as_ref().map(RepositoryBinding::root))?;
-            crate::plugin_management::external_preview(
-                &store,
-                root,
-                repo.as_ref(),
-                &version,
-                &source,
-            )
-            .await
+            crate::plugin_management::external_preview(&store, &version, &source).await
         }
         Query::PluginsExternalInstall {
             repo,
@@ -1173,7 +1174,6 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             crate::plugin_management::external_install(
                 &store,
                 root,
-                repo.as_ref(),
                 &version,
                 &source,
                 &expected_id,
@@ -1187,12 +1187,9 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             plugin_id,
             server_id,
         } => {
-            let repo = exact_binding(&repo)?;
-            let store = config_store(root, Some(repo.root()))?;
-            crate::plugin_management::external_probe(
-                &store, root, &repo, &version, &plugin_id, &server_id,
-            )
-            .await
+            let store = config_store(root, repo.as_deref())?;
+            crate::plugin_management::external_probe(&store, root, &version, &plugin_id, &server_id)
+                .await
         }
         Query::PluginsExternalSetTools {
             repo,
@@ -1201,12 +1198,10 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             server_id,
             enabled_tools,
         } => {
-            let repo = exact_binding(&repo)?;
-            let store = config_store(root, Some(repo.root()))?;
+            let store = config_store(root, repo.as_deref())?;
             crate::plugin_management::external_set_tools(
                 &store,
                 root,
-                &repo,
                 &version,
                 &plugin_id,
                 &server_id,
@@ -1227,7 +1222,6 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             crate::plugin_management::external_edit_auth(
                 &store,
                 root,
-                repository.as_ref(),
                 &version,
                 &plugin_id,
                 &server_id,
