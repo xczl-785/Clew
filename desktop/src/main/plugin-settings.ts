@@ -267,6 +267,23 @@ function visibleGuidedSetup(value: unknown): GuidedCliSetup {
 const usesProtectedKey = (kind: PluginSettings["items"][number]["authKind"]) =>
   kind === "optionalKey" || kind === "requiredKey";
 
+function visibleToolDiagnostics(raw: unknown) {
+  if (!Array.isArray(raw) || raw.length > 32) throw invalid();
+  return raw.map((entry) => {
+    const row = record(entry);
+    const diagnostic = row.diagnostic == null ? null : record(row.diagnostic);
+    return {
+      name: text(row.name, 128),
+      diagnostic: diagnostic
+        ? {
+            code: text(diagnostic.code, 80),
+            path: diagnostic.path === "" ? "" : text(diagnostic.path, 256),
+          }
+        : null,
+    };
+  });
+}
+
 export function visiblePluginSnapshot(raw: unknown): PluginSettings {
   try {
     const value = record(raw);
@@ -318,6 +335,11 @@ export function visiblePluginSnapshot(raw: unknown): PluginSettings {
         return {
           id: id(item.id),
           name: text(item.name, 128),
+          ...(item.toolDiagnostics == null
+            ? {}
+            : {
+                toolDiagnostics: visibleToolDiagnostics(item.toolDiagnostics),
+              }),
           description: text(item.description, 1024),
           ...(item.descriptionZh
             ? { descriptionZh: text(item.descriptionZh, 1024) }

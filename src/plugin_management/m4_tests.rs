@@ -315,14 +315,17 @@ async fn exact_tools_proof_publishes_only_selected_supported_names_and_is_revoca
             McpProbeTool {
                 name: "allowed_read".into(),
                 schema_supported: true,
+                schema_diagnostic: None,
             },
             McpProbeTool {
                 name: "unselected_write".into(),
                 schema_supported: true,
+                schema_diagnostic: None,
             },
             McpProbeTool {
                 name: "unsupported_schema".into(),
                 schema_supported: false,
+                schema_diagnostic: None,
             },
         ],
     };
@@ -568,6 +571,7 @@ async fn portable_preview_keeps_external_requested_tools_distinct_from_local_aut
         tools: vec![McpProbeTool {
             name: "approved_read".into(),
             schema_supported: true,
+            schema_diagnostic: None,
         }],
     };
     external::set_probed_tools(

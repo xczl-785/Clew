@@ -503,3 +503,42 @@ test("a plugin with no authoritative OAuth binding does not hand off a colliding
   );
   assert(!calls.some((entry) => entry.op === "oauthStart"));
 });
+
+test("schema skip diagnostics retain only bounded tool name, category and JSON pointer", () => {
+  const tools = [
+    {
+      name: "list_issues",
+      diagnostic: {
+        code: "schema_external_reference",
+        path: "/properties/q/$ref",
+        raw: "secret",
+      },
+    },
+  ];
+  const result = visiblePluginSnapshot({
+    ...snapshot,
+    items: [{ ...item, diagnostic: "McpPartialTools", toolDiagnostics: tools }],
+  });
+  assert.deepEqual(result.items[0].toolDiagnostics, [
+    {
+      name: "list_issues",
+      diagnostic: {
+        code: "schema_external_reference",
+        path: "/properties/q/$ref",
+      },
+    },
+  ]);
+  assert.throws(() =>
+    visiblePluginSnapshot({
+      ...snapshot,
+      items: [
+        {
+          ...item,
+          toolDiagnostics: [
+            { name: "a", diagnostic: { code: "bad", path: "\nsecret" } },
+          ],
+        },
+      ],
+    }),
+  );
+});

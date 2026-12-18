@@ -1,0 +1,198 @@
+{
+  "baseline": "309b2da9",
+  "sourceRevision": "f93e28a5369e3519df8a5edbad0cb7e1df10a76b",
+  "note": "Old keyword-gate analysis of pinned public snapshots, not hosted tools/list capture. Tests at baseline failed for 19/22; all selected first 11 failed.",
+  "tools": [
+    {
+      "name": "get_file_contents",
+      "oldUnsupportedKeywordPaths": [
+        "/properties/owner/x-mcp-header",
+        "/properties/repo/x-mcp-header"
+      ],
+      "bytes": 1011
+    },
+    {
+      "name": "get_commit",
+      "oldUnsupportedKeywordPaths": [
+        "/properties/owner/x-mcp-header",
+        "/properties/page/minimum",
+        "/properties/perPage/maximum",
+        "/properties/perPage/minimum",
+        "/properties/repo/x-mcp-header"
+      ],
+      "bytes": 942
+    },
+    {
+      "name": "list_commits",
+      "oldUnsupportedKeywordPaths": [
+        "/properties/owner/x-mcp-header",
+        "/properties/page/minimum",
+        "/properties/perPage/maximum",
+        "/properties/perPage/minimum",
+        "/properties/repo/x-mcp-header"
+      ],
+      "bytes": 1427
+    },
+    {
+      "name": "list_branches",
+      "oldUnsupportedKeywordPaths": [
+        "/properties/page/minimum",
+        "/properties/perPage/maximum",
+        "/properties/perPage/minimum"
+      ],
+      "bytes": 383
+    },
+    {
+      "name": "search_repositories",
+      "oldUnsupportedKeywordPaths": [
+        "/properties/page/minimum",
+        "/properties/perPage/maximum",
+        "/properties/perPage/minimum"
+      ],
+      "bytes": 993
+    },
+    {
+      "name": "issue_read",
+      "oldUnsupportedKeywordPaths": [
+        "/properties/page/minimum",
+        "/properties/perPage/maximum",
+        "/properties/perPage/minimum"
+      ],
+      "bytes": 1220
+    },
+    {
+      "name": "list_issues",
+      "oldUnsupportedKeywordPaths": [
+        "/properties/perPage/maximum",
+        "/properties/perPage/minimum"
+      ],
+      "bytes": 2104
+    },
+    {
+      "name": "search_issues",
+      "oldUnsupportedKeywordPaths": [
+        "/properties/page/minimum",
+        "/properties/perPage/maximum",
+        "/properties/perPage/minimum"
+      ],
+      "bytes": 1677
+    },
+    {
+      "name": "pull_request_read",
+      "oldUnsupportedKeywordPaths": [
+        "/properties/page/minimum",
+        "/properties/perPage/maximum",
+        "/properties/perPage/minimum"
+      ],
+      "bytes": 2393
+    },
+    {
+      "name": "list_pull_requests",
+      "oldUnsupportedKeywordPaths": [
+        "/properties/page/minimum",
+        "/properties/perPage/maximum",
+        "/properties/perPage/minimum"
+      ],
+      "bytes": 1375
+    },
+    {
+      "name": "search_pull_requests",
+      "oldUnsupportedKeywordPaths": [
+        "/properties/page/minimum",
+        "/properties/perPage/maximum",
+        "/properties/perPage/minimum"
+      ],
+      "bytes": 1586
+    },
+    {
+      "name": "get_tag",
+      "oldUnsupportedKeywordPaths": [
+        "/properties/owner/x-mcp-header",
+        "/properties/repo/x-mcp-header"
+      ],
+      "bytes": 276
+    },
+    {
+      "name": "list_tags",
+      "oldUnsupportedKeywordPaths": [
+        "/properties/page/minimum",
+        "/properties/perPage/maximum",
+        "/properties/perPage/minimum"
+      ],
+      "bytes": 383
+    },
+    {
+      "name": "get_release_by_tag",
+      "oldUnsupportedKeywordPaths": [
+        "/properties/owner/x-mcp-header",
+        "/properties/repo/x-mcp-header"
+      ],
+      "bytes": 293
+    },
+    {
+      "name": "get_repository_tree",
+      "oldUnsupportedKeywordPaths": [],
+      "bytes": 666
+    },
+    {
+      "name": "get_file_blame",
+      "oldUnsupportedKeywordPaths": [
+        "/properties/end_line/minimum",
+        "/properties/owner/x-mcp-header",
+        "/properties/perPage/maximum",
+        "/properties/perPage/minimum",
+        "/properties/repo/x-mcp-header",
+        "/properties/start_line/minimum"
+      ],
+      "bytes": 1087
+    },
+    {
+      "name": "list_repository_collaborators",
+      "oldUnsupportedKeywordPaths": [
+        "/properties/owner/x-mcp-header",
+        "/properties/page/minimum",
+        "/properties/perPage/maximum",
+        "/properties/perPage/minimum",
+        "/properties/repo/x-mcp-header"
+      ],
+      "bytes": 710
+    },
+    {
+      "name": "list_issue_types",
+      "oldUnsupportedKeywordPaths": [],
+      "bytes": 336
+    },
+    {
+      "name": "list_issue_fields",
+      "oldUnsupportedKeywordPaths": [],
+      "bytes": 392
+    },
+    {
+      "name": "search_commits",
+      "oldUnsupportedKeywordPaths": [
+        "/properties/page/minimum",
+        "/properties/perPage/maximum",
+        "/properties/perPage/minimum"
+      ],
+      "bytes": 1209
+    },
+    {
+      "name": "list_starred_repositories",
+      "oldUnsupportedKeywordPaths": [
+        "/properties/page/minimum",
+        "/properties/perPage/maximum",
+        "/properties/perPage/minimum"
+      ],
+      "bytes": 677
+    },
+    {
+      "name": "repository_ruleset_read",
+      "oldUnsupportedKeywordPaths": [
+        "/properties/page/minimum",
+        "/properties/perPage/maximum",
+        "/properties/perPage/minimum"
+      ],
+      "bytes": 3165
+    }
+  ]
+}

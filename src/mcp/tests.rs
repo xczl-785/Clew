@@ -78,7 +78,7 @@ fn freezes_supported_schema_and_does_not_admit_incompatible_arguments() {
             Err(McpError::InvalidArguments)
         );
     }
-    let unsupported = json!({"type":"object","patternProperties":{"^test":{"type":"string"}}});
+    let unsupported = json!({"type":"object","patternProperties":{"[":{"type":"string"}}});
     assert!(matches!(
         schema::compile(&unsupported),
         Err(McpError::InvalidSchema)
@@ -1181,7 +1181,7 @@ async fn explicit_disabled_probe_reads_actual_catalog_without_calling_or_enablin
                 request,
                 json!({"tools": [
                     definition("lookup"),
-                    {"name":"not_supported","inputSchema":{"type":"object","format":"unknown"}}
+                    {"name":"not_supported","inputSchema":{"type":"unsupported"}}
                 ]}),
             ),
             _ => panic!("probe must not invoke a tool"),
@@ -1210,11 +1210,16 @@ async fn explicit_disabled_probe_reads_actual_catalog_without_calling_or_enablin
             [
                 McpProbeTool {
                     name: "lookup".into(),
-                    schema_supported: true
+                    schema_supported: true,
+                    schema_diagnostic: None
                 },
                 McpProbeTool {
                     name: "not_supported".into(),
-                    schema_supported: false
+                    schema_supported: false,
+                    schema_diagnostic: Some(SchemaDiagnostic {
+                        code: "schema_object_required",
+                        path: "/type".into()
+                    })
                 },
             ]
         );
@@ -2815,4 +2820,256 @@ async fn guided_cli_native_fixture_is_fixed_bounded_and_never_launches_on_discov
         modified.discover(&cancel).await,
         Err(McpError::LaunchDenied)
     );
+}
+
+#[tokio::test]
+async fn github_upstream_catalog_probe_runtime_and_read_only_call_agree() {
+    let fixture_data: Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/mcp/github-tools.json")).unwrap();
+    let tools = fixture_data["tools"].as_array().unwrap().clone();
+    let selected: Vec<String> = tools
+        .iter()
+        .take(11)
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect();
+    let (mut config, mut requests, server) = fixture(move |request| {
+        if request.method == "DELETE" {
+            return Some(response("204 No Content", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_response(request),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "tools/list" => json_response(request, json!({"tools":tools})),
+            "tools/call" => {
+                assert_eq!(request.body["params"]["name"], "list_branches");
+                assert_eq!(
+                    request.body["params"]["arguments"],
+                    json!({"owner":"github","repo":"github-mcp-server"})
+                );
+                json_response(
+                    request,
+                    json!({"content":[{"type":"text","text":"Fixture main branch"}]}),
+                )
+            }
+            other => panic!("unexpected {other}"),
+        })
+    })
+    .await;
+    config.servers.get_mut("fixture").unwrap().enabled_tools = selected.clone();
+    let cancel = TurnCancellation::new();
+    let report =
+        McpSession::probe_saved("fixture", &config.servers["fixture"], None, &cancel).await;
+    assert_eq!(report.status, McpProbeStatus::Available);
+    assert_eq!(report.tools.len(), 22);
+    assert!(
+        report
+            .tools
+            .iter()
+            .all(|t| t.schema_supported && t.schema_diagnostic.is_none())
+    );
+    assert_eq!(report.selected_diagnostic(&selected), None);
+    for expected in ["initialize", "notifications/initialized", "tools/list"] {
+        assert_eq!(recv(&mut requests).await.body["method"], expected);
+    }
+    assert_eq!(recv(&mut requests).await.method, "DELETE");
+    assert!(requests.try_recv().is_err()); // Check connection never calls business tools.
+    let session = McpSession::new(config).unwrap();
+    session.discover(&cancel).await.unwrap();
+    assert_eq!(session.specifications().len(), 11);
+    let sample = json!({"owner":"github","repo":"github-mcp-server","sha":"main","query":"repo:github/github-mcp-server","method":"get","issue_number":1,"pullNumber":1});
+    for original in fixture_data["tools"].as_array().unwrap().iter().take(11) {
+        let tool = session
+            .resolve(&format!(
+                "mcp__fixture__{}",
+                original["name"].as_str().unwrap()
+            ))
+            .unwrap();
+        let mut args = serde_json::Map::new();
+        for key in original["inputSchema"]["required"]
+            .as_array()
+            .unwrap_or(&vec![])
+        {
+            let key = key.as_str().unwrap();
+            args.insert(key.into(), sample[key].clone());
+        }
+        assert!(
+            tool.validate_arguments(&Value::Object(args.clone()).to_string())
+                .is_ok(),
+            "{}",
+            original["name"]
+        );
+        if let Some(key) = args.keys().next().cloned() {
+            args.remove(&key);
+            assert!(
+                tool.validate_arguments(&Value::Object(args).to_string())
+                    .is_err()
+            );
+        }
+    }
+    let tool = session.resolve("mcp__fixture__list_branches").unwrap();
+    let result = session
+        .call_async(
+            &tool,
+            r#"{"owner":"github","repo":"github-mcp-server"}"#,
+            &cancel,
+        )
+        .await;
+    assert!(!result.is_error(), "{}", result.content());
+    for expected in [
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "tools/call",
+    ] {
+        assert_eq!(recv(&mut requests).await.body["method"], expected);
+    }
+    session.shutdown().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn incompatible_selected_tool_is_skipped_in_probe_and_runtime() {
+    let (mut config, _requests, server) = fixture(|request| {
+        if request.method=="DELETE" {return Some(response("204 No Content","",""));}
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize"=>init_response(request),
+            "notifications/initialized"=>response("202 Accepted","",""),
+            "tools/list"=>json_response(request,json!({"tools":[definition("lookup"),
+                {"name":"invalid","inputSchema":{"type":"object","properties":{"remote":{"$ref":"https://example.invalid/schema"}}}}]})),
+            other=>panic!("unexpected {other}")
+        })
+    }).await;
+    let cancel = TurnCancellation::new();
+    for (selected, expected, count) in [
+        (
+            vec!["lookup", "invalid", "missing"],
+            Some("McpPartialTools"),
+            1,
+        ),
+        (vec!["invalid"], Some("McpInvalidSchema"), 0),
+        (vec!["missing"], Some("McpNoMatchingTools"), 0),
+    ] {
+        config.servers.get_mut("fixture").unwrap().enabled_tools =
+            selected.iter().map(|s| s.to_string()).collect();
+        let report =
+            McpSession::probe_saved("fixture", &config.servers["fixture"], None, &cancel).await;
+        assert_eq!(
+            report.selected_diagnostic(&config.servers["fixture"].enabled_tools),
+            expected
+        );
+        let bad = report.tools.iter().find(|t| t.name == "invalid").unwrap();
+        assert_eq!(
+            bad.schema_diagnostic.as_ref().unwrap().code,
+            "schema_external_reference"
+        );
+        let session = McpSession::new(config.clone()).unwrap();
+        let result = session.discover(&cancel).await;
+        if count == 1 {
+            assert!(result.is_ok());
+        } else {
+            assert_eq!(result.unwrap_err().code(), expected.unwrap());
+        }
+        assert_eq!(session.specifications().len(), count);
+        assert!(session.resolve("mcp__fixture__invalid").is_none());
+        session.shutdown().await;
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn probe_and_runtime_share_description_budget() {
+    let (config, _requests, server) = fixture(|request| {
+        if request.method == "DELETE" {
+            return Some(response("204 No Content", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_response(request),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "tools/list" => {
+                let mut tool = definition("lookup");
+                tool["description"] = json!("x".repeat(MAX_DESCRIPTION_BYTES + 1));
+                json_response(request, json!({"tools":[tool]}))
+            }
+            other => panic!("unexpected {other}"),
+        })
+    })
+    .await;
+    let cancel = TurnCancellation::new();
+    let report =
+        McpSession::probe_saved("fixture", &config.servers["fixture"], None, &cancel).await;
+    assert_eq!(report.code, Some("McpCatalogUnavailable"));
+    let session = McpSession::new(config).unwrap();
+    assert_eq!(
+        session.discover(&cancel).await.unwrap_err(),
+        McpError::Catalog
+    );
+    assert!(session.specifications().is_empty());
+    session.shutdown().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn unsupported_tools_only_keep_an_explicitly_negotiated_resource_directory() {
+    for advertised in [false, true] {
+        let (mut config, _requests, server) = fixture(move |request| {
+            if request.method == "DELETE" {
+                return Some(response("204 No Content", "", ""));
+            }
+            Some(match request.body["method"].as_str().unwrap() {
+                "initialize" => init_resources(
+                    request,
+                    if advertised {
+                        json!({"tools":{},"resources":{}})
+                    } else {
+                        json!({"tools":{}})
+                    },
+                ),
+                "notifications/initialized" => response("202 Accepted", "", ""),
+                "tools/list" => json_response(
+                    request,
+                    json!({"tools":[{"name":"lookup","inputSchema":{"type":"not-a-type"}}]}),
+                ),
+                other => panic!("unexpected {other}"),
+            })
+        })
+        .await;
+        config.servers.get_mut("fixture").unwrap().allow_resources = true;
+        let session = McpSession::new(config).unwrap();
+        let result = session.discover(&TurnCancellation::new()).await;
+        assert_eq!(result.is_ok(), advertised);
+        if !advertised {
+            assert_eq!(result.unwrap_err(), McpError::InvalidSchema);
+        }
+        assert!(session.specifications().is_empty());
+        session.shutdown().await;
+        server.abort();
+    }
+}
+#[tokio::test]
+async fn no_tool_capability_has_the_same_selected_diagnostic() {
+    let (config, _requests, server) = fixture(|request| {
+        if request.method == "DELETE" {
+            return Some(response("204 No Content", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_resources(request, json!({})),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            other => panic!("unexpected {other}"),
+        })
+    })
+    .await;
+    let cancel = TurnCancellation::new();
+    let report =
+        McpSession::probe_saved("fixture", &config.servers["fixture"], None, &cancel).await;
+    assert_eq!(
+        report.selected_diagnostic(&config.servers["fixture"].enabled_tools),
+        Some("McpNoMatchingTools")
+    );
+    let session = McpSession::new(config).unwrap();
+    assert_eq!(
+        session.discover(&cancel).await.unwrap_err(),
+        McpError::NoMatchingTools
+    );
+    session.shutdown().await;
+    server.abort();
 }

@@ -228,11 +228,10 @@ fn options_view(plugin: &Builtin, options: &PluginOptions) -> Vec<Value> {
     out
 }
 #[derive(Clone, Copy)]
-enum Check {
-    Connected,
+enum Check<'a> {
+    Probe(&'a clew::mcp::McpProbeReport),
     Guided(GuidedState),
     AuthExpired,
-    Error(&'static str),
 }
 
 fn view(
@@ -289,8 +288,11 @@ fn view(
             else if auth_expired {("auth_expired",Some("plugin_auth_expired"))}
             else if no_setup {("needs_setup",(plugin.auth==AuthKind::RequiredKey).then_some("plugin_credential_required"))}
             else {match check {
-                Some(Check::Connected)=>("connected",None),
-                Some(Check::Error(code))=>("error",Some(code)),
+                Some(Check::Probe(report))=>match report.selected_diagnostic(&plugin.tools(options)) {
+                    None=>("connected",None),
+                    Some("McpPartialTools")=>("connected",Some("McpPartialTools")),
+                    Some(code)=>("error",Some(code)),
+                },
                 _=>("not_checked",None),
             }};
         let status=if cleanup.is_some() || mcp_status=="error" {"error"}
@@ -323,6 +325,13 @@ fn view(
             "mcpStatus":mcp_status,"skillStatus":skill_status,
             "diagnostic":if cleanup.is_some() {Some("plugin_cleanup_pending")} else {diagnostic},
             "mcp":mcp_view,"guided":guide,
+            "toolDiagnostics":match check { Some(Check::Probe(report)) if report.status == clew::mcp::McpProbeStatus::Available =>plugin.tools(options).iter().filter_map(|name| {
+                match report.tools.iter().find(|tool| &tool.name == name) {
+                    Some(tool) if tool.schema_supported => None,
+                    Some(tool) => Some(json!({"name":name,"diagnostic":tool.schema_diagnostic})),
+                    None => Some(json!({"name":name,"diagnostic":{"code":"tool_not_listed","path":""}})),
+                }
+            }).collect::<Vec<_>>(), _=>vec![] },
             "skill":{"name":plugin.skill,"description":plugin.skill_description}})
     }).collect();
     items.extend(external::items(base, root)?);
@@ -821,23 +830,9 @@ pub(crate) async fn check(
     )
     .await
     .map_err(crate::mcp_management::EditError::code)?;
-    let matching = |name: &str| {
-        report
-            .tools
-            .iter()
-            .any(|tool| tool.name == name && tool.schema_supported)
-    };
     let check = match report.status {
-        McpProbeStatus::Available
-            if match plugin.auth {
-                AuthKind::OptionalKey => row.enabled_tools.iter().all(|name| matching(name)),
-                _ => row.enabled_tools.iter().any(|name| matching(name)),
-            } =>
-        {
-            Check::Connected
-        }
         McpProbeStatus::NeedsAuthorization => Check::AuthExpired,
-        _ => Check::Error(report.code.unwrap_or("plugin_tools_unavailable")),
+        _ => Check::Probe(&report),
     };
     view(
         &load(store, Some(version))?,
@@ -1504,6 +1499,58 @@ mod tests {
     }
 
     #[test]
+    fn github_partial_schema_check_retains_usable_tools_and_names_exclusions() {
+        use clew::mcp::{
+            McpProbeCleanup, McpProbeReport, McpProbeStatus, McpProbeTool, SchemaDiagnostic,
+        };
+        let f = Fixture::new();
+        f.edit_plugin("github", Action::Install, None, None)
+            .unwrap();
+        f.edit_plugin("github", Action::CredentialSave, Some("synthetic"), None)
+            .unwrap();
+        let base = load(&f.store, None).unwrap();
+        let report = McpProbeReport {
+            status: McpProbeStatus::Available,
+            resources: None,
+            code: None,
+            cleanup: McpProbeCleanup::TransportClosed,
+            tools: vec![
+                McpProbeTool {
+                    name: "get_file_contents".into(),
+                    schema_supported: true,
+                    schema_diagnostic: None,
+                },
+                McpProbeTool {
+                    name: "list_commits".into(),
+                    schema_supported: false,
+                    schema_diagnostic: Some(SchemaDiagnostic {
+                        code: "schema_invalid",
+                        path: "/properties".into(),
+                    }),
+                },
+            ],
+        };
+        let result = view(
+            &base,
+            &f.root,
+            Some(("github", Check::Probe(&report))),
+            &f.vault,
+        )
+        .unwrap();
+        let github = item(&result, "github");
+        assert_eq!(github["mcpStatus"], "connected");
+        assert_eq!(github["diagnostic"], "McpPartialTools");
+        assert!(github["toolDiagnostics"].as_array().unwrap().iter().any(|t|t["name"]=="list_commits" && t["diagnostic"]["code"]=="schema_invalid"));
+        assert!(
+            github["toolDiagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["diagnostic"]["code"] == "tool_not_listed")
+        );
+    }
+
+    #[test]
     fn mock_oauth_and_confirmed_401_report_expired_while_skills_stay_mounted() {
         let f = Fixture::new();
         f.edit_plugin("notion", Action::Install, None, None)
@@ -1526,14 +1573,22 @@ mod tests {
         assert_eq!(item(&response, "notion")["status"], "auth_expired");
         assert_eq!(item(&response, "notion")["authorization"], "expired");
         assert_eq!(item(&response, "notion")["skillStatus"], "mounted");
+        let failed = clew::mcp::McpProbeReport {
+            status: clew::mcp::McpProbeStatus::PolicyDenied,
+            tools: vec![],
+            resources: None,
+            code: Some("McpAccessDenied"),
+            cleanup: clew::mcp::McpProbeCleanup::NotStarted,
+        };
         let other = view(
             &base,
             &f.root,
-            Some(("notion", Check::Error("mcp_policy_denied"))),
+            Some(("notion", Check::Probe(&failed))),
             &f.vault,
         )
         .unwrap();
         assert_eq!(item(&other, "notion")["authorization"], "authorized");
+        assert_eq!(item(&other, "notion")["toolDiagnostics"], json!([]));
         f.vault
             .oauth_status
             .set(Some(AuthorizationStatus::ReauthorizationRequired));

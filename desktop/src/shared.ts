@@ -632,6 +632,10 @@ export type PluginSettings = {
     external?: ExternalPackage;
     guided?: GuidedCliSetup;
     ghStatus?: PluginGhStatus;
+    toolDiagnostics?: {
+      name: string;
+      diagnostic: { code: string; path: string } | null;
+    }[];
     authorization?: "signedOut" | "authorized" | "expired" | "unavailable";
     options: PluginOption[];
     cleanupPending?: boolean;
@@ -692,7 +696,11 @@ export type McpProbeReport = {
     | "cancelled"
     | "needsAuthorization"
     | "insufficientScope";
-  tools: { name: string; schemaSupported: boolean }[];
+  tools: {
+    name: string;
+    schemaSupported: boolean;
+    schemaDiagnostic?: { code: string; path: string };
+  }[];
   /** A verified initialize declaration, not current runtime availability. */
   resources?: "advertised" | "notAdvertised";
   code: string | null;

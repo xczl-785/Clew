@@ -209,7 +209,8 @@ function checkMessage(plugin?: Plugin) {
       return st("同名的手动 MCP 服务仍在使用。没有修改该服务。");
     return ""; // The checklist projects the classified results in their own rows.
   }
-  if (plugin?.mcpStatus === "connected") return st("连接测试通过。");
+  if (plugin?.mcpStatus === "connected")
+    return st(pluginNetworkFailure(plugin.diagnostic) ?? "连接测试通过。");
   if (
     plugin?.diagnostic === "plugin_credential_required" ||
     plugin?.status === "needs_setup"
@@ -791,6 +792,20 @@ function PluginDetails({
             </div>
           )}
         </div>
+        {!!plugin.toolDiagnostics?.length && (
+          <div role="status" className="clew-plugin-inline-result warning">
+            <p>{st("以下所选工具未加载，其余可用工具不受影响：")}</p>
+            <ul>
+              {plugin.toolDiagnostics.map((tool) => (
+                <li key={tool.name}>
+                  <b>{tool.name}</b>
+                  {" · "}
+                  {tool.diagnostic?.code} {tool.diagnostic?.path || "/"}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {plugin.diagnostic === "plugin_mcp_owner_conflict" && (
           <p className="cba-settings-footnote">
             {st("同名的手动 MCP 服务仍在使用。没有修改该服务。")}

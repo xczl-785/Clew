@@ -1,42 +1,73 @@
-//! The accepted JSON Schema subset is explicit. Unknown validation keywords are
-//! rejected at discovery rather than silently promising to validate them.
-
+//! Offline JSON Schema compilation with resource bounds, not a keyword allowlist.
 use super::McpError;
 use jsonschema::{Draft, PatternOptions, PatternSyntax, Validator};
 use serde_json::{Map, Value};
-use std::collections::BTreeSet;
 
 const MAX_SCHEMA_BYTES: usize = 8 * 1024;
-const MAX_SCHEMA_DEPTH: usize = 12;
+const MAX_SCHEMA_DEPTH: usize = 64;
+const MAX_SCHEMA_NODES: usize = 4096;
 const MAX_ARGUMENT_BYTES: usize = 32 * 1024;
 const MAX_COMPILED_REGEX_BYTES: usize = 256 * 1024;
 const MAX_REGEX_DFA_CACHE_BYTES: usize = 64 * 1024;
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemaDiagnostic {
+    pub code: &'static str,
+    pub path: String,
+}
+impl SchemaDiagnostic {
+    fn at(code: &'static str, path: &str) -> Self {
+        Self {
+            code,
+            path: path
+                .chars()
+                .filter(|c| !c.is_control())
+                .flat_map(|c| {
+                    if c.is_ascii() {
+                        c.to_string()
+                    } else {
+                        c.escape_unicode().to_string()
+                    }
+                    .chars()
+                    .collect::<Vec<_>>()
+                })
+                .take(256)
+                .collect(),
+        }
+    }
+}
 fn dialect(value: &Value) -> Option<Draft> {
     match value.as_str()? {
-        "http://json-schema.org/draft-07/schema#" => Some(Draft::Draft7),
+        "http://json-schema.org/draft-07/schema#" | "https://json-schema.org/draft-07/schema#" => {
+            Some(Draft::Draft7)
+        }
         "https://json-schema.org/draft/2019-09/schema" => Some(Draft::Draft201909),
         "https://json-schema.org/draft/2020-12/schema" => Some(Draft::Draft202012),
         _ => None,
     }
 }
-
 pub(super) struct ArgumentsSchema(Validator);
-
 pub(super) fn compile(schema: &Value) -> Result<ArgumentsSchema, McpError> {
-    if serde_json::to_vec(schema).map_or(true, |v| v.len() > MAX_SCHEMA_BYTES)
-        || schema.get("type").and_then(Value::as_str) != Some("object")
-        || !schema_supported(schema, 0)
-    {
-        return Err(McpError::InvalidSchema);
+    compile_detailed(schema).map_err(|_| McpError::InvalidSchema)
+}
+pub(super) fn compile_detailed(schema: &Value) -> Result<ArgumentsSchema, SchemaDiagnostic> {
+    if serde_json::to_vec(schema).map_or(true, |v| v.len() > MAX_SCHEMA_BYTES) {
+        return Err(SchemaDiagnostic::at("schema_size_limit", ""));
     }
+    if schema.get("type").and_then(Value::as_str) != Some("object") {
+        return Err(SchemaDiagnostic::at("schema_object_required", "/type"));
+    }
+    budget(schema, 0, &mut 0, "")?;
+    references(schema, "")?;
     let draft = schema
         .get("$schema")
         .map_or(Some(Draft::Draft202012), dialect)
-        .ok_or(McpError::InvalidSchema)?;
+        .ok_or_else(|| SchemaDiagnostic::at("schema_dialect", "/$schema"))?;
     jsonschema::options()
         .with_draft(draft)
         .offline()
+        .should_validate_formats(true)
         .with_pattern_options(
             PatternOptions::regex()
                 .syntax(PatternSyntax::Ecma262)
@@ -45,110 +76,91 @@ pub(super) fn compile(schema: &Value) -> Result<ArgumentsSchema, McpError> {
         )
         .build(schema)
         .map(ArgumentsSchema)
-        .map_err(|_| McpError::InvalidSchema)
+        // Never retain the validator's message or instance: both may contain remote data.
+        .map_err(|error| SchemaDiagnostic::at("schema_invalid", error.instance_path().as_str()))
 }
-
-fn schema_supported(schema: &Value, depth: usize) -> bool {
-    if depth > MAX_SCHEMA_DEPTH {
-        return false;
+fn pointer(path: &str, key: &str) -> String {
+    format!("{}/{}", path, key.replace('~', "~0").replace('/', "~1"))
+}
+fn budget(
+    value: &Value,
+    depth: usize,
+    nodes: &mut usize,
+    path: &str,
+) -> Result<(), SchemaDiagnostic> {
+    *nodes += 1;
+    if depth > MAX_SCHEMA_DEPTH || *nodes > MAX_SCHEMA_NODES {
+        return Err(SchemaDiagnostic::at("schema_complexity_limit", path));
     }
-    if schema.is_boolean() {
-        return true;
+    match value {
+        Value::Object(object) => {
+            for (key, child) in object {
+                budget(child, depth + 1, nodes, &pointer(path, key))?;
+            }
+        }
+        Value::Array(array) => {
+            for (i, child) in array.iter().enumerate() {
+                budget(child, depth + 1, nodes, &pointer(path, &i.to_string()))?;
+            }
+        }
+        _ => {}
     }
+    Ok(())
+}
+// Visit schema positions only. A property/default named "$ref" is ordinary data.
+// This is a schema-location walk, not a validation-keyword allowlist: validation
+// and meta-schema checks belong to jsonschema. Unknown annotations are preserved.
+fn references(schema: &Value, path: &str) -> Result<(), SchemaDiagnostic> {
     let Some(object) = schema.as_object() else {
-        return false;
+        return Ok(());
     };
     for (key, value) in object {
-        let valid = match key.as_str() {
-            "$schema" => depth == 0 && dialect(value).is_some(),
-            "title" | "description" | "$comment" | "pattern" => value.is_string(),
-            "default" | "const" => true,
-            "examples" => value.is_array(),
-            "type" => {
-                value.as_str().is_some_and(is_type)
-                    || value.as_array().is_some_and(|types| {
-                        !types.is_empty()
-                            && types.iter().all(|kind| kind.as_str().is_some_and(is_type))
-                            && types
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .collect::<BTreeSet<_>>()
-                                .len()
-                                == types.len()
-                    })
-            }
-            "properties" => value.as_object().is_some_and(|props| {
-                props
-                    .values()
-                    .all(|child| schema_supported(child, depth + 1))
-            }),
-            "items" | "additionalProperties" => schema_supported(value, depth + 1),
-            "required" => value.as_array().is_some_and(|items| {
-                items.iter().all(Value::is_string)
-                    && items
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .collect::<BTreeSet<_>>()
-                        .len()
-                        == items.len()
-            }),
-            "enum" => value.as_array().is_some_and(|items| {
-                !items.is_empty()
-                    && items.iter().enumerate().all(|(index, item)| {
-                        !items[..index].iter().any(|before| json_equal(before, item))
-                    })
-            }),
-            "minLength" | "maxLength" | "minItems" | "maxItems" | "minProperties"
-            | "maxProperties" => value.as_u64().is_some(),
-            _ => false,
-        };
-        if !valid {
-            return false;
-        }
-    }
-    true
-}
-
-fn is_type(kind: &str) -> bool {
-    matches!(
-        kind,
-        "null" | "boolean" | "object" | "array" | "number" | "integer" | "string"
-    )
-}
-
-// JSON Schema equality compares the value, not the number's spelling or object order.
-fn json_equal(left: &Value, right: &Value) -> bool {
-    match (left, right) {
-        (Value::Number(a), Value::Number(b)) => {
-            match (a.as_i64(), a.as_u64(), b.as_i64(), b.as_u64()) {
-                (Some(a), _, Some(b), _) => a == b,
-                (_, Some(a), _, Some(b)) => a == b,
-                (_, _, _, _) if a.is_f64() && b.is_f64() => a.as_f64() == b.as_f64(),
-                _ => {
-                    let (float, int) = if a.is_f64() { (a, b) } else { (b, a) };
-                    float.as_f64().is_some_and(|f| {
-                        f.fract() == 0.0
-                            && if let Some(n) = int.as_i64() {
-                                f >= i64::MIN as f64 && f < -(i64::MIN as f64) && f as i64 == n
-                            } else if let Some(n) = int.as_u64() {
-                                f >= 0.0 && f < 18_446_744_073_709_551_616.0 && f as u64 == n
-                            } else {
-                                false
-                            }
-                    })
+        let at = pointer(path, key);
+        match key.as_str() {
+            "$ref" | "$dynamicRef" | "$recursiveRef" => {
+                if !value.as_str().is_some_and(|s| s.starts_with('#')) {
+                    return Err(SchemaDiagnostic::at("schema_external_reference", &at));
                 }
             }
+            "$schema" if dialect(value).is_none() => {
+                return Err(SchemaDiagnostic::at("schema_dialect", &at));
+            }
+            "properties" | "patternProperties" | "$defs" | "definitions" | "dependentSchemas"
+            | "dependencies" => {
+                if let Some(children) = value.as_object() {
+                    for (name, child) in children {
+                        references(child, &pointer(&at, name))?;
+                    }
+                }
+            }
+            "allOf" | "anyOf" | "oneOf" | "prefixItems" => {
+                if let Some(children) = value.as_array() {
+                    for (i, child) in children.iter().enumerate() {
+                        references(child, &pointer(&at, &i.to_string()))?;
+                    }
+                }
+            }
+            "items" if value.is_array() => {
+                for (i, child) in value.as_array().unwrap().iter().enumerate() {
+                    references(child, &pointer(&at, &i.to_string()))?;
+                }
+            }
+            "items"
+            | "additionalItems"
+            | "additionalProperties"
+            | "unevaluatedProperties"
+            | "unevaluatedItems"
+            | "propertyNames"
+            | "contains"
+            | "not"
+            | "if"
+            | "then"
+            | "else"
+            | "contentSchema" => references(value, &at)?,
+            _ => {}
         }
-        (Value::Object(a), Value::Object(b)) => {
-            a.len() == b.len()
-                && a.iter()
-                    .all(|(key, value)| b.get(key).is_some_and(|other| json_equal(value, other)))
-        }
-        (Value::Array(a), Value::Array(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(left, right)| json_equal(left, right))
-        }
-        _ => left == right,
     }
+    Ok(())
 }
 
 impl ArgumentsSchema {
@@ -254,4 +266,142 @@ fn compiled_schema_uses_ecmascript_patterns_without_automatic_anchoring() {
             Err(McpError::InvalidSchema)
         ));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn github_upstream_read_only_schemas_compile() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/mcp/github-tools.json")).unwrap();
+    let tools = fixture["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 22);
+    let rejected: Vec<_> = tools
+        .iter()
+        .filter(|t| compile(&t["inputSchema"]).is_err())
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        rejected.is_empty(),
+        "Rejected upstream schemas: {rejected:?}"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn standard_schema_constraints_references_and_extensions_are_enforced() {
+    use serde_json::json;
+    let schema = compile(&json!({
+        "type":"object", "required":["page","tags","choice"],
+        "$defs":{"page":{"type":"integer","minimum":1,"maximum":100}},
+        "properties":{
+            "page":{"$ref":"#/$defs/page", "x-mcp-header":"X-Page"},
+            "tags":{"type":"array","uniqueItems":true,"items":{"type":"string"},"contains":{"const":"ok"}},
+            "choice":{"oneOf":[{"type":"string","format":"email"},{"type":"null"}]},
+            "dependent":{"type":"object","dependentRequired":{"a":["b"]}},
+            "tuple":{"type":"array","prefixItems":[{"type":"string"},{"type":"number"}],"items":false},
+            "conditional":{"if":{"type":"string"},"then":{"minLength":3},"else":{"minimum":2}},
+            "patterned":{"type":"object","patternProperties":{"^x":{"type":"boolean"}},"additionalProperties":false}
+        }
+    })).unwrap();
+    let valid = json!({"page":1,"tags":["ok"],"choice":null});
+    assert!(schema.arguments(&valid.to_string()).is_ok());
+    for (key, value) in [
+        ("page", json!(0)),
+        ("page", json!(101)),
+        ("page", json!(1.5)),
+        ("tags", json!(["ok", "ok"])),
+        ("tags", json!(["other"])),
+        ("choice", json!("not-email")),
+        ("choice", json!(false)),
+        ("dependent", json!({"a":1})),
+        ("tuple", json!(["a", 1, 2])),
+        ("conditional", json!("ab")),
+        ("conditional", json!(1)),
+        ("patterned", json!({"x":1})),
+        ("patterned", json!({"y":true})),
+    ] {
+        let mut invalid = valid.clone();
+        invalid[key] = value;
+        assert!(schema.arguments(&invalid.to_string()).is_err(), "{invalid}");
+    }
+    // Data and extension metadata must not be mistaken for schema positions.
+    assert!(
+        compile(
+            &json!({"type":"object","properties":{"$ref":{"type":"string"}},
+        "default":{"$ref":"https://example.invalid/data"},"x-mcp-header":"X-Test"})
+        )
+        .is_ok()
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn offline_schema_rejects_external_references_and_bounded_work() {
+    use serde_json::json;
+    for reference in [
+        "https://example.invalid/schema",
+        "file:///etc/passwd",
+        "other.json",
+        "#/missing",
+    ] {
+        assert!(
+            compile(&json!({"type":"object","properties":{"value":{"$ref":reference}}})).is_err()
+        );
+    }
+    for keyword in ["$dynamicRef", "$recursiveRef"] {
+        let mut schema = json!({"type":"object"});
+        schema[keyword] = json!("https://example.invalid/schema");
+        assert_eq!(
+            compile_detailed(&schema).err().unwrap().code,
+            "schema_external_reference"
+        );
+    }
+    assert!(compile(&json!({"type":"object","$schema":"https://example.invalid/meta"})).is_err());
+    let mut nested = json!({"type":"string"});
+    for _ in 0..70 {
+        nested = json!({"type":"object","properties":{"child":nested}});
+    }
+    assert_eq!(
+        compile_detailed(&nested).err().unwrap().code,
+        "schema_complexity_limit"
+    );
+    assert_eq!(
+        compile_detailed(&json!({"type":"object","description":"x".repeat(65536)}))
+            .err()
+            .unwrap()
+            .code,
+        "schema_size_limit"
+    );
+    assert_eq!(
+        budget(&json!({"type":"object","enum":vec![0;4096]}), 0, &mut 0, "")
+            .err()
+            .unwrap()
+            .code,
+        "schema_complexity_limit"
+    );
+    let schema = compile(&json!({"type":"object"})).unwrap();
+    assert!(matches!(
+        schema.arguments(&json!({"value":"x".repeat(32768)}).to_string()),
+        Err(McpError::ArgumentsTooLarge)
+    ));
+}
+
+#[cfg(test)]
+#[test]
+fn local_recursive_schema_and_diagnostic_projection_are_bounded() {
+    let compiled = compile(&serde_json::json!({
+        "type":"object","properties":{"child":{"$ref":"#"},"value":{"type":"integer"}},
+        "additionalProperties":false
+    }))
+    .unwrap();
+    assert!(compiled.arguments(r#"{"child":{"value":1}}"#).is_ok());
+    assert!(compiled.arguments(r#"{"child":{"value":"bad"}}"#).is_err());
+    let path = SchemaDiagnostic::at(
+        "schema_invalid",
+        &format!("/properties/{}\n", "😀\u{200e}".repeat(256)),
+    )
+    .path;
+    assert!(path.is_ascii());
+    assert!(path.len() <= 256);
+    assert!(!path.contains('\n'));
 }

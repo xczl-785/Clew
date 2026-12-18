@@ -20,6 +20,8 @@ use tokio::runtime::Handle;
 pub struct McpProbeTool {
     pub name: String,
     pub schema_supported: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema_diagnostic: Option<schema::SchemaDiagnostic>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -63,6 +65,29 @@ pub struct McpProbeReport {
 }
 
 impl McpProbeReport {
+    /// Same selected-tool admission as runtime: skip incompatible tools, never
+    /// publish unselected names, distinguish a missing name from an invalid schema.
+    pub fn selected_diagnostic(&self, selected: &[String]) -> Option<&'static str> {
+        if self.status != McpProbeStatus::Available {
+            return self.code;
+        }
+        let matched: Vec<_> = self
+            .tools
+            .iter()
+            .filter(|t| selected.contains(&t.name))
+            .collect();
+        if matched.is_empty() {
+            return Some("McpNoMatchingTools");
+        }
+        let usable = matched.iter().filter(|t| t.schema_supported).count();
+        if usable == 0 {
+            Some("McpInvalidSchema")
+        } else if usable < selected.len() {
+            Some("McpPartialTools")
+        } else {
+            None
+        }
+    }
     fn failed(error: McpError, cleanup: McpProbeCleanup) -> Self {
         Self {
             status: match error {
@@ -195,12 +220,15 @@ impl McpSession {
             Ok((listed, resources)) => {
                 let tools = listed
                     .into_iter()
-                    .map(|tool| McpProbeTool {
-                        name: tool.name.to_string(),
-                        schema_supported: schema::compile(&Value::Object(
-                            (*tool.input_schema).clone(),
-                        ))
-                        .is_ok(),
+                    .map(|tool| {
+                        let schema_diagnostic =
+                            schema::compile_detailed(&Value::Object((*tool.input_schema).clone()))
+                                .err();
+                        McpProbeTool {
+                            name: tool.name.to_string(),
+                            schema_supported: schema_diagnostic.is_none(),
+                            schema_diagnostic,
+                        }
                     })
                     .collect();
                 McpProbeReport {

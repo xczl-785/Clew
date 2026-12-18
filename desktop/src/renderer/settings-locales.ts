@@ -1,6 +1,35 @@
 // Authored settings UI only. Never translate provider data, names, paths or diagnostics.
 import { translate } from "./i18n";
 export const settingsCatalog: Record<string, [string, string]> = {
+  "服务拒绝了当前凭证或权限。请检查令牌或重新授权。": [
+    "The service rejected these credentials or permissions. Check your token or sign in again.",
+    "服務拒絕了目前憑證或權限。請檢查權杖或重新授權。",
+  ],
+  "已连接服务，但没有找到所选工具。请检查工具类别与选择。": [
+    "Connected, but none of the selected tools were found. Check your tool categories and selection.",
+    "已連線服務，但沒有找到所選工具。請檢查工具類別與選擇。",
+  ],
+  "服务返回的工具目录不完整或超过限制，暂时无法加载。": [
+    "The service returned an incomplete or oversized tool catalog. It could not be loaded.",
+    "服務返回的工具目錄不完整或超過限制，暫時無法載入。",
+  ],
+  "已连接服务，但 Clew 暂时无法识别所选工具的参数格式。": [
+    "Connected, but Clew cannot read the selected tools’ parameter schemas yet.",
+    "已連線服務，但 Clew 暫時無法識別所選工具的參數格式。",
+  ],
+  "可用工具已连接；部分所选工具未加载，请查看本页的工具说明。": [
+    "Available tools are connected. Some selected tools were skipped; see the tool details on this page.",
+    "可用工具已連線；部分所選工具未載入，請查看本頁的工具說明。",
+  ],
+  "无法连接服务。请检查网络、代理或服务状态。": [
+    "Could not connect. Check your network, proxy, or the service status.",
+    "無法連線服務。請檢查網路、代理或服務狀態。",
+  ],
+  "以下所选工具未加载，其余可用工具不受影响：": [
+    "These selected tools were not loaded. Other available tools still work:",
+    "以下所選工具未載入，其餘可用工具不受影響：",
+  ],
+
   仅允许读取: ["Read-only", "僅允許讀取"],
   "插件已安装。": ["Plugin installed.", "外掛程式已安裝。"],
   "凭证已保存。": ["Credential saved.", "憑證已儲存。"],

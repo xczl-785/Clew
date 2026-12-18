@@ -242,3 +242,8 @@ automatically retry a tool.
 See the [MCP contract](../contracts/MCP_CONTRACT.md), the
 [Skills contract](../contracts/SKILLS_CONTRACT.md), and
 [future plugin work](../DEFERRED.md#插件体系后续阶段).
+
+
+### GitHub 工具 Schema 与检查诊断
+
+GitHub 远程 MCP 沿用通用离线 Schema 编译器，不为 GitHub 特判放行，也不要求安装 Node/Go。工具白名单、readonly/toolsets 请求头和受保护 PAT 存取不变。连接检查的认证拒绝、网络/代理失败、工具名未匹配、全部 Schema 不兼容分别显示原因；部分已选工具不兼容时保留其他工具并列出排除名称及原因/路径。检查本身只初始化和列目录，不发业务调用。运行期持有相同编译规则，在审批前和发送前校验参数；Skill 和本机 gh 不是远程 MCP 成功的替代证明。Schema 边界与实证范围见 [MCP-002](mcp-client.md#mcp-002-探测目录与调用归同一接入)。

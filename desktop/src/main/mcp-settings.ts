@@ -264,6 +264,14 @@ function visibleReport(raw: unknown): McpProbeReport {
       return {
         name: name(tool.name, 128),
         schemaSupported: boolean(tool.schemaSupported),
+        ...(tool.schemaDiagnostic == null
+          ? {}
+          : {
+              schemaDiagnostic: {
+                code: name(record(tool.schemaDiagnostic).code, 80),
+                path: literal(record(tool.schemaDiagnostic).path, 1024, true),
+              },
+            }),
       };
     });
     if (

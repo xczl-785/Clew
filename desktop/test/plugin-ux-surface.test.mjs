@@ -98,7 +98,7 @@ test("network diagnostic copy is categorical, safe and distinct from explicit pr
   assert.match(pluginNetworkFailure("plugin_fetch_timeout"), /超时/);
   assert.match(pluginNetworkFailure("plugin_fetch_connection"), /GitHub/);
   assert.equal(pluginNetworkFailure("plugin_network_denied"), undefined);
-  assert.equal(pluginNetworkFailure("McpUnavailable"), undefined);
+  assert.match(pluginNetworkFailure("McpUnavailable"), /网络|代理/);
   assert.equal(pluginNetworkFailure("unsupported_McpNetworkProxy"), undefined);
 });
 
@@ -133,4 +133,20 @@ test("builtin positions survive lifecycle changes and external packages never en
   assert.equal(pluginGroups(items, "", false).empty, undefined);
   assert.equal(pluginGroups(items, "", true).empty, "first_install");
   assert.equal(pluginGroups(items, "context7", true).empty, "no_matches");
+});
+
+test("MCP discovery failures distinguish auth, transport, absent tools and schema", () => {
+  assert.match(pluginNetworkFailure("McpAuthRequired"), /凭证/);
+  assert.match(pluginNetworkFailure("McpUnavailable"), /无法连接服务/);
+  assert.match(pluginNetworkFailure("McpNoMatchingTools"), /没有找到所选工具/);
+  assert.match(pluginNetworkFailure("McpInvalidSchema"), /参数格式/);
+  assert.doesNotMatch(
+    pluginNetworkFailure("McpInvalidSchema"),
+    /API Key|检查网络/,
+  );
+  assert.match(pluginNetworkFailure("McpPartialTools"), /部分所选工具未加载/);
+});
+
+test("catalog rejection does not blame token or network", () => {
+  assert.match(pluginNetworkFailure("McpCatalogUnavailable"), /工具目录/);
 });

@@ -8,6 +8,22 @@ export function pluginNetworkFailure(error: unknown) {
       : typeof error === "string"
         ? error
         : "";
+  if (
+    /\b(?:McpAuthRequired|McpInsufficientScope|McpAccessDenied|plugin_auth_expired)\b/.test(
+      value,
+    )
+  )
+    return "服务拒绝了当前凭证或权限。请检查令牌或重新授权。";
+  if (/\bMcpNoMatchingTools\b/.test(value))
+    return "已连接服务，但没有找到所选工具。请检查工具类别与选择。";
+  if (/\bMcpCatalogUnavailable\b/.test(value))
+    return "服务返回的工具目录不完整或超过限制，暂时无法加载。";
+  if (/\bMcpInvalidSchema\b/.test(value))
+    return "已连接服务，但 Clew 暂时无法识别所选工具的参数格式。";
+  if (/\bMcpPartialTools\b/.test(value))
+    return "可用工具已连接；部分所选工具未加载，请查看本页的工具说明。";
+  if (/\bMcpUnavailable\b/.test(value))
+    return "无法连接服务。请检查网络、代理或服务状态。";
   if (/\b(?:McpNetworkDns|oauth_network_dns)\b/.test(value))
     return "无法解析服务域名。请检查 DNS 设置后重试。";
   if (/\b(?:McpNetworkPublicDns|oauth_network_public_dns)\b/.test(value))
