@@ -1,4 +1,4 @@
-//! OAuth keeps URL and DNS admission across direct and guarded proxy routes.
+//! OAuth keeps URL admission on both routes and guards DNS for direct HTTPS.
 
 use super::OAuthError;
 use crate::mcp::http_route::{CONNECT_TIMEOUT, Failure, WireClient};
@@ -25,6 +25,7 @@ pub(super) struct Http {
 
 pub(in crate::mcp) fn build_resource_client() -> Result<WireClient, OAuthError> {
     let direct = Client::builder()
+        .https_only(true)
         .no_proxy()
         .redirect(Policy::none())
         .retry(reqwest::retry::never())
@@ -63,15 +64,16 @@ impl Http {
         strict_endpoint(raw)
     }
 
-    /// The system browser owns its own connection. Screen its destination
-    /// before returning the URL; only Clew's back-channel uses our resolver at connect.
+    /// Admit the authorization URL by the same user-selected route policy.
+    /// The system browser still owns its network connection; this does not
+    /// configure the browser or promise that it shares Clew's proxy settings.
     pub(super) async fn check_browser_endpoint(&self, url: &Url) -> Result<(), OAuthError> {
         self.endpoint(url.as_str())?;
         #[cfg(test)]
         if self.allow_fixture_loopback && url.host_str() == Some("127.0.0.1") {
             return Ok(());
         }
-        if self.client.uses_official_browser_route(url) {
+        if self.client.has_configured_proxy_for(url) {
             return Ok(());
         }
         if let Some(Host::Domain(domain)) = url.host() {
@@ -308,6 +310,60 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn oauth_http_and_https_proxies_complete_verified_tls_and_reject_origin_redirects() {
+        for scheme in ["http", "https"] {
+            for redirect in [false, true] {
+                let response: &'static [u8] = if redirect {
+                    b"HTTP/1.1 302 Found\r\nLocation: https://localhost/private\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                } else {
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+                };
+                let (client, worker) = crate::mcp::http_route::fixture::tls_proxy(scheme, response);
+                let oauth = Http {
+                    client,
+                    allow_fixture_loopback: false,
+                };
+                let url = oauth
+                    .endpoint("https://identity.fixture.invalid/metadata")
+                    .unwrap();
+                let mut headers = reqwest::header::HeaderMap::new();
+                headers.insert(
+                    reqwest::header::AUTHORIZATION,
+                    "Bearer fixture-origin-token".parse().unwrap(),
+                );
+                let result = oauth.send(Method::GET, &url, headers, vec![]).await;
+                if redirect {
+                    assert_eq!(result.unwrap_err(), OAuthError::PolicyDenied);
+                } else {
+                    assert_eq!(bytes(result.unwrap()).await.unwrap(), b"{}");
+                    // A dynamic authorization domain is admitted without local
+                    // DNS after a real verified-TLS metadata exchange.
+                    assert!(
+                        oauth
+                            .check_browser_endpoint(
+                                &oauth
+                                    .endpoint("https://login.fixture.invalid/authorize")
+                                    .unwrap()
+                            )
+                            .await
+                            .is_ok()
+                    );
+                }
+                let (connect, origin) = worker.join().unwrap();
+                assert!(connect.starts_with("CONNECT identity.fixture.invalid:443 HTTP/1.1"));
+                assert!(!connect.contains("fixture-origin-token"));
+                assert!(origin.starts_with("GET /metadata HTTP/1.1"));
+                assert!(
+                    origin
+                        .to_ascii_lowercase()
+                        .contains("authorization: bearer fixture-origin-token")
+                );
+                assert!(!origin.to_ascii_lowercase().contains("proxy-authorization"));
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn oauth_back_channel_names_proxy_failure_without_sending_credentials() {
         use crate::http_client::ProxySelection;
         use hyper_util::client::proxy::matcher::Matcher;
@@ -328,7 +384,12 @@ mod tests {
             client: WireClient::public_for_tests(direct, routes),
             allow_fixture_loopback: false,
         };
-        let token = Url::parse("https://93.184.216.34/oauth/token").unwrap();
+        let token = Url::parse("https://token.fixture.invalid/oauth/token").unwrap();
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            reqwest::header::AUTHORIZATION,
+            "Bearer fixture-access-token".parse().unwrap(),
+        );
         let tries = async {
             let (mut stream, _) = proxy.accept().await.unwrap();
             let mut request = Vec::new();
@@ -336,8 +397,9 @@ mod tests {
                 request.push(stream.read_u8().await.unwrap());
             }
             let header = String::from_utf8(request).unwrap();
-            assert!(header.starts_with("CONNECT 93.184.216.34:443 HTTP/1.1"));
+            assert!(header.starts_with("CONNECT token.fixture.invalid:443 HTTP/1.1"));
             assert!(!header.contains("fake-code-for-offline-fixture"));
+            assert!(!header.contains("fixture-access-token"));
             stream
                 .write_all(
                     b"HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n",
@@ -350,7 +412,7 @@ mod tests {
                 oauth.send(
                     Method::POST,
                     &token,
-                    reqwest::header::HeaderMap::new(),
+                    headers,
                     b"code=fake-code-for-offline-fixture".to_vec()
                 ),
                 tries
@@ -362,7 +424,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn official_notion_oauth_endpoints_use_the_same_domain_proxy_route() {
+    async fn dynamic_oauth_back_channel_roles_keep_their_distinct_hostnames() {
         use crate::http_client::ProxySelection;
         use hyper_util::client::proxy::matcher::Matcher;
         use tokio::{
@@ -372,11 +434,17 @@ mod tests {
 
         // Exercise the OAuth HTTP entry point for each back-channel role.
         // The fixture rejects CONNECT before TLS; no real login or token is used.
-        for path in [
-            "/.well-known/oauth-protected-resource",
-            "/.well-known/oauth-authorization-server",
-            "/register",
-            "/token",
+        for (host, path) in [
+            (
+                "mcp.fixture.invalid",
+                "/.well-known/oauth-protected-resource",
+            ),
+            (
+                "identity.fixture.invalid",
+                "/.well-known/oauth-authorization-server",
+            ),
+            ("clients.fixture.invalid", "/register"),
+            ("login.fixture.invalid", "/token"),
         ] {
             let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = proxy.local_addr().unwrap();
@@ -392,11 +460,7 @@ mod tests {
                 ),
                 allow_fixture_loopback: false,
             };
-            let url = Url::parse(&format!("https://mcp.notion.com{path}")).unwrap();
-            oauth
-                .check_browser_endpoint(&Url::parse("https://mcp.notion.com/authorize").unwrap())
-                .await
-                .unwrap();
+            let url = Url::parse(&format!("https://{host}{path}")).unwrap();
             let fixture = async {
                 let (mut stream, _) = proxy.accept().await.unwrap();
                 let mut header = Vec::new();
@@ -404,7 +468,7 @@ mod tests {
                     header.push(stream.read_u8().await.unwrap());
                 }
                 let header = String::from_utf8(header).unwrap();
-                assert!(header.starts_with("CONNECT mcp.notion.com:443 HTTP/1.1"));
+                assert!(header.starts_with(&format!("CONNECT {host}:443 HTTP/1.1")));
                 assert!(!header.contains("synthetic-token"));
                 stream
                     .write_all(
@@ -430,8 +494,79 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn dynamic_browser_endpoint_uses_selected_proxy_policy_without_local_dns() {
+        use crate::http_client::ProxySelection;
+        use hyper_util::client::proxy::matcher::Matcher;
+
+        for scheme in ["http", "https", "socks5", "socks5h"] {
+            let oauth = Http {
+                client: WireClient::public_for_tests(
+                    Client::builder().no_proxy().build().unwrap(),
+                    ProxySelection::OS(
+                        Matcher::builder()
+                            .https(format!("{scheme}://127.0.0.1:9"))
+                            .build(),
+                    ),
+                ),
+                allow_fixture_loopback: false,
+            };
+            // .invalid has no public destination (or becomes Fake-IP under a
+            // local proxy DNS). No connection is made when
+            // admitting an authorization URL for explicit browser handoff.
+            for raw in [
+                "https://login.fixture.invalid/authorize",
+                "https://other.fixture.invalid:9443/login",
+            ] {
+                assert!(
+                    oauth
+                        .check_browser_endpoint(&Url::parse(raw).unwrap())
+                        .await
+                        .is_ok(),
+                    "{scheme}: {raw}"
+                );
+            }
+            for raw in [
+                "http://login.fixture.invalid/authorize",
+                "https://localhost/authorize",
+                "https://host.local/authorize",
+                "https://192.168.1.2/authorize",
+                "https://198.18.0.1/authorize",
+            ] {
+                assert_eq!(
+                    oauth
+                        .check_browser_endpoint(&Url::parse(raw).unwrap())
+                        .await,
+                    Err(OAuthError::PolicyDenied)
+                );
+            }
+        }
+        // An explicit proxy bypass remains direct, not an authorization
+        // exception just because a proxy exists for another destination.
+        let oauth = Http {
+            client: WireClient::public_for_tests(
+                Client::builder().no_proxy().build().unwrap(),
+                ProxySelection::OS(
+                    Matcher::builder()
+                        .https("http://127.0.0.1:9")
+                        .no("login.fixture.invalid")
+                        .build(),
+                ),
+            ),
+            allow_fixture_loopback: false,
+        };
+        assert!(matches!(
+            oauth
+                .check_browser_endpoint(
+                    &Url::parse("https://login.fixture.invalid/authorize").unwrap()
+                )
+                .await,
+            Err(OAuthError::NetworkDns | OAuthError::NetworkPublicDns)
+        ));
+    }
+
     #[test]
-    fn direct_and_proxy_share_all_answers_dns_authority() {
+    fn direct_dns_requires_every_answer_to_be_public() {
         let addr = |s: &str| s.parse().unwrap();
         assert!(checked_public_addresses(vec![addr("93.184.216.34:0")]).is_ok());
         for bad in [
@@ -452,7 +587,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_non_public_direct_oauth_endpoints() {
+    fn rejects_non_public_oauth_endpoint_urls() {
         for url in [
             "http://issuer.example.com/oauth",
             "https://user:pass@issuer.example.com/oauth",
@@ -462,6 +597,8 @@ mod tests {
             "https://127.0.0.1/oauth",
             "https://[::ffff:192.168.10.1]/oauth",
             "https://169.254.169.254/oauth",
+            "https://198.18.0.1/oauth",
+            "https://198.19.255.254/oauth",
             "https://192.168.1.1/oauth",
             "https://100.65.0.1/oauth",
             "https://224.0.0.1/oauth",

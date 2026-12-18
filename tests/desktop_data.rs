@@ -3468,7 +3468,7 @@ fn global_plugin_diagnostics_reach_their_proxy_under_default_shell_deny() {
     let source = c.dir.join("external-fixture");
     fs::create_dir(&source).unwrap();
     fs::write(source.join("plugin.json"), r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"fixture-global","version":"1.0.0"}"#).unwrap();
-    fs::write(source.join("mcp.json"), r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"fixture_public":{"type":"streamable-http","url":"https://1.1.1.1/mcp"}}}"#).unwrap();
+    fs::write(source.join("mcp.json"), r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"fixture_public":{"type":"streamable-http","url":"https://external-plugin.example/mcp"}}}"#).unwrap();
     let package = c.call(
         json!({"op":"pluginsExternalPreview","version":installed["version"],
         "source":{"kind":"local","path":source}}),
@@ -3558,7 +3558,10 @@ fn global_plugin_diagnostics_reach_their_proxy_under_default_shell_deny() {
         seen[1].starts_with("CONNECT ") && seen[1].contains("github"),
         "{seen:?}"
     );
-    assert!(seen[2].starts_with("CONNECT 1.1.1.1:443 "), "{seen:?}");
+    assert!(
+        seen[2].starts_with("CONNECT external-plugin.example:443 "),
+        "{seen:?}"
+    );
     assert_eq!(fs::read(c.root.config_path()).unwrap(), before);
 }
 
@@ -3627,4 +3630,63 @@ fn global_gh_status_rejects_installs_inside_any_registered_project() {
         &env,
     );
     assert_eq!(result, json!({"status":"unavailable"}));
+}
+
+#[tokio::test]
+async fn configured_socks5_routes_builtin_catalog_by_name_without_a_project() {
+    use std::time::Duration;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        time::timeout,
+    };
+    let c = Case::new();
+    let before = c.call(json!({"op":"pluginsSettings"}), true);
+    let installed = c.call(
+        json!({"op":"pluginsWrite","version":before["version"],
+        "pluginId":"context7","action":"install"}),
+        true,
+    );
+    let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("socks5://{}", proxy.local_addr().unwrap());
+    let connect = tokio::task::spawn_blocking(move || {
+        c.call_with_env(
+            json!({"op":"pluginsCheck","version":installed["version"],
+            "pluginId":"context7"}),
+            true,
+            &[("HTTPS_PROXY", &address)],
+        )
+    });
+    let fixture = async {
+        let (mut stream, _) = proxy.accept().await.unwrap();
+        let mut greeting = [0; 3];
+        stream.read_exact(&mut greeting).await.unwrap();
+        assert_eq!(greeting, [5, 1, 0]);
+        stream.write_all(&[5, 0]).await.unwrap();
+        let mut header = [0; 5];
+        stream.read_exact(&mut header).await.unwrap();
+        assert_eq!(&header[..4], &[5, 1, 0, 3]);
+        let mut domain = vec![0; header[4] as usize];
+        stream.read_exact(&mut domain).await.unwrap();
+        assert_eq!(domain, b"mcp.context7.com");
+        assert_eq!(stream.read_u16().await.unwrap(), 443);
+        // Refuse the fixture connect; it never opens a connection to the provider.
+        stream
+            .write_all(&[5, 2, 0, 1, 0, 0, 0, 0, 0, 0])
+            .await
+            .unwrap();
+    };
+    let ((), state) = timeout(Duration::from_secs(10), async {
+        tokio::join!(fixture, connect)
+    })
+    .await
+    .unwrap();
+    let state = state.unwrap();
+    let item = state["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == "context7")
+        .unwrap();
+    assert_eq!(item["diagnostic"], "McpNetworkProxy");
 }

@@ -662,8 +662,8 @@ impl McpServerConfig {
         {
             return Err(McpError::InvalidConfig);
         }
-        // A manual row or changed URL never gains the fixed-origin proxy
-        // profile merely by using a known service name.
+        // Catalog ownership selects its guarded HTTPS transport; a manual
+        // row cannot gain catalog identity merely from a known service name.
         let catalog = match &self.owner {
             McpOwner::Plugin(name) => plugins::by_id(name).is_some_and(|entry| {
                 entry.server == id && !entry.endpoint.is_empty() && entry.endpoint == self.url

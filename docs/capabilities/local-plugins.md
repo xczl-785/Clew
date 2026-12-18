@@ -122,21 +122,26 @@ Manual HTTP/Bearer MCP now uses this shared selection too. Loopback hosts
 route; the numeric OAuth callback also stays local. Proxy authentication stays
 in memory and a failed proxy does not silently retry direct.
 Package and catalog origin requests remain HTTPS-only, do not follow redirects
-and do not retry automatically. Externally supplied public MCP/OAuth endpoints
-still reject private, link-local and fake/reserved DNS answers. On an eligible
-HTTP(S) or SOCKS5 route Clew validates the target before asking the selected
-proxy to tunnel to that numeric address; TLS still verifies the original host.
-The exact compiled Notion origin (`mcp.notion.com:443`) can use HTTP(S) or
-SOCKS5/SOCKS5H proxy DNS;
-this does not let provider metadata turn an arbitrary discovered domain into a
-trusted origin. Opening the browser uses its own proxy configuration. For other
-hosts in Fake-IP mode, use a DNS mode returning public addresses or configure
-your proxy to return a real DNS answer for the affected host; Clew does not treat
-fake/private answers as public.
+and do not retry automatically. For built-in and external HTTP MCP and the OAuth
+endpoints (including the browser authorization URL), Clew validates HTTPS URLs
+and rejects local and reserved targets in the URL itself. If a user-configured HTTP, HTTPS, SOCKS5 or SOCKS5H route
+matches, it forwards the original host over that route without a local DNS
+lookup. **The selected proxy owns public hostname resolution and egress
+routing.** Choose a proxy whose DNS and routing policy you trust; Clew still
+validates the origin's TLS identity. Plugin packages and provider metadata
+cannot supply proxy settings.
 
-Connection feedback distinguishes a project policy block, DNS resolution or
-public-address validation, proxy failure, timeout and credential failure where
-known. It never displays proxy credentials or raw network errors.
+If no route matches (including `NO_PROXY`), Clew checks all direct DNS
+answers and still rejects private, link-local and Fake-IP answers. A failed
+proxy does not fall back to direct. Authorization-page admission uses the same
+route policy, without an origin allowlist. The OS browser then opens that URL
+using its own network settings: Clew does not configure those settings or
+promise that the browser shares its proxy. Manual HTTP/Bearer MCP also forwards
+SOCKS5 hostnames to the proxy while preserving its existing local HTTP support.
+
+Connection feedback distinguishes DNS, direct public-address validation, proxy
+failure, timeout and credential failure where known. It never displays proxy
+credentials or raw network errors.
 
 ## External packages
 

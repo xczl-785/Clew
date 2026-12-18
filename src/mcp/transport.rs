@@ -14,7 +14,7 @@ use super::{
 };
 use super::{
     config::McpPluginHeaders,
-    http_route::{CONNECT_TIMEOUT, Failure, WireClient},
+    http_route::{Failure, WireClient},
 };
 use crate::{ToolResult, TurnCancellation};
 use futures::{StreamExt, TryStreamExt};
@@ -103,7 +103,9 @@ fn quiet() -> tracing::Dispatch {
 }
 
 pub(super) fn build_client() -> Result<Client, McpError> {
-    build_client_from(crate::http_client_builder())
+    build_client_from(crate::http_client::plugin_http_client_builder_for(
+        crate::http_client::ProxySelection::current(),
+    ))
 }
 
 fn build_client_from(builder: reqwest::ClientBuilder) -> Result<Client, McpError> {
@@ -116,14 +118,9 @@ fn build_client_from(builder: reqwest::ClientBuilder) -> Result<Client, McpError
 }
 
 pub(super) fn build_catalog_client() -> Result<WireClient, McpError> {
-    crate::http_client_builder()
-        .https_only(true)
-        .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never())
-        .connect_timeout(CONNECT_TIMEOUT)
-        .build()
-        .map(WireClient::catalog)
-        .map_err(|_| McpError::Unavailable)
+    // Use the same gateway for built-ins and external/OAuth endpoints. In
+    // particular, a configured SOCKS5 hop gets the original domain here too.
+    oauth::build_resource_client().map_err(|_| McpError::Unavailable)
 }
 
 fn wire_failure(error: Failure) -> McpError {
@@ -975,7 +972,7 @@ async fn explicit_external_probe_distinguishes_bare_401_from_forbidden() {
 #[cfg(test)]
 mod proxy_tests {
     use super::*;
-    use crate::http_client::{ProxySelection, http_client_builder_for};
+    use crate::http_client::{ProxySelection, plugin_http_client_builder_for};
     use hyper_util::client::proxy::matcher::Matcher;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
@@ -997,6 +994,62 @@ mod proxy_tests {
     }
 
     #[tokio::test]
+    async fn manual_mcp_socks5_and_socks5h_delegate_dns_and_complete_http() {
+        for scheme in ["socks5", "socks5h"] {
+            let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let matcher = Matcher::builder()
+                .all(format!("{scheme}://{}", proxy.local_addr().unwrap()))
+                .build();
+            let client =
+                build_client_from(plugin_http_client_builder_for(ProxySelection::OS(matcher)))
+                    .unwrap();
+            let fixture = async {
+                let (mut stream, _) = proxy.accept().await.unwrap();
+                let mut greeting = [0; 3];
+                stream.read_exact(&mut greeting).await.unwrap();
+                assert_eq!(greeting, [5, 1, 0]);
+                stream.write_all(&[5, 0]).await.unwrap();
+                let mut request = [0; 5];
+                stream.read_exact(&mut request).await.unwrap();
+                assert_eq!(&request[..4], &[5, 1, 0, 3]);
+                let mut name = vec![0; request[4] as usize];
+                stream.read_exact(&mut name).await.unwrap();
+                assert_eq!(name, b"manual.fixture.invalid");
+                assert_eq!(stream.read_u16().await.unwrap(), 80);
+                stream
+                    .write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0])
+                    .await
+                    .unwrap();
+                let mut header = Vec::new();
+                while !header.ends_with(b"\r\n\r\n") {
+                    assert!(header.len() < 8192);
+                    header.push(stream.read_u8().await.unwrap());
+                }
+                let header = String::from_utf8(header).unwrap().to_ascii_lowercase();
+                assert!(header.contains("authorization: bearer fixture-token"));
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                    )
+                    .await
+                    .unwrap();
+            };
+            let (response, ()) = tokio::time::timeout(Duration::from_secs(4), async {
+                tokio::join!(
+                    client
+                        .post("http://manual.fixture.invalid/mcp")
+                        .bearer_auth("fixture-token")
+                        .send(),
+                    fixture
+                )
+            })
+            .await
+            .unwrap();
+            assert_eq!(response.unwrap().status(), StatusCode::OK);
+        }
+    }
+
+    #[tokio::test]
     async fn manual_http_bearer_uses_shared_proxy_but_loopback_is_direct() {
         let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let proxy_address = proxy.local_addr().unwrap();
@@ -1004,7 +1057,7 @@ mod proxy_tests {
             .all(format!("http://{proxy_address}"))
             .build();
         let client =
-            build_client_from(http_client_builder_for(ProxySelection::OS(matcher))).unwrap();
+            build_client_from(plugin_http_client_builder_for(ProxySelection::OS(matcher))).unwrap();
         let request = client
             .post("http://remote-mcp.invalid/mcp")
             .bearer_auth("fixture-token")

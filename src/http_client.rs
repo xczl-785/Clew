@@ -4,7 +4,7 @@ use hyper_util::client::proxy::matcher::{Intercept, Matcher};
 use reqwest::ClientBuilder;
 
 /// A frozen copy of Clew's effective proxy selection, also used by guarded
-/// transports that must supply a separate validated CONNECT authority.
+/// transports that validate the destination separately from the proxy hop.
 pub(crate) enum ProxySelection {
     OS(Matcher),
     #[cfg(any(windows, test))]
@@ -52,10 +52,16 @@ fn loopback_host(host: &str) -> bool {
 }
 
 impl ProxySelection {
-    fn into_reqwest_proxy(self) -> reqwest::Proxy {
+    fn into_reqwest_proxy(self, remote_dns: bool) -> reqwest::Proxy {
         reqwest::Proxy::custom(move |url| {
             let uri = url.as_str().parse().ok()?;
-            reqwest_hop(&self.match_url(&uri)?)
+            let mut hop = reqwest_hop(&self.match_url(&uri)?)?;
+            if remote_dns && hop.scheme() == "socks5" {
+                // MCP/plugin requests delegate hostname resolution to the user's
+                // selected proxy, including a proxy spelled SOCKS5.
+                hop.set_scheme("socks5h").ok()?;
+            }
+            Some(hop)
         })
     }
 }
@@ -93,7 +99,11 @@ pub fn http_client_builder() -> ClientBuilder {
 }
 
 pub(crate) fn http_client_builder_for(selection: ProxySelection) -> ClientBuilder {
-    reqwest::Client::builder().proxy(selection.into_reqwest_proxy())
+    reqwest::Client::builder().proxy(selection.into_reqwest_proxy(false))
+}
+
+pub(crate) fn plugin_http_client_builder_for(selection: ProxySelection) -> ClientBuilder {
+    reqwest::Client::builder().proxy(selection.into_reqwest_proxy(true))
 }
 
 #[cfg(any(windows, test))]

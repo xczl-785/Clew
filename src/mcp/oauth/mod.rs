@@ -7,9 +7,7 @@ mod http;
 mod tokens;
 
 pub(super) use discovery::{has_bearer_challenge, insufficient_scope};
-#[cfg(test)]
-pub(super) use http::checked_public_addresses;
-pub(super) use http::{PublicDnsFailure, build_resource_client, resolve_public, strict_endpoint};
+pub(super) use http::{PublicDnsFailure, build_resource_client, strict_endpoint};
 
 use super::McpServerConfig;
 use crate::TurnCancellation;

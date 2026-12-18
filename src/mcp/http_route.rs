@@ -1,7 +1,7 @@
-//! Dynamic public HTTPS destinations retain Clew DNS admission and pinned IPs
-//! through the selected proxy. The existing compiled Notion origin may delegate
-//! DNS to that proxy. In both cases TLS still receives the original URI; the
-//! HTTP API and TLS trust store remain shared with the direct path.
+//! The host's configured proxy is the trusted egress for guarded HTTPS.
+//! On that route the proxy resolves the validated origin hostname. Clew
+//! retains direct DNS validation when no proxy applies, and validates TLS
+//! against the original destination on both routes.
 use crate::http_client::ProxySelection;
 use http::Uri;
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder, MaybeHttpsStream};
@@ -19,8 +19,6 @@ use reqwest::{Client, RequestBuilder, Response, Url};
 use std::{
     error::Error,
     future::Future,
-    io,
-    net::SocketAddr,
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
@@ -29,7 +27,7 @@ use std::{
 use tokio::net::TcpStream;
 use tower_service::Service;
 
-use super::oauth::{PublicDnsFailure, resolve_public, strict_endpoint};
+use super::oauth::{PublicDnsFailure, strict_endpoint};
 
 pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 
@@ -71,30 +69,17 @@ fn chain_has(error: &(dyn Error + 'static), failure: PublicDnsFailure) -> bool {
 
 #[derive(Clone)]
 pub(super) enum WireClient {
-    Ordinary {
-        client: Client,
-        proxy: Option<Arc<ProxySelection>>,
-    },
+    Ordinary(Client),
     Public(Arc<PublicClient>),
 }
 
 impl From<Client> for WireClient {
     fn from(client: Client) -> Self {
-        Self::Ordinary {
-            client,
-            proxy: None,
-        }
+        Self::Ordinary(client)
     }
 }
 
 impl WireClient {
-    pub(super) fn catalog(client: Client) -> Self {
-        Self::Ordinary {
-            client,
-            proxy: Some(Arc::new(ProxySelection::current())),
-        }
-    }
-
     pub(super) fn request(&self, method: reqwest::Method, url: Url) -> RequestBuilder {
         self.inner().request(method, url)
     }
@@ -102,7 +87,7 @@ impl WireClient {
     fn inner(&self) -> &Client {
         match self {
             Self::Public(http) => &http.direct,
-            Self::Ordinary { client, .. } => client,
+            Self::Ordinary(client) => client,
         }
     }
 
@@ -120,54 +105,28 @@ impl WireClient {
 
     pub(super) async fn send(&self, request: RequestBuilder) -> Result<Response, Failure> {
         let request = request.build().map_err(Failure::reqwest)?;
-        if let Self::Public(client) = self {
-            return client.execute(request).await;
+        match self {
+            Self::Public(client) => client.execute(request).await,
+            Self::Ordinary(client) => client
+                .execute(request)
+                .await
+                .map_err(|_| Failure::Unavailable),
         }
-        let through_proxy = match self {
-            Self::Ordinary {
-                proxy: Some(proxy), ..
-            } => request
-                .url()
-                .as_str()
-                .parse()
-                .ok()
-                .and_then(|uri| proxy.match_url(&uri))
-                .is_some(),
-            _ => false,
-        };
-        self.inner().execute(request).await.map_err(|error| {
-            if matches!(self, Self::Ordinary { proxy: None, .. }) {
-                return Failure::Unavailable;
-            }
-            if through_proxy && error.is_connect() && !error.is_timeout() {
-                Failure::Proxy
-            } else {
-                Failure::reqwest(error)
-            }
-        })
     }
 
-    pub(super) fn uses_official_browser_route(&self, url: &Url) -> bool {
-        matches!(self, Self::Public(http) if official_notion(url) && url.as_str().parse().is_ok_and(|uri| http.proxy.match_url(&uri).is_some()))
+    pub(super) fn has_configured_proxy_for(&self, url: &Url) -> bool {
+        matches!(self, Self::Public(http) if url.as_str().parse().is_ok_and(|uri| http.proxy.match_url(&uri).is_some()))
     }
-}
-
-fn official_notion(url: &Url) -> bool {
-    url.scheme() == "https"
-        && url.host_str() == Some("mcp.notion.com")
-        && url.port_or_known_default() == Some(443)
-        && url.username().is_empty()
-        && url.password().is_none()
 }
 
 type ProxyIo = MaybeHttpsStream<TokioIo<TcpStream>>;
 type ErrorBox = Box<dyn Error + Send + Sync>;
-type PinnedClient = HyperClient<HttpsConnector<PinnedConnector>, reqwest::Body>;
+type ProxyClient = HyperClient<HttpsConnector<ProxyConnector>, reqwest::Body>;
 
 pub(super) struct PublicClient {
     direct: Client,
     proxy: Arc<ProxySelection>,
-    proxied: PinnedClient,
+    proxied: ProxyClient,
 }
 
 impl PublicClient {
@@ -185,11 +144,9 @@ impl PublicClient {
             .https_only()
             .enable_http1()
             .enable_http2()
-            .wrap_connector(PinnedConnector {
+            .wrap_connector(ProxyConnector {
                 proxy: proxy.clone(),
                 upstream,
-                #[cfg(test)]
-                fixture_dns: None,
             });
         let proxied = HyperClient::builder(TokioExecutor::new())
             .retry_canceled_requests(false)
@@ -242,9 +199,6 @@ fn proxy_failure(error: hyper_util::client::legacy::Error) -> Failure {
     if chain_has(&error, PublicDnsFailure::NonPublic) {
         return Failure::NonPublic;
     }
-    if chain_has(&error, PublicDnsFailure::Lookup) {
-        return Failure::Dns;
-    }
     let mut node: Option<&(dyn Error + 'static)> = Some(&error);
     while let Some(error) = node {
         if let Some(error) = error.downcast_ref::<ProxyError>() {
@@ -277,14 +231,12 @@ impl std::fmt::Display for ProxyError {
 impl Error for ProxyError {}
 
 #[derive(Clone)]
-struct PinnedConnector {
+struct ProxyConnector {
     proxy: Arc<ProxySelection>,
     upstream: HttpsConnector<HttpConnector>,
-    #[cfg(test)]
-    fixture_dns: Option<(&'static str, std::net::IpAddr)>,
 }
 
-impl Service<Uri> for PinnedConnector {
+impl Service<Uri> for ProxyConnector {
     type Response = ProxyIo;
     type Error = ErrorBox;
     type Future = Pin<Box<dyn Future<Output = Result<ProxyIo, ErrorBox>> + Send>>;
@@ -296,30 +248,13 @@ impl Service<Uri> for PinnedConnector {
     fn call(&mut self, original: Uri) -> Self::Future {
         let proxy = self.proxy.match_url(&original);
         let upstream = self.upstream.clone();
-        #[cfg(test)]
-        let fixture_dns = self.fixture_dns;
         Box::pin(async move {
             tokio::time::timeout(CONNECT_TIMEOUT, async move {
+                strict_endpoint(&original.to_string()).map_err(|_| PublicDnsFailure::NonPublic)?;
                 let proxy = proxy.ok_or(ProxyError::Unsupported)?;
-                let url = strict_endpoint(&original.to_string())
-                    .map_err(|_| PublicDnsFailure::NonPublic)?;
-                let authority = match proxy.uri().scheme_str() {
-                    Some("http" | "https" | "socks5" | "socks5h") if official_notion(&url) => {
-                        original.clone()
-                    }
-                    // Only tests use an isolated, exact DNS fixture. Its answer
-                    // is subjected to the same public-address admission.
-                    #[cfg(test)]
-                    _ if fixture_dns.is_some_and(|(host, _)| url.host_str() == Some(host)) => {
-                        let verified =
-                            super::oauth::checked_public_addresses(vec![SocketAddr::new(
-                                fixture_dns.unwrap().1,
-                                0,
-                            )])?;
-                        destination(&url, verified[0].ip())?
-                    }
-                    _ => numeric_destination(&url).await?,
-                };
+                // Keep the exact origin authority for CONNECT/SOCKS and let
+                // the configured hop do DNS. The enclosing TLS connector
+                // independently checks the origin's certificate and SNI.
                 match proxy.uri().scheme_str() {
                     Some("http" | "https") => {
                         let mut tunnel = Tunnel::new(proxy.uri().clone(), upstream);
@@ -327,7 +262,7 @@ impl Service<Uri> for PinnedConnector {
                             tunnel = tunnel.with_auth(auth.clone());
                         }
                         tunnel
-                            .call(authority)
+                            .call(original)
                             .await
                             .map_err(|_| ProxyError::Hop.into())
                     }
@@ -345,7 +280,7 @@ impl Service<Uri> for PinnedConnector {
                             tunnel = tunnel.with_auth(user.to_owned(), pass.to_owned());
                         }
                         tunnel
-                            .call(authority)
+                            .call(original)
                             .await
                             .map_err(|_| ProxyError::Hop.into())
                     }
@@ -358,36 +293,16 @@ impl Service<Uri> for PinnedConnector {
     }
 }
 
-async fn numeric_destination(url: &Url) -> Result<Uri, ErrorBox> {
-    let ip = match url.host().ok_or(PublicDnsFailure::NonPublic)? {
-        url::Host::Ipv4(ip) => ip.into(),
-        url::Host::Ipv6(ip) => ip.into(),
-        url::Host::Domain(host) => {
-            let verified = resolve_public(host).await?;
-            verified
-                .iter()
-                .find(|addr| addr.is_ipv4())
-                .or(verified.first())
-                .ok_or(PublicDnsFailure::Lookup)?
-                .ip()
-        }
-    };
-    destination(url, ip)
-}
-
-fn destination(url: &Url, ip: std::net::IpAddr) -> Result<Uri, ErrorBox> {
-    let port = url.port_or_known_default().ok_or(ProxyError::Unsupported)?;
-    // SocketAddr formats bracketed IPv6 safely; the scheme remains HTTPS so
-    // Tunnel/SOCKS cannot guess a different port for their authority.
-    format!("https://{}/", SocketAddr::new(ip, port))
-        .parse()
-        .map_err(|_| io::Error::other("invalid guarded destination").into())
-}
+#[cfg(test)]
+#[path = "http_route_fixture.rs"]
+pub(super) mod fixture;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use hyper_util::client::proxy::matcher::Matcher;
+    use std::net::SocketAddr;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
@@ -401,37 +316,35 @@ mod tests {
         String::from_utf8(bytes).unwrap()
     }
 
-    fn proxy_matcher(hop: SocketAddr) -> ProxySelection {
-        ProxySelection::OS(Matcher::builder().https(format!("http://{hop}")).build())
+    fn proxy_matcher(scheme: &str, hop: SocketAddr) -> ProxySelection {
+        ProxySelection::OS(
+            Matcher::builder()
+                .https(format!("{scheme}://{hop}"))
+                .build(),
+        )
+    }
+
+    fn direct_client() -> Client {
+        Client::builder().no_proxy().build().unwrap()
     }
 
     #[tokio::test]
-    async fn pinned_proxy_uses_numeric_connect_but_keeps_tls_origin_sni() {
+    async fn guarded_http_proxy_connect_preserves_destination_hostname_and_tls_sni() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let hop = listener.local_addr().unwrap();
-        let connector = PinnedConnector {
-            proxy: Arc::new(proxy_matcher(hop)),
-            upstream: HttpsConnectorBuilder::new()
-                .try_with_platform_verifier()
-                .unwrap()
-                .https_or_http()
-                .enable_http1()
-                .build(),
-            fixture_dns: Some(("public-fixture.example", "93.184.216.34".parse().unwrap())),
-        };
-        let mut outer = HttpsConnectorBuilder::new()
-            .try_with_platform_verifier()
-            .unwrap()
-            .https_only()
-            .enable_http1()
-            .wrap_connector(connector);
-        let fixture = async {
+        let client = WireClient::public_for_tests(
+            direct_client(),
+            proxy_matcher("http", listener.local_addr().unwrap()),
+        );
+        let url = Url::parse("https://origin.fixture.invalid:9443/mcp?test=content").unwrap();
+        let request = client
+            .request(reqwest::Method::POST, url)
+            .bearer_auth("fixture-origin-token")
+            .body("fixture-origin-body");
+        let peer = async {
             let (mut connection, _) = listener.accept().await.unwrap();
-            assert!(
-                proxy_header(&mut connection)
-                    .await
-                    .starts_with("CONNECT 93.184.216.34:443 HTTP/1.1")
-            );
+            let header = proxy_header(&mut connection).await;
+            assert!(header.starts_with("CONNECT origin.fixture.invalid:9443 HTTP/1.1"));
+            assert!(!header.contains("fixture-origin") && !header.contains("test=content"));
             connection
                 .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
                 .await
@@ -448,80 +361,83 @@ mod tests {
                 if let Some(hello) = acceptor.accept().map_err(|(error, _)| error).unwrap() {
                     assert_eq!(
                         hello.client_hello().server_name(),
-                        Some("public-fixture.example")
+                        Some("origin.fixture.invalid")
                     );
                     break;
                 }
             }
-            // No certificate/token/user HTTP data. Deliberately fail the TLS
-            // connection after seeing SNI; never call any Internet host.
+            // No origin certificate: do not complete TLS or send an HTTP request.
         };
-        let (request, ()) = tokio::time::timeout(Duration::from_secs(4), async {
-            tokio::join!(
-                outer.call(Uri::from_static("https://public-fixture.example/mcp")),
-                fixture
-            )
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(4), async {
+            tokio::join!(client.send(request), peer)
         })
         .await
         .unwrap();
-        assert!(request.is_err());
+        assert!(result.is_err());
     }
 
     #[tokio::test]
-    async fn official_notion_uses_domain_connect_on_http_and_socks_routes() {
-        for scheme in ["http", "socks5", "socks5h"] {
+    async fn configured_https_proxy_starts_tls_before_connect() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = WireClient::public_for_tests(
+            direct_client(),
+            proxy_matcher("https", listener.local_addr().unwrap()),
+        );
+        let request = client.request(
+            reqwest::Method::POST,
+            Url::parse("https://origin.fixture.invalid/mcp").unwrap(),
+        );
+        let peer = async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut record = [0; 5];
+            stream.read_exact(&mut record).await.unwrap();
+            assert_eq!(record[0], 0x16, "HTTPS hop begins with a TLS handshake");
+            assert_eq!(record[1], 3);
+            // Refuse the hop before TLS finishes. No certificate exception,
+            // plaintext CONNECT, provider request or credential exchange.
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(4), async {
+            tokio::join!(client.send(request), peer)
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.unwrap_err(), Failure::Proxy);
+    }
+
+    #[tokio::test]
+    async fn both_socks_routes_send_hostname_to_configured_proxy() {
+        for scheme in ["socks5", "socks5h"] {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let hop = listener.local_addr().unwrap();
-            let mut connector = PinnedConnector {
-                proxy: Arc::new(ProxySelection::OS(
-                    Matcher::builder()
-                        .https(format!("{scheme}://{hop}"))
-                        .build(),
-                )),
+            let mut connector = ProxyConnector {
+                proxy: Arc::new(proxy_matcher(scheme, listener.local_addr().unwrap())),
                 upstream: HttpsConnectorBuilder::new()
                     .try_with_platform_verifier()
                     .unwrap()
                     .https_or_http()
                     .enable_http1()
                     .build(),
-                // Even when local DNS would be Fake-IP, this exact compiled
-                // origin uses the configured proxy's resolver. Dynamic origins
-                // are still checked by the separate rejection fixture below.
-                fixture_dns: Some(("mcp.notion.com", "198.18.0.12".parse().unwrap())),
             };
             let fixture = async {
                 let (mut stream, _) = listener.accept().await.unwrap();
-                if scheme == "http" {
-                    assert!(
-                        proxy_header(&mut stream)
-                            .await
-                            .starts_with("CONNECT mcp.notion.com:443 HTTP/1.1")
-                    );
-                    stream
-                        .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
-                        .await
-                        .unwrap();
-                } else {
-                    let mut greeting = [0; 3];
-                    stream.read_exact(&mut greeting).await.unwrap();
-                    assert_eq!(greeting, [5, 1, 0]);
-                    stream.write_all(&[5, 0]).await.unwrap();
-                    let mut header = [0; 5];
-                    stream.read_exact(&mut header).await.unwrap();
-                    assert_eq!(&header[..4], &[5, 1, 0, 3]);
-                    let mut domain = vec![0; header[4] as usize];
-                    stream.read_exact(&mut domain).await.unwrap();
-                    assert_eq!(domain, b"mcp.notion.com");
-                    assert_eq!(stream.read_u16().await.unwrap(), 443);
-                    stream
-                        .write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0])
-                        .await
-                        .unwrap();
-                }
+                let mut greeting = [0; 3];
+                stream.read_exact(&mut greeting).await.unwrap();
+                assert_eq!(greeting, [5, 1, 0]);
+                stream.write_all(&[5, 0]).await.unwrap();
+                let mut header = [0; 5];
+                stream.read_exact(&mut header).await.unwrap();
+                assert_eq!(&header[..4], &[5, 1, 0, 3]);
+                let mut domain = vec![0; header[4] as usize];
+                stream.read_exact(&mut domain).await.unwrap();
+                assert_eq!(domain, b"service.fixture.invalid");
+                assert_eq!(stream.read_u16().await.unwrap(), 443);
+                stream
+                    .write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0])
+                    .await
+                    .unwrap();
             };
             let (result, ()) = tokio::time::timeout(Duration::from_secs(4), async {
                 tokio::join!(
-                    connector.call(Uri::from_static("https://mcp.notion.com/mcp")),
+                    connector.call(Uri::from_static("https://service.fixture.invalid/mcp")),
                     fixture
                 )
             })
@@ -532,26 +448,35 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn protected_mcp_rejects_fake_dns_before_talking_to_proxy() {
+    async fn guarded_url_admission_precedes_dialing_the_configured_proxy() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let hop = listener.local_addr().unwrap();
-        let mut connector = PinnedConnector {
-            proxy: Arc::new(proxy_matcher(hop)),
-            upstream: HttpsConnectorBuilder::new()
-                .try_with_platform_verifier()
-                .unwrap()
-                .https_or_http()
-                .enable_http1()
-                .build(),
-            fixture_dns: Some(("public-fixture.example", "198.18.0.12".parse().unwrap())),
-        };
-        let Err(error) = connector
-            .call(Uri::from_static("https://public-fixture.example/mcp"))
-            .await
-        else {
-            panic!("private/fake answer was accepted")
-        };
-        assert!(chain_has(error.as_ref(), PublicDnsFailure::NonPublic));
+        let client = WireClient::public_for_tests(
+            direct_client(),
+            proxy_matcher("http", listener.local_addr().unwrap()),
+        );
+        for url in [
+            "http://service.fixture.invalid/mcp",
+            "https://localhost./mcp",
+            "https://service.local/mcp",
+            "https://192.168.1.1/mcp",
+            "https://198.19.4.5/mcp",
+            "https://[::ffff:169.254.169.254]/mcp",
+            "https://fake-user@service.fixture.invalid/mcp",
+            "https://service.fixture.invalid/mcp#fragment",
+        ] {
+            // reqwest normalizes raw URL userinfo into an Authorization header
+            // in RequestBuilder. Preserve the literal URL to exercise the final
+            // transport check on a raw Request that didn't pass the OAuth gate.
+            let request = reqwest::Request::new(reqwest::Method::GET, Url::parse(url).unwrap());
+            let WireClient::Public(public) = &client else {
+                unreachable!()
+            };
+            assert_eq!(
+                public.execute(request).await.unwrap_err(),
+                Failure::NonPublic,
+                "{url}"
+            );
+        }
         assert!(
             tokio::time::timeout(Duration::from_millis(30), listener.accept())
                 .await
@@ -560,19 +485,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn guarded_transport_stops_at_failed_proxy_and_reports_local_code() {
+    async fn guarded_transport_stops_at_failed_proxy_without_dialing_direct() {
+        use reqwest::dns::{Name, Resolve, Resolving};
+        struct DirectDns(Arc<AtomicUsize>);
+        impl Resolve for DirectDns {
+            fn resolve(&self, _: Name) -> Resolving {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { Err(std::io::Error::other("direct route was used").into()) })
+            }
+        }
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let hop = listener.local_addr().unwrap();
-        let direct = Client::builder().no_proxy().build().unwrap();
-        let client = WireClient::Public(Arc::new(
-            PublicClient::new(direct, proxy_matcher(hop)).unwrap(),
-        ));
-        let url = Url::parse("https://93.184.216.34/mcp").unwrap();
+        let direct_dns = Arc::new(AtomicUsize::new(0));
+        let direct = Client::builder()
+            .no_proxy()
+            .dns_resolver(Arc::new(DirectDns(direct_dns.clone())))
+            .build()
+            .unwrap();
+        let client = WireClient::public_for_tests(
+            direct,
+            proxy_matcher("http", listener.local_addr().unwrap()),
+        );
+        let url = Url::parse("https://service.fixture.invalid/mcp").unwrap();
         let request = client.request(reqwest::Method::POST, url).body("synthetic");
         let fixture = async {
             let (mut connection, _) = listener.accept().await.unwrap();
             let header = proxy_header(&mut connection).await;
-            assert!(header.starts_with("CONNECT 93.184.216.34:443 HTTP/1.1"));
+            assert!(header.starts_with("CONNECT service.fixture.invalid:443 HTTP/1.1"));
             assert!(!header.contains("synthetic"));
             connection
                 .write_all(b"HTTP/1.1 502 Proxy unavailable\r\nContent-Length: 0\r\n\r\n")
@@ -585,23 +523,11 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(result.unwrap_err(), Failure::Proxy);
+        assert_eq!(direct_dns.load(Ordering::SeqCst), 0);
         assert!(
             tokio::time::timeout(Duration::from_millis(30), listener.accept())
                 .await
                 .is_err()
         );
-    }
-
-    #[test]
-    fn only_exact_official_notion_origin_can_delegate_its_dns() {
-        let yes = |s: &str| official_notion(&Url::parse(s).unwrap());
-        assert!(yes("https://mcp.notion.com/mcp"));
-        for url in [
-            "https://mcp.notion.com.evil.example/mcp",
-            "https://mcp.notion.com:444/mcp",
-            "http://mcp.notion.com/mcp",
-        ] {
-            assert!(!yes(url), "{url}");
-        }
     }
 }

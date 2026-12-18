@@ -189,7 +189,9 @@ fn network_gate(allowed: bool) -> Result<(), IntakeError> {
     }
 }
 fn github_client() -> Result<Client, IntakeError> {
-    github_client_with(crate::http_client_builder())
+    github_client_with(crate::http_client::plugin_http_client_builder_for(
+        crate::http_client::ProxySelection::current(),
+    ))
 }
 fn github_client_with(builder: reqwest::ClientBuilder) -> Result<Client, IntakeError> {
     builder
@@ -1336,6 +1338,53 @@ mod proxy_tests {
             head.push(stream.read_u8().await.unwrap());
         }
         String::from_utf8(head).unwrap()
+    }
+
+    #[tokio::test]
+    async fn github_package_fetch_socks5_and_socks5h_send_domain_without_local_dns() {
+        use crate::http_client::{ProxySelection, plugin_http_client_builder_for};
+        use hyper_util::client::proxy::matcher::Matcher;
+        for scheme in ["socks5", "socks5h"] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let routes = ProxySelection::OS(
+                Matcher::builder()
+                    .https(format!("{scheme}://{}", listener.local_addr().unwrap()))
+                    .build(),
+            );
+            let client = github_client_with(plugin_http_client_builder_for(routes)).unwrap();
+            let fixture = async {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut greeting = [0; 3];
+                stream.read_exact(&mut greeting).await.unwrap();
+                assert_eq!(greeting, [5, 1, 0]);
+                stream.write_all(&[5, 0]).await.unwrap();
+                let mut request = [0; 5];
+                stream.read_exact(&mut request).await.unwrap();
+                assert_eq!(&request[..4], &[5, 1, 0, 3]);
+                let mut domain = vec![0; request[4] as usize];
+                stream.read_exact(&mut domain).await.unwrap();
+                assert_eq!(domain, b"api.github.com");
+                assert_eq!(stream.read_u16().await.unwrap(), 443);
+                stream
+                    .write_all(&[5, 2, 0, 1, 0, 0, 0, 0, 0, 0])
+                    .await
+                    .unwrap();
+            };
+            let (result, ()) = timeout(Duration::from_secs(4), async {
+                tokio::join!(
+                    fetch(
+                        &client,
+                        Url::parse("https://api.github.com/fixture").unwrap(),
+                        1024,
+                        &|| true
+                    ),
+                    fixture
+                )
+            })
+            .await
+            .unwrap();
+            assert_eq!(result, Err(IntakeError::FetchConnection));
+        }
     }
 
     #[tokio::test]
