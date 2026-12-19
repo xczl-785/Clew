@@ -1,0 +1,374 @@
+{
+  "rune-headless-conversation": {
+    "viewport": [
+      1200.0,
+      800.0
+    ],
+    "scale": 2.0,
+    "elements_seen": 117,
+    "anchor_rects": {
+      "projects": [
+        0.0,
+        0.0,
+        207.0,
+        800.0
+      ],
+      "conversation": [
+        208.0,
+        0.0,
+        631.0,
+        800.0
+      ],
+      "workspace": [
+        840.0,
+        0.0,
+        360.0,
+        800.0
+      ],
+      "transcript": [
+        208.0,
+        49.0,
+        631.0,
+        636.0
+      ],
+      "composer-input": [
+        252.0,
+        695.0,
+        543.0,
+        42.0
+      ]
+    },
+    "raw_tree_sha256": "16e7027f89373f20305807226b0fe6a1cd6eb5c9186e6ebc620755e2ae9b5f64"
+  },
+  "rune-headless-long": {
+    "viewport": [
+      1200.0,
+      800.0
+    ],
+    "scale": 2.0,
+    "elements_seen": 163,
+    "anchor_rects": {
+      "projects": [
+        0.0,
+        0.0,
+        207.0,
+        800.0
+      ],
+      "transcript": [
+        208.0,
+        49.0,
+        631.0,
+        636.0
+      ],
+      "fixture-thread:524": [
+        244.0,
+        623.5,
+        559.0,
+        45.5
+      ]
+    },
+    "raw_tree_sha256": "8e94f5acddeb232f6d5c77327f292dd44cc6eb8383757616d1a37bf9732db573",
+    "mounted_of_525": 22
+  },
+  "rune-headless-review": {
+    "viewport": [
+      1200.0,
+      800.0
+    ],
+    "scale": 2.0,
+    "elements_seen": 157,
+    "anchor_rects": {
+      "workspace": [
+        840.0,
+        0.0,
+        360.0,
+        800.0
+      ],
+      "unified-diff": [
+        840.0,
+        204.0,
+        360.0,
+        57.6
+      ],
+      "review-horizontal-scroll": [
+        840.0,
+        204.0,
+        360.0,
+        57.6
+      ]
+    },
+    "raw_tree_sha256": "315a479c0207ea2b36d91e9eb48088c52c40c535354768301dfe76d37dc39603"
+  },
+  "rune-native-m1-history": {
+    "viewport": [
+      1200.0,
+      800.0
+    ],
+    "scale": 2.0,
+    "elements_seen": 132,
+    "anchor_rects": {
+      "projects": [
+        0.0,
+        0.0,
+        207.0,
+        800.0
+      ],
+      "conversation": [
+        208.0,
+        0.0,
+        631.0,
+        800.0
+      ],
+      "transcript": [
+        208.0,
+        49.0,
+        631.0,
+        636.0
+      ],
+      "composer-input": [
+        252.0,
+        695.0,
+        543.0,
+        42.0
+      ]
+    },
+    "raw_tree_sha256": "3079519f27418a8dc5d03f7055d3ad80f676df29debfe2a2770367567618c7db"
+  },
+  "rune-native-m1-send": {
+    "viewport": [
+      1200.0,
+      800.0
+    ],
+    "scale": 2.0,
+    "elements_seen": 134,
+    "anchor_rects": {
+      "transcript": [
+        208.0,
+        49.0,
+        631.0,
+        636.0
+      ],
+      "copy-code-0": [
+        700.0,
+        201.15,
+        94.0,
+        22.0
+      ],
+      "composer-input": [
+        252.0,
+        695.0,
+        543.0,
+        42.0
+      ]
+    },
+    "raw_tree_sha256": "18ce241fbcbe8df1f81467a70423ed5f7f67c40ad7016c797eede78f3ff6ce58"
+  },
+  "rune-native-m2-review": {
+    "viewport": [
+      1200.0,
+      800.0
+    ],
+    "scale": 2.0,
+    "elements_seen": 158,
+    "anchor_rects": {
+      "workspace": [
+        840.0,
+        0.0,
+        360.0,
+        800.0
+      ],
+      "review-horizontal-scroll": [
+        840.0,
+        232.0,
+        360.0,
+        57.6
+      ],
+      "unified-diff": [
+        840.0,
+        232.0,
+        360.0,
+        57.6
+      ]
+    },
+    "raw_tree_sha256": "0ef9b0dfb8fbcc07dee2325443e90a4219f4fd3464e3fef2f82b5ae4a58e0710"
+  },
+  "rune-native-m2-search": {
+    "viewport": [
+      1200.0,
+      800.0
+    ],
+    "scale": 2.0,
+    "elements_seen": 153,
+    "anchor_rects": {
+      "session-search-input": [
+        379.0,
+        369.0,
+        466.0,
+        30.0
+      ],
+      "session-search-dialog": [
+        345.0,
+        268.0,
+        510.0,
+        264.0
+      ]
+    },
+    "raw_tree_sha256": "c43cfe76e638ac93241126328d1fb55729e7c33a0befd5af1cfb36b4849ec4fa"
+  },
+  "rune-native-m2-edit": {
+    "viewport": [
+      1200.0,
+      800.0
+    ],
+    "scale": 2.0,
+    "elements_seen": 162,
+    "anchor_rects": {
+      "edit-inline": [
+        371.64,
+        79.0,
+        428.36,
+        109.0
+      ],
+      "edit-sent-input": [
+        382.64,
+        90.0,
+        406.36,
+        54.0
+      ],
+      "submit-edit": [
+        761.0,
+        147.0,
+        28.0,
+        30.0
+      ]
+    },
+    "raw_tree_sha256": "23d8db03322416f5d66413f0a1a78846f8ea5917980eba677a320b72f6d1aa5c"
+  },
+  "rune-native-m2-fork": {
+    "viewport": [
+      1200.0,
+      800.0
+    ],
+    "scale": 2.0,
+    "elements_seen": 168,
+    "anchor_rects": {
+      "create-fork": [
+        818.98,
+        445.13,
+        86.02,
+        30.0
+      ]
+    },
+    "raw_tree_sha256": "4d2a064ad750c9c29f3209ffc99ab36410cdd3178f4356c81c8db3403097bfc3"
+  },
+  "rune-native-m2-child-record": {
+    "viewport": [
+      1200.0,
+      800.0
+    ],
+    "scale": 2.0,
+    "elements_seen": 127,
+    "anchor_rects": {
+      "workspace-scroll": [
+        840.0,
+        48.0,
+        360.0,
+        752.0
+      ],
+      "subagent-records": [
+        796.0,
+        9.0,
+        29.0,
+        30.0
+      ]
+    },
+    "raw_tree_sha256": "cf50616c9d47d10a513b28c6c3da5519a6882b543f00d28557012b434e141c2d"
+  },
+  "rune-native-m1-approval-once": {
+    "viewport": [
+      1200.0,
+      800.0
+    ],
+    "scale": 2.0,
+    "elements_seen": 146,
+    "anchor_rects": {
+      "composer-dock": [
+        208.0,
+        526.0,
+        631.0,
+        274.0
+      ],
+      "composer-input": [
+        252.0,
+        695.0,
+        543.0,
+        42.0
+      ],
+      "once": [
+        258.0,
+        641.0,
+        94.0,
+        32.0
+      ]
+    },
+    "raw_tree_sha256": "924f5d47e1ef60e4b571e865c97a3bacf4db5a6e7c0bef8409fff639da26fc35"
+  },
+  "rune-native-m1-approval-deny": {
+    "viewport": [
+      1200.0,
+      800.0
+    ],
+    "scale": 2.0,
+    "elements_seen": 148,
+    "anchor_rects": {
+      "composer-dock": [
+        208.0,
+        526.0,
+        631.0,
+        274.0
+      ],
+      "composer-input": [
+        252.0,
+        695.0,
+        543.0,
+        42.0
+      ],
+      "deny": [
+        360.0,
+        641.0,
+        58.0,
+        32.0
+      ]
+    },
+    "raw_tree_sha256": "647205af8cc73d212871ffeddcd6d204f2896faf63222d8313bbc718588c7eec"
+  },
+  "rune-native-m1-approval-abort": {
+    "viewport": [
+      1200.0,
+      800.0
+    ],
+    "scale": 2.0,
+    "elements_seen": 150,
+    "anchor_rects": {
+      "composer-dock": [
+        208.0,
+        526.0,
+        631.0,
+        274.0
+      ],
+      "composer-input": [
+        252.0,
+        695.0,
+        543.0,
+        42.0
+      ],
+      "abort": [
+        426.0,
+        641.0,
+        78.0,
+        32.0
+      ]
+    },
+    "raw_tree_sha256": "ade461dfbb0ee7c0f0a567c4aa923b9abfab06ca0cdcb56dbda63d7164a6dd1a"
+  }
+}

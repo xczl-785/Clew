@@ -1,0 +1,16 @@
+[workspace]
+members = [".", "crates/clew-workspace"]
+resolver = "3"
+
+[package]
+name = "clew-desktop-rune"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+clew-workspace = { path = "crates/clew-workspace" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rune = { git = "https://github.com/anomalyco/rune", rev = "47f3650542e1af633b1dba6a31fd75ee0bf7401a", default-features = false, features = ["desktop-shell", "tooling", "text-edit", "text-selection", "embedded-fonts", "png", "retained-paint", "partial-damage", "metal-backend", "metal-wgsl-compiler", "wgsl-compiler", "macos-standard-menus", "native-file-dialog"] }
+rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "47f3650542e1af633b1dba6a31fd75ee0bf7401a", default-features = false, features = ["markdown"] }

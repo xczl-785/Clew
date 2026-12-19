@@ -1,0 +1,70 @@
+{
+  "rendererCommit": "21a69d625f2791a8dc8bcd79081cd530279300fe",
+  "platform": "darwin",
+  "arch": "arm64",
+  "osRelease": "25.5.0",
+  "cpu": "Apple M4",
+  "electron": "45.5.0",
+  "ready": "Start electron process to first visible project-open button plus 2 animation frames; empty fresh temporary Electron profile per trial, no OS cache flush; includes Playwright launch attachment",
+  "resident": "3 seconds after readiness, ps RSS KiB parent+descendants (shared pages may be counted several times). No provider or tool request during timing",
+  "screenshot": "Actual Electron first window after screenshot-only 1200×800 logical resize, English locale, and dark emulation. Actual pinned Rust sidecar with a loopback fixture provider, isolated HOME and project.",
+  "observedGeometry": {
+    "view": [
+      1200,
+      800,
+      2
+    ],
+    "panels": [
+      {
+        "selector": "nav",
+        "rect": [
+          0,
+          0,
+          208,
+          800
+        ],
+        "bg": "rgb(35, 38, 45)"
+      },
+      {
+        "selector": ".conversation",
+        "rect": [
+          208,
+          0,
+          632,
+          800
+        ],
+        "bg": "rgb(27, 29, 34)"
+      },
+      {
+        "selector": "[data-testid=right-workspace]",
+        "rect": [
+          840,
+          0,
+          360,
+          800
+        ],
+        "bg": "rgb(27, 29, 34)"
+      }
+    ]
+  },
+  "measurements": [
+    {
+      "trial": 1,
+      "readyMilliseconds": 6137.939083,
+      "totalKiB": 544144,
+      "processCount": 4
+    },
+    {
+      "trial": 2,
+      "readyMilliseconds": 726.4929580000007,
+      "totalKiB": 533040,
+      "processCount": 4
+    },
+    {
+      "trial": 3,
+      "readyMilliseconds": 860.7046250000003,
+      "totalKiB": 535504,
+      "processCount": 4
+    }
+  ]
+}
