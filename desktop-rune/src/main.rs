@@ -621,6 +621,7 @@ fn transcript_row(v: &Value, s: &Window, t: Tokens, dark: bool) -> El {
             }
             let content = body.to_owned();
             let bubble = col()
+                .key("user-message-bubble")
                 .max_w(540.)
                 .px(12.)
                 .py(8.)
@@ -660,6 +661,7 @@ fn transcript_row(v: &Value, s: &Window, t: Tokens, dark: bool) -> El {
                 };
                 reply = reply.child(
                     row()
+                        .key("assistant-completion-divider")
                         .w_full()
                         .center_y()
                         .gap(10.)
@@ -667,7 +669,7 @@ fn transcript_row(v: &Value, s: &Window, t: Tokens, dark: bool) -> El {
                         .child(el().h(1.).grow(1.).fill(t.rule)),
                 );
             }
-            reply.child(markdown(body, t, dark, false))
+            reply.child(markdown(body, t, dark, false).key("assistant-content"))
         }
         "subagent_feedback" => {
             let decoded = serde_json::from_str::<Value>(body).ok();

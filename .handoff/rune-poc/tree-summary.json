@@ -169,7 +169,7 @@
       800.0
     ],
     "scale": 2.0,
-    "elements_seen": 158,
+    "elements_seen": 166,
     "anchor_rects": {
       "workspace": [
         840.0,
@@ -190,7 +190,7 @@
         57.6
       ]
     },
-    "raw_tree_sha256": "0ef9b0dfb8fbcc07dee2325443e90a4219f4fd3464e3fef2f82b5ae4a58e0710"
+    "raw_tree_sha256": "6eaf025e58459ff5c567a2b27498f857b2f36e8f0e755f7911abb42e6146b3b5"
   },
   "rune-native-m2-search": {
     "viewport": [
