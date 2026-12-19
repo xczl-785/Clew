@@ -173,7 +173,6 @@ fn tab(s: &Window, t: Tokens, pane: Option<Pane>, symbol: &'static Icon, name: &
 fn new_tab(s: &Window, t: Tokens) -> El {
     let tile = |key, name, image, pane| {
         press(key, name, t, move |s, _| {
-            s.workspace_new_tab = Some(false);
             select(s, pane);
         })
         .grow(1.)
@@ -824,11 +823,11 @@ pub(super) fn workspace(s: &Window, t: Tokens, width: f32) -> El {
         .child(glyph(&PLUS, 15., t.muted)),
     );
     let content = if s.workspace_new_tab_active {
-        new_tab(s, t)
+        new_tab(s, t).key("workspace-home-page")
     } else {
         match s.pane {
-            Pane::Files => files(s, t),
-            Pane::Review => review(s, t, width),
+            Pane::Files => files(s, t).key("workspace-files-page"),
+            Pane::Review => review(s, t, width).key("workspace-changes-page"),
             Pane::Children => {
                 let mut content = col().w_full().gap(4.).padding(12.);
                 for (i, child) in s.vm.child_records.iter().enumerate() {

@@ -168,6 +168,11 @@ def main():
             time.sleep(0.3)
         act(wait(lambda t: find_change(t, "src/main.rs")))
         wait(lambda t: match_key(t, "unified-diff"))
+        assert match_key(tree(), "workspace-new-tab"), "opening Changes must preserve New tab"
+        act("toggle-workspace")
+        wait(lambda t: not match_key(t, "workspace-tabs"))
+        act("toggle-workspace")
+        wait(lambda t: match_key(t, "unified-diff"))
         snap("rune-native-m2-review")
         act("search")
         wait(lambda t: match_key(t, "session-search-input"))

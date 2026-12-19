@@ -277,10 +277,8 @@ struct Engine {
     next_permission: Option<&'static str>,
 }
 
-// Electron's registered folders can exist before a first conversation. Read its
-// documented local presentation store (not any runtime history or credentials).
-fn registered_projects() -> Vec<String> {
-    let root = if cfg!(target_os = "macos") {
+fn presentation_root() -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
         std::env::var_os("HOME")
             .map(PathBuf::from)
             .map(|v| v.join("Library/Application Support"))
@@ -294,11 +292,12 @@ fn registered_projects() -> Vec<String> {
                     .map(PathBuf::from)
                     .map(|v| v.join(".config"))
             })
-    };
-    let Some(root) = root else {
-        return vec![];
-    };
-    let path = root.join("Clew Desktop/desktop-state-v1.json");
+    }
+}
+
+// Read Electron’s presentation store without ever changing it. Extra Rune
+// folders are persisted separately, including folders with no saved threads.
+fn registered_projects(path: &Path) -> Vec<String> {
     let Ok(file) = std::fs::File::open(path) else {
         return vec![];
     };
@@ -325,6 +324,26 @@ fn registered_projects() -> Vec<String> {
             }
         })
         .collect()
+}
+
+fn store_project(path: &Path, project: &str) -> std::io::Result<()> {
+    let mut projects = registered_projects(path);
+    if projects.iter().any(|entry| entry == project) {
+        return Ok(());
+    }
+    projects.push(project.to_owned());
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let temporary = path.with_extension(format!("{}.json.tmp", std::process::id()));
+    let document =
+        json!({"projects": projects.iter().map(|path| json!({"path": path})).collect::<Vec<_>>()});
+    let result = std::fs::write(&temporary, serde_json::to_vec(&document)?)
+        .and_then(|_| std::fs::rename(&temporary, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(temporary);
+    }
+    result
 }
 
 fn command_for(bin: &Path) -> Command {
@@ -752,9 +771,16 @@ impl Engine {
                         .map(|v| string(&v["repo"]))
                         .filter(|p| !p.is_empty())
                         .collect();
-                for registered in registered_projects().into_iter().rev() {
-                    self.model.projects.retain(|p| *p != registered);
-                    self.model.projects.insert(0, registered);
+                if let Some(root) = presentation_root() {
+                    for store in [
+                        "Clew Rune/projects-v1.json",
+                        "Clew Desktop/desktop-state-v1.json",
+                    ] {
+                        for registered in registered_projects(&root.join(store)).into_iter().rev() {
+                            self.model.projects.retain(|p| *p != registered);
+                            self.model.projects.insert(0, registered);
+                        }
+                    }
                 }
                 if let Some(repo) = self.model.projects.first().cloned() {
                     self.action(Action::Project(repo))?;
@@ -779,6 +805,10 @@ impl Engine {
                     return Err("invalid_project".into());
                 }
                 let path = root.to_string_lossy().into_owned();
+                if let Some(root) = presentation_root() {
+                    store_project(&root.join("Clew Rune/projects-v1.json"), &path)
+                        .map_err(|error| error.to_string())?;
+                }
                 if !self.model.projects.contains(&path) {
                     self.model.projects.push(path.clone());
                 }
@@ -1088,6 +1118,19 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn project_registration_survives_without_history_and_is_idempotent() {
+        let home =
+            std::env::temp_dir().join(format!("clew-rune-project-store-{}", std::process::id()));
+        let work = home.join("project");
+        std::fs::create_dir_all(&work).unwrap();
+        let project = work.canonicalize().unwrap().to_string_lossy().into_owned();
+        let ledger = home.join("rune/projects-v1.json");
+        store_project(&ledger, &project).unwrap();
+        store_project(&ledger, &project).unwrap();
+        assert_eq!(registered_projects(&ledger), vec![project]);
+        std::fs::remove_dir_all(home).unwrap();
+    }
     #[track_caller]
     fn until(client: &Client, accept: impl Fn(&ViewModel) -> bool) -> ViewModel {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(35);

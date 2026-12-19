@@ -38,6 +38,7 @@ struct Window {
     review_wrap: bool,
     workspace_files_open: Option<bool>,
     workspace_review_open: bool,
+    workspace_hidden: bool,
     workspace_new_tab: Option<bool>,
     workspace_new_tab_active: bool,
     child_list_open: bool,
@@ -289,6 +290,10 @@ fn glyph(name: &str, size: f32, ink: Color) -> El {
         ),
         "send" => static_icon!(SEND, "M12 19V5m-6 6 6-6 6 6"),
         "refresh" => static_icon!(REFRESH, "M20 9a8 8 0 1 0 .2 6M20 4v5h-5"),
+        "workspace" => static_icon!(
+            WORKSPACE,
+            "M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Zm9 0v16"
+        ),
         "branch" => static_icon!(
             BRANCH,
             "M6 7v10m0-3c7 0 11-1 11-5M8 5a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm0 14a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM19 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z"
@@ -1254,6 +1259,8 @@ fn conversation(s: &Window, t: Tokens, dark: bool) -> El {
             button("subagent-records", "◇", t, |s, _| {
                 s.child_list_open = !s.child_list_open;
                 if s.child_list_open {
+                    s.workspace_hidden = false;
+                    s.workspace_new_tab_active = false;
                     s.pane = Pane::Children;
                     s.dispatch(Action::Children);
                 } else {
@@ -1264,6 +1271,17 @@ fn conversation(s: &Window, t: Tokens, dark: bool) -> El {
             .label(s.label("Subagent records", "子代理记录")),
         );
     }
+    header = header.child(icon_button(
+        "toggle-workspace",
+        if s.workspace_hidden {
+            s.label("Show workspace", "显示工作区")
+        } else {
+            s.label("Hide workspace", "隐藏工作区")
+        },
+        "workspace",
+        t,
+        |s, _| s.workspace_hidden = !s.workspace_hidden,
+    ));
     let mut area = col()
         .key("conversation")
         .grow(1.)
@@ -1567,7 +1585,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     } else {
         (208., (width * 0.30).clamp(360., 420.))
     };
-    let workbench = row()
+    let mut workbench = row()
         .key("workbench")
         .on_key_preview(|s: &mut Window, e, tx| {
             if e.key == rune::Key::Command('k') {
@@ -1585,9 +1603,12 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         .fill(t.shell)
         .child(nav(s, t, left - 1.))
         .child(el().w(1.).h_full().fill(t.rule))
-        .child(conversation(s, t, dark))
-        .child(el().w(1.).h_full().fill(t.rule))
-        .child(workspace(s, t, right));
+        .child(conversation(s, t, dark));
+    if !s.workspace_hidden {
+        workbench = workbench
+            .child(el().key("workspace-divider").w(1.).h_full().fill(t.rule))
+            .child(workspace(s, t, right));
+    }
     let mut overlays = Vec::new();
     search_dialog(s, t, dark, &mut overlays);
     fork_dialog(s, t, dark, &mut overlays);
