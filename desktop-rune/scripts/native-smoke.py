@@ -149,6 +149,13 @@ def main():
             snap("rune-native-m2-search")
             return
         snap("rune-native-m1-history")
+        act("find-files")
+        call("input", events=[{"type": "type", "text": "src/main.rs"}], paced=True)
+        wait(lambda t: match_key(t, "file-result:") and "main.rs" in json.dumps(t))
+        snap("rune-native-m2-file-search")
+        call("input", events=[{"type": "key", "name": "Backspace", "t": i * 0.04}
+                             for i in range(len("src/main.rs"))], paced=True)
+        wait(lambda t: match_key(t, "file:"))
         act("new-conversation")
         act("composer-input")
         call("input", events=[{"type": "type", "text": "Review this workspace."},
@@ -171,7 +178,12 @@ def main():
         assert match_key(tree(), "workspace-new-tab"), "opening Changes must preserve New tab"
         act("toggle-workspace")
         wait(lambda t: not match_key(t, "workspace-tabs"))
-        act("toggle-workspace")
+        for _ in range(3):
+            if match_key(tree(), "workspace-tabs"):
+                break
+            time.sleep(0.35)
+            act("toggle-workspace")
+            time.sleep(0.35)
         wait(lambda t: match_key(t, "unified-diff"))
         snap("rune-native-m2-review")
         act("search")

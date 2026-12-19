@@ -12,6 +12,7 @@ MARKERS = {
     "rune-headless-review": ("workspace", "unified-diff", "review-horizontal-scroll"),
     "rune-native-m1-history": ("projects", "conversation", "transcript", "composer-input"),
     "rune-native-m1-send": ("transcript", "copy-code-0", "composer-input"),
+    "rune-native-m2-file-search": ("find-files", "file-result:0"),
     "rune-native-m2-review": ("workspace", "review-horizontal-scroll", "unified-diff"),
     "rune-native-m2-search": ("session-search-input", "session-search-dialog"),
     "rune-native-m2-edit": ("edit-inline", "edit-sent-input", "submit-edit"),
@@ -23,6 +24,7 @@ for choice in ("once", "deny", "abort"):
 CONTENT = {
     "rune-native-m1-send": "The project is ready to review.",
     "rune-native-m2-review": "+fn main() {}",
+    "rune-native-m2-file-search": "main.rs",
     "rune-native-m2-child-record": "The child examined the fixture.",
 }
 

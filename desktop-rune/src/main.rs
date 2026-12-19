@@ -32,6 +32,7 @@ struct Window {
     search_observed: Option<(String, f64)>,
     search_sent: Option<String>,
     file_filter: TextEdit,
+    file_query: Option<(String, f64, bool)>,
     file_tree_cache: BTreeMap<String, Vec<clew_workspace::FileEntry>>,
     file_tree_open: std::collections::BTreeSet<String>,
     review_hide_files: bool,
@@ -139,9 +140,28 @@ fn poll(s: &mut Window, clock: f64, tx: &mut Tx) -> bool {
             tx.wake_at(clock + 0.18);
         }
     }
+    if s.pane == Pane::Files && !s.workspace_hidden {
+        let value = s.file_filter.text.to_string();
+        match s.file_query.as_mut() {
+            Some((seen, due, sent)) if *seen == value => {
+                if !*sent && *due <= clock {
+                    *sent = true;
+                    s.dispatch(Action::FindFiles(value));
+                }
+            }
+            _ => {
+                s.file_query = Some((value, clock + 0.18, false));
+                tx.wake_at(clock + 0.18);
+            }
+        }
+    }
     let Some(vm) = s.client.as_ref().and_then(Client::latest) else {
         return false;
     };
+    if s.vm.repo != vm.repo {
+        s.file_filter.replace_text("");
+        s.file_query = None;
+    }
     let changed = s.vm.thread != vm.thread;
     if let Some((pending, from, steers_before)) = s.pending.as_ref() {
         if vm.conversation.steers_accepted > *steers_before
@@ -290,6 +310,7 @@ fn glyph(name: &str, size: f32, ink: Color) -> El {
         ),
         "send" => static_icon!(SEND, "M12 19V5m-6 6 6-6 6 6"),
         "refresh" => static_icon!(REFRESH, "M20 9a8 8 0 1 0 .2 6M20 4v5h-5"),
+        "copy" => static_icon!(COPY, "M8 8h12v12H8zM16 8V4H4v12h4"),
         "workspace" => static_icon!(
             WORKSPACE,
             "M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Zm9 0v16"
@@ -587,13 +608,19 @@ fn markdown(body: impl Into<String>, t: Tokens, dark: bool, streaming: bool) -> 
                 .child(spacer());
             if !frame.open {
                 head = head.child(
-                    button(
-                        format!("copy-code-{}", frame.index),
-                        "复制所示代码",
-                        t,
-                        move |_, tx| tx.copy(code.clone()),
-                    )
-                    .h(22.),
+                    row()
+                        .key(format!("copy-code-{}", frame.index))
+                        .role("button")
+                        .label("复制所示代码")
+                        .focusable(true)
+                        .h(22.)
+                        .center_y()
+                        .gap(4.)
+                        .px(4.)
+                        .hover(t.hover)
+                        .on_press(move |_: &mut Window, tx: &mut Tx| tx.copy(code.clone()))
+                        .child(glyph("copy", 12., t.muted))
+                        .child(label("复制所示代码", 11., 400., t.muted)),
                 );
             }
             col()
@@ -622,14 +649,15 @@ fn transcript_row(v: &Value, s: &Window, t: Tokens, dark: bool) -> El {
             let content = body.to_owned();
             let bubble = col()
                 .key("user-message-bubble")
-                .max_w(540.)
-                .px(12.)
-                .py(8.)
-                .radius(14.)
+                .max_w(430.)
+                .px(16.)
+                .py(10.)
+                .radius(18.)
                 .fill(t.message)
                 .child(
                     label(body, 14., 400., t.ink)
                         .key("user-message-body")
+                        .font(font(14., 400.).lh(22.))
                         .wrap(),
                 );
             if let Some(anchor) = anchor {
@@ -648,7 +676,7 @@ fn transcript_row(v: &Value, s: &Window, t: Tokens, dark: bool) -> El {
             box_.child(bubble)
         }
         "assistant" => {
-            let mut reply = col().w_full().gap(10.);
+            let mut reply = col().w_full().gap(18.);
             if let Some(ms) = v["elapsedMs"].as_u64() {
                 let seconds = ms / 1000;
                 let elapsed = match (cn, seconds) {
@@ -663,6 +691,7 @@ fn transcript_row(v: &Value, s: &Window, t: Tokens, dark: bool) -> El {
                     row()
                         .key("assistant-completion-divider")
                         .w_full()
+                        .h(20.)
                         .center_y()
                         .gap(10.)
                         .child(label(elapsed, 11., 400., t.muted))
@@ -1233,7 +1262,13 @@ fn conversation(s: &Window, t: Tokens, dark: bool) -> El {
     if s.vm.thread.is_some() {
         header = header.child(glyph("folder", 14., t.muted));
     }
-    header = header.child(label(title, 14., 600., t.ink).truncate_fade());
+    header = header.child(
+        label(title, 14., 600., t.ink)
+            .font(font(14., 600.).lh(20.))
+            .min_w(0.)
+            .max_w(420.)
+            .truncate_fade(),
+    );
     if let Some(repo) = s.vm.repo.as_deref() {
         header = header.child(el().w(1.).h(14.).fill(t.rule)).child(label(
             basename(repo),
@@ -1300,7 +1335,8 @@ fn conversation(s: &Window, t: Tokens, dark: bool) -> El {
         .max_w(760.)
         .gap(12.)
         .px(2.)
-        .py(16.)
+        .pt(30.)
+        .pb(20.)
         .virtual_rows(
             s.vm.conversation.rows.len() + usize::from(has_live_tail(s)),
             52.,

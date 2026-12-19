@@ -17,6 +17,7 @@ OS-level Chinese IME.
 | --- | --- | --- | --- |
 | Bilingual turn, Markdown, code | electron-m1-conversation.png | rune-native-m1-send.png | rune-headless-conversation.png |
 | Reopen durable history | Same conversation baseline | rune-native-m1-history.png | tree-summary.json |
+| Search inside an unopened directory | — | rune-native-m2-file-search.png | tree-summary.json |
 | Files and actual Git Unified Diff | electron-m2-unified-diff.png | rune-native-m2-review.png | rune-headless-review.png |
 | Session search and edit/resend | Existing Electron reference flow | rune-native-m2-search.png, rune-native-m2-edit.png | — |
 | Three approvals | Existing Electron reference card | rune-native-m1-approval-once.png, rune-native-m1-approval-deny.png, rune-native-m1-approval-abort.png | — |
@@ -76,4 +77,4 @@ full app feature coverage.
   forms, external editor integration, and Windows native runtime/IME/HiDPI
   have not been certified. Windows cross-target check does not equal a linked
   distributable or actual startup.
-- No changes merged to master; this checkpoint is local pending exact-parity review.
+- No changes merged to master; this independent spike branch is available for review.

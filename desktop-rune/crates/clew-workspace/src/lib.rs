@@ -233,6 +233,109 @@ pub fn list_files(root: &Path, relative: &str) -> Result<FileList> {
     Ok(FileList { items, limited })
 }
 
+/// Search the selected workspace, including folders the renderer has not opened.
+pub fn find_files(root: &Path, query: &str) -> Result<FileList> {
+    let query = query.trim().replace('\\', "/").to_lowercase();
+    let empty = || FileList {
+        items: Vec::new(),
+        limited: false,
+    };
+    if query.is_empty() || query.encode_utf16().count() > 256 || query.chars().any(char::is_control)
+    {
+        return Ok(empty());
+    }
+    let real_root = canonical_root(root)?;
+    if !same_root_spelling(root, &real_root) {
+        return Err(Error::Blocked);
+    }
+    let root = real_root;
+    let mut dirs = std::collections::VecDeque::from([String::new()]);
+    let mut found = Vec::new();
+    let (mut scanned, mut queued, mut limited) = (0, 1, false);
+    'walk: while let Some(relative) = dirs.pop_front() {
+        let entries = checked_child(&root, &relative, true).and_then(|dir| Ok(fs::read_dir(dir)?));
+        let entries = match entries {
+            Ok(entries) => entries,
+            Err(e) if relative.is_empty() => return Err(e),
+            Err(_) => {
+                limited = true;
+                continue;
+            }
+        };
+        for entry in entries {
+            if scanned == 6400 {
+                limited = true;
+                break 'walk;
+            }
+            scanned += 1;
+            let Ok(entry) = entry else {
+                limited = true;
+                continue;
+            };
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if !valid_segment(&name) {
+                continue;
+            }
+            let path = if relative.is_empty() {
+                name.clone()
+            } else {
+                format!("{relative}/{name}")
+            };
+            if path.encode_utf16().count() > 4096 {
+                continue;
+            }
+            let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+                limited = true;
+                continue;
+            };
+            if is_link(&meta) {
+                continue;
+            }
+            let name = name.to_lowercase();
+            if meta.is_dir() {
+                if queued >= 240
+                    || path.split('/').count() >= 48
+                    || matches!(name.as_str(), "node_modules" | ".venv" | "__pycache__")
+                {
+                    limited = true;
+                } else {
+                    dirs.push_back(path);
+                    queued += 1;
+                }
+            } else if meta.is_file() {
+                let full = path.to_lowercase();
+                let rank = if full == query {
+                    0
+                } else if name == query {
+                    1
+                } else if name.starts_with(&query) {
+                    2
+                } else if name.contains(&query) {
+                    3
+                } else if full.contains(&query) {
+                    4
+                } else {
+                    continue;
+                };
+                found.push((rank, path));
+            }
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| natural_cmp(&a.1, &b.1)));
+    limited |= found.len() > 24;
+    let items = found
+        .into_iter()
+        .take(24)
+        .map(|(_, path)| FileEntry {
+            path,
+            kind: EntryKind::File,
+        })
+        .collect();
+    Ok(FileList { items, limited })
+}
+
 fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     let af = a.to_lowercase();
     let bf = b.to_lowercase();

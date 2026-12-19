@@ -199,3 +199,27 @@ fn directory_and_diff_limits_are_reported() {
     assert!(delta.patch.len() < 200 * 1024);
     assert!(delta.patch.starts_with("--- /dev/null\n+++ b/big.txt"));
 }
+
+#[test]
+fn find_files_matches_unopened_nested_paths_with_electron_ranking() {
+    let fixture = Fixture::new();
+    for dir in ["src/nested", "node_modules/vendor"] {
+        fs::create_dir_all(fixture.0.join(dir)).unwrap();
+    }
+    for name in [
+        "report.md",
+        "src/nested/report.md",
+        "src/report-guide.md",
+        "node_modules/vendor/report.md",
+    ] {
+        fs::write(fixture.0.join(name), "").unwrap();
+    }
+    let result = find_files(root(&fixture), "REPORT.md").unwrap();
+    let paths: Vec<_> = result.items.iter().map(|item| item.path.as_str()).collect();
+    assert_eq!(paths, ["report.md", "src/nested/report.md"]);
+    assert!(result.limited);
+    assert_eq!(
+        find_files(root(&fixture), "src\\nested").unwrap().items[0].path,
+        "src/nested/report.md"
+    );
+}

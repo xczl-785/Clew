@@ -135,6 +135,7 @@ pub struct ViewModel {
     pub conversation: Session,
     pub files: Vec<clew_workspace::FileEntry>,
     pub folder: String,
+    pub file_matches: (String, Vec<clew_workspace::FileEntry>),
     pub changes: Vec<clew_workspace::ChangedFile>,
     pub patch: Option<clew_workspace::Patch>,
     pub search_results: Vec<Value>,
@@ -157,6 +158,7 @@ pub enum Action {
     Interrupt,
     Approve(u64, &'static str),
     Files(String),
+    FindFiles(String),
     Changes,
     Patch(String),
     Search(String),
@@ -176,6 +178,7 @@ enum Inbound {
     Frame(u64, Value),
     Closed(u64),
     SearchResult(u64, Vec<Value>, bool),
+    FileMatches(String, String, Vec<clew_workspace::FileEntry>),
     CloseClient,
 }
 
@@ -451,6 +454,13 @@ impl Client {
                             engine.model.search_incomplete = incomplete;
                             Ok(())
                         }
+                        Inbound::FileMatches(repo, query, rows)
+                            if engine.model.repo.as_deref() == Some(&repo)
+                                && engine.model.file_matches.0 == query =>
+                        {
+                            engine.model.file_matches.1 = rows;
+                            Ok(())
+                        }
                         Inbound::Closed(n) => {
                             engine.parked.remove(&n);
                             Ok(())
@@ -507,6 +517,7 @@ impl Engine {
             conversation: m.conversation.clone(),
             files: m.files.clone(),
             folder: m.folder.clone(),
+            file_matches: m.file_matches.clone(),
             changes: m.changes.clone(),
             patch: m.patch.clone(),
             search_results: m.search_results.clone(),
@@ -817,6 +828,7 @@ impl Engine {
             Action::Project(repo) => {
                 self.reset()?;
                 self.model.repo = Some(repo.clone());
+                self.model.file_matches = Default::default();
                 self.model.threads.clear();
                 self.model.files.clear();
                 self.model.folder.clear();
@@ -866,6 +878,19 @@ impl Engine {
                     .map_err(|e| e.to_string())?
                     .items;
                 self.model.folder = path;
+            }
+            Action::FindFiles(query) => {
+                let repo = self.repo()?.to_string();
+                self.model.file_matches = (query.clone(), Vec::new());
+                let tx = self.tx.clone();
+                if !query.trim().is_empty() {
+                    thread::spawn(move || {
+                        let rows = clew_workspace::find_files(Path::new(&repo), &query)
+                            .map(|result| result.items)
+                            .unwrap_or_default();
+                        let _ = tx.send(Inbound::FileMatches(repo, query, rows));
+                    });
+                }
             }
             Action::Changes => {
                 self.model.changes = clew_workspace::review_files(Path::new(self.repo()?))

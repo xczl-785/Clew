@@ -5,7 +5,7 @@
       800.0
     ],
     "scale": 2.0,
-    "elements_seen": 117,
+    "elements_seen": 120,
     "anchor_rects": {
       "projects": [
         0.0,
@@ -38,7 +38,7 @@
         42.0
       ]
     },
-    "raw_tree_sha256": "16e7027f89373f20305807226b0fe6a1cd6eb5c9186e6ebc620755e2ae9b5f64"
+    "raw_tree_sha256": "c2baca362f3aa80abfa8b031f3ebcf36eb102490f23cb46ad31559381c3d9805"
   },
   "rune-headless-long": {
     "viewport": [
@@ -46,7 +46,7 @@
       800.0
     ],
     "scale": 2.0,
-    "elements_seen": 163,
+    "elements_seen": 162,
     "anchor_rects": {
       "projects": [
         0.0,
@@ -62,13 +62,13 @@
       ],
       "fixture-thread:524": [
         244.0,
-        623.5,
+        611.0,
         559.0,
-        45.5
+        54.0
       ]
     },
-    "raw_tree_sha256": "8e94f5acddeb232f6d5c77327f292dd44cc6eb8383757616d1a37bf9732db573",
-    "mounted_of_525": 22
+    "raw_tree_sha256": "0b1c61cf702354871b62763379e62e4ba83d4ec0e9c5769238e33458e4c30e94",
+    "mounted_of_525": 21
   },
   "rune-headless-review": {
     "viewport": [
@@ -76,7 +76,7 @@
       800.0
     ],
     "scale": 2.0,
-    "elements_seen": 157,
+    "elements_seen": 160,
     "anchor_rects": {
       "workspace": [
         840.0,
@@ -97,7 +97,7 @@
         57.6
       ]
     },
-    "raw_tree_sha256": "315a479c0207ea2b36d91e9eb48088c52c40c535354768301dfe76d37dc39603"
+    "raw_tree_sha256": "68d36bb1005c04c3f200d511d83dabf0beecf180c9261251036c201aad4b2be4"
   },
   "rune-native-m1-history": {
     "viewport": [
@@ -105,7 +105,7 @@
       800.0
     ],
     "scale": 2.0,
-    "elements_seen": 132,
+    "elements_seen": 135,
     "anchor_rects": {
       "projects": [
         0.0,
@@ -132,7 +132,7 @@
         42.0
       ]
     },
-    "raw_tree_sha256": "3079519f27418a8dc5d03f7055d3ad80f676df29debfe2a2770367567618c7db"
+    "raw_tree_sha256": "a7d33fc9da88670034dbf78961e34ee5a18f419e730864a886878fe6e17691cd"
   },
   "rune-native-m1-send": {
     "viewport": [
@@ -140,7 +140,7 @@
       800.0
     ],
     "scale": 2.0,
-    "elements_seen": 134,
+    "elements_seen": 137,
     "anchor_rects": {
       "transcript": [
         208.0,
@@ -149,9 +149,9 @@
         636.0
       ],
       "copy-code-0": [
-        700.0,
-        201.15,
-        94.0,
+        704.0,
+        242.4,
+        90.0,
         22.0
       ],
       "composer-input": [
@@ -161,7 +161,30 @@
         42.0
       ]
     },
-    "raw_tree_sha256": "18ce241fbcbe8df1f81467a70423ed5f7f67c40ad7016c797eede78f3ff6ce58"
+    "raw_tree_sha256": "f35886e5690452fb6fd1427b6a3406455de8c7f989d9fbc43559b5abc6e8f1f3"
+  },
+  "rune-native-m2-file-search": {
+    "viewport": [
+      1200.0,
+      800.0
+    ],
+    "scale": 2.0,
+    "elements_seen": 116,
+    "anchor_rects": {
+      "find-files": [
+        878.0,
+        97.0,
+        306.0,
+        30.0
+      ],
+      "file-result:0": [
+        852.0,
+        136.0,
+        340.0,
+        30.0
+      ]
+    },
+    "raw_tree_sha256": "4277931120a1311ac4fa2520a52f431558d583124dc925f722490c90899ae96a"
   },
   "rune-native-m2-review": {
     "viewport": [
@@ -169,7 +192,7 @@
       800.0
     ],
     "scale": 2.0,
-    "elements_seen": 166,
+    "elements_seen": 167,
     "anchor_rects": {
       "workspace": [
         840.0,
@@ -190,7 +213,7 @@
         57.6
       ]
     },
-    "raw_tree_sha256": "6eaf025e58459ff5c567a2b27498f857b2f36e8f0e755f7911abb42e6146b3b5"
+    "raw_tree_sha256": "fe21382c727238a36baec3b8188593ba22076bd97c93a4a2732443f7cfe56138"
   },
   "rune-native-m2-search": {
     "viewport": [

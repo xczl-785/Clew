@@ -230,15 +230,7 @@ fn heading(
         .gap(8.)
         .center_y()
         .child(glyph(symbol, 16., if review { t.muted } else { t.ink }))
-        .child(
-            label(
-                title,
-                if review { 12. } else { 14. },
-                600.,
-                if review { t.muted } else { t.ink },
-            )
-            .truncate_fade(),
-        )
+        .child(label(title, 14., 600., t.ink).truncate_fade())
         .child(spacer())
         .child(
             press(
@@ -355,10 +347,27 @@ fn files(s: &Window, t: Tokens) -> El {
             ),
     );
     let mut entries = col().w_full().key("file-tree").role("tree").pl(4.);
-    let filter = s.file_filter.text.to_string().to_lowercase();
-    for entry in tree_entries(s, "", 0, &filter, t) {
-        entries = entries.child(entry);
+    let filter = s.file_filter.text.to_string();
+    if filter.trim().is_empty() {
+        for entry in tree_entries(s, "", 0, "", t) {
+            entries = entries.child(entry);
+        }
+    } else if s.vm.file_matches.0 == filter {
+        for (i, entry) in s.vm.file_matches.1.iter().enumerate() {
+            entries = entries.child(
+                row()
+                    .key(format!("file-result:{i}"))
+                    .h(30.)
+                    .w_full()
+                    .gap(7.)
+                    .center_y()
+                    .role("treeitem")
+                    .child(glyph(&FILE, 16., t.muted))
+                    .child(path_label(&entry.path, false, t)),
+            );
+        }
     }
+
     col()
         .w_full()
         .h_full()
@@ -569,9 +578,13 @@ fn review(s: &Window, t: Tokens, width: f32) -> El {
         .h(32.)
         .center_y()
         .pl(12.)
-        .pr(12.)
-        .gap(8.)
-        .child(glyph(&BRANCH, 16., t.muted))
+        .pr(8.)
+        .gap(if width <= 285. { 4. } else { 8. })
+        .child(if width <= 285. {
+            el().w(0.)
+        } else {
+            glyph(&BRANCH, 16., t.muted)
+        })
         .child(
             label(
                 s.label("Entire local worktree", "整个本地工作树"),
@@ -627,7 +640,7 @@ fn review(s: &Window, t: Tokens, width: f32) -> El {
                 .px(8.)
                 .gap(8.)
                 .fill(if selected {
-                    t.message
+                    t.selected
                 } else {
                     Color::TRANSPARENT
                 })
@@ -655,7 +668,7 @@ fn review(s: &Window, t: Tokens, width: f32) -> El {
                 .w_full()
                 .h(31.)
                 .center_y()
-                .gap(5.)
+                .gap(8.)
                 .child(path_label(&patch.path, true, t));
         if patch.truncated {
             ident = ident.child(label(s.label("Preview", "预览"), 12., 400., t.muted));
