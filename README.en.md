@@ -152,7 +152,7 @@ cd desktop && npm ci && npm run dev
 
 **Local standalone packaging**
 - **Package and install/update the local TUI** (archives in `dist/`): run [package-clew-tui.cmd](package-clew-tui.cmd) on Windows or [package-clew-tui.command](package-clew-tui.command) on macOS. For packaging only, call `scripts/package-tui.ps1` / `bash scripts/package-tui.sh` directly without the install switch.
-- **Desktop installers** (output in `desktop/release/`): run [package-clew-desktop.cmd](package-clew-desktop.cmd) on Windows or [package-clew-desktop.command](package-clew-desktop.command) on macOS (packaging scripts default to `http://127.0.0.1:7890` for Electron downloads when no proxy env vars are set).
+- **Portable Rune desktop (this spike)** — run [package-clew-desktop.cmd](package-clew-desktop.cmd) on Windows or [package-clew-desktop.command](package-clew-desktop.command) on macOS. Extract `dist/clew-rune-*.zip` before launching. See [portable builds](desktop-rune/README.md#portable-build).
 
 **Checks & cache cleanup**
 

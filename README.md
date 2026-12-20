@@ -152,7 +152,7 @@ cd desktop && npm ci && npm run dev
 
 **本地打包独立产物**
 - **TUI 打包并安装/更新本机版本**（归档输出至 `dist/`）：Windows 运行 [package-clew-tui.cmd](package-clew-tui.cmd) / macOS 运行 [package-clew-tui.command](package-clew-tui.command)。仅打包请直接调用 `scripts/package-tui.ps1` / `bash scripts/package-tui.sh`，不要传安装开关。
-- **Desktop 安装包**（输出至 `desktop/release/`）：Windows 运行 [package-clew-desktop.cmd](package-clew-desktop.cmd) / macOS 运行 [package-clew-desktop.command](package-clew-desktop.command)（打包脚本未检测到代理变量时默认使用 `http://127.0.0.1:7890` 下载 Electron）
+- **Rune 桌面便携包（本实验分支）**：Windows 运行 [package-clew-desktop.cmd](package-clew-desktop.cmd)，macOS 运行 [package-clew-desktop.command](package-clew-desktop.command)。解压 `dist/clew-rune-*.zip` 后运行，详见 [Rune 打包说明](desktop-rune/README.md#portable-build)。
 
 **常用验证与缓存清理**
 
