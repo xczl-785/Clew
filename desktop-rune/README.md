@@ -29,7 +29,7 @@ Using this spike does not install or overwrite Electron, TUI, or the command in 
 
 `cargo test --workspace --locked` checks local workspace/Git behavior, production-bridge state reductions, and Rune's `App::headless_runtime` virtualized workbench. `scripts/capture.sh` records synthetic `--snap` and `--tree` fixture scenes. Launch the application with `--inspect-socket PATH` to drive the same window through Rune's native inspection surface. These scenes and a real Clew sidecar backed by a loopback fixture are different evidence from a configured paid provider or Windows desktop input.
 
-Branch evidence: [handoff](../.handoff/rune-poc/README.md).
+Branch evidence: [M1/M2 handoff](../.handoff/rune-poc/README.md) and [view rewrite: same-fixture visual comparison](../.handoff/rune-poc/ui-rewrite/README.md).
 
 Replay a real-transport native capture with the checked-in fixture launcher:
 

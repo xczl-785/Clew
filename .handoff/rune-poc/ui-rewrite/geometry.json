@@ -1,0 +1,877 @@
+{
+  "electron": {
+    "viewport": [
+      1200,
+      800,
+      2
+    ],
+    "nodes": [
+      {
+        "selector": "nav",
+        "rect": [
+          0,
+          0,
+          208,
+          800
+        ],
+        "fill": "rgb(247, 249, 252)",
+        "color": "rgb(29, 35, 46)",
+        "border": "rgb(228, 231, 236)",
+        "radius": "0px",
+        "font": "14px / 20px -apple-system, \"system-ui\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "padding": "0px",
+        "gap": "normal"
+      },
+      {
+        "selector": ".conversation",
+        "rect": [
+          208,
+          0,
+          632,
+          800
+        ],
+        "fill": "rgb(255, 255, 255)",
+        "color": "rgb(29, 35, 46)",
+        "border": "rgb(29, 35, 46)",
+        "radius": "10px 0px 0px",
+        "font": "14px / 20px -apple-system, \"system-ui\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "padding": "0px",
+        "gap": "normal"
+      },
+      {
+        "selector": ".right-workspace",
+        "rect": [
+          840,
+          0,
+          360,
+          800
+        ],
+        "fill": "rgb(255, 255, 255)",
+        "color": "rgb(29, 35, 46)",
+        "border": "rgb(29, 35, 46)",
+        "radius": "0px",
+        "font": "14px / 20px -apple-system, \"system-ui\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "padding": "0px",
+        "gap": "normal"
+      },
+      {
+        "selector": ".thread-head",
+        "rect": [
+          208,
+          0,
+          632,
+          48
+        ],
+        "fill": "rgba(0, 0, 0, 0)",
+        "color": "rgb(29, 35, 46)",
+        "border": "rgb(29, 35, 46)",
+        "radius": "0px",
+        "font": "14px / 20px -apple-system, \"system-ui\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "padding": "0px 16px",
+        "gap": "8px"
+      },
+      {
+        "selector": ".composer-surface",
+        "rect": [
+          243,
+          690,
+          562,
+          90
+        ],
+        "fill": "rgb(255, 255, 255)",
+        "color": "rgb(29, 35, 46)",
+        "border": "rgb(227, 230, 235)",
+        "radius": "22px",
+        "font": "14px / 20px -apple-system, \"system-ui\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "padding": "10px 12px 8px",
+        "gap": "6px"
+      },
+      {
+        "selector": ".code-block",
+        "rect": [
+          243,
+          241.6953125,
+          562,
+          71.59375
+        ],
+        "fill": "rgb(247, 248, 250)",
+        "color": "rgb(29, 32, 38)",
+        "border": "rgb(220, 224, 230)",
+        "radius": "8px",
+        "font": "14px / 22px -apple-system, \"system-ui\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "padding": "0px",
+        "gap": "normal"
+      },
+      {
+        "selector": ".message.user",
+        "rect": [
+          622.546875,
+          80,
+          182.453125,
+          64
+        ],
+        "fill": "rgb(237, 240, 244)",
+        "color": "rgb(29, 35, 46)",
+        "border": "rgb(29, 35, 46)",
+        "radius": "18px",
+        "font": "14px / 20px -apple-system, \"system-ui\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "padding": "10px 16px",
+        "gap": "normal"
+      },
+      {
+        "selector": ".nav-primary",
+        "rect": [
+          0,
+          48,
+          208,
+          88
+        ],
+        "fill": "rgba(0, 0, 0, 0)",
+        "color": "rgb(29, 35, 46)",
+        "border": "rgb(29, 35, 46)",
+        "radius": "0px",
+        "font": "14px / 20px -apple-system, \"system-ui\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "padding": "4px 8px 16px",
+        "gap": "4px"
+      },
+      {
+        "selector": ".project-list",
+        "rect": [
+          0,
+          164,
+          208,
+          590
+        ],
+        "fill": "rgba(0, 0, 0, 0)",
+        "color": "rgb(29, 35, 46)",
+        "border": "rgb(29, 35, 46)",
+        "radius": "0px",
+        "font": "14px / 20px -apple-system, \"system-ui\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "padding": "0px 8px 12px",
+        "gap": "normal"
+      }
+    ]
+  },
+  "rune": {
+    "three-panes": {
+      "viewport": [
+        1200.0,
+        800.0
+      ],
+      "dpr": 2.0,
+      "marks": 0,
+      "elements": [
+        {
+          "key": "projects",
+          "role": "group",
+          "rect": [
+            0.0,
+            0.0,
+            207.0,
+            800.0
+          ]
+        },
+        {
+          "key": "conversation",
+          "role": "group",
+          "rect": [
+            208.0,
+            0.0,
+            632.0,
+            800.0
+          ]
+        },
+        {
+          "key": "conversation-header",
+          "role": "group",
+          "rect": [
+            208.0,
+            0.0,
+            632.0,
+            48.0
+          ]
+        },
+        {
+          "key": "user-message-bubble",
+          "role": "group",
+          "rect": [
+            620.84,
+            80.0,
+            184.16,
+            64.0
+          ]
+        },
+        {
+          "key": "assistant-completion-divider",
+          "role": "group",
+          "rect": [
+            243.0,
+            180.0,
+            562.0,
+            20.0
+          ]
+        },
+        {
+          "key": "assistant-content",
+          "role": "group",
+          "rect": [
+            243.0,
+            208.0,
+            562.0,
+            106.0
+          ]
+        },
+        {
+          "key": "b1",
+          "role": "group",
+          "rect": [
+            243.0,
+            242.0,
+            562.0,
+            72.0
+          ]
+        },
+        {
+          "key": "composer",
+          "role": "group",
+          "rect": [
+            243.0,
+            690.0,
+            562.0,
+            90.0
+          ]
+        },
+        {
+          "key": "workspace-divider",
+          "role": "group",
+          "rect": [
+            840.0,
+            0.0,
+            1.0,
+            800.0
+          ]
+        },
+        {
+          "key": "workspace",
+          "role": "group",
+          "rect": [
+            841.0,
+            0.0,
+            359.0,
+            800.0
+          ]
+        }
+      ]
+    },
+    "thread-find": {
+      "viewport": [
+        1200.0,
+        800.0
+      ],
+      "dpr": 2.0,
+      "marks": 1,
+      "elements": [
+        {
+          "key": "projects",
+          "role": "group",
+          "rect": [
+            0.0,
+            0.0,
+            207.0,
+            800.0
+          ]
+        },
+        {
+          "key": "conversation",
+          "role": "group",
+          "rect": [
+            208.0,
+            0.0,
+            632.0,
+            800.0
+          ]
+        },
+        {
+          "key": "conversation-header",
+          "role": "group",
+          "rect": [
+            208.0,
+            0.0,
+            632.0,
+            48.0
+          ]
+        },
+        {
+          "key": "thread-find-input",
+          "role": "textbox",
+          "rect": [
+            252.0,
+            64.0,
+            402.0,
+            18.0
+          ]
+        },
+        {
+          "key": "user-message-bubble",
+          "role": "group",
+          "rect": [
+            620.84,
+            150.0,
+            184.16,
+            64.0
+          ]
+        },
+        {
+          "key": "assistant-completion-divider",
+          "role": "group",
+          "rect": [
+            243.0,
+            250.0,
+            562.0,
+            20.0
+          ]
+        },
+        {
+          "key": "assistant-content",
+          "role": "group",
+          "rect": [
+            243.0,
+            278.0,
+            562.0,
+            106.0
+          ]
+        },
+        {
+          "key": "b1",
+          "role": "group",
+          "rect": [
+            243.0,
+            312.0,
+            562.0,
+            72.0
+          ]
+        },
+        {
+          "key": "composer",
+          "role": "group",
+          "rect": [
+            243.0,
+            690.0,
+            562.0,
+            90.0
+          ]
+        },
+        {
+          "key": "workspace-divider",
+          "role": "group",
+          "rect": [
+            840.0,
+            0.0,
+            1.0,
+            800.0
+          ]
+        },
+        {
+          "key": "workspace",
+          "role": "group",
+          "rect": [
+            841.0,
+            0.0,
+            359.0,
+            800.0
+          ]
+        }
+      ]
+    },
+    "long": {
+      "viewport": [
+        1200.0,
+        800.0
+      ],
+      "dpr": 2.0,
+      "marks": 0,
+      "elements": [
+        {
+          "key": "projects",
+          "role": "group",
+          "rect": [
+            0.0,
+            0.0,
+            207.0,
+            800.0
+          ]
+        },
+        {
+          "key": "conversation",
+          "role": "group",
+          "rect": [
+            208.0,
+            0.0,
+            992.0,
+            800.0
+          ]
+        },
+        {
+          "key": "conversation-header",
+          "role": "group",
+          "rect": [
+            208.0,
+            0.0,
+            992.0,
+            48.0
+          ]
+        },
+        {
+          "key": "assistant-completion-divider",
+          "role": "group",
+          "rect": [
+            325.0,
+            -1264.0,
+            758.0,
+            20.0
+          ]
+        },
+        {
+          "key": "assistant-content",
+          "role": "group",
+          "rect": [
+            325.0,
+            -1236.0,
+            758.0,
+            1874.0
+          ]
+        },
+        {
+          "key": "b1",
+          "role": "text",
+          "rect": [
+            325.0,
+            -1204.0,
+            758.0,
+            22.0
+          ]
+        },
+        {
+          "key": "composer",
+          "role": "group",
+          "rect": [
+            324.0,
+            690.0,
+            760.0,
+            90.0
+          ]
+        }
+      ]
+    },
+    "approval": {
+      "viewport": [
+        1200.0,
+        800.0
+      ],
+      "dpr": 2.0,
+      "marks": 0,
+      "elements": [
+        {
+          "key": "projects",
+          "role": "group",
+          "rect": [
+            0.0,
+            0.0,
+            207.0,
+            800.0
+          ]
+        },
+        {
+          "key": "conversation",
+          "role": "group",
+          "rect": [
+            208.0,
+            0.0,
+            992.0,
+            800.0
+          ]
+        },
+        {
+          "key": "conversation-header",
+          "role": "group",
+          "rect": [
+            208.0,
+            0.0,
+            992.0,
+            48.0
+          ]
+        },
+        {
+          "key": "user-message-bubble",
+          "role": "group",
+          "rect": [
+            865.17,
+            80.0,
+            217.83,
+            42.0
+          ]
+        },
+        {
+          "key": "composer",
+          "role": "group",
+          "rect": [
+            324.0,
+            690.0,
+            760.0,
+            90.0
+          ]
+        }
+      ]
+    },
+    "inline-edit": {
+      "viewport": [
+        1200.0,
+        800.0
+      ],
+      "dpr": 2.0,
+      "marks": 0,
+      "elements": [
+        {
+          "key": "projects",
+          "role": "group",
+          "rect": [
+            0.0,
+            0.0,
+            207.0,
+            800.0
+          ]
+        },
+        {
+          "key": "conversation",
+          "role": "group",
+          "rect": [
+            208.0,
+            0.0,
+            632.0,
+            800.0
+          ]
+        },
+        {
+          "key": "conversation-header",
+          "role": "group",
+          "rect": [
+            208.0,
+            0.0,
+            632.0,
+            48.0
+          ]
+        },
+        {
+          "key": "edit-sent-input",
+          "role": "textbox",
+          "rect": [
+            283.0,
+            88.0,
+            512.0,
+            54.0
+          ]
+        },
+        {
+          "key": "assistant-completion-divider",
+          "role": "group",
+          "rect": [
+            243.0,
+            191.0,
+            562.0,
+            20.0
+          ]
+        },
+        {
+          "key": "assistant-content",
+          "role": "group",
+          "rect": [
+            243.0,
+            219.0,
+            562.0,
+            106.0
+          ]
+        },
+        {
+          "key": "b1",
+          "role": "group",
+          "rect": [
+            243.0,
+            253.0,
+            562.0,
+            72.0
+          ]
+        },
+        {
+          "key": "composer",
+          "role": "group",
+          "rect": [
+            243.0,
+            690.0,
+            562.0,
+            90.0
+          ]
+        },
+        {
+          "key": "workspace-divider",
+          "role": "group",
+          "rect": [
+            840.0,
+            0.0,
+            1.0,
+            800.0
+          ]
+        },
+        {
+          "key": "workspace",
+          "role": "group",
+          "rect": [
+            841.0,
+            0.0,
+            359.0,
+            800.0
+          ]
+        }
+      ]
+    },
+    "session-search": {
+      "viewport": [
+        1200.0,
+        800.0
+      ],
+      "dpr": 2.0,
+      "marks": 0,
+      "elements": [
+        {
+          "key": "projects",
+          "role": "group",
+          "rect": [
+            0.0,
+            0.0,
+            207.0,
+            800.0
+          ]
+        },
+        {
+          "key": "conversation",
+          "role": "group",
+          "rect": [
+            208.0,
+            0.0,
+            632.0,
+            800.0
+          ]
+        },
+        {
+          "key": "conversation-header",
+          "role": "group",
+          "rect": [
+            208.0,
+            0.0,
+            632.0,
+            48.0
+          ]
+        },
+        {
+          "key": "user-message-bubble",
+          "role": "group",
+          "rect": [
+            620.84,
+            80.0,
+            184.16,
+            64.0
+          ]
+        },
+        {
+          "key": "assistant-completion-divider",
+          "role": "group",
+          "rect": [
+            243.0,
+            180.0,
+            562.0,
+            20.0
+          ]
+        },
+        {
+          "key": "assistant-content",
+          "role": "group",
+          "rect": [
+            243.0,
+            208.0,
+            562.0,
+            106.0
+          ]
+        },
+        {
+          "key": "b1",
+          "role": "group",
+          "rect": [
+            243.0,
+            242.0,
+            562.0,
+            72.0
+          ]
+        },
+        {
+          "key": "composer",
+          "role": "group",
+          "rect": [
+            243.0,
+            690.0,
+            562.0,
+            90.0
+          ]
+        },
+        {
+          "key": "workspace-divider",
+          "role": "group",
+          "rect": [
+            840.0,
+            0.0,
+            1.0,
+            800.0
+          ]
+        },
+        {
+          "key": "workspace",
+          "role": "group",
+          "rect": [
+            841.0,
+            0.0,
+            359.0,
+            800.0
+          ]
+        },
+        {
+          "key": "session-search-input",
+          "role": "textbox",
+          "rect": [
+            403.0,
+            380.5,
+            418.0,
+            30.0
+          ]
+        }
+      ]
+    },
+    "changes": {
+      "viewport": [
+        1200.0,
+        800.0
+      ],
+      "dpr": 2.0,
+      "marks": 0,
+      "elements": [
+        {
+          "key": "projects",
+          "role": "group",
+          "rect": [
+            0.0,
+            0.0,
+            207.0,
+            800.0
+          ]
+        },
+        {
+          "key": "conversation",
+          "role": "group",
+          "rect": [
+            208.0,
+            0.0,
+            632.0,
+            800.0
+          ]
+        },
+        {
+          "key": "conversation-header",
+          "role": "group",
+          "rect": [
+            208.0,
+            0.0,
+            632.0,
+            48.0
+          ]
+        },
+        {
+          "key": "user-message-bubble",
+          "role": "group",
+          "rect": [
+            620.84,
+            80.0,
+            184.16,
+            64.0
+          ]
+        },
+        {
+          "key": "assistant-completion-divider",
+          "role": "group",
+          "rect": [
+            243.0,
+            180.0,
+            562.0,
+            20.0
+          ]
+        },
+        {
+          "key": "assistant-content",
+          "role": "group",
+          "rect": [
+            243.0,
+            208.0,
+            562.0,
+            106.0
+          ]
+        },
+        {
+          "key": "b1",
+          "role": "group",
+          "rect": [
+            243.0,
+            242.0,
+            562.0,
+            72.0
+          ]
+        },
+        {
+          "key": "composer",
+          "role": "group",
+          "rect": [
+            243.0,
+            690.0,
+            562.0,
+            90.0
+          ]
+        },
+        {
+          "key": "workspace-divider",
+          "role": "group",
+          "rect": [
+            840.0,
+            0.0,
+            1.0,
+            800.0
+          ]
+        },
+        {
+          "key": "workspace",
+          "role": "group",
+          "rect": [
+            841.0,
+            0.0,
+            359.0,
+            800.0
+          ]
+        },
+        {
+          "key": "unified-diff",
+          "role": "group",
+          "rect": [
+            841.0,
+            232.0,
+            359.0,
+            57.6
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -253,7 +253,12 @@ pub fn locate_binary() -> PathBuf {
             return path;
         }
     }
-    if let Some(home) = std::env::var_os("HOME") {
+    let home = std::env::var_os("HOME");
+    #[cfg(windows)]
+    let homes = [home, std::env::var_os("USERPROFILE")];
+    #[cfg(not(windows))]
+    let homes = [home];
+    for home in homes.into_iter().flatten().filter(|path| !path.is_empty()) {
         let path = PathBuf::from(home).join(".local/bin").join(name);
         if path.is_file() {
             return path;

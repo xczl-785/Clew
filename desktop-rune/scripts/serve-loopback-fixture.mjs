@@ -5,8 +5,7 @@ import {createInterface} from 'node:readline';
 import path from 'node:path';
 const backend=process.argv[2], out=process.argv[3];
 if(!backend||!out)throw Error('usage: serve-loopback-fixture.mjs BACKEND PATH_TO_TEMP_JSON');
-const question='Review this workspace.\n请检查这个项目。';
-const answer='The project is ready to review.\n\n```rust\nfn main() { println!("Hello"); }\n```';
+import {question, answer, longQuestion, longAnswer} from "./parity-fixture.mjs";
 const f=await newFixture({
   scriptTurn({user,msgs,emit}) {
     const rootPrompt = "QA: ask a child to review one fixture.";
@@ -25,8 +24,8 @@ const f=await newFixture({
       else emit({role:"assistant",content:"The fixture review returned."},"stop");
       return true;
     }
-    if(user!==question) return false;
-    emit({role:"assistant",content:answer},"stop");
+    if(user!==question && user!==longQuestion) return false;
+    emit({role:"assistant",content:user === longQuestion ? longAnswer : answer},"stop");
     return true;
   },
   scriptTitle({emit}) {emit({role:'assistant',content:'Workspace file review'},'stop');return true;}

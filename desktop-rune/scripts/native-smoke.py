@@ -20,6 +20,7 @@ def main():
     parser.add_argument("--approval-smoke", action="store_true", help="test only on a fresh fixture; changes its review.txt")
     parser.add_argument("--children-smoke", action="store_true", help="exercise a real child agent against the loopback model")
     parser.add_argument("--search-comparison", action="store_true", help="capture the baseline with exactly one seeded search result")
+    parser.add_argument("--long-comparison", action="store_true", help="same long Markdown fixture as Electron")
     args = parser.parse_args()
     config = json.loads(args.fixture.read_text())
     out = args.output.resolve()
@@ -59,12 +60,17 @@ def main():
                      if str(item.get("key", "")).startswith("change:") and item.get("label") == path), None)
 
     def wait(check):
-        until = time.monotonic() + 12
+        until = time.monotonic() + 22
+        next_native_frame = time.monotonic() + 0.6
         while time.monotonic() < until:
             try:
                 result = tree()
                 if (value := check(result)):
                     return value
+                # Native inspector trees can be a frame behind asynchronous sidecar updates.
+                if time.monotonic() >= next_native_frame:
+                    call("input", events=[{"type": "move", "x": 1, "y": 400}], paced=True)
+                    next_native_frame = time.monotonic() + 0.6
             except (OSError, RuntimeError):
                 if app.poll() is not None:
                     raise RuntimeError(f"Rune exited: {app.returncode}") from None
@@ -75,6 +81,7 @@ def main():
         return call("input", events=[{"type": "tap", "key": key, "hold": 0.03}], paced=True)
 
     def snap(name):
+        call("input", events=[{"type": "move", "x": 1, "y": 400}], paced=True)
         safe = Path(config["env"]["TMPDIR"]) / (name + "-" + uuid.uuid4().hex + ".png")
         call("snap", path=str(safe))
         shutil.move(safe, out / (name + ".png"))
@@ -102,7 +109,19 @@ def main():
         }, indent=2))
         if args.bench_only:
             return
+        if args.long_comparison:
+            act("toggle-workspace")
+            wait(lambda t: not match_key(t, "workspace-tabs"))
+            act("new-conversation")
+            act("composer-input")
+            call("input", events=[{"type": "type", "text": "QA: show the long review fixture."}], paced=True)
+            act("send")
+            wait(lambda t: "Review item 24" in json.dumps(t) and not match_key(t, "stop"))
+            snap("rune-native-long")
+            return
         if args.approval_smoke:
+            act("toggle-workspace")
+            wait(lambda t: not match_key(t, "workspace-tabs"))
             for decision, path, question in [
                 ("once", "review.txt", "QA: patch the review fixture."),
                 ("deny", "denied.txt", "QA: prepare the denied change."),
@@ -137,7 +156,7 @@ def main():
             return
         thread_key = wait(lambda t: match_key(t, "thread:"))
         act(thread_key)
-        wait(lambda t: match_key(t, "fixture-thread:") or match_key(t, thread_key.removeprefix("thread:") + ":"))
+        wait(lambda t: match_key(t, "assistant-content") and "ready to review" in json.dumps(t))
         if args.search_comparison:
             act("search")
             act(wait(lambda t: match_key(t, "session-search-input")))
@@ -149,6 +168,18 @@ def main():
             snap("rune-native-m2-search")
             return
         snap("rune-native-m1-history")
+        act(wait(lambda t: match_key(t, "edit-message")))
+        wait(lambda t: match_key(t, "edit-sent-input"))
+        snap("rune-native-parity-inline-edit")
+        act("cancel-edit")
+        wait(lambda t: not match_key(t, "edit-sent-input"))
+        act("thread-find-toggle")
+        act(wait(lambda t: match_key(t, "thread-find-input")))
+        call("input", events=[{"type": "type", "text": "println!"}], paced=True)
+        wait(lambda t: "1 / 1" in json.dumps(t))
+        snap("rune-native-conversation-find")
+        act("thread-find-close")
+        wait(lambda t: not match_key(t, "thread-find-input"))
         act("find-files")
         call("input", events=[{"type": "type", "text": "src/main.rs"}], paced=True)
         wait(lambda t: match_key(t, "file-result:") and "main.rs" in json.dumps(t))
@@ -156,6 +187,11 @@ def main():
         call("input", events=[{"type": "key", "name": "Backspace", "t": i * 0.04}
                              for i in range(len("src/main.rs"))], paced=True)
         wait(lambda t: match_key(t, "file:"))
+        act("review-toggle")
+        act(wait(lambda t: find_change(t, "src/main.rs")))
+        wait(lambda t: match_key(t, "unified-diff"))
+        snap("rune-native-parity-changes")
+        act(wait(lambda t: match_key(t, "pane:Files")))
         act("new-conversation")
         act("composer-input")
         call("input", events=[{"type": "type", "text": "Review this workspace."},
@@ -202,10 +238,7 @@ def main():
                               {"type": "type", "text": "Review this revised workspace.", "t": 0.15}], paced=True)
         act("submit-edit")
         wait(lambda t: "Review this revised workspace." in json.dumps(t) and not match_key(t, "edit-sent-input") and not match_key(t, "stop"))
-        act("fork")
-        act(wait(lambda t: match_key(t, "fork-point:")))
-        snap("rune-native-m2-fork")
-        act("create-fork")
+        act(wait(lambda t: match_key(t, "fork")))
         wait(lambda t: match_key(t, "thread:fork-"))
 
     except Exception:

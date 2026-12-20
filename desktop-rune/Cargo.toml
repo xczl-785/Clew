@@ -12,5 +12,8 @@ publish = false
 clew-workspace = { path = "crates/clew-workspace" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rune = { git = "https://github.com/anomalyco/rune", rev = "47f3650542e1af633b1dba6a31fd75ee0bf7401a", default-features = false, features = ["desktop-shell", "tooling", "text-edit", "text-selection", "embedded-fonts", "png", "retained-paint", "partial-damage", "metal-backend", "metal-wgsl-compiler", "wgsl-compiler", "macos-standard-menus", "native-file-dialog"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "47f3650542e1af633b1dba6a31fd75ee0bf7401a", default-features = false, features = ["desktop-shell", "tooling", "text-edit", "text-selection", "embedded-fonts", "png", "retained-paint", "partial-damage", "wgsl-compiler", "native-file-dialog"] }
 rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "47f3650542e1af633b1dba6a31fd75ee0bf7401a", default-features = false, features = ["markdown"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "47f3650542e1af633b1dba6a31fd75ee0bf7401a", default-features = false, features = ["metal-backend", "metal-wgsl-compiler", "macos-standard-menus"] }

@@ -1,0 +1,84 @@
+{
+  "conversation": {
+    "viewport": [
+      1200.0,
+      800.0
+    ],
+    "scale": 2.0,
+    "dark": true,
+    "mounted_nodes": 141,
+    "roles": {
+      "group": 56,
+      "button": 23,
+      "icon": 30,
+      "text": 24,
+      "code": 1,
+      "textbox": 2,
+      "tab": 2,
+      "tree": 1,
+      "treeitem": 2
+    },
+    "stable_keys": [
+      "workbench",
+      "projects",
+      "conversation",
+      "transcript",
+      "composer",
+      "workspace"
+    ]
+  },
+  "long": {
+    "viewport": [
+      1200.0,
+      800.0
+    ],
+    "scale": 2.0,
+    "dark": true,
+    "mounted_nodes": 209,
+    "roles": {
+      "group": 91,
+      "button": 36,
+      "icon": 42,
+      "text": 33,
+      "textbox": 2,
+      "tab": 2,
+      "tree": 1,
+      "treeitem": 2
+    },
+    "stable_keys": [
+      "workbench",
+      "projects",
+      "conversation",
+      "transcript",
+      "composer",
+      "workspace"
+    ]
+  },
+  "review": {
+    "viewport": [
+      1200.0,
+      800.0
+    ],
+    "scale": 2.0,
+    "dark": true,
+    "mounted_nodes": 181,
+    "roles": {
+      "group": 74,
+      "button": 27,
+      "icon": 31,
+      "text": 44,
+      "code": 1,
+      "textbox": 1,
+      "tab": 3
+    },
+    "stable_keys": [
+      "workbench",
+      "projects",
+      "conversation",
+      "transcript",
+      "composer",
+      "workspace",
+      "unified-diff"
+    ]
+  }
+}

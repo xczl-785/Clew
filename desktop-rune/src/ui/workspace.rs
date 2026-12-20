@@ -89,7 +89,6 @@ fn select(s: &mut Window, pane: Pane) {
             s.workspace_review_open = true;
             s.dispatch(Action::Changes);
         }
-        Pane::Children => s.dispatch(Action::Children),
     }
 }
 
@@ -103,7 +102,6 @@ fn close_tab(s: &mut Window, pane: Option<Pane>) {
         None => s.workspace_new_tab = Some(false),
         Some(Pane::Files) => s.workspace_files_open = Some(false),
         Some(Pane::Review) => s.workspace_review_open = false,
-        Some(Pane::Children) => {}
     }
     if (pane.is_none() && s.workspace_new_tab_active)
         || (!s.workspace_new_tab_active && pane == Some(s.pane))
@@ -785,8 +783,9 @@ fn review(s: &Window, t: Tokens, width: f32) -> El {
 
 pub(super) fn workspace(s: &Window, t: Tokens, width: f32) -> El {
     let mut tabs = row()
-        .key("workspace-tabs")
-        .w_full()
+        .key("workspace-tabs-strip")
+        .min_w(0.)
+        .grow(1.)
         .h(47.)
         .px(9.)
         .gap(3.)
@@ -813,15 +812,6 @@ pub(super) fn workspace(s: &Window, t: Tokens, width: f32) -> El {
             s.label("Changes", "更改"),
         ));
     }
-    if s.pane == Pane::Children && !s.workspace_new_tab_active {
-        tabs = tabs.child(tab(
-            s,
-            t,
-            Some(Pane::Children),
-            &BRANCH,
-            s.label("Child records", "子代理记录"),
-        ));
-    }
     tabs = tabs.child(
         press(
             "workspace-add-tab",
@@ -835,39 +825,44 @@ pub(super) fn workspace(s: &Window, t: Tokens, width: f32) -> El {
         .shrink_by(0.)
         .child(glyph(&PLUS, 15., t.muted)),
     );
+    let tabs = row()
+        .key("workspace-tabs")
+        .w_full()
+        .h(47.)
+        .center_y()
+        .pr(9.)
+        .gap(3.)
+        .child(tabs.scroll_x())
+        .child(
+            super::icon_button(
+                "workspace-expand",
+                if s.workspace_expanded {
+                    s.label("Restore right workspace", "还原右侧工作区")
+                } else {
+                    s.label("Expand right workspace", "展开右侧工作区")
+                },
+                "expand",
+                t,
+                |s, _| s.workspace_expanded = !s.workspace_expanded,
+            )
+            .w(27.),
+        )
+        .child(
+            super::icon_button(
+                "toggle-workspace",
+                s.label("Hide right workspace", "隐藏右侧工作区"),
+                "workspace",
+                t,
+                |s, _| s.workspace_hidden = true,
+            )
+            .w(27.),
+        );
     let content = if s.workspace_new_tab_active {
         new_tab(s, t).key("workspace-home-page")
     } else {
         match s.pane {
             Pane::Files => files(s, t).key("workspace-files-page"),
             Pane::Review => review(s, t, width).key("workspace-changes-page"),
-            Pane::Children => {
-                let mut content = col().w_full().gap(4.).padding(12.);
-                for (i, child) in s.vm.child_records.iter().enumerate() {
-                    let id = value(child, &["id", "childId", "child_id"]).to_owned();
-                    let title = value(
-                        child,
-                        &["title", "text", "name", "id", "childId", "child_id"],
-                    );
-                    if id.is_empty() {
-                        content = content.child(label(title, 13., 400., t.ink).wrap());
-                    } else {
-                        content = content.child(item(
-                            format!("child:{i}"),
-                            title,
-                            false,
-                            t,
-                            move |s, _| s.dispatch(Action::Child(id.clone())),
-                        ));
-                    }
-                }
-                col()
-                    .key("workspace-scroll")
-                    .w_full()
-                    .h_full()
-                    .scroll(ScrollSpec::default())
-                    .child(content)
-            }
         }
     };
     col()
