@@ -31,6 +31,7 @@ struct Window {
     search_observed: Option<(String, f64)>,
     search_sent: Option<String>,
     file_filter: TextEdit,
+    file_result_choice: usize,
     file_query: Option<(String, f64, bool)>,
     file_tree_cache: BTreeMap<String, Vec<clew_workspace::FileEntry>>,
     file_tree_open: std::collections::BTreeSet<String>,
@@ -159,6 +160,7 @@ fn poll(s: &mut Window, clock: f64, tx: &mut Tx) -> bool {
         return ui::update_find(s, tx);
     };
     if s.vm.repo != vm.repo {
+        s.file_result_choice = 0;
         s.file_filter.replace_text("");
         s.file_query = None;
     }

@@ -70,7 +70,7 @@ try {
   await by("workspace-tree").waitFor();
   await shot("three-panes");
   const geometry = await page.evaluate(() => {
-    const selectors = ["nav", ".conversation", ".right-workspace", ".thread-head", ".composer-surface", ".code-block", ".message.user", ".nav-primary", ".project-list"];
+    const selectors = ["nav", ".conversation", ".right-workspace", ".thread-head", ".composer-surface", ".code-block", ".message.user", ".nav-primary", ".project-list", ".workspace-tree-heading", ".workspace-tree-filter", ".workspace-tree-scroll", ".workspace-directory button"];
     return {
       viewport: [innerWidth, innerHeight, devicePixelRatio],
       nodes: selectors.map(selector => {
@@ -83,7 +83,17 @@ try {
       })
     };
   });
-  await writeFile(path.join(out, "electron-geometry.json"), JSON.stringify(geometry, null, 2) + "\n");
+  const files = by("workspace-tree");
+  await files.getByRole("button", {name: "src", exact: true}).click();
+  await files.getByRole("button", {name: "main.rs", exact: true}).waitFor();
+  await shot("files-expanded");
+  await files.getByRole("button", {name: "src", exact: true}).click();
+  const filter = files.getByRole("searchbox", {name: "Find files"});
+  await filter.fill("src/main.rs");
+  await files.getByRole("button", {name: /main.rs/}).first().waitFor();
+  await shot("files-search");
+  await filter.fill("");
+  await filter.blur();
   await page.getByRole("button", {name: "Edit sent message", exact: true}).click();
   await by("sent-message-edit-input").waitFor();
   await shot("inline-edit");
@@ -105,6 +115,13 @@ try {
   await by("review-file").filter({hasText: "main.rs"}).first().click();
   await by("right-workspace").getByLabel("File diff", {exact: true}).waitFor();
   await shot("changes");
+  geometry.changes = await page.evaluate(() => [".review-bar",".review-scope",".review-file-list",".review-file-option",".review-diff-header",".review-code",".review-line"].map(selector => {
+    const node = document.querySelector(selector);
+    const rect = node.getBoundingClientRect();
+    const css = getComputedStyle(node);
+    return {selector,rect:[rect.x,rect.y,rect.width,rect.height],font:css.font,fill:css.backgroundColor,padding:css.padding,gap:css.gap};
+  }));
+  await writeFile(path.join(out, "electron-geometry.json"), JSON.stringify(geometry, null, 2) + "\n");
   await page.getByRole("button", {name: "New conversation", exact: true}).first().click();
   await send("QA: patch the review fixture.");
   await by("approve-once").waitFor();

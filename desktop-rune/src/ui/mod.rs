@@ -1,8 +1,11 @@
 use super::*;
 mod approvals;
+mod changes;
 mod compose;
 mod controls;
 mod dialogs;
+mod diff;
+mod files;
 mod find;
 pub(crate) use find::{Find, update as update_find};
 mod sidebar;
@@ -16,7 +19,7 @@ use dialogs::*;
 use sidebar::*;
 use theme::*;
 use thread::*;
-use workspace::*;
+use workspace::workspace;
 
 pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let dark = cx.system_dark();
@@ -88,6 +91,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 } else {
                     right - 1.
                 },
+                cx.window_height(),
             ));
     }
     let mut overlays = Vec::new();

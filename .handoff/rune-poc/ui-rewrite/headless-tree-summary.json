@@ -6,9 +6,9 @@
     ],
     "scale": 2.0,
     "dark": true,
-    "mounted_nodes": 141,
+    "mounted_nodes": 140,
     "roles": {
-      "group": 56,
+      "group": 55,
       "button": 23,
       "icon": 30,
       "text": 24,
@@ -24,7 +24,8 @@
       "conversation",
       "transcript",
       "composer",
-      "workspace"
+      "workspace",
+      "file-search"
     ]
   },
   "long": {
@@ -34,9 +35,9 @@
     ],
     "scale": 2.0,
     "dark": true,
-    "mounted_nodes": 209,
+    "mounted_nodes": 208,
     "roles": {
-      "group": 91,
+      "group": 90,
       "button": 36,
       "icon": 42,
       "text": 33,
@@ -51,7 +52,8 @@
       "conversation",
       "transcript",
       "composer",
-      "workspace"
+      "workspace",
+      "file-search"
     ]
   },
   "review": {
@@ -61,9 +63,9 @@
     ],
     "scale": 2.0,
     "dark": true,
-    "mounted_nodes": 181,
+    "mounted_nodes": 183,
     "roles": {
-      "group": 74,
+      "group": 76,
       "button": 27,
       "icon": 31,
       "text": 44,
@@ -78,6 +80,7 @@
       "transcript",
       "composer",
       "workspace",
+      "review-file-list",
       "unified-diff"
     ]
   }

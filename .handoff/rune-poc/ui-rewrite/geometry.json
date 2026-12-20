@@ -149,6 +149,163 @@
         "font": "14px / 20px -apple-system, \"system-ui\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
         "padding": "0px 8px 12px",
         "gap": "normal"
+      },
+      {
+        "selector": ".workspace-tree-heading",
+        "rect": [
+          841,
+          48,
+          359,
+          40
+        ],
+        "fill": "rgba(0, 0, 0, 0)",
+        "color": "rgb(29, 35, 46)",
+        "border": "rgb(29, 35, 46)",
+        "radius": "0px",
+        "font": "13px / 20px -apple-system, \"system-ui\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "padding": "0px 12px",
+        "gap": "8px"
+      },
+      {
+        "selector": ".workspace-tree-filter",
+        "rect": [
+          849,
+          96,
+          343,
+          32
+        ],
+        "fill": "rgba(0, 0, 0, 0)",
+        "color": "rgb(85, 95, 111)",
+        "border": "rgb(228, 231, 236)",
+        "radius": "6px",
+        "font": "13px / 20px -apple-system, \"system-ui\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "padding": "0px 8px",
+        "gap": "7px"
+      },
+      {
+        "selector": ".workspace-tree-scroll",
+        "rect": [
+          841,
+          136,
+          359,
+          664
+        ],
+        "fill": "rgba(0, 0, 0, 0)",
+        "color": "rgb(29, 35, 46)",
+        "border": "rgb(29, 35, 46)",
+        "radius": "0px",
+        "font": "13px / 20px -apple-system, \"system-ui\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "padding": "0px 8px 10px",
+        "gap": "normal"
+      },
+      {
+        "selector": ".workspace-directory button",
+        "rect": [
+          849,
+          136,
+          343,
+          30
+        ],
+        "fill": "rgba(0, 0, 0, 0)",
+        "color": "rgb(29, 35, 46)",
+        "border": "rgb(29, 35, 46)",
+        "radius": "5px",
+        "font": "13px / 20px -apple-system, \"system-ui\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "padding": "3px 8px",
+        "gap": "7px"
+      }
+    ],
+    "changes": [
+      {
+        "selector": ".review-bar",
+        "rect": [
+          841,
+          48,
+          359,
+          31
+        ],
+        "font": "14px / 20px -apple-system, \"system-ui\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fill": "rgba(0, 0, 0, 0)",
+        "padding": "0px 12px",
+        "gap": "4px"
+      },
+      {
+        "selector": ".review-scope",
+        "rect": [
+          841,
+          79,
+          359,
+          32
+        ],
+        "font": "12px / 18px -apple-system, \"system-ui\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fill": "rgba(0, 0, 0, 0)",
+        "padding": "2px 8px 2px 12px",
+        "gap": "8px"
+      },
+      {
+        "selector": ".review-file-list",
+        "rect": [
+          841,
+          111,
+          359,
+          60
+        ],
+        "font": "14px / 20px -apple-system, \"system-ui\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fill": "rgba(0, 0, 0, 0)",
+        "padding": "0px 8px 4px",
+        "gap": "normal"
+      },
+      {
+        "selector": ".review-file-option",
+        "rect": [
+          849,
+          111,
+          328,
+          28
+        ],
+        "font": "12px / 18px -apple-system, \"system-ui\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fill": "rgb(228, 233, 240)",
+        "padding": "4px 8px",
+        "gap": "8px"
+      },
+      {
+        "selector": ".review-diff-header",
+        "rect": [
+          841,
+          172,
+          359,
+          61
+        ],
+        "font": "14px / 20px -apple-system, \"system-ui\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fill": "rgb(248, 249, 251)",
+        "padding": "0px 8px 0px 12px",
+        "gap": "normal"
+      },
+      {
+        "selector": ".review-code",
+        "rect": [
+          841,
+          233,
+          359,
+          567
+        ],
+        "font": "14px / 20px -apple-system, \"system-ui\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "fill": "rgb(252, 252, 253)",
+        "padding": "0px",
+        "gap": "normal"
+      },
+      {
+        "selector": ".review-line",
+        "rect": [
+          841,
+          233,
+          359,
+          19.1953125
+        ],
+        "font": "12px / 19.2px ui-monospace, SFMono-Regular, Consolas, monospace",
+        "fill": "rgb(238, 240, 244)",
+        "padding": "0px",
+        "gap": "normal"
       }
     ]
   },
@@ -259,6 +416,46 @@
             0.0,
             359.0,
             800.0
+          ]
+        },
+        {
+          "key": "directory-heading",
+          "role": "group",
+          "rect": [
+            841.0,
+            48.0,
+            359.0,
+            39.0
+          ]
+        },
+        {
+          "key": "file-search",
+          "role": "group",
+          "rect": [
+            849.0,
+            96.0,
+            343.0,
+            32.0
+          ]
+        },
+        {
+          "key": "workspace-scroll",
+          "role": "group",
+          "rect": [
+            841.0,
+            136.0,
+            359.0,
+            664.0
+          ]
+        },
+        {
+          "key": "file:0",
+          "role": "treeitem",
+          "rect": [
+            849.0,
+            136.0,
+            343.0,
+            30.0
           ]
         }
       ]
@@ -379,6 +576,46 @@
             0.0,
             359.0,
             800.0
+          ]
+        },
+        {
+          "key": "directory-heading",
+          "role": "group",
+          "rect": [
+            841.0,
+            48.0,
+            359.0,
+            39.0
+          ]
+        },
+        {
+          "key": "file-search",
+          "role": "group",
+          "rect": [
+            849.0,
+            96.0,
+            343.0,
+            32.0
+          ]
+        },
+        {
+          "key": "workspace-scroll",
+          "role": "group",
+          "rect": [
+            841.0,
+            136.0,
+            359.0,
+            664.0
+          ]
+        },
+        {
+          "key": "file:0",
+          "role": "treeitem",
+          "rect": [
+            849.0,
+            136.0,
+            343.0,
+            30.0
           ]
         }
       ]
@@ -630,6 +867,46 @@
             359.0,
             800.0
           ]
+        },
+        {
+          "key": "directory-heading",
+          "role": "group",
+          "rect": [
+            841.0,
+            48.0,
+            359.0,
+            39.0
+          ]
+        },
+        {
+          "key": "file-search",
+          "role": "group",
+          "rect": [
+            849.0,
+            96.0,
+            343.0,
+            32.0
+          ]
+        },
+        {
+          "key": "workspace-scroll",
+          "role": "group",
+          "rect": [
+            841.0,
+            136.0,
+            359.0,
+            664.0
+          ]
+        },
+        {
+          "key": "file:0",
+          "role": "treeitem",
+          "rect": [
+            849.0,
+            136.0,
+            343.0,
+            30.0
+          ]
         }
       ]
     },
@@ -739,6 +1016,46 @@
             0.0,
             359.0,
             800.0
+          ]
+        },
+        {
+          "key": "directory-heading",
+          "role": "group",
+          "rect": [
+            841.0,
+            48.0,
+            359.0,
+            39.0
+          ]
+        },
+        {
+          "key": "file-search",
+          "role": "group",
+          "rect": [
+            849.0,
+            96.0,
+            343.0,
+            32.0
+          ]
+        },
+        {
+          "key": "workspace-scroll",
+          "role": "group",
+          "rect": [
+            841.0,
+            136.0,
+            359.0,
+            664.0
+          ]
+        },
+        {
+          "key": "file:0",
+          "role": "treeitem",
+          "rect": [
+            849.0,
+            136.0,
+            343.0,
+            30.0
           ]
         },
         {
@@ -862,13 +1179,403 @@
           ]
         },
         {
+          "key": "changes-heading",
+          "role": "group",
+          "rect": [
+            841.0,
+            48.0,
+            359.0,
+            30.0
+          ]
+        },
+        {
+          "key": "workspace-scroll",
+          "role": "group",
+          "rect": [
+            841.0,
+            79.0,
+            359.0,
+            721.0
+          ]
+        },
+        {
+          "key": "review-scope",
+          "role": "group",
+          "rect": [
+            841.0,
+            79.0,
+            359.0,
+            32.0
+          ]
+        },
+        {
+          "key": "review-file-list",
+          "role": "group",
+          "rect": [
+            841.0,
+            111.0,
+            359.0,
+            60.0
+          ]
+        },
+        {
+          "key": "change:0",
+          "role": "button",
+          "rect": [
+            849.0,
+            111.0,
+            328.0,
+            28.0
+          ]
+        },
+        {
+          "key": "review-diff-header",
+          "role": "group",
+          "rect": [
+            841.0,
+            172.0,
+            359.0,
+            60.0
+          ]
+        },
+        {
+          "key": "review-horizontal-scroll",
+          "role": "group",
+          "rect": [
+            841.0,
+            233.0,
+            359.0,
+            567.0
+          ]
+        },
+        {
           "key": "unified-diff",
           "role": "group",
           "rect": [
             841.0,
-            232.0,
+            233.0,
             359.0,
-            57.6
+            567.0
+          ]
+        },
+        {
+          "key": "diff-line:0",
+          "role": "group",
+          "rect": [
+            841.0,
+            233.0,
+            359.0,
+            19.2
+          ]
+        }
+      ]
+    },
+    "files-expanded": {
+      "viewport": [
+        1200.0,
+        800.0
+      ],
+      "dpr": 2.0,
+      "marks": 0,
+      "elements": [
+        {
+          "key": "projects",
+          "role": "group",
+          "rect": [
+            0.0,
+            0.0,
+            207.0,
+            800.0
+          ]
+        },
+        {
+          "key": "conversation",
+          "role": "group",
+          "rect": [
+            208.0,
+            0.0,
+            632.0,
+            800.0
+          ]
+        },
+        {
+          "key": "conversation-header",
+          "role": "group",
+          "rect": [
+            208.0,
+            0.0,
+            632.0,
+            48.0
+          ]
+        },
+        {
+          "key": "user-message-bubble",
+          "role": "group",
+          "rect": [
+            620.84,
+            80.0,
+            184.16,
+            64.0
+          ]
+        },
+        {
+          "key": "assistant-completion-divider",
+          "role": "group",
+          "rect": [
+            243.0,
+            180.0,
+            562.0,
+            20.0
+          ]
+        },
+        {
+          "key": "assistant-content",
+          "role": "group",
+          "rect": [
+            243.0,
+            208.0,
+            562.0,
+            106.0
+          ]
+        },
+        {
+          "key": "b1",
+          "role": "group",
+          "rect": [
+            243.0,
+            242.0,
+            562.0,
+            72.0
+          ]
+        },
+        {
+          "key": "composer",
+          "role": "group",
+          "rect": [
+            243.0,
+            690.0,
+            562.0,
+            90.0
+          ]
+        },
+        {
+          "key": "workspace-divider",
+          "role": "group",
+          "rect": [
+            840.0,
+            0.0,
+            1.0,
+            800.0
+          ]
+        },
+        {
+          "key": "workspace",
+          "role": "group",
+          "rect": [
+            841.0,
+            0.0,
+            359.0,
+            800.0
+          ]
+        },
+        {
+          "key": "directory-heading",
+          "role": "group",
+          "rect": [
+            841.0,
+            48.0,
+            359.0,
+            39.0
+          ]
+        },
+        {
+          "key": "file-search",
+          "role": "group",
+          "rect": [
+            849.0,
+            96.0,
+            343.0,
+            32.0
+          ]
+        },
+        {
+          "key": "workspace-scroll",
+          "role": "group",
+          "rect": [
+            841.0,
+            136.0,
+            359.0,
+            664.0
+          ]
+        },
+        {
+          "key": "file:0",
+          "role": "treeitem",
+          "rect": [
+            849.0,
+            136.0,
+            343.0,
+            30.0
+          ]
+        },
+        {
+          "key": "file:src/main.rs",
+          "role": "treeitem",
+          "rect": [
+            849.0,
+            196.0,
+            343.0,
+            30.0
+          ]
+        }
+      ]
+    },
+    "files-search": {
+      "viewport": [
+        1200.0,
+        800.0
+      ],
+      "dpr": 2.0,
+      "marks": 0,
+      "elements": [
+        {
+          "key": "projects",
+          "role": "group",
+          "rect": [
+            0.0,
+            0.0,
+            207.0,
+            800.0
+          ]
+        },
+        {
+          "key": "conversation",
+          "role": "group",
+          "rect": [
+            208.0,
+            0.0,
+            632.0,
+            800.0
+          ]
+        },
+        {
+          "key": "conversation-header",
+          "role": "group",
+          "rect": [
+            208.0,
+            0.0,
+            632.0,
+            48.0
+          ]
+        },
+        {
+          "key": "user-message-bubble",
+          "role": "group",
+          "rect": [
+            620.84,
+            80.0,
+            184.16,
+            64.0
+          ]
+        },
+        {
+          "key": "assistant-completion-divider",
+          "role": "group",
+          "rect": [
+            243.0,
+            180.0,
+            562.0,
+            20.0
+          ]
+        },
+        {
+          "key": "assistant-content",
+          "role": "group",
+          "rect": [
+            243.0,
+            208.0,
+            562.0,
+            106.0
+          ]
+        },
+        {
+          "key": "b1",
+          "role": "group",
+          "rect": [
+            243.0,
+            242.0,
+            562.0,
+            72.0
+          ]
+        },
+        {
+          "key": "composer",
+          "role": "group",
+          "rect": [
+            243.0,
+            690.0,
+            562.0,
+            90.0
+          ]
+        },
+        {
+          "key": "workspace-divider",
+          "role": "group",
+          "rect": [
+            840.0,
+            0.0,
+            1.0,
+            800.0
+          ]
+        },
+        {
+          "key": "workspace",
+          "role": "group",
+          "rect": [
+            841.0,
+            0.0,
+            359.0,
+            800.0
+          ]
+        },
+        {
+          "key": "directory-heading",
+          "role": "group",
+          "rect": [
+            841.0,
+            48.0,
+            359.0,
+            39.0
+          ]
+        },
+        {
+          "key": "file-search",
+          "role": "group",
+          "rect": [
+            849.0,
+            96.0,
+            343.0,
+            32.0
+          ]
+        },
+        {
+          "key": "workspace-scroll",
+          "role": "group",
+          "rect": [
+            841.0,
+            136.0,
+            359.0,
+            664.0
+          ]
+        },
+        {
+          "key": "file-result:0",
+          "role": "treeitem",
+          "rect": [
+            849.0,
+            136.0,
+            343.0,
+            44.0
           ]
         }
       ]

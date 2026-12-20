@@ -12,6 +12,8 @@ Both clients use their real application windows with light appearance, 1200 × 8
 | Inline editing | [Electron](inline-edit-electron.png) | [Rune](inline-edit-rune.png) | Same user turn and edit state. Native edited prompt is actually resubmitted. |
 | Cross-session search | [Electron](session-search-electron.png) | [Rune](session-search-rune.png) | Same query, one result. Modal padding, radius, scrim and search-field focus compared against CSS. |
 | Find in active conversation | [Electron](thread-find-electron.png) | [Rune](thread-find-rune.png) | Same code query, one match, native inspector mark. Tests cover ordinary text, bold boundaries, CJK table text, hidden child data and a previously unmounted match. |
+| Expanded Files directory | [Electron](files-expanded-electron.png) | [Rune](files-expanded-rune.png) | Same src expansion, same nested main.rs before collapsing. |
+| Files search | [Electron](files-search-electron.png) | [Rune](files-search-rune.png) | Shared src/main.rs filter and matching relative path. |
 | Git Changes | [Electron](changes-electron.png) | [Rune](changes-rune.png) | Same unstaged src/main.rs and unified diff; workspace Files search verified separately. |
 
 ## Self-audit
@@ -24,8 +26,10 @@ Both clients use their real application windows with light appearance, 1200 × 8
 
 ## Regression
 
-- Rune workspace: 8 UI/bridge unit and headless tests plus 5 workspace integration tests passed; no failures.
+- Rune workspace: 9 UI/bridge unit and headless tests plus 5 workspace integration tests passed; no failures.
 - Four normally ignored protocol tests each passed with their own fresh fixture: bilingual history, edit/fork and review; approval once/deny/abort; park and reattach live stream, steer and interrupt; child catalog and history.
 - Reproduction scripts: desktop-rune/scripts/electron-parity.mjs, desktop-rune/scripts/serve-loopback-fixture.mjs, desktop-rune/scripts/native-smoke.py. The shared prompts are in parity-fixture.mjs. The branch's older PNGs and timings at the parent path remain historical M1/M2 evidence, not measurements of this rewrite.
 - Extra native evidence: [file search](files-search-rune.png), [child history](child-record-rune.png), and [headless tree summary](headless-tree-summary.json). The Electron approval snapshot includes its active-turn summary row and the Rune snapshot does not; the approval card itself and all three decisions were exercised. The center title can still differ when the stored history already flattened a bilingual prompt into a single title.
-- The Files/Changes views retain validated file-tree and unified-diff rendering blocks; the new shell and tokens do not yet constitute a full replacement of those two renderers.
+- The Files and Changes rendering blocks were replaced independently against WorkspaceFiles.tsx, workspace-files.css and review-polish.css. The shell delegates to the two new views; the verified Unified Diff parser remains pure and does not render. No file reading, preview or inline comments were newly introduced: the frozen Rust workspace and bridge expose directory/filter and Git review, not file content or inline comments. Those are capability differences, separate from remaining Electron/native differences on the same screen.
+
+- Right-pane geometry at 1200 × 800 / 2×: both Files filter (849, 96, 343, 32), Files first row (849, 136, 343, 30), and Files scroll region (841, 136, 359, 664) match. Changes scope (841, 79, 359, 32), selected file row (849, 111, 328, 28), and code viewport (841, 233, 359, 567) match; the first diff line is 19.195 logical pixels tall in Electron and 19.2 in Rune. Internal rows, pane borders and color roles are compared separately from type rasterization, word-shaping, icons, and unrelated center/sidebar controls.

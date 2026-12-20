@@ -24,6 +24,11 @@ pub(super) struct Tokens {
     pub(super) edge: Color,
     pub(super) focus: Color,
     pub(super) dock_edge: Color,
+    pub(super) review_surface: Color,
+    pub(super) diff_positive: Color,
+    pub(super) diff_chunk: Color,
+    pub(super) diff_add: Color,
+    pub(super) diff_delete: Color,
     pub(super) warning_fg: Color,
     pub(super) warning_edge: Color,
 }
@@ -56,6 +61,11 @@ impl Tokens {
             edge: c("#c1c8d3", "#5a6371"),
             focus: c("#2259c9", "#8cb7ff"),
             dock_edge: c("#e3e6eb", "#363c47"),
+            review_surface: c("#f8f9fb", "#242830"),
+            diff_positive: c("#246842", "#a0dcb3"),
+            diff_chunk: c("#24558f", "#a2ccff"),
+            diff_add: c("#eaf5ed", "#23352b"),
+            diff_delete: c("#f9edf0", "#3a292e"),
             warning_fg: c("#714809", "#f5c576"),
             warning_edge: c("#dfc48e", "#665334"),
         }
