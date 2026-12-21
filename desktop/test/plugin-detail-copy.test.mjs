@@ -5,6 +5,11 @@ import { settingsCatalog } from "../src/renderer/settings-locales.ts";
 test("the GitHub detail separates device login, terminal CLI, and write settings in all three languages", () => {
   for (const [key, en, hant] of [
     ["GitHub 远程工具", /remote tools/, /遠端工具/],
+    [
+      "已通过 GitHub App 设备登录（Device Flow）连接，可在此断开。",
+      /GitHub App Device Flow/,
+      /裝置登入/,
+    ],
     ["登录 GitHub", /Sign in to GitHub/, /登入 GitHub/],
     ["记下弹窗中的设备码，前往 GitHub 完成授权。", /device code/, /裝置碼/],
     [

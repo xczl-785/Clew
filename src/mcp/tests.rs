@@ -3124,3 +3124,60 @@ async fn unselected_long_description_does_not_break_selected_tools() {
     session.shutdown().await;
     server.abort();
 }
+
+#[test]
+fn identity_authentication_note_requires_the_managed_github_endpoint() {
+    let mut row = github_header_row(true);
+    row.transport = McpTransport::BearerHttp("mcp-bearer-github-device-fixture".into());
+    let managed = row.endpoint("clew_github").unwrap();
+    let note = authentication_note(&managed, "get_me").unwrap();
+    assert!(note.contains("Device Flow") && !note.contains("fixture"));
+    assert!(authentication_note(&managed, "list_branches").is_none());
+    row.owner = McpOwner::Manual;
+    row.plugin_headers = None;
+    assert!(authentication_note(&row.endpoint("clew_github").unwrap(), "get_me").is_none());
+}
+
+#[test]
+fn embedded_file_text_survives_without_uri_blob_or_metadata() {
+    let wire = serde_json::from_value(json!({"content":[
+        {"type":"text","text":"successfully downloaded text file (SHA: abc)"},
+        {"type":"resource","resource":{"uri":"file:///private","text":"# README\n你好","mimeType":"text/markdown","_meta":{"secret":"private"}}},
+        {"type":"resource","resource":{"uri":"test://private","blob":"cHJpdmF0ZQ=="}}
+    ]})).unwrap();
+    let result = transport::project(wire).unwrap();
+    let value: Value = serde_json::from_str(result.content()).unwrap();
+    assert_eq!(value["content"][1]["text"], "# README\n你好");
+    assert!(!result.content().contains("private"));
+    assert!(!result.content().contains("cHJpdmF0ZQ=="));
+}
+
+#[test]
+fn oversized_results_keep_bounded_utf8_preview_and_cursor() {
+    for wire in [
+        json!({"content":[{"type":"text","text":format!("first{}last","中\"\n".repeat(12000))}]}),
+        json!({"content":[],"structuredContent":{"items":["first","中".repeat(15000)],"next":"last"}}),
+    ] {
+        let result = transport::project(serde_json::from_value(wire).unwrap()).unwrap();
+        assert!(!result.is_error());
+        assert!(result.content().len() <= transport::MAX_OUTPUT_BYTES);
+        let value: Value = serde_json::from_str(result.content()).unwrap();
+        assert_eq!(value["truncated"], true);
+        let preview = value["preview"].as_str().unwrap();
+        assert!(preview.contains("first") && preview.contains("last"));
+    }
+}
+
+#[test]
+fn tool_error_is_distinct_from_rpc_failure_and_hides_diagnostic() {
+    let wire = serde_json::from_value(
+        json!({"isError":true,"content":[{"type":"text","text":"private diagnostic"}]}),
+    )
+    .unwrap();
+    let Err(error) = transport::project(wire) else {
+        panic!("expected error")
+    };
+    let result = error.tool_failure(true, false);
+    assert!(result.content().contains("tool reported an error"));
+    assert!(!result.content().contains("private"));
+}

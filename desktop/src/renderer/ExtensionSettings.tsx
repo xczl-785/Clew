@@ -490,7 +490,7 @@ function PluginDetails({
                 {!oauthUnavailable &&
                   st(
                     connected
-                      ? "通过系统浏览器授权，可在此断开。"
+                      ? "已通过 GitHub App 设备登录（Device Flow）连接，可在此断开。"
                       : "记下弹窗中的设备码，前往 GitHub 完成授权。",
                   )}
               </p>

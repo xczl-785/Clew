@@ -1528,6 +1528,10 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "正在等待瀏覽器授權…",
   ],
   已授权: ["Authorized", "已授權"],
+  "已通过 GitHub App 设备登录（Device Flow）连接，可在此断开。": [
+    "Connected via GitHub App Device Flow. Disconnect here.",
+    "已透過 GitHub App 裝置登入（Device Flow）連線，可在此中斷。",
+  ],
   "通过系统浏览器授权，可在此断开。": [
     "Authorize in your browser. Revoke this connection here.",
     "透過系統瀏覽器授權，可在此中斷連線。",

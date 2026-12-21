@@ -78,4 +78,4 @@
 已实现边界见 [本机扩展与插件](capabilities/local-plugins.md)。已包含 M4 外部包与期望状态；以下仍延期：
 
 - **Notion 真实 OAuth 验收**。用带[已发布 CIMD](../assets/mcp-oauth/README.md) 的构建完成 Notion 授权、回调和工具发现。保留对只支持动态注册的服务的支持。
-- **GitHub App 真实验收**。按[插件说明](capabilities/local-plugins.md#github-device-login)在移除静态凭据后复验私库访问、续期、PR 写入和注销。另查文件正文缺失和大页输出超限。
+- **GitHub App 真实验收**。按[插件说明](capabilities/local-plugins.md#github-device-login)在移除静态凭据后复验私库访问、续期、PR 写入和注销。联机复验文件正文、超长结果预览和设备登录提示。

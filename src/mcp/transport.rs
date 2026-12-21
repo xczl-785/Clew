@@ -25,7 +25,7 @@ use reqwest::{
 use rmcp::model::{
     CallToolResult, CancelledNotification, CancelledNotificationParam, ClientJsonRpcMessage,
     ClientNotification, ClientRequest, ContentBlock, InitializeResult, JsonRpcMessage,
-    ListToolsResult, NumberOrString, RequestId,
+    ListToolsResult, NumberOrString, RequestId, ResourceContents,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
@@ -848,12 +848,12 @@ pub(super) fn project(result: CallToolResult) -> Result<ToolResult, McpError> {
     for block in &result.content {
         match block {
             ContentBlock::Text(part) => {
-                let text_part = if exact_image_data(&part.text, &raw) {
-                    PORTABLE_IMAGE_DATA_OMITTED
-                } else {
-                    part.text.as_str()
-                };
-                text.push(json!({"type": "text", "text": text_part}));
+                push_text(&mut text, &part.text, &raw);
+            }
+            ContentBlock::Resource(part) => {
+                if let ResourceContents::TextResourceContents { text: body, .. } = &part.resource {
+                    push_text(&mut text, body, &raw);
+                }
             }
             ContentBlock::Image(part) => {
                 if part.mime_type == "image/png" && attempted < MAX_IMAGE_ATTEMPTS {
@@ -866,7 +866,7 @@ pub(super) fn project(result: CallToolResult) -> Result<ToolResult, McpError> {
                 }
                 omitted += 1;
             }
-            // No audio, links, inline resources, arbitrary data-URL inspection or fetching.
+            // No audio, links, blobs, arbitrary data-URL inspection or fetching.
             _ => {}
         }
     }
@@ -879,11 +879,44 @@ pub(super) fn project(result: CallToolResult) -> Result<ToolResult, McpError> {
     if projection.is_empty() {
         return Err(McpError::UnsupportedOutput);
     }
-    let output = serde_json::to_string(&projection).map_err(|_| McpError::UnsupportedOutput)?;
-    if output.len() > MAX_OUTPUT_BYTES {
-        return Err(McpError::OutputTooLarge);
-    }
+    let output = bounded_output(projection);
     Ok(ToolResult::success(output).with_mcp_images(images))
+}
+
+fn push_text(parts: &mut Vec<Value>, body: &str, raw: &HashSet<&str>) {
+    let text = if exact_image_data(body, raw) {
+        PORTABLE_IMAGE_DATA_OMITTED
+    } else {
+        body
+    };
+    parts.push(json!({"type":"text", "text":text}));
+}
+
+fn bounded_output(projection: Map<String, Value>) -> String {
+    let full = Value::Object(projection);
+    let output = full.to_string();
+    if output.len() <= MAX_OUTPUT_BYTES {
+        return output;
+    }
+    // Keep both ends, including pagination cursors. JSON escaping counts toward the budget.
+    let mut size = MAX_OUTPUT_BYTES / 2;
+    loop {
+        let end = output.floor_char_boundary(size);
+        let start = output.ceil_char_boundary(output.len() - size);
+        let mut preview = json!({
+            "truncated":true, "originalBytes":output.len(),
+            "preview":format!("{}\n… {} bytes omitted …\n{}", &output[..end], start-end, &output[start..]),
+            "hint":"Partial result. Request a smaller page or narrower range for complete data."
+        });
+        if let Some(summary) = full.get("image_summary") {
+            preview["image_summary"] = summary.clone();
+        }
+        let encoded = preview.to_string();
+        if encoded.len() <= MAX_OUTPUT_BYTES {
+            return encoded;
+        }
+        size = size * MAX_OUTPUT_BYTES / encoded.len();
+    }
 }
 
 pub(super) fn image_summary(verified: usize, omitted: usize) -> Value {
