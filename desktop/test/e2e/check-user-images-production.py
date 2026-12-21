@@ -51,7 +51,9 @@ with tempfile.TemporaryDirectory(prefix="cba-production-image-", dir=args.scratc
     image = prepare(png)
     assert image["ref"]["width"] == 32 and image["ref"]["height"] == 30
     assert image["preview"].startswith("data:image/png;base64,")
-    assert prepare(b"GIF89a" + bytes(100))["error"]["code"] == "image_unsupported_format"
+    gif = b"GIF89a\1\0\1\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\1\0\1\0\0\2\2D\1\0;"
+    assert prepare(gif)["ref"]["mime"] == "image/png"
+    assert prepare(b"<svg/>")["error"]["code"] == "image_unsupported_format"
     assert prepare(bytes(16 * 1024 * 1024 + 1))["error"]["code"] == "image_source_too_large"
 
     def exchange(backend, url=None, model="gpt-4.1"):

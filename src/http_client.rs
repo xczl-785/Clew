@@ -553,6 +553,90 @@ mod tests {
                 .starts_with("GET /environment-bypass ")
         );
     }
+    #[tokio::test]
+    async fn windows_socks_only_connects_with_proxy_dns() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let proxy = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut greeting = [0; 3];
+            stream.read_exact(&mut greeting).await.unwrap();
+            assert_eq!(greeting, [5, 1, 0]);
+            stream.write_all(&[5, 0]).await.unwrap();
+            let mut connect = [0; 5];
+            stream.read_exact(&mut connect).await.unwrap();
+            assert_eq!(connect, [5, 1, 0, 3, 15]);
+            let mut destination = [0; 17];
+            stream.read_exact(&mut destination).await.unwrap();
+            assert_eq!(&destination[..15], b"fixture.invalid");
+            assert_eq!(&destination[15..], &[0, 80]);
+            stream
+                .write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 80])
+                .await
+                .unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(stream.read_u8().await.unwrap());
+            }
+            assert!(request.starts_with(b"GET /registry-socks HTTP/1.1"));
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .await
+                .unwrap();
+        });
+        let client = http_client_builder_for(ProxySelection::Windows(WindowsProxy::new(
+            parse_windows_routes(&format!("socks={address}")),
+            String::new(),
+            None,
+        )))
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+        .unwrap();
+        let response = client
+            .get("http://fixture.invalid/registry-socks")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.text().await.unwrap(), "ok");
+        proxy.await.unwrap();
+    }
+
+    #[test]
+    fn windows_socks_only_routes_honor_proxy_override() {
+        for (server, expected) in [
+            ("socks=127.0.0.1:1080", "socks5h://127.0.0.1:1080"),
+            ("socks=socks5://127.0.0.1:1080", "socks5://127.0.0.1:1080"),
+        ] {
+            let selection = ProxySelection::Windows(WindowsProxy::new(
+                parse_windows_routes(server),
+                "<local>;*.intranet.test;specific.test:443".into(),
+                None,
+            ));
+            for url in ["http://fixture.invalid/", "https://fixture.invalid/"] {
+                assert_eq!(
+                    selection.match_url(&url.parse().unwrap()).unwrap().uri(),
+                    expected
+                );
+            }
+            for url in [
+                "http://localname/",
+                "https://sub.intranet.test/",
+                "https://specific.test/",
+            ] {
+                assert!(
+                    selection.match_url(&url.parse().unwrap()).is_none(),
+                    "{url}"
+                );
+            }
+            assert!(
+                selection
+                    .match_url(&"http://specific.test/".parse().unwrap())
+                    .is_some()
+            );
+        }
+    }
+
     #[test]
     fn windows_bare_proxy_matches_and_socks_is_a_protocol_fallback() {
         let routes = parse_windows_routes("http=127.0.0.1:7890;socks=127.0.0.1:1080");
