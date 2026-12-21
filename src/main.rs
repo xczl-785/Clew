@@ -6,6 +6,7 @@ use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clew::i18n::{LocaleSnapshot, messages};
+use clew::mcp::oauth::github_device;
 use clew::{
     AgentLimits, ConversationArchiveFilter, ConversationCatalog, ConversationCatalogError,
     JsonlThreadStore, RepositoryBinding, TokenContextPolicy,

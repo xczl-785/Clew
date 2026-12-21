@@ -1,0 +1,336 @@
+//! GitHub App device authorization for the built-in GitHub connector.
+//! Both back-channel endpoints are fixed. Only the short user code and the
+//! verification URI belong in the UI. Dropping the polling future stops it.
+
+use super::{NETWORK_DEADLINE, http, tokens};
+use reqwest::{Method, header};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
+
+pub const VERIFICATION_URI: &str = "https://github.com/login/device";
+const DEVICE_ENDPOINT: &str = "https://github.com/login/device/code";
+const TOKEN_ENDPOINT: &str = "https://github.com/login/oauth/access_token";
+const INVALID: &str = "github_device_invalid_response";
+const UNAVAILABLE: &str = "github_device_unavailable";
+const EXPIRED: &str = "github_device_expired";
+const CLIENT_ERROR: &str = "github_device_invalid_client";
+
+pub fn client_id() -> Option<&'static str> {
+    option_env!("CLEW_GITHUB_APP_CLIENT_ID").filter(|id| valid_client_id(id))
+}
+
+fn valid_client_id(id: &str) -> bool {
+    tokens::valid_client(id)
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.')
+        && id.as_bytes()[0].is_ascii_alphanumeric()
+}
+
+pub struct Challenge {
+    pub user_code: String,
+    pub expires_in: u64,
+    client_id: String,
+    device_code: String,
+    deadline: Instant,
+    interval: u64,
+    http: http::Http,
+}
+
+/// Protected storage only. Never send this structure in a renderer response.
+#[derive(Serialize, Deserialize)]
+pub struct Tokens {
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+    pub expires_at: Option<u64>,
+    pub refresh_token_expires_at: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct DeviceReply {
+    user_code: String,
+    verification_uri: String,
+    device_code: String,
+    expires_in: u64,
+    interval: u64,
+}
+
+#[derive(Deserialize)]
+struct TokenReply {
+    token_type: String,
+    access_token: String,
+    refresh_token: Option<String>,
+    expires_in: Option<u64>,
+    refresh_token_expires_in: Option<u64>,
+}
+
+impl TokenReply {
+    fn grant(self, now: u64) -> Result<Tokens, &'static str> {
+        if !self.token_type.eq_ignore_ascii_case("bearer")
+            || !tokens::valid_access(&self.access_token)
+        {
+            return Err(INVALID);
+        }
+        let (expires_at, refresh_token_expires_at) = match (
+            self.expires_in,
+            self.refresh_token.as_deref(),
+            self.refresh_token_expires_in,
+        ) {
+            (None, None, None) => (None, None),
+            (Some(a), Some(refresh), Some(r))
+                if a > 0 && r > 0 && tokens::valid_access(refresh) =>
+            {
+                (
+                    Some(now.checked_add(a).ok_or(INVALID)?),
+                    Some(now.checked_add(r).ok_or(INVALID)?),
+                )
+            }
+            _ => return Err(INVALID),
+        };
+        Ok(Tokens {
+            access_token: self.access_token,
+            refresh_token: self.refresh_token,
+            expires_at,
+            refresh_token_expires_at,
+        })
+    }
+}
+
+// GitHub can return an OAuth error in an HTTP 200 response.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Reply<T> {
+    Error {
+        error: String,
+        interval: Option<u64>,
+    },
+    Success(T),
+}
+
+fn error_code(error: &str) -> &'static str {
+    match error {
+        "expired_token" | "incorrect_device_code" | "bad_verification_code" => EXPIRED,
+        "access_denied" => "github_device_denied",
+        "device_flow_disabled" => "github_device_disabled",
+        "incorrect_client_credentials" => CLIENT_ERROR,
+        "bad_refresh_token" | "invalid_grant" => "github_refresh_invalid",
+        _ => UNAVAILABLE,
+    }
+}
+
+async fn post<T: DeserializeOwned>(
+    client: &http::Http,
+    endpoint: &str,
+    fields: &[(&str, &str)],
+) -> Result<Reply<T>, &'static str> {
+    let url = client.endpoint(endpoint).map_err(|_| UNAVAILABLE)?;
+    let body = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(fields.iter().copied())
+        .finish();
+    let mut headers = header::HeaderMap::new();
+    headers.insert(
+        header::ACCEPT,
+        header::HeaderValue::from_static("application/json"),
+    );
+    headers.insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/x-www-form-urlencoded"),
+    );
+    headers.insert(header::USER_AGENT, header::HeaderValue::from_static("Clew"));
+    timeout(NETWORK_DEADLINE, async {
+        let response = client
+            .send(Method::POST, &url, headers, body.into_bytes())
+            .await
+            .map_err(|_| UNAVAILABLE)?;
+        let status = response.status();
+        if !status.is_success() && !status.is_client_error() {
+            return Err(UNAVAILABLE);
+        }
+        let bytes = http::bytes(response).await.map_err(|_| UNAVAILABLE)?;
+        let reply = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+        if !status.is_success() && matches!(reply, Reply::Success(_)) {
+            return Err(UNAVAILABLE);
+        }
+        Ok(reply)
+    })
+    .await
+    .map_err(|_| "github_device_timeout")?
+}
+
+pub async fn start(client_id: &str) -> Result<Challenge, &'static str> {
+    if !valid_client_id(client_id) {
+        return Err(CLIENT_ERROR);
+    }
+    let http = http::Http::new().map_err(|_| UNAVAILABLE)?;
+    let started = Instant::now();
+    let reply =
+        match post::<DeviceReply>(&http, DEVICE_ENDPOINT, &[("client_id", client_id)]).await? {
+            Reply::Error { error, .. } => return Err(error_code(&error)),
+            Reply::Success(reply) => reply,
+        };
+    if reply.verification_uri != VERIFICATION_URI
+        || !tokens::valid_access(&reply.device_code)
+        || reply.user_code.len() != 9
+        || !reply.user_code.bytes().enumerate().all(|(i, b)| {
+            if i == 4 {
+                b == b'-'
+            } else {
+                b.is_ascii_alphanumeric()
+            }
+        })
+        || reply.interval == 0
+        || reply.interval >= reply.expires_in
+    {
+        return Err(INVALID);
+    }
+    Ok(Challenge {
+        user_code: reply.user_code,
+        expires_in: reply.expires_in,
+        client_id: client_id.to_owned(),
+        device_code: reply.device_code,
+        deadline: started
+            .checked_add(Duration::from_secs(reply.expires_in))
+            .ok_or(INVALID)?,
+        interval: reply.interval,
+        http,
+    })
+}
+
+fn now() -> Result<u64, &'static str> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| UNAVAILABLE)?
+        .as_secs())
+}
+
+impl Reply<TokenReply> {
+    fn poll(self, interval: &mut u64, started: u64) -> Result<Option<Tokens>, &'static str> {
+        match self {
+            Self::Success(reply) => reply.grant(started).map(Some),
+            Self::Error { error, .. } if error == "authorization_pending" => Ok(None),
+            Self::Error {
+                error,
+                interval: next,
+            } if error == "slow_down" => {
+                *interval = interval
+                    .checked_add(5)
+                    .ok_or(INVALID)?
+                    .max(next.unwrap_or_default());
+                Ok(None)
+            }
+            Self::Error { error, .. } => Err(error_code(&error)),
+        }
+    }
+}
+
+pub async fn finish(mut challenge: Challenge) -> Result<Tokens, &'static str> {
+    timeout_at(challenge.deadline, async {
+        loop {
+            let delay = Duration::from_secs(challenge.interval);
+            if delay >= challenge.deadline.saturating_duration_since(Instant::now()) {
+                return Err(EXPIRED);
+            }
+            sleep(delay).await;
+            let started = now()?;
+            let reply = post::<TokenReply>(
+                &challenge.http,
+                TOKEN_ENDPOINT,
+                &[
+                    ("client_id", &challenge.client_id),
+                    ("device_code", &challenge.device_code),
+                    ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                ],
+            )
+            .await?;
+            if let Some(tokens) = reply.poll(&mut challenge.interval, started)? {
+                return Ok(tokens);
+            }
+        }
+    })
+    .await
+    .map_err(|_| EXPIRED)?
+}
+
+pub async fn refresh(client_id: &str, refresh_token: &str) -> Result<Tokens, &'static str> {
+    if !valid_client_id(client_id) {
+        return Err(CLIENT_ERROR);
+    }
+    if !tokens::valid_access(refresh_token) {
+        return Err("github_refresh_invalid");
+    }
+    let client = http::Http::new().map_err(|_| UNAVAILABLE)?;
+    let started = now()?;
+    match post::<TokenReply>(
+        &client,
+        TOKEN_ENDPOINT,
+        &[
+            ("client_id", client_id),
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+        ],
+    )
+    .await?
+    {
+        Reply::Success(reply) => reply.grant(started),
+        Reply::Error { error, .. } => Err(error_code(&error)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reply(body: &str) -> Reply<TokenReply> {
+        serde_json::from_str(body).unwrap()
+    }
+
+    #[test]
+    fn pending_and_slow_down_are_the_only_polling_states() {
+        let mut delay = 5;
+        for (body, expected) in [
+            (r#"{"error":"authorization_pending"}"#, 5),
+            (r#"{"error":"slow_down","interval":12}"#, 12),
+            (r#"{"error":"slow_down"}"#, 17),
+        ] {
+            assert!(reply(body).poll(&mut delay, 0).unwrap().is_none());
+            assert_eq!(delay, expected);
+        }
+        assert_eq!(
+            reply(r#"{"error":"expired_token"}"#)
+                .poll(&mut delay, 0)
+                .err(),
+            Some(EXPIRED)
+        );
+        assert_eq!(
+            reply(r#"{"error":"access_denied","access_token":"unexpected","token_type":"bearer"}"#)
+                .poll(&mut delay, 0)
+                .err(),
+            Some("github_device_denied")
+        );
+        assert_eq!(error_code("bad_refresh_token"), "github_refresh_invalid");
+        assert_eq!(error_code("unknown provider text"), UNAVAILABLE);
+    }
+
+    #[test]
+    fn rotating_grants_require_both_lifetimes_and_valid_tokens() {
+        let grant = reply(r#"{"token_type":"bearer","access_token":"ghu_test","expires_in":60,"refresh_token":"ghr_test","refresh_token_expires_in":120}"#)
+            .poll(&mut 5, 100).unwrap().unwrap();
+        assert_eq!(grant.expires_at, Some(160));
+        assert_eq!(grant.refresh_token_expires_at, Some(220));
+        assert_eq!(grant.refresh_token.as_deref(), Some("ghr_test"));
+        for bad in [
+            r#"{"token_type":"bearer","access_token":"invalid token"}"#,
+            r#"{"token_type":"bearer","access_token":"access","expires_in":60}"#,
+            r#"{"token_type":"other","access_token":"access"}"#,
+        ] {
+            assert_eq!(reply(bad).poll(&mut 5, 100).err(), Some(INVALID));
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_client_never_starts_authorization() {
+        for id in ["", "bad id", "https://wrong.example", "\n", "..."] {
+            assert_eq!(start(id).await.err(), Some(CLIENT_ERROR));
+        }
+        assert!(valid_client_id("Iv1.example"));
+    }
+}

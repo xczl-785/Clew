@@ -77,5 +77,5 @@
 
 已实现边界见 [本机扩展与插件](capabilities/local-plugins.md)。已包含 M4 外部包与期望状态；以下仍延期：
 
-- **发布公开 CIMD 元数据 URL**：按 [CIMD 模板发布说明](../assets/mcp-oauth/README.md)发布真实的 HTTPS 文档，核对 client_id、回环 redirect URI、服务端能力和发行构建配置，最后用该发布构建验证 Notion 等真实提供方。缺省未配置发布 URL 时使用 DCR；不动态创建或配置托管站。
-- **GitHub 插件支持 GitHub App Device Flow 一键登录**：当前 GitHub 远程 MCP（`https://api.githubcopilot.com/mcp/`）不支持 OAuth 动态客户端注册（DCR），纯本地直连需用户手动创建 Fine-grained PAT（或改用本机已登录的 `gh` CLI）。后续若要提供与 Codex / VS Code 接近的浏览器一键登录体验，可注册公开的 Clew GitHub App 并开启 Device Flow（纯客户端可用，无需自建后端或打包 `client_secret`），授权后自动保存并续期令牌；也可评估接入自带浏览器 OAuth 的本地 `github-mcp-server`。重启条件：用户明确决定消除 PAT 手动配置门槛并准备好 GitHub App 后立项，保留 PAT 作为高级备选。
+- **Notion 真实 OAuth 验收**。用带[已发布 CIMD](../assets/mcp-oauth/README.md) 的构建完成 Notion 授权、回调和工具发现。保留对只支持动态注册的服务的支持。
+- **GitHub App 实际接入与 PAT 退出**。按[插件说明](capabilities/local-plugins.md#github-device-login)注册并配置 App，验证真实设备登录、续期、私有仓库、Issue 和 PR 读写及注销。覆盖原有功能后再移除内置 GitHub PAT 入口。通用 MCP Bearer 和本机 gh 独立保留。

@@ -1,3 +1,6 @@
+[env]
+CLEW_MCP_CIMD_URL = "https://xczl-785.github.io/Clew/oauth/client-metadata.json"
+
 [alias]
 clew = "run -- --repo"
 

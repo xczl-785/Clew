@@ -628,6 +628,8 @@ export type PluginSettings = {
     homepage?: string;
     icon: string;
     localCli?: boolean;
+    githubDeviceLogin?: boolean;
+    githubDeviceConnected?: boolean;
     authKind: "optionalKey" | "requiredKey" | "oauth" | "guidedCli" | "none";
     external?: ExternalPackage;
     guided?: GuidedCliSetup;

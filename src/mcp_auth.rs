@@ -25,6 +25,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+mod github;
+pub(crate) use github::is_github_device;
+
 #[cfg(windows)]
 #[path = "mcp_auth/windows_native.rs"]
 mod windows_native;
@@ -338,6 +341,9 @@ impl McpAuthVault {
         endpoint: &str,
         reference: &str,
     ) -> Result<(), OAuthError> {
+        if is_github_device(reference) {
+            return self.clear_device(id, endpoint, reference);
+        }
         if !reference.starts_with("mcp-bearer-") {
             return Err(OAuthError::InvalidConfiguration);
         }
@@ -428,6 +434,11 @@ impl McpAuthVault {
     }
 
     pub(crate) fn bearer_rejected(&self, id: &str, endpoint: &str, reference: &str) -> bool {
+        if is_github_device(reference) {
+            return self
+                .device_rejected(id, endpoint, reference)
+                .unwrap_or(false);
+        }
         self.is_bearer_rejected(id, endpoint, reference)
             .unwrap_or(false)
     }
@@ -747,7 +758,7 @@ impl McpAuthVault {
             .ok_or(OAuthError::Storage)?;
         let path = dir.path.join(self.label("fence-v1", id));
         let bytes = serde_json::to_vec(&fence).map_err(|_| OAuthError::Storage)?;
-        windows_native::atomic_replace(&path, &bytes)
+        windows_native::atomic_replace(&dir, &path, &bytes)
     }
 
     fn revision_hash(&self) -> Result<[u8; 32], OAuthError> {
@@ -1268,12 +1279,27 @@ impl McpAuthVault {
 }
 
 impl OAuthAuthContext for McpAuthVault {
+    fn request_bearer<'a>(
+        &'a self,
+        id: &'a str,
+        url: &'a url::Url,
+        reference: &'a str,
+    ) -> BoxFuture<'a, Result<Option<OAuthAccess>, OAuthError>> {
+        if is_github_device(reference) {
+            return Box::pin(self.device_access(id, url.as_str(), reference, true));
+        }
+        self.protected_bearer(id, url, reference)
+    }
+
     fn protected_bearer<'a>(
         &'a self,
         id: &'a str,
         url: &'a url::Url,
         reference: &'a str,
     ) -> BoxFuture<'a, Result<Option<OAuthAccess>, OAuthError>> {
+        if is_github_device(reference) {
+            return Box::pin(self.device_access(id, url.as_str(), reference, false));
+        }
         let owner = self.clone();
         let (id, url, reference) = (id.to_owned(), url.clone(), reference.to_owned());
         Box::pin(blocking(move || {
@@ -1334,10 +1360,23 @@ impl OAuthAuthContext for McpAuthVault {
                     let _ = blocking(move || db.mark_grant_rejected(&binding, &access)).await;
                 })
             }
-            OAuthRejection::Bearer { id, url, reference } => {
+            OAuthRejection::Bearer {
+                id,
+                url,
+                reference,
+                access,
+            } => {
                 let (id, url, reference) = (id.to_owned(), url.clone(), reference.to_owned());
+                let access = access.clone();
                 Box::pin(async move {
-                    let _ = blocking(move || db.mark_bearer_rejected(&id, &url, &reference)).await;
+                    let _ = blocking(move || {
+                        if is_github_device(&reference) {
+                            db.reject_device(&id, url.as_str(), &reference, &access)
+                        } else {
+                            db.mark_bearer_rejected(&id, &url, &reference)
+                        }
+                    })
+                    .await;
                 })
             }
         }

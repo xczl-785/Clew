@@ -459,6 +459,22 @@ pub(crate) async fn run_mcp_login(root: Option<&LocalDataRoot>) -> ExitCode {
         ) = read_managed_request().await?;
         let root = root.ok_or("data_root_unavailable")?;
         let store = config_store(root, repo.as_deref())?;
+        if plugin_id.as_deref() == Some("github") {
+            return crate::plugin_management::github_login(
+                &store,
+                root,
+                &version,
+                &id,
+                &cancellation,
+                |code| {
+                    let mut stdout = io::stdout().lock();
+                    writeln!(stdout, "{}", json!({"kind":"githubDevice","userCode":code}))
+                        .and_then(|_| stdout.flush())
+                        .map_err(|_| "oauth_cancelled")
+                },
+            )
+            .await;
+        }
         if let Some(plugin_id) = plugin_id.as_deref() {
             crate::plugin_management::verify_oauth_claim(&store, root, &version, plugin_id, &id)?;
         } else {

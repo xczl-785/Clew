@@ -383,6 +383,62 @@ test("per-plugin controls: choices are validated against the scoped catalog, and
   }
 });
 
+test("GitHub device sign-in requires the configured built-in and returns only public state", async () => {
+  const { routes, update, setOAuth, calls } = setup();
+  const github = {
+    ...item,
+    id: "github",
+    authKind: "requiredKey",
+    hasCredential: true,
+    mcp: {
+      ...item.mcp,
+      id: "clew_github",
+      endpoint: "https://api.githubcopilot.com/mcp/",
+    },
+  };
+  const start = () =>
+    routes.pluginsOAuthStart(undefined, revision, "github", "attempt");
+  for (const change of [
+    {},
+    { githubDeviceLogin: true, enabled: false },
+    { githubDeviceLogin: true, mcp: item.mcp },
+    { githubDeviceLogin: true, githubDeviceConnected: true },
+  ]) {
+    update({ ...snapshot, items: [{ ...github, ...change }] });
+    await assert.rejects(start(), /invalid_plugin_request/);
+  }
+  assert.equal(
+    calls.some((c) => c.op === "oauthStart"),
+    false,
+  );
+  update({ ...snapshot, items: [{ ...github, githubDeviceLogin: true }] });
+  let finish;
+  setOAuth(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const login = start();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.at(-1).server, "clew_github");
+  update({
+    ...snapshot,
+    items: [
+      {
+        ...github,
+        githubDeviceLogin: true,
+        githubDeviceConnected: true,
+        userCode: "AAAA-BBBB",
+        accessToken: "private",
+      },
+    ],
+  });
+  finish();
+  const reply = await login;
+  assert.equal(reply.items[0].githubDeviceConnected, true);
+  assert.doesNotMatch(JSON.stringify(reply), /AAAA-BBBB|private/);
+});
+
 test("Notion authorization never accepts a caller-chosen MCP server and cancels only the owned attempt", async () => {
   const { routes, update, setOAuth, calls } = setup();
   update({

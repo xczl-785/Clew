@@ -216,7 +216,9 @@ function checkMessage(plugin?: Plugin) {
     plugin?.status === "needs_setup"
   )
     return st(
-      plugin?.id === "github"
+      plugin?.id === "github" &&
+        !plugin.githubDeviceLogin &&
+        !plugin.githubDeviceConnected
         ? "请先添加 PAT，再测试连接。"
         : "请先登录服务，再测试连接。",
     );
@@ -279,6 +281,8 @@ function PluginDetails({
 }) {
   const api = window.clew;
   const github = plugin.id === "github";
+  const githubLogin = github && !!plugin.githubDeviceLogin;
+  const githubConnected = github && !!plugin.githubDeviceConnected;
   const required = plugin.authKind === "requiredKey";
   const credentialName = required ? "PAT" : "API Key";
   const oauth = plugin.authKind === "oauth";
@@ -305,11 +309,14 @@ function PluginDetails({
     plugin.authorization === "expired" || plugin.status === "auth_expired";
   const oauthUnavailable = plugin.authorization === "unavailable";
   const checkBlocked =
-    required && (!plugin.hasCredential || expired)
+    required &&
+    !githubLogin &&
+    !githubConnected &&
+    (!plugin.hasCredential || expired)
       ? expired
         ? "更换 PAT 后可以测试连接。"
         : "添加 PAT 后可以测试连接。"
-      : oauth && !connected
+      : (oauth || githubLogin || githubConnected) && !connected
         ? "完成授权后可以测试连接。"
         : undefined;
   const checkOutcome = outcome?.action === "check" ? outcome : undefined;
@@ -480,7 +487,77 @@ function PluginDetails({
         <ActionResult result={checkOutcome} actions={["check"]} />
       )}
 
-      {!oauth && !guided && (
+      {(githubLogin || githubConnected) && plugin.installed && (
+        <section
+          className="cba-settings-area"
+          data-testid="github-device-section"
+        >
+          <h3>{st("登录 GitHub")}</h3>
+          <div className="cba-settings-card cba-settings-row">
+            <div className="cba-settings-row-copy">
+              <div className="cba-settings-row-title">
+                {st(
+                  !authorizing && !githubConnected && plugin.hasCredential
+                    ? "已保存 PAT"
+                    : authTitle,
+                )}
+              </div>
+              <p className="cba-settings-row-description">
+                {st(
+                  githubConnected && (!expired || !githubLogin)
+                    ? "通过系统浏览器授权，可在此断开。"
+                    : plugin.hasCredential && !githubConnected
+                      ? "登录成功后将替换已保存的 PAT。取消登录会保留原凭据。"
+                      : "记下弹窗中的设备码，前往 GitHub 完成授权。",
+                )}
+              </p>
+            </div>
+            <div className="cba-settings-row-control">
+              {authorizing ? (
+                <button
+                  className="cba-settings-secondary"
+                  type="button"
+                  onClick={cancelAuthorization}
+                >
+                  {st("取消授权")}
+                </button>
+              ) : (
+                <>
+                  {githubLogin && (!githubConnected || expired) && (
+                    <button
+                      className="cba-settings-primary"
+                      type="button"
+                      disabled={!plugin.enabled || pending || editingKey}
+                      onClick={authorize}
+                    >
+                      {st(
+                        githubConnected
+                          ? "重新连接"
+                          : plugin.hasCredential
+                            ? "切换到 GitHub 登录"
+                            : "登录 GitHub",
+                      )}
+                    </button>
+                  )}
+                  {githubConnected && (
+                    <button
+                      type="button"
+                      className="cba-settings-secondary"
+                      disabled={pending}
+                      onClick={() => void action("credential_clear")}
+                    >
+                      {st("断开授权")}
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+          <ActionResult result={outcome} actions={authorizeActions} />
+        </section>
+      )}
+
+      {!oauth && !guided && !githubConnected && (
         <section className="cba-settings-area" data-testid="plugin-key-section">
           <h3>
             {st(
@@ -551,7 +628,9 @@ function PluginDetails({
                   <button
                     type="button"
                     className={
-                      required && (!plugin.hasCredential || expired)
+                      required &&
+                      !githubLogin &&
+                      (!plugin.hasCredential || expired)
                         ? "cba-settings-primary"
                         : "cba-settings-secondary"
                     }
@@ -577,7 +656,11 @@ function PluginDetails({
             {github && !plugin.installed && !plugin.cleanupPending && (
               <div className="cba-settings-row clew-plugin-key">
                 <p className="cba-settings-row-description">
-                  {st("安装插件后即可添加 PAT。")}
+                  {st(
+                    githubLogin
+                      ? "安装插件后即可登录 GitHub。"
+                      : "安装插件后即可添加 PAT。",
+                  )}
                 </p>
                 <button
                   type="button"
@@ -651,7 +734,9 @@ function PluginDetails({
               </div>
               <p className="cba-settings-row-description">
                 {st(
-                  "不想配置 PAT？已登录的 gh 可在终端配合 GitHub 技能使用，但不能连接上面的远程工具。",
+                  githubLogin || githubConnected
+                    ? "gh 与插件独立登录。插件登录或断开不会更改本机 gh 的账号。"
+                    : "不想配置 PAT？已登录的 gh 可在终端配合 GitHub 技能使用，但不能连接上面的远程工具。",
                 )}
               </p>
               <p className="cba-settings-row-description">
@@ -752,6 +837,8 @@ function PluginDetails({
             <Badge
               text={
                 github &&
+                !githubLogin &&
+                !githubConnected &&
                 plugin.mcpStatus === "needs_setup" &&
                 !plugin.hasCredential
                   ? "需要 PAT"
@@ -870,9 +957,11 @@ function PluginDetails({
                     {github && option.id === "readonly" ? (
                       <p className="cba-settings-row-description">
                         {st(
-                          option.value
-                            ? "当前只能查看。关闭后，Agent 可创建或编辑 Issue 和 PR，但仍须勾选对应类别，且 PAT 有写入权限。"
-                            : "允许 Agent 创建或编辑 Issue 和 PR；仅限选中的类别，且 PAT 须有写入权限。",
+                          githubLogin || githubConnected
+                            ? "关闭只读后，Agent 可在所选类别内创建或编辑 Issue 和 PR，仍需 GitHub 授予相应写入权限。"
+                            : option.value
+                              ? "当前只能查看。关闭后，Agent 可创建或编辑 Issue 和 PR，但仍须勾选对应类别，且 PAT 有写入权限。"
+                              : "允许 Agent 创建或编辑 Issue 和 PR；仅限选中的类别，且 PAT 须有写入权限。",
                         )}
                       </p>
                     ) : (
@@ -1475,8 +1564,9 @@ export function ExtensionSettings({
                 item.authKind === "requiredKey"
                   ? "PAT 已保存。"
                   : "API Key 已保存。",
-              credential_clear:
-                item.authKind === "optionalKey"
+              credential_clear: item.githubDeviceConnected
+                ? "已断开授权。"
+                : item.authKind === "optionalKey"
                   ? "已移除 API Key，将使用匿名连接。"
                   : "已移除 PAT。",
               set_options: "插件选项已保存。",
@@ -1528,7 +1618,11 @@ export function ExtensionSettings({
       }
       setState(next);
       const actual = next.items.find((row) => row.id === item.id);
-      if (actual?.authorization === "authorized" || actual?.hasCredential)
+      if (
+        item.id === "github"
+          ? actual?.githubDeviceConnected
+          : actual?.authorization === "authorized" || actual?.hasCredential
+      )
         feedback("success", st("已完成授权。"));
       else feedback("failure", st("未能完成授权，请重试。"));
     } catch (problem) {
@@ -1550,6 +1644,21 @@ export function ExtensionSettings({
         /\boauth_policy_denied\b/.test(problem.message)
       )
         feedback("failure", st("无法连接这个服务，请检查地址和访问设置。"));
+      else if (
+        problem instanceof Error &&
+        /github_device_(?:timeout|expired)/.test(problem.message)
+      )
+        feedback("failure", st("设备码已过期，请重新登录 GitHub。"));
+      else if (
+        problem instanceof Error &&
+        /github_device_denied/.test(problem.message)
+      )
+        feedback("failure", st("GitHub 授权被拒绝。"));
+      else if (
+        problem instanceof Error &&
+        /github_device_(?:disabled|invalid_client)/.test(problem.message)
+      )
+        feedback("failure", st("GitHub 应用未启用设备登录或客户端 ID 无效。"));
       else
         feedback(
           "failure",

@@ -228,7 +228,7 @@ impl Connection {
         if let Some(bearer) = &self.bearer {
             return bearer
                 .context
-                .protected_bearer(&bearer.id, &self.url, &bearer.reference)
+                .request_bearer(&bearer.id, &self.url, &bearer.reference)
                 .await
                 .map_err(auth_error)?
                 .map(Some)
@@ -460,6 +460,7 @@ impl Connection {
                         id: &bearer.id,
                         url: &self.url,
                         reference: &bearer.reference,
+                        access,
                     })
                     .await;
             }

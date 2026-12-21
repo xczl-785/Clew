@@ -1,0 +1,315 @@
+//! A GitHub App login owns one protected record. The MCP row holds only a
+//! fresh reference so replacing it invalidates stale connections like a PAT.
+use super::*;
+use crate::github_device::{self, Tokens};
+use ring::rand::{SecureRandom, SystemRandom};
+
+const PREFIX: &str = "mcp-bearer-github-device-";
+
+pub(crate) fn is_github_device(reference: &str) -> bool {
+    reference.starts_with(PREFIX)
+}
+
+enum Step {
+    Ready(OAuthAccess),
+    Busy,
+    Refresh(String, AuthorizationLock),
+}
+
+#[derive(Clone)]
+struct Device {
+    reference: String,
+    key: String,
+    id: &'static str,
+}
+
+impl McpAuthVault {
+    fn device(&self, id: &str, endpoint: &str, reference: &str) -> Result<Device, OAuthError> {
+        let plugin = plugins::by_id("github").ok_or(OAuthError::InvalidConfiguration)?;
+        if plugin.server != id || plugin.endpoint != endpoint || !is_github_device(reference) {
+            return Err(OAuthError::BindingChanged);
+        }
+        Ok(Device {
+            id: plugin.server,
+            reference: reference.into(),
+            key: self.label(
+                "github-device-v1",
+                &format!("{id}\0{endpoint}\0{reference}"),
+            ),
+        })
+    }
+
+    pub(crate) fn create_github_device(&self, grant: &Tokens) -> Result<String, OAuthError> {
+        let client = github_device::client_id().ok_or(OAuthError::InvalidConfiguration)?;
+        let plugin = plugins::by_id("github").ok_or(OAuthError::InvalidConfiguration)?;
+        let mut random = [0u8; 16];
+        SystemRandom::new()
+            .fill(&mut random)
+            .map_err(|_| OAuthError::Storage)?;
+        let reference = format!("{PREFIX}{:032x}", u128::from_be_bytes(random));
+        let device = self.device(plugin.server, plugin.endpoint, &reference)?;
+        self.store_device(&device, client, grant)?;
+        Ok(reference)
+    }
+
+    fn store_device(
+        &self,
+        device: &Device,
+        client: &str,
+        grant: &Tokens,
+    ) -> Result<OAuthAccess, OAuthError> {
+        let access = OAuthAccess::new(&grant.access_token, 0)?;
+        let mut bytes = serde_json::to_vec(&(client, grant)).map_err(|_| OAuthError::Storage)?;
+        let result = if bytes.len() <= MAX_RECORD_BYTES {
+            self.storage.put(&device.key, &bytes)
+        } else {
+            Err(OAuthError::Storage)
+        };
+        bytes.fill(0);
+        result?;
+        Ok(access)
+    }
+
+    fn read_device(&self, device: &Device) -> Result<Option<(String, Tokens)>, OAuthError> {
+        let Some(mut bytes) = self.storage.get(&device.key)? else {
+            return Ok(None);
+        };
+        let result = serde_json::from_slice(&bytes).map_err(|_| OAuthError::Storage);
+        bytes.fill(0);
+        result
+    }
+
+    fn check_device(&self, device: &Device) -> Result<(), OAuthError> {
+        let row = self.managed_server(device.id, false)?;
+        if !matches!(row.owner, McpOwner::Plugin(owner) if owner == "github")
+            || !matches!(row.transport, McpTransport::BearerHttp(saved) if saved == device.reference)
+        {
+            return Err(OAuthError::BindingChanged);
+        }
+        Ok(())
+    }
+
+    pub(super) fn clear_device(
+        &self,
+        id: &str,
+        endpoint: &str,
+        reference: &str,
+    ) -> Result<(), OAuthError> {
+        let device = self.device(id, endpoint, reference)?;
+        let _state = self.state_lock(id)?;
+        self.storage.clear(&device.key)
+    }
+
+    pub(super) fn device_rejected(
+        &self,
+        id: &str,
+        endpoint: &str,
+        reference: &str,
+    ) -> Result<bool, OAuthError> {
+        let device = self.device(id, endpoint, reference)?;
+        if matches!(self.refresh_flight(id)?, RefreshFlight::Active) {
+            return Ok(false);
+        }
+        Ok(self
+            .read_device(&device)?
+            .is_none_or(|(client, _)| Some(client.as_str()) != github_device::client_id()))
+    }
+
+    pub(super) fn reject_device(
+        &self,
+        id: &str,
+        endpoint: &str,
+        reference: &str,
+        sent: &OAuthAccess,
+    ) -> Result<(), OAuthError> {
+        let device = self.device(id, endpoint, reference)?;
+        let _state = self.state_lock(id)?;
+        self.check_device(&device)?;
+        // An earlier request may receive a 401 after rotation under the same reference.
+        if let Some((_, tokens)) = self.read_device(&device)?
+            && sent.matches_token(&tokens.access_token)
+        {
+            self.storage.clear(&device.key)?;
+        }
+        Ok(())
+    }
+
+    fn device_step(
+        &self,
+        device: &Device,
+        client: &str,
+        refresh: bool,
+    ) -> Result<Step, OAuthError> {
+        let Some(flight) = self.lock(device.id, "refresh-lock-v1")? else {
+            return Ok(Step::Busy);
+        };
+        // Serialize the read and retirement against a concurrent logout or
+        // confirmed 401. Only the flight lock stays held during network I/O.
+        let _state = self.state_lock(device.id)?;
+        self.check_device(device)?;
+        let (saved, tokens) = self.read_device(device)?.ok_or(OAuthError::Required)?;
+        if saved != client {
+            return Err(OAuthError::BindingChanged);
+        }
+        let now = time_now();
+        let margin = if refresh { RENEW_EARLY } else { 0 };
+        if tokens
+            .expires_at
+            .is_none_or(|expires| expires > now + margin)
+        {
+            return OAuthAccess::new(&tokens.access_token, 0).map(Step::Ready);
+        }
+        if !refresh {
+            return Err(OAuthError::Required);
+        }
+        // Retire the rotating pair before transmission. A lost response or a
+        // cancelled operation must never replay the old refresh token.
+        self.storage.clear(&device.key)?;
+        let refresh_token = tokens
+            .refresh_token
+            .filter(|_| tokens.refresh_token_expires_at.is_some_and(|end| end > now))
+            .ok_or(OAuthError::RefreshRejected)?;
+        Ok(Step::Refresh(refresh_token, flight))
+    }
+
+    pub(super) async fn device_access(
+        &self,
+        id: &str,
+        endpoint: &str,
+        reference: &str,
+        refresh: bool,
+    ) -> Result<Option<OAuthAccess>, OAuthError> {
+        let client = github_device::client_id().ok_or(OAuthError::InvalidConfiguration)?;
+        let device = self.device(id, endpoint, reference)?;
+        let deadline = tokio::time::Instant::now() + REFRESH_WAIT;
+        loop {
+            let (db, key) = (self.clone(), device.clone());
+            match blocking(move || db.device_step(&key, client, refresh)).await? {
+                Step::Ready(access) => return Ok(Some(access)),
+                Step::Busy => tokio::select! {
+                    _ = tokio::time::sleep_until(deadline) => return Err(OAuthError::Timeout),
+                    _ = tokio::time::sleep(Duration::from_millis(40)) => {}
+                },
+                Step::Refresh(token, flight) => {
+                    let tokens = github_device::refresh(client, &token)
+                        .await
+                        .map_err(|error| match error {
+                            "github_refresh_invalid" => OAuthError::RefreshRejected,
+                            _ => OAuthError::RefreshUnconfirmed,
+                        })?;
+                    let db = self.clone();
+                    return blocking(move || {
+                        let _flight = flight;
+                        let _state = db.state_lock(device.id)?;
+                        db.check_device(&device)?;
+                        db.store_device(&device, client, &tokens).map(Some)
+                    })
+                    .await;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(test, any(windows, target_os = "macos")))]
+mod tests {
+    use super::*;
+
+    fn fixture_tokens(access: &str, expires: u64) -> Tokens {
+        Tokens {
+            access_token: access.into(),
+            expires_at: Some(expires),
+            refresh_token: Some("synthetic-refresh".into()),
+            refresh_token_expires_at: Some(time_now() + 2000),
+        }
+    }
+
+    #[test]
+    fn rotation_retires_old_pair_and_late_rejections_do_not_clear_new_tokens() {
+        let f = super::super::tests::Fixture::new();
+        let db = &f.vault;
+        let reference = "mcp-bearer-github-device-fixture";
+        let id = "clew_github";
+        let (row, _) = super::super::tests::managed_fixture_server(
+            &f,
+            id,
+            McpTransport::BearerHttp(reference.into()),
+        );
+        let key = db.device(id, &row.url, reference).unwrap();
+        let old = db
+            .store_device(&key, "client", &fixture_tokens("synthetic-old", time_now()))
+            .unwrap();
+        assert!(matches!(
+            db.device_step(&key, "other", true),
+            Err(OAuthError::BindingChanged)
+        ));
+        assert!(matches!(
+            db.device_step(&key, "client", false),
+            Err(OAuthError::Required)
+        ));
+        let Step::Refresh(token, flight) = db.device_step(&key, "client", true).unwrap() else {
+            panic!("expected rotation");
+        };
+        assert_eq!(token, "synthetic-refresh");
+        assert!(db.read_device(&key).unwrap().is_none());
+        assert!(matches!(
+            db.device_step(&key, "client", true),
+            Ok(Step::Busy)
+        ));
+        let new = db
+            .store_device(
+                &key,
+                "client",
+                &fixture_tokens("synthetic-new", time_now() + 200),
+            )
+            .unwrap();
+        drop(flight);
+        db.reject_device(id, &row.url, reference, &old).unwrap();
+        let Step::Ready(current) = db.device_step(&key, "client", true).unwrap() else {
+            panic!("expected fresh access");
+        };
+        assert!(current.matches_token("synthetic-new"));
+        db.reject_device(id, &row.url, reference, &new).unwrap();
+        assert!(matches!(
+            db.device_step(&key, "client", true),
+            Err(OAuthError::Required)
+        ));
+        assert!(db.bearer_rejected(id, &row.url, reference));
+    }
+
+    #[test]
+    fn device_records_require_exact_endpoint_and_active_reference() {
+        let f = super::super::tests::Fixture::new();
+        let db = &f.vault;
+        let reference = "mcp-bearer-github-device-fixture";
+        let id = "clew_github";
+        let (row, _) = super::super::tests::managed_fixture_server(
+            &f,
+            id,
+            McpTransport::BearerHttp(reference.into()),
+        );
+        let key = db.device(id, &row.url, reference).unwrap();
+        db.store_device(
+            &key,
+            "client",
+            &fixture_tokens("synthetic-new", time_now() + 200),
+        )
+        .unwrap();
+        assert_eq!(
+            db.clear_bearer(id, "https://other.example.test", reference),
+            Err(OAuthError::BindingChanged)
+        );
+        assert!(db.read_device(&key).unwrap().is_some());
+        super::super::tests::managed_fixture_server(
+            &f,
+            id,
+            McpTransport::BearerHttp("mcp-bearer-pat".into()),
+        );
+        assert!(matches!(
+            db.device_step(&key, "client", true),
+            Err(OAuthError::BindingChanged)
+        ));
+        db.clear_bearer(id, &row.url, reference).unwrap();
+        assert!(db.read_device(&key).unwrap().is_none());
+    }
+}

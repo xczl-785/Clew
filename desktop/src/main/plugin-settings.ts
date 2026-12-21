@@ -287,7 +287,7 @@ function visibleToolDiagnostics(raw: unknown) {
 export function visiblePluginSnapshot(raw: unknown): PluginSettings {
   try {
     const value = record(raw);
-    if (!Array.isArray(value.items) || value.items.length > 64) throw invalid();
+    if (!Array.isArray(value.items)) throw invalid();
     return {
       version: text(value.version, 256),
       items: value.items.map((entry) => {
@@ -347,6 +347,16 @@ export function visiblePluginSnapshot(raw: unknown): PluginSettings {
           ...(item.localCli === undefined
             ? {}
             : { localCli: flag(item.localCli) }),
+          ...(item.id === "github" && authKind === "requiredKey"
+            ? {
+                ...(item.githubDeviceLogin === true
+                  ? { githubDeviceLogin: true }
+                  : {}),
+                ...(item.githubDeviceConnected === true
+                  ? { githubDeviceConnected: true }
+                  : {}),
+              }
+            : {}),
           version: text(item.version, 64),
           ...(item.homepage ? { homepage: https(item.homepage) } : {}),
           icon: item.icon ? id(item.icon) : "plug",
@@ -542,13 +552,15 @@ export function createPluginSettingsHandlers(deps: Options) {
       oauth = ticket;
       try {
         const item = await installed(owner, version, pluginId);
-        if (
-          item.authKind !== "oauth" ||
-          !item.mcp ||
-          !item.enabled ||
-          (item.authorization !== "signedOut" &&
-            item.authorization !== "expired")
-        )
+        const githubLogin =
+          item.githubDeviceLogin &&
+          item.mcp?.id === "clew_github" &&
+          (!item.githubDeviceConnected || item.status === "auth_expired");
+        const oauthLogin =
+          item.authKind === "oauth" &&
+          (item.authorization === "signedOut" ||
+            item.authorization === "expired");
+        if (!item.mcp || !item.enabled || (!githubLogin && !oauthLogin))
           throw invalid();
         if (ticket.cancelled) throw Error("oauth_cancelled");
         ticket.server = item.mcp.id;

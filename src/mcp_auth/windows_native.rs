@@ -49,10 +49,14 @@ pub(super) fn root_identity(root: &Path) -> PathBuf {
 
 /// Walk the supplied *unresolved* local path with no-follow handles. A
 /// canonicalized path alone would accept redirection through a junction.
-/// Retain the directory handles (no write/delete sharing) for the operation.
+/// Retain every directory handle without delete sharing for the operation.
+/// MoveFileExW opens the destination directory for adding a file. Permit that
+/// on the records/locks directory and on the application root, where config
+/// replacement must succeed while the OAuth destination lock is held.
+/// Ancestors above the application root still deny write sharing.
 pub(super) struct GuardedDirectory {
     pub(super) path: PathBuf,
-    _handles: Vec<File>,
+    handles: Vec<File>,
 }
 impl GuardedDirectory {
     pub(super) fn open(root: &Path, leaf: &str, create: bool) -> Result<Option<Self>, OAuthError> {
@@ -95,7 +99,11 @@ impl GuardedDirectory {
             }
             let dir = match OpenOptions::new()
                 .read(true)
-                .share_mode(FILE_SHARE_READ)
+                .share_mode(if path == target || path == root {
+                    FILE_SHARE_READ | FILE_SHARE_WRITE
+                } else {
+                    FILE_SHARE_READ
+                })
                 .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
                 .open(&path)
             {
@@ -109,10 +117,7 @@ impl GuardedDirectory {
             }
             handles.push(dir);
         }
-        Ok(Some(Self {
-            path,
-            _handles: handles,
-        }))
+        Ok(Some(Self { path, handles }))
     }
 }
 
@@ -209,7 +214,11 @@ fn clear_file(path: &Path) -> Result<(), OAuthError> {
     Ok(())
 }
 
-pub(super) fn atomic_replace(path: &Path, bytes: &[u8]) -> Result<(), OAuthError> {
+pub(super) fn atomic_replace(
+    dir: &GuardedDirectory,
+    path: &Path,
+    bytes: &[u8],
+) -> Result<(), OAuthError> {
     let stage = path.with_extension("stage");
     // A previous interrupted publish can only leave this record's own
     // stage. Refuse links rather than reading or cleaning a foreign object.
@@ -221,6 +230,9 @@ pub(super) fn atomic_replace(path: &Path, bytes: &[u8]) -> Result<(), OAuthError
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(&stage)
         .map_err(|_| OAuthError::Storage)?;
+    // The stage now occupies the leaf. Recheck the retained no-follow
+    // handle before writing any data or doing further path-based cleanup.
+    file_info(dir.handles.last().ok_or(OAuthError::Storage)?)?;
     let result = (|| {
         ordinary_file(&pending)?;
         pending
@@ -364,7 +376,7 @@ impl ProtectedRecords for NativeRecords {
         let dir = GuardedDirectory::open(&self.root, "mcp-oauth-records", true)?
             .ok_or(OAuthError::Storage)?;
         let path = record_path(&dir, name)?;
-        atomic_replace(&path, &crypt(value, name.as_bytes(), false)?)
+        atomic_replace(&dir, &path, &crypt(value, name.as_bytes(), false)?)
     }
     fn clear(&self, name: &str) -> Result<(), OAuthError> {
         let Some(dir) = GuardedDirectory::open(&self.root, "mcp-oauth-records", false)? else {

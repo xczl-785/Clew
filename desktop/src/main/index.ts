@@ -1220,13 +1220,42 @@ function routes() {
           });
           return accepted && valid();
         },
-        openAuthorization: async (id, url, checked) => {
+        openAuthorization: async (id, url, checked, githubCode) => {
           if (!valid()) throw Error("oauth_cancelled");
-          const accepted = await confirmAction(owner, {
-            action: "打开浏览器",
-            message: "在浏览器中授权 MCP 服务？",
-            detail: `服务「${id}」将前往 ${url.origin}。授权完成后返回此窗口。`,
-          });
+          const accepted = await confirmAction(
+            owner,
+            githubCode
+              ? {
+                  locale: browserControlLocale,
+                  ...(browserControlLocale === "en"
+                    ? {
+                        action: "Open GitHub",
+                        cancel: "Cancel",
+                        message: `GitHub device code: ${githubCode}`,
+                        detail:
+                          "Note this code before opening your browser. Enter it only at github.com/login/device. Never share it with anyone.",
+                      }
+                    : browserControlLocale === "zh-Hant"
+                      ? {
+                          action: "開啟 GitHub",
+                          cancel: "取消",
+                          message: `GitHub 裝置碼　${githubCode}`,
+                          detail:
+                            "請先記下此碼，再開啟瀏覽器。僅在 github.com/login/device 輸入，請勿與他人分享。",
+                        }
+                      : {
+                          action: "打开 GitHub",
+                          message: `GitHub 设备码　${githubCode}`,
+                          detail:
+                            "请先记下此码，再打开浏览器。仅在 github.com/login/device 输入，请勿与他人分享。",
+                        }),
+                }
+              : {
+                  action: "打开浏览器",
+                  message: "在浏览器中授权 MCP 服务？",
+                  detail: `服务「${id}」将前往 ${url.origin}。授权完成后返回此窗口。`,
+                },
+          );
           if (!accepted || !valid()) throw Error("oauth_cancelled");
           await checked();
           if (!valid()) throw Error("oauth_cancelled");

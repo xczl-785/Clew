@@ -5,6 +5,8 @@ import { settingsCatalog } from "../src/renderer/settings-locales.ts";
 test("the GitHub detail separates PAT, terminal fallback, and write settings in all three languages", () => {
   for (const [key, en, hant] of [
     ["GitHub 远程工具", /remote tools/, /遠端工具/],
+    ["登录 GitHub", /Sign in to GitHub/, /登入 GitHub/],
+    ["切换到 GitHub 登录", /Switch to GitHub sign-in/, /切換至 GitHub 登入/],
     ["在 GitHub 创建 PAT", /Create a PAT on GitHub/, /建立 PAT/],
     ["尚未添加 PAT", /No PAT added/, /尚未新增 PAT/],
     ["备选方式：本机 gh 命令行", /Alternative: local gh CLI/, /本機 gh 命令列/],

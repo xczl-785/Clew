@@ -510,12 +510,14 @@ export function startMcpProbe(
 
 // Authorization differs from a probe only in its private browser handoff.
 // The public renderer never receives these frames or a transport handle.
+export type McpBrowserHandoff = string | { githubUserCode: string };
 export function startMcpLogin(
   file: string,
   request: { version: string; id: string; pluginId?: string },
-  open: (url: string) => Promise<void>,
+  open: (handoff: McpBrowserHandoff) => Promise<void>,
 ): McpProbeFlight {
   const { version, id, pluginId } = request;
+  const github = pluginId === "github" && id === "clew_github";
   const input = Buffer.from(
     JSON.stringify({
       op: "mcpLogin",
@@ -552,7 +554,11 @@ export function startMcpLogin(
       clearTimeout(timer);
       reject(Error(reason));
     };
-    const timer = setTimeout(() => fail("oauth_timeout"), 170_000);
+    // GitHub's device verification window lasts up to 15 minutes.
+    const timer = setTimeout(
+      () => fail("oauth_timeout"),
+      github ? 950_000 : 170_000,
+    );
     timer.unref();
     child.stdout.on("data", (chunk: Buffer) => {
       if (settled) return;
@@ -561,14 +567,19 @@ export function startMcpLogin(
       try {
         decoder.write(chunk, (frame) => {
           if (!object(frame) || final) throw Error();
-          if (frame.kind === "authorize") {
-            if (
-              browser ||
-              Object.keys(frame).length !== 2 ||
-              typeof frame.url !== "string"
-            )
-              throw Error();
-            browser = open(frame.url);
+          if (frame.kind === (github ? "githubDevice" : "authorize")) {
+            if (browser || Object.keys(frame).length !== 2) throw Error();
+            if (github) {
+              if (
+                typeof frame.userCode !== "string" ||
+                !/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(frame.userCode)
+              )
+                throw Error();
+              browser = open({ githubUserCode: frame.userCode });
+            } else {
+              if (typeof frame.url !== "string") throw Error();
+              browser = open(frame.url);
+            }
             void browser.catch((error) =>
               fail(
                 code(

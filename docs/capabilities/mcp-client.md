@@ -77,7 +77,7 @@ TUI 的 `/mcp` 分别列出保存状态和当前会话实际发布的模型工�
 
 ### MCP-006: HTTP OAuth 显式授权
 
-macOS 和 Windows 可对已保存的公共 HTTPS Streamable HTTP 服务主动选择 OAuth。在桌面点该行的「授权」，或运行 `clew mcp login ID`；保存不打开浏览器，普通模型调用也不打开。有明确配置的既有公共客户端身份时继续使用；否则在服务端宣告支持且发行构建已配置匹配的公共 HTTPS 元数据时优先 CIMD，其次公开动态注册（DCR、native），自动方式不可用时可手工配置预注册客户端。不提交客户端密钥；局域网/私网授权服务器、厂商专属登录和其他平台的原生 OAuth 凭据暂不支持。CIMD 发布地址见 [Deferred](../DEFERRED.md#插件体系后续阶段)。
+macOS 和 Windows 可对已保存的公共 HTTPS Streamable HTTP 服务主动选择 OAuth。在桌面点该行的「授权」，或运行 `clew mcp login ID`；保存不打开浏览器，普通模型调用也不打开。有明确配置的既有公共客户端身份时继续使用；否则在服务端同时声明支持 CIMD 和授权响应发行者校验时优先使用[已发布的客户端元数据](../../assets/mcp-oauth/README.md)，其次公开动态注册（DCR、native），自动方式不可用时可手工配置预注册客户端。不提交客户端密钥；局域网/私网授权服务器和其他平台的原生 OAuth 凭据暂不支持。内置 GitHub 使用独立的[设备登录](local-plugins.md#github-device-login)。
 
 授权按回环回调、Issuer、资源、public client 与尝试版本绑定，在独立的本机受保护记录中保存：macOS 使用 Keychain；Windows 使用绑定本机当前用户、数据根和服务作用域的 DPAPI 加密文件，避免 Credential Manager 单条大小上限。授权由系统默认浏览器完成，不经过 shell。UI/CLI 只显示本机授权状态，不显示令牌与授权码。诊断、授权、启用和调用准入分别处理；既有匿名配置不迁移。服务如给出明确 Bearer 挑战，显式检查可以报告需要 OAuth，不自行切换或授权。
 

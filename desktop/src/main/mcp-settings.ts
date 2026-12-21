@@ -4,7 +4,7 @@ import type {
   McpProbeReport,
   McpSettings,
 } from "../shared.ts";
-import type { McpProbeFlight } from "./transport.ts";
+import type { McpBrowserHandoff, McpProbeFlight } from "./transport.ts";
 
 type Obj = Record<string, unknown>;
 type ProbeRequest = { repo?: string; version: string; id: string };
@@ -17,6 +17,7 @@ type Owner = {
     id: string,
     url: URL,
     checked: () => Promise<void>,
+    githubCode?: string,
   ): Promise<void>;
 };
 type Dependencies = {
@@ -26,7 +27,7 @@ type Dependencies = {
   startProbe(request: ProbeRequest): McpProbeFlight;
   startLogin(
     request: ProbeRequest & { pluginId?: string },
-    open: (url: string) => Promise<void>,
+    open: (handoff: McpBrowserHandoff) => Promise<void>,
   ): McpProbeFlight;
 };
 
@@ -73,8 +74,13 @@ function literal(
     throw invalid();
   return value;
 }
-function list<T>(value: unknown, max: number, check: (v: unknown) => T): T[] {
-  if (!Array.isArray(value) || value.length > max) throw invalid();
+function list<T>(
+  value: unknown,
+  max: number | null,
+  check: (v: unknown) => T,
+): T[] {
+  if (!Array.isArray(value) || (max !== null && value.length > max))
+    throw invalid();
   return Array.from(value, check);
 }
 function boolean(value: unknown): boolean {
@@ -183,8 +189,7 @@ function visibleSnapshot(raw: unknown): McpSettings {
     const v = record(raw);
     return {
       version: revision(v.version),
-      // This is a DTO bound, not the manual-service budget. Rust owns that limit.
-      servers: list(v.servers, 32, (entry) => {
+      servers: list(v.servers, null, (entry) => {
         const row = record(entry);
         if (
           row.transport !== "stdio" &&
@@ -402,7 +407,11 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
         return state;
       };
       const state = await owned();
-      if (state.transport !== "streamable_http" || !state.authorization)
+      const github = expectedOwner === "plugin:github" && id === "clew_github";
+      if (
+        state.transport !== "streamable_http" ||
+        (!github && !state.authorization)
+      )
         throw Error("oauth_invalid_configuration");
       if (state.authorization === "authorized")
         throw Error("oauth_already_authorized");
@@ -415,14 +424,24 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
       };
       const started = deps.startLogin(
         { version, id, ...(pluginId === undefined ? {} : { pluginId }) },
-        async (url) => {
+        async (handoff) => {
           current();
-          const safe = checkedMcpAuthorizationUrl(url);
+          if (github !== (typeof handoff !== "string"))
+            throw Error("invalid_data_reply");
+          const safe =
+            typeof handoff === "string"
+              ? checkedMcpAuthorizationUrl(handoff)
+              : new URL("https://github.com/login/device");
           await checked();
           if (confirming) throw Error("mcp_confirmation_in_progress");
           confirming = true;
           try {
-            await owner.openAuthorization(id, safe, checked);
+            await owner.openAuthorization(
+              id,
+              safe,
+              checked,
+              typeof handoff === "string" ? undefined : handoff.githubUserCode,
+            );
           } finally {
             confirming = false;
           }
@@ -434,8 +453,15 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
         browserHandoffLive = false;
         if (flight?.ticket === started) flight = undefined;
       });
-      const result = visibleSnapshot(await started.result);
+      const reply = await started.result;
       current();
+      if (github) {
+        if (record(reply, ["authorized"]).authorized !== true)
+          throw Error("invalid_data_reply");
+        // The plugin route reloads its snapshot after credential rotation.
+        return;
+      }
+      const result = visibleSnapshot(reply);
       if (result.version !== version) throw Error("version_conflict");
       return result;
     } finally {

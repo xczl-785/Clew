@@ -55,7 +55,9 @@ function fixture() {
           calls.push(["confirm", intent, id]);
           return consent();
         },
-        openAuthorization: async (id, url, checked) => {
+        openAuthorization: async (id, url, checked, githubCode) => {
+          if (githubCode)
+            calls.push(["github-device", id, url.href, githubCode]);
           calls.push(["native-browser-confirm", id, url.origin]);
           if (!(await consent())) throw Error("oauth_cancelled");
           await checked();
@@ -438,9 +440,9 @@ test("probe resource result is a confirmed declaration; unknown or unconfirmed m
   await failed;
 });
 
-test("MCP settings keeps eight manual plus all plugin-owned rows separate", async () => {
+test("MCP settings keeps large manual and plugin-owned lists separate", async () => {
   const f = fixture();
-  const manual = Array.from({ length: 8 }, (_, i) => ({
+  const manual = Array.from({ length: 33 }, (_, i) => ({
     ...local,
     id: "manual-" + i,
   }));
@@ -451,11 +453,36 @@ test("MCP settings keeps eight manual plus all plugin-owned rows separate", asyn
   }));
   f.settings({ version, servers: [...manual, ...managed] });
   const result = await f.routes.mcpSettings(undefined);
-  assert.equal(result.servers.filter((item) => !item.owner).length, 8);
+  assert.equal(result.servers.filter((item) => !item.owner).length, 33);
   assert.deepEqual(
     result.servers.slice(-3).map((item) => item.owner),
     managed.map((item) => item.owner),
   );
+});
+
+test("GitHub sign-in restricts the private handoff to the fixed device page", async () => {
+  const f = fixture();
+  const row = {
+    ...online,
+    id: "clew_github",
+    owner: "plugin:github",
+    httpOrigin: "https://api.githubcopilot.com",
+  };
+  f.settings({ version, servers: [row] });
+  const login = f.startPluginLogin(version, row.id, "github");
+  await tick();
+  await assert.rejects(
+    f.launch().open("https://example.com/oauth?client_id=test"),
+    /invalid_data_reply/,
+  );
+  await f.launch().open({ githubUserCode: "ABCD-EFGH" });
+  assert.deepEqual(
+    f.calls.find(([op]) => op === "github-device"),
+    ["github-device", row.id, "https://github.com/login/device", "ABCD-EFGH"],
+  );
+  f.launch().r.resolve({ authorized: true });
+  f.launch().c.resolve();
+  await login;
 });
 
 test("OAuth handoff never switches ownership between a plugin and a same-name manual service", async () => {

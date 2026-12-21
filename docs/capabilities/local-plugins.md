@@ -15,11 +15,32 @@ the Manage menu stay available in either filter.
 | Built-in package | Service | Default access |
 | --- | --- | --- |
 | Context7 | Optional API Key; anonymous access when no key is saved | The two named documentation tools only |
-| GitHub | Required PAT stored through the protected credential input | Read-only; repositories, issues and pull requests toolsets |
+| GitHub | GitHub App device login when configured, or a protected PAT | Read-only; repositories, issues and pull requests toolsets |
 | Notion | Browser OAuth with PKCE; no manually entered key | Read-only Notion tools |
 | Google Workspace | Explicit setup for your locally installed official `gwscli` | Search/read Drive files and Gmail threads; optional writes are off by default and controlled per service |
 
-GitHub has two independent paths. For Clew’s **GitHub remote tools**, create a
+## GitHub device login
+
+On Windows and macOS, builds configured with a GitHub App offer device login
+for the built-in plugin. Note the short code in the native dialog and enter it
+only at [GitHub device verification](https://github.com/login/device).
+A completed login replaces the previous credential only if the settings revision
+still matches. Cancelling before authorization leaves the old credential intact.
+Clew keeps the token pair in protected storage and refreshes it on demand.
+An interrupted rotation can require signing in again. Disconnect clears the local
+credential. Manage remote access in GitHub's application settings.
+
+For maintainers, [register a GitHub App](https://github.com/settings/apps/new)
+with Device Flow enabled, expiring user tokens and no webhook. For existing tool
+groups, start with Contents read and Issues and Pull requests read/write.
+Install the app on the selected repositories. Use only the public Client ID,
+never an app secret or private key. Set `CLEW_GITHUB_APP_CLIENT_ID` in the build
+environment locally and as a repository Actions variable for releases.
+Without a valid ID the login control stays hidden.
+
+### Personal access token and local CLI
+
+To use a PAT for **GitHub remote tools**, create a
 [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new)
 on GitHub, select the repositories and permissions needed, then add the token in
 the plugin. The plugin saves it in the system credential store. Read-only is on
@@ -56,8 +77,7 @@ platforms supported in [MCP-006](mcp-client.md#mcp-006-http-oauth-显式授权).
   available tool schemas; it does not execute any tool. The result is temporary,
   separate from intent and credential state. HTTP connection checks and explicit
   OAuth authorization are user-level actions, independent of project registration.
-  A required PAT must still be added through the protected field before testing
-  its service. The Shell sandbox's `permissions.network` remains deny by default;
+  GitHub requires a saved credential before a connection check. The Shell sandbox's `permissions.network` remains deny by default;
   installing, checking, or using a plugin does not change that command policy.
 - Disable unmounts the Skill and the service at their existing safe refresh
   boundaries; retained options and credentials are available when re-enabled.

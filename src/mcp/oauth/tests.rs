@@ -325,6 +325,27 @@ async fn oauth_dcr_discovery_actual_callback_pkce_resource_and_refresh_are_bound
     );
 }
 
+#[test]
+fn repository_cimd_matches_native_callback_and_default_build() {
+    let document: Value = serde_json::from_str(include_str!(
+        "../../../assets/mcp-oauth/client-metadata.json"
+    ))
+    .unwrap();
+    let url = document["client_id"].as_str().unwrap();
+    assert!(
+        include_str!("../../../.cargo/config.toml")
+            .lines()
+            .any(|line| line == format!("CLEW_MCP_CIMD_URL = {url:?}"))
+    );
+    assert_eq!(
+        document["redirect_uris"],
+        json!([format!(
+            "http://127.0.0.1{}",
+            callback::CLIENT_METADATA_CALLBACK_PATH
+        )])
+    );
+}
+
 const PUBLISHED_FIXTURE: &str = "https://clew.example.test/mcp/client-metadata.json";
 
 #[tokio::test]
@@ -347,7 +368,7 @@ async fn oauth_cimd_uses_exact_document_id_and_validated_issuer_without_registra
 
     let mut redirect = Url::parse(&query["redirect_uri"]).unwrap();
     let template: Value = serde_json::from_str(include_str!(
-        "../../../assets/mcp-oauth/client-metadata.template.json"
+        "../../../assets/mcp-oauth/client-metadata.json"
     ))
     .unwrap();
     checked_client_metadata_url(template["client_id"].as_str().unwrap()).unwrap();

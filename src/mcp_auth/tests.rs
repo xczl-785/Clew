@@ -41,17 +41,17 @@ impl ProtectedRecords for Memory {
 }
 
 #[cfg(any(target_os = "macos", windows))]
-struct Fixture {
+pub(super) struct Fixture {
     _temp: tempfile::TempDir,
     store: ConfigStore,
-    vault: McpAuthVault,
+    pub(super) vault: McpAuthVault,
     memory: Arc<Memory>,
     binding: OAuthBinding,
     version: String,
 }
 #[cfg(any(target_os = "macos", windows))]
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap().join("data");
         fs::create_dir(&root).unwrap();
@@ -444,7 +444,7 @@ async fn retired_plugin_oauth_purge_refuses_live_id_and_retries_only_exact_recor
 }
 
 #[cfg(any(target_os = "macos", windows))]
-fn managed_fixture_server(
+pub(super) fn managed_fixture_server(
     f: &Fixture,
     id: &str,
     transport: McpTransport,

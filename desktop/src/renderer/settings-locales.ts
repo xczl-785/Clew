@@ -38,6 +38,41 @@ export const settingsCatalog: Record<string, [string, string]> = {
   已保存凭证: ["Credential saved", "已儲存憑證"],
   保存凭证: ["Save credential", "儲存憑證"],
   "GitHub 远程工具": ["GitHub remote tools", "GitHub 遠端工具"],
+  "登录 GitHub": ["Sign in to GitHub", "登入 GitHub"],
+  "切换到 GitHub 登录": ["Switch to GitHub sign-in", "切換至 GitHub 登入"],
+  "安装插件后即可登录 GitHub。": [
+    "Install the plugin to sign in to GitHub.",
+    "安裝外掛程式後即可登入 GitHub。",
+  ],
+  "登录成功后将替换已保存的 PAT。取消登录会保留原凭据。": [
+    "Signing in replaces your saved PAT. Cancelling keeps your current credentials.",
+    "登入成功後會取代已儲存的 PAT。取消登入會保留原本的憑證。",
+  ],
+  "记下弹窗中的设备码，前往 GitHub 完成授权。": [
+    "Note the device code from the dialog and enter it on GitHub.",
+    "記下彈出視窗中的裝置碼，前往 GitHub 完成授權。",
+  ],
+  "gh 与插件独立登录。插件登录或断开不会更改本机 gh 的账号。": [
+    "The gh CLI signs in separately. Connecting or disconnecting the plugin leaves your local gh account unchanged.",
+    "gh 與外掛程式各自登入。外掛程式登入或中斷連線不會變更本機 gh 的帳號。",
+  ],
+  "关闭只读后，Agent 可在所选类别内创建或编辑 Issue 和 PR，仍需 GitHub 授予相应写入权限。":
+    [
+      "With read-only off, the agent can create or edit issues and PRs in selected groups if GitHub grants write access.",
+      "關閉唯讀後，Agent 可在所選類別內建立或編輯 Issue 和 PR，仍需 GitHub 授予對應的寫入權限。",
+    ],
+  "设备码已过期，请重新登录 GitHub。": [
+    "Device code expired. Sign in to GitHub again.",
+    "裝置碼已過期，請重新登入 GitHub。",
+  ],
+  "GitHub 授权被拒绝。": [
+    "GitHub authorization was denied.",
+    "GitHub 授權遭拒。",
+  ],
+  "GitHub 应用未启用设备登录或客户端 ID 无效。": [
+    "The GitHub App does not have device login enabled or its client ID is invalid.",
+    "GitHub 應用程式未啟用裝置登入或用戶端 ID 無效。",
+  ],
   文档查询: ["Documentation lookup", "文件查詢"],
   文档查阅指南: ["Documentation guide", "文件查閱指南"],
   "GitHub 工作流技能": ["GitHub workflow skill", "GitHub 工作流程技能"],

@@ -3,6 +3,7 @@
 
 mod callback;
 mod discovery;
+pub mod github_device;
 mod http;
 mod tokens;
 
@@ -21,8 +22,7 @@ use url::Url;
 const NETWORK_DEADLINE: Duration = Duration::from_secs(15);
 const CALLBACK_DEADLINE: Duration = Duration::from_secs(300);
 
-// Set by the release build only after publishing the matching CIMD document.
-// A default/development build has no published identity and uses DCR instead.
+// The repository Cargo configuration supplies the public identity for local and release builds.
 const PUBLISHED_CLIENT_METADATA_URL: Option<&str> = option_env!("CLEW_MCP_CIMD_URL");
 
 /// HTTP-only public-client registration. No secret or arbitrary auth endpoint.
@@ -188,11 +188,12 @@ pub enum OAuthRejection<'a> {
         id: &'a str,
         url: &'a Url,
         reference: &'a str,
+        access: &'a OAuthAccess,
     },
 }
 
 pub trait OAuthAuthContext: Send + Sync {
-    /// Load the currently bound static MCP bearer without exposing it to configuration or wire DTOs.
+    /// Load the bound bearer without initiating a refresh, including for session cleanup.
     fn protected_bearer<'a>(
         &'a self,
         _id: &'a str,
@@ -200,6 +201,15 @@ pub trait OAuthAuthContext: Send + Sync {
         _reference: &'a str,
     ) -> BoxFuture<'a, Result<Option<OAuthAccess>, OAuthError>> {
         Box::pin(async { Ok(None) })
+    }
+    /// Only active requests may rotate credentials. Static bearers need no refresh.
+    fn request_bearer<'a>(
+        &'a self,
+        id: &'a str,
+        url: &'a Url,
+        reference: &'a str,
+    ) -> BoxFuture<'a, Result<Option<OAuthAccess>, OAuthError>> {
+        self.protected_bearer(id, url, reference)
     }
     /// Load or proactively refresh the actual grant. This is not a login action.
     fn access<'a>(

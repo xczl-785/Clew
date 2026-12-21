@@ -2220,7 +2220,9 @@ async fn managed_unauthorized_reports_only_the_credential_actually_sent() {
                         assert_eq!(access.header, "Bearer oauth-synthetic-only");
                         format!("{}:{}", binding.server_id(), access.grant_epoch())
                     }
-                    oauth::OAuthRejection::Bearer { id, url, reference } => {
+                    oauth::OAuthRejection::Bearer {
+                        id, url, reference, ..
+                    } => {
                         assert_eq!(url.path(), "/mcp");
                         format!("{id}:{reference}")
                     }

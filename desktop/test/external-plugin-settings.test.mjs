@@ -156,6 +156,51 @@ function fixture(overrides = {}) {
   };
 }
 
+test("large installations, service declarations and migration previews keep per-entry validation", async () => {
+  const services = Array.from({ length: 65 }, (_, i) => ({
+    ...data.services[0],
+    id: "notes-" + i,
+  }));
+  const items = services.map(({ id }) => ({
+    ...externalState.items[0],
+    id,
+    services: [],
+  }));
+  items[0].services = services;
+  const visible = visiblePluginSnapshot({ ...externalState, items });
+  assert.equal(visible.items.length, 65);
+  assert.equal(visible.items[0].external.services.length, 65);
+  const changes = items.map(({ id }) => ({
+    id,
+    kind: "add",
+    prerequisites: [],
+    details: [],
+  }));
+  const id = changes[0].id;
+  changes[0].desired = {
+    kind: "external",
+    id,
+    enabled: true,
+    source: { kind: "local", digest },
+    tools: services.map(({ id }) => ({ serverId: id, enabledTools: ["read"] })),
+  };
+  changes[0].details = services.map(({ id }) => ({
+    field: "wanted_tools",
+    serverId: id,
+    before: null,
+    after: ["read"],
+  }));
+  const { handlers } = fixture({
+    query: async () => ({ version: "rev1", changes }),
+  });
+  const preview = await handlers.pluginsPortablePreview(undefined, "rev1");
+  assert.equal(preview.changes.length, 65);
+  assert.equal(preview.changes[0].desired.tools.length, 65);
+  assert.equal(preview.changes[0].details.length, 65);
+  services[64].id = services[0].id;
+  assert.throws(() => visiblePluginSnapshot({ ...externalState, items }));
+});
+
 test("external snapshots omit shell commands and all credential text", () => {
   const visible = visiblePluginSnapshot(externalState);
   assert.equal(

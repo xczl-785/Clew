@@ -66,10 +66,11 @@ function copy(value: unknown, max: number) {
 }
 function list<T>(
   value: unknown,
-  max: number,
+  max: number | null,
   parse: (value: unknown) => T,
 ): T[] {
-  if (!Array.isArray(value) || value.length > max) throw invalid();
+  if (!Array.isArray(value) || (max !== null && value.length > max))
+    throw invalid();
   return value.map(parse);
 }
 function unique<T>(value: T[], key: (item: T) => string) {
@@ -159,7 +160,7 @@ export function visibleExternalPackage(
       ? { packageReady: row.packageReady }
       : {}),
     services: unique(
-      list(row.services, 16, (item) => {
+      list(row.services, null, (item) => {
         const svc = extObject(item);
         const transport = text(svc.transport, 40);
         const supported =
@@ -272,7 +273,7 @@ function portableFacts(value: unknown, id: string): PluginPortableFacts {
               throw invalid();
             })(),
     tools: unique(
-      list(row.tools, 16, (value) => {
+      list(row.tools, null, (value) => {
         const tool = extObject(value);
         return {
           serverId: extId(tool.serverId),
@@ -844,7 +845,7 @@ export function createExternalPluginHandlers(host: Host) {
         });
         const changes = parsed(() =>
           unique(
-            list(versioned(raw, version).changes, MAX_ENTRIES, (item) => {
+            list(versioned(raw, version).changes, null, (item) => {
               const row = extObject(item);
               return {
                 id: extId(row.id),
@@ -862,7 +863,7 @@ export function createExternalPluginHandlers(host: Host) {
                   ? { previous: portableFacts(row.previous, extId(row.id)) }
                   : {}),
                 details: unique(
-                  list(row.details, 64, portableDetail),
+                  list(row.details, null, portableDetail),
                   (detail) => detail.field + ":" + (detail.serverId ?? ""),
                 ),
                 prerequisites: unique(
