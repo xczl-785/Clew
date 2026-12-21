@@ -611,3 +611,31 @@ test("GUI phase follows actual sampling, handoff to tools, new sampling and term
     assert.equal(s.activityHint?.kind, hint);
   }
 });
+
+test("model failure reasons survive the wire without exposing provider diagnostics", () => {
+  for (const [kind, message] of [
+    ["model_empty_response", /正文或工具调用/],
+    ["model_missing_terminal_event", /缺少完成事件/],
+    ["model_incomplete_tool_identity", /标识或名称/],
+    ["model_malformed_tool_arguments", /工具参数格式/],
+    ["model_duplicate_tool_call_id", /重复使用/],
+    ["model_provider_response_parse", /当前协议解析/],
+    ["model_history_projection_invalid", /会话历史/],
+    ["model_stream_rate_limited", /响应流中报告了限流/],
+    ["model_quota_exhausted", /额度已耗尽/],
+    ["model_service_failed", /具体原因尚未识别/],
+    ["model_invalid_response", /具体原因未明.*model_attempt_failure/],
+  ]) {
+    const ended = fromWire(
+      initial(),
+      ev(1, "turn_result", {
+        outcome: "failed",
+        failure_kind: kind,
+        diagnostic: "never shown",
+      }),
+    );
+    assert.equal(ended.failureKind, kind);
+    assert.match(failureHint(ended.failureKind), message);
+    assert.doesNotMatch(JSON.stringify(ended), /never shown/);
+  }
+});

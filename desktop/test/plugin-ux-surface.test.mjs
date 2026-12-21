@@ -1,10 +1,41 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  compareGithubUpdate,
   pluginNetworkFailure,
   pluginOverview,
   pluginGroups,
 } from "../src/renderer/plugin-ux-surface.ts";
+
+test("GitHub update checks compare package content and require a consistent source", () => {
+  const source = {
+    kind: "github",
+    repository: "https://github.com/org/example",
+    commit: "one",
+  };
+  const current = { id: "example", digest: "a", source, version: "2" };
+  const head = { ...current, source: { ...source, commit: "two" } };
+  const changed = { ...head, digest: "b", version: "1" };
+  assert.equal(compareGithubUpdate(current, current), "unchanged");
+  assert.equal(compareGithubUpdate(current, head), "unchanged");
+  assert.equal(compareGithubUpdate(current, changed), "changed");
+  for (const mismatch of [
+    { id: "other" },
+    { digest: undefined },
+    { source },
+    { source: { kind: "local" } },
+    {
+      source: {
+        ...head.source,
+        repository: "https://github.com/other/example",
+      },
+    },
+  ])
+    assert.equal(
+      compareGithubUpdate(current, { ...changed, ...mismatch }),
+      "invalid",
+    );
+});
 
 const builtin = (id, extra = {}) => ({
   id,

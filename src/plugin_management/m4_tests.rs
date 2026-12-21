@@ -669,3 +669,69 @@ async fn portable_preview_keeps_external_requested_tools_distinct_from_local_aut
             .contains_key("m4_reader")
     );
 }
+
+#[tokio::test]
+async fn external_stdio_requires_project_and_exact_granted_launch() {
+    use clew::mcp::{McpProbeCleanup, McpProbeReport, McpProbeStatus, McpProbeTool};
+    let f = Fixture::new();
+    let command = if cfg!(windows) {
+        r"C:\tools\reader.exe"
+    } else {
+        "/opt/tools/reader"
+    };
+    let source = f.source.join("mcp.json");
+    let mut spec: Value = serde_json::from_slice(&std::fs::read(&source).unwrap()).unwrap();
+    spec["mcpServers"]["m4_reader"] =
+        serde_json::json!({"type":"stdio","command":command,"args":["--fixture"]});
+    std::fs::write(source, spec.to_string()).unwrap();
+    let preview = f.preview(&f.version()).await.unwrap();
+    assert_eq!(
+        preview["package"]["services"][0]["launch"]["command"],
+        command
+    );
+    f.install(&preview).await.unwrap();
+    let unbound = ConfigStore::new(f.root.config_path(), None).unwrap();
+    assert_eq!(
+        external_probe(&unbound, &f.root, &f.version(), "m4-fixture", "m4_reader").await,
+        Err("mcp_project_required")
+    );
+    assert!(
+        !effective_mcp(&f.config(), Some(&f.root))
+            .servers
+            .contains_key("m4_reader")
+    );
+    let proof = McpProbeReport {
+        status: McpProbeStatus::Available,
+        resources: None,
+        code: None,
+        cleanup: McpProbeCleanup::TransportClosed,
+        tools: vec![McpProbeTool {
+            name: "read".into(),
+            description: None,
+            schema_supported: true,
+            schema_diagnostic: None,
+        }],
+    };
+    external::set_probed_tools(
+        &f.store,
+        &f.root,
+        &f.version(),
+        "m4-fixture",
+        "m4_reader",
+        vec!["read".into()],
+        Some(&proof),
+    )
+    .unwrap();
+    let mut doc = f.config();
+    assert!(effective_mcp(&doc, Some(&f.root)).servers["m4_reader"].enabled);
+    let McpTransport::Stdio(config) = &mut doc.mcp.servers.get_mut("m4_reader").unwrap().transport
+    else {
+        panic!()
+    };
+    config.args.clear();
+    assert!(
+        !effective_mcp(&doc, Some(&f.root))
+            .servers
+            .contains_key("m4_reader")
+    );
+}

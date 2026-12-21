@@ -2096,6 +2096,7 @@ fn mcp_accepts_many_manual_servers_but_keeps_builtin_catalog_bound() {
 
 #[tokio::test]
 async fn github_plugin_headers_are_sent_only_by_the_selected_http_transport() {
+    use McpGitHubToolset::{Issues, PullRequests, Repos};
     struct Host;
     impl oauth::OAuthAuthContext for Host {
         fn access<'a>(
@@ -2125,7 +2126,54 @@ async fn github_plugin_headers_are_sent_only_by_the_selected_http_transport() {
             Box::pin(async { oauth::OAuthAccess::new("synthetic-fixture-only", 0).map(Some) })
         }
     }
-    for (readonly, bearer) in [(false, false), (true, false), (true, true)] {
+    let github = crate::plugins::by_id("github").unwrap();
+    for (toolsets, expected, readonly, bearer) in [
+        (vec![Repos], "repos,context", true, false),
+        (vec![Issues], "issues,context", true, true),
+        (vec![PullRequests], "pull_requests,context", false, true),
+        (vec![Repos, Issues], "repos,issues,context", false, false),
+        (
+            vec![Repos, PullRequests],
+            "repos,pull_requests,context",
+            true,
+            false,
+        ),
+        (
+            vec![Issues, PullRequests],
+            "issues,pull_requests,context",
+            false,
+            true,
+        ),
+        (
+            vec![Repos, Issues, PullRequests],
+            "repos,issues,pull_requests,context",
+            true,
+            true,
+        ),
+    ] {
+        let options = crate::plugins::PluginOptions {
+            readonly: Some(readonly),
+            toolsets: Some(toolsets.clone()),
+            ..Default::default()
+        };
+        let selected = github.tools(&options);
+        let enabled = |tool: &str| selected.iter().any(|name| name == tool);
+        assert_eq!(selected.iter().filter(|name| *name == "get_me").count(), 1);
+        assert!(!enabled("get_team_members"));
+        assert_eq!(enabled("search_repositories"), toolsets.contains(&Repos));
+        assert_eq!(enabled("issue_read"), toolsets.contains(&Issues));
+        assert_eq!(
+            enabled("pull_request_read"),
+            toolsets.contains(&PullRequests)
+        );
+        assert_eq!(
+            enabled("issue_write"),
+            !readonly && toolsets.contains(&Issues)
+        );
+        assert_eq!(
+            enabled("create_pull_request"),
+            !readonly && toolsets.contains(&PullRequests)
+        );
         let handler = |request: &Request| {
             if request.method == "DELETE" {
                 return Some(response("204 No Content", "", ""));
@@ -2157,19 +2205,16 @@ async fn github_plugin_headers_are_sent_only_by_the_selected_http_transport() {
         } else {
             transport::Connection::new(client, url, handle, false)
         }
-        .with_plugin_headers(github_header_row(readonly).plugin_headers);
+        .with_plugin_headers(github.headers(&options));
         transport.initialize().await.unwrap();
         transport.list(None, 10000).await.unwrap();
         transport.close(false, true);
         transport.wait_closed().await;
+        let expected_header = format!("x-mcp-toolsets: {expected}");
         for (idx, method) in ["POST", "POST", "POST", "DELETE"].into_iter().enumerate() {
             let request = recv(&mut wire).await;
             assert_eq!(request.method, method, "{idx}");
-            assert!(
-                request
-                    .headers
-                    .contains("x-mcp-toolsets: repos,pull_requests,context")
-            );
+            assert!(request.headers.lines().any(|line| line == expected_header));
             assert_eq!(request.headers.contains("x-mcp-readonly: true"), readonly);
             assert_eq!(
                 request

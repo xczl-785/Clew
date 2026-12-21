@@ -387,8 +387,45 @@ const failureHints = new Map([
   ],
   ["model_unavailable", "本次未能连接模型服务或等待超时。请检查连接。"],
   [
+    "model_empty_response",
+    "模型没有返回正文或工具调用。请检查服务是否支持当前协议。",
+  ],
+  [
+    "model_missing_terminal_event",
+    "响应流结束时缺少完成事件。请检查网络或代理是否中断了传输。",
+  ],
+  [
+    "model_incomplete_tool_identity",
+    "模型返回的工具调用缺少完整的标识或名称。请检查模型的工具调用支持。",
+  ],
+  [
+    "model_malformed_tool_arguments",
+    "模型返回的工具参数格式无效。请检查模型的工具调用支持。",
+  ],
+  [
+    "model_duplicate_tool_call_id",
+    "模型在同一批调用中重复使用了工具调用 ID。请检查服务的工具调用兼容性。",
+  ],
+  [
+    "model_provider_response_parse",
+    "无法按当前协议解析模型响应。请核对接入协议，使用 clew logs 查找诊断日志。",
+  ],
+  [
+    "model_history_projection_invalid",
+    "会话历史无法转换为当前模型的请求格式。请切回原模型或新建会话。",
+  ],
+  ["model_stream_rate_limited", "模型服务在响应流中报告了限流。请稍后再试。"],
+  [
+    "model_quota_exhausted",
+    "模型服务报告可用额度已耗尽。请检查账号配额或账单。",
+  ],
+  [
+    "model_service_failed",
+    "模型服务在响应流中报告错误，具体原因尚未识别。请使用 clew logs 查找诊断日志。",
+  ],
+  [
     "model_invalid_response",
-    "模型返回了未能处理的响应。请检查服务或尝试其他模型。",
+    "模型响应无效，具体原因未明。请使用 clew logs 查找日志，核对本轮的 model_attempt_failure 记录。",
   ],
   ["history", "本轮未能使用会话记录。请重新打开会话确认状态。"],
   ["skills", "本轮未能加载技能。请检查此项目的技能配置。"],

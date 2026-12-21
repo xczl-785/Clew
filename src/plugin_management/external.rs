@@ -41,8 +41,9 @@ fn intake_failure(store: &ConfigStore, version: &str, error: intake::IntakeError
 
 fn supports(server: &DeclaredServer) -> bool {
     server.blocked_reason.is_none()
-        && server.endpoint.is_some()
-        && server.transport == intake::DeclaredTransport::StreamableHttp
+        && (server.stdio.is_some()
+            || server.endpoint.is_some()
+                && server.transport == intake::DeclaredTransport::StreamableHttp)
 }
 
 fn package_source(package: &Package) -> ExternalOrigin {
@@ -57,7 +58,8 @@ fn service_document(service: &DeclaredServer) -> Value {
     };
     json!({
         "id":service.id,"endpoint":service.endpoint,"transport":transport,
-        "auth":if supports(service) { "discover_at_connection" } else { "not_applicable" },
+        "auth":if supports(service) && service.stdio.is_none() { "discover_at_connection" } else { "not_applicable" },
+        "launch":service.stdio.as_ref().map(|c|json!({"command":c.command,"args":c.args,"cwd":c.cwd,"envVars":c.env_vars})),
         "blockedReason":service.blocked_reason
     })
 }
@@ -79,14 +81,19 @@ fn projected(
     service: &DeclaredServer,
     transport: McpTransport,
 ) -> Option<McpServerConfig> {
-    if !supports(service)
-        || !matches!(
-            transport,
-            McpTransport::StreamableHttp | McpTransport::BearerHttp(_) | McpTransport::OAuthHttp(_)
-        )
-    {
+    if !supports(service) {
         return None;
     }
+    let transport = if let Some(config) = &service.stdio {
+        McpTransport::Stdio(config.clone())
+    } else if matches!(
+        transport,
+        McpTransport::StreamableHttp | McpTransport::BearerHttp(_) | McpTransport::OAuthHttp(_)
+    ) {
+        transport
+    } else {
+        return None;
+    };
     let tools = wanted
         .granted_tools
         .get(&service.id)
@@ -95,7 +102,7 @@ fn projected(
     Some(McpServerConfig {
         owner: McpOwner::ExternalPlugin(id.into()),
         enabled: wanted.enabled && !tools.is_empty(),
-        url: service.endpoint.clone()?,
+        url: service.endpoint.clone().unwrap_or_default(),
         transport,
         enabled_tools: tools,
         plugin_headers: None,
@@ -736,6 +743,9 @@ pub(crate) fn edit_auth(
         .ok_or("plugin_mcp_owner_conflict")?
         .clone();
     let vault = McpAuthVault::system(root, store);
+    if matches!(old.transport, McpTransport::Stdio(_)) {
+        return Err("invalid_plugin_edit");
+    }
     let scoped = McpAuthVault::system(root, store).for_external_probe(server_id, version);
     if matches!(
         action,

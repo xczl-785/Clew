@@ -132,8 +132,12 @@ pub static CATALOG: &[Builtin] = &[
                     "list_commits",
                     "list_branches",
                     "search_repositories",
-                    "get_me",
                 ],
+                write: &[],
+            },
+            ToolGroup {
+                gate: ToolGate::Always,
+                read: &["get_me"],
                 write: &[],
             },
             ToolGroup {

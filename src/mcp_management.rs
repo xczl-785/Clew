@@ -501,7 +501,21 @@ pub(crate) async fn check_external(
     let saved = crate::plugin_management::external_mcp_authority(doc, root, plugin_id, id)
         .ok_or(EditError::PluginManaged)?;
     let vault = Arc::new(McpAuthVault::system(root, store).for_external_probe(id, expected));
-    let report = McpSession::probe_saved_with_auth(id, saved, None, vault, cancellation).await;
+    let permissions = if matches!(saved.transport, McpTransport::Stdio(_)) {
+        let repo = RepositoryBinding::new(store.repository().ok_or(EditError::ProjectRequired)?)
+            .map_err(|_| EditError::ProjectRequired)?;
+        Some(restricted_scope(
+            store,
+            &doc.permissions,
+            &repo,
+            Some(root),
+        )?)
+    } else {
+        None
+    };
+    let report =
+        McpSession::probe_saved_with_auth(id, saved, permissions.as_ref(), vault, cancellation)
+            .await;
 
     let current = load_expected(store, expected)?;
     if crate::plugin_management::external_mcp_authority(document(&current)?, root, plugin_id, id)

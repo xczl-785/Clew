@@ -418,7 +418,7 @@ test("probe is independent of enabled tool selection; wildcards and duplicates a
     "read_weather",
   ]);
   assert.equal(prompts.length, 1);
-  assert.deepEqual(calls[1].enabledTools, ["read_weather"]);
+  assert.deepEqual(calls.at(-1).enabledTools, ["read_weather"]);
 });
 
 test("external probes keep the full MCP directory, descriptions and rejected schema diagnostics", async () => {
@@ -436,7 +436,7 @@ test("external probes keep the full MCP directory, descriptions and rejected sch
     query: async () => ({ version: "rev1", status: "available", tools }),
   });
   const probe = () =>
-    handlers.pluginsExternalProbe("abc", "rev1", data.id, "weather");
+    handlers.pluginsExternalProbe(undefined, "rev1", data.id, "weather");
   const result = await probe();
   assert.equal(result.tools.length, 256);
   assert.equal(result.tools[0].description, "x".repeat(2046) + " !");
@@ -491,4 +491,67 @@ test("Bearer data never comes from the renderer and is bound to a single install
     "weather",
   ]);
   assert.deepEqual(scope.at(-1), [scope[0], true]);
+});
+
+test("local probes and grants require native launch review in the registered project", async () => {
+  const launch = {
+    command: "/opt/sample",
+    args: ["--demo"],
+    cwd: "sub",
+    envVars: ["DEMO"],
+  };
+  const state = structuredClone(externalState);
+  state.items[0].services = [
+    { id: "script", auth: "not_applicable", transport: "stdio", launch },
+  ];
+  assert.equal(
+    JSON.stringify(visiblePluginSnapshot(state)).includes("/opt/sample"),
+    false,
+  );
+  let repo = "/repo";
+  const sent = [];
+  const { handlers, prompts } = fixture({
+    checkRepo: async (id) => {
+      assert.equal(id, "abc");
+      return repo;
+    },
+    query: async (req) => {
+      if (req.op === "pluginsSettings") return state;
+      sent.push(req);
+      return req.op === "pluginsExternalProbe"
+        ? { version: "rev1", status: "available", tools: [] }
+        : state;
+    },
+  });
+  const args = ["abc", "rev1", data.id, "script"];
+  await handlers.pluginsExternalProbe(...args);
+  await handlers.pluginsExternalSetTools(...args, ["read"]);
+  assert.deepEqual(
+    sent.map((row) => row.repo),
+    [repo, repo],
+  );
+  assert.deepEqual(
+    prompts.map((row) => row[1]),
+    ["stdio", "stdio"],
+  );
+  assert.match(prompts[0][2], /sample.*--demo.*sub.*DEMO/s);
+  assert.match(prompts[1][2], /read/);
+  for (const accept of [false, true]) {
+    repo = "/repo";
+    const other = fixture({
+      checkRepo: async () => repo,
+      query: async (req) => {
+        assert.equal(req.op, "pluginsSettings");
+        return state;
+      },
+      confirm: async () => {
+        repo = "/changed";
+        return accept;
+      },
+    });
+    await assert.rejects(
+      other.handlers.pluginsExternalProbe(...args),
+      accept ? /mcp_project_required/ : /confirmation_cancelled/,
+    );
+  }
 });

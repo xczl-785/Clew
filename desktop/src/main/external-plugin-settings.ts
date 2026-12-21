@@ -16,6 +16,7 @@ import type { ProtectedKeyInput } from "./credential-input.ts";
 
 type Obj = Record<string, unknown>;
 type Host = {
+  checkRepo: (id: string) => Promise<string>;
   owner: () => unknown;
   query: (body: Obj) => Promise<unknown>;
   protectedInput: () => Pick<
@@ -38,7 +39,7 @@ type Host = {
   savePortable: (owner: unknown, content: string) => Promise<boolean>;
   confirm: (
     owner: unknown,
-    action: "install" | "import" | "tools",
+    action: "install" | "import" | "tools" | "stdio",
     detail: string,
   ) => Promise<boolean>;
 };
@@ -168,7 +169,7 @@ export function visibleExternalPackage(
           transport === "streamable_http" || transport === "streamable-http";
         const blockedReason = svc.blockedReason
           ? text(svc.blockedReason, 128)
-          : !supported
+          : !supported && !(transport === "stdio" && svc.launch)
             ? "unsupported_transport"
             : undefined;
         return {
@@ -460,6 +461,58 @@ export function createExternalPluginHandlers(host: Host) {
     serverId: string,
   ) =>
     JSON.stringify(["external_plugin_credential", version, pluginId, serverId]);
+  async function launchScope(
+    owner: unknown,
+    project: unknown,
+    version: string,
+    pluginId: string,
+    serverId: string,
+    tools?: string[],
+  ) {
+    if (project === undefined) return undefined;
+    const raw = extObject(await host.query({ op: "pluginsSettings" }));
+    ownerIs(owner);
+    const snapshot = host.snapshot(raw);
+    if (snapshot.version !== version) throw Error("version_conflict");
+    const plugin = snapshot.items.find(
+      (item) => item.id === pluginId && item.installed && item.enabled,
+    );
+    const service = plugin?.external?.services.find(
+      (item) => item.id === serverId && !item.blockedReason,
+    );
+    if (!service) throw invalid();
+    if (service.transport !== "stdio") return undefined;
+    const item = list(raw.items, null, extObject).find(
+      (row) => row.id === pluginId,
+    );
+    const launch = extObject(
+      list(item?.services, null, extObject).find((row) => row.id === serverId)
+        ?.launch,
+    );
+    const id = text(project, 256);
+    const repo = await host.checkRepo(id);
+    ownerIs(owner);
+    const detail = [
+      pluginId + " / " + serverId,
+      "项目 " + JSON.stringify(repo),
+      "程序 " + JSON.stringify(launch.command),
+      "参数 " + JSON.stringify(launch.args),
+      "工作目录（相对项目） " + JSON.stringify(launch.cwd ?? "."),
+      "环境变量名 " + JSON.stringify(launch.envVars),
+      tools
+        ? "授权工具 " +
+          tools.join(", ") +
+          "。保存后，其他项目的后续会话也可按权限启动该服务。"
+        : "仅检查服务和工具列表。",
+    ].join("\n");
+    if (!(await host.confirm(owner, "stdio", detail)))
+      throw Error("confirmation_cancelled");
+    ownerIs(owner);
+    if ((await host.checkRepo(id)) !== repo)
+      throw Error("mcp_project_required");
+    ownerIs(owner);
+    return repo;
+  }
   async function ownedService(
     owner: unknown,
     version: string,
@@ -724,7 +777,7 @@ export function createExternalPluginHandlers(host: Host) {
         await host.cancelOAuth(undefined, ticket.version, ticket.serverId);
     },
     pluginsExternalProbe(
-      _project: unknown,
+      project: unknown,
       revision: unknown,
       rawId: unknown,
       rawServer: unknown,
@@ -734,8 +787,16 @@ export function createExternalPluginHandlers(host: Host) {
       return run(async (owner): Promise<ExternalProbe> => {
         const version = text(revision, 256);
         ownerIs(owner);
+        const repo = await launchScope(
+          owner,
+          project,
+          version,
+          extId(rawId),
+          extId(rawServer),
+        );
         const raw = await host.query({
           op: "pluginsExternalProbe",
+          ...(repo ? { repo } : {}),
           version,
           pluginId: extId(rawId),
           serverId: extId(rawServer),
@@ -752,7 +813,7 @@ export function createExternalPluginHandlers(host: Host) {
       });
     },
     pluginsExternalSetTools(
-      _project: unknown,
+      project: unknown,
       revision: unknown,
       rawId: unknown,
       rawServer: unknown,
@@ -766,7 +827,18 @@ export function createExternalPluginHandlers(host: Host) {
         const pluginId = extId(rawId);
         const serverId = extId(rawServer);
         ownerIs(owner);
+        const repo = enabledTools.length
+          ? await launchScope(
+              owner,
+              project,
+              version,
+              pluginId,
+              serverId,
+              enabledTools,
+            )
+          : undefined;
         if (
+          !repo &&
           !(await host.confirm(
             owner,
             "tools",
@@ -780,6 +852,7 @@ export function createExternalPluginHandlers(host: Host) {
         const result = host.snapshot(
           await host.query({
             op: "pluginsExternalSetTools",
+            ...(repo ? { repo } : {}),
             version,
             pluginId,
             serverId,

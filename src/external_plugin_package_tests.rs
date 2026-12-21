@@ -374,3 +374,116 @@ async fn github_publisher_v1_really_reads_exact_pinned_package() {
     );
     assert!(valid_digest(&package.digest));
 }
+
+#[test]
+fn managed_stdio_round_trips_without_exposing_arguments_in_metadata() {
+    use crate::mcp::{McpConfig, McpOwner, McpServerConfig, McpTransport};
+    let root = fixture();
+    let command = if cfg!(windows) {
+        "C:/fixture/service.exe"
+    } else {
+        "/usr/local/bin/service"
+    };
+    mcp(
+        root.path(),
+        json!({
+            "local":{"type":"stdio","command":command,"args":["--serve"],"cwd":"./project","env":{"SERVICE_KEY":"${SERVICE_KEY}"}},
+            "simple":{"type":"stdio","command":command}
+        }),
+    );
+    let data = parse_package(
+        origin(root.path()),
+        read_local_files(root.path()).unwrap(),
+        false,
+    )
+    .unwrap();
+    let server = data.servers.iter().find(|s| s.id == "local").unwrap();
+    assert_eq!(server.blocked_reason, None);
+    assert_eq!(server.auth, DeclaredAuth::NotApplicable);
+    assert!(!serde_json::to_string(server).unwrap().contains("--serve"));
+    assert!(!format!("{server:?}").contains("--serve"));
+    let config = server.stdio.as_ref().unwrap();
+    assert_eq!(config.command, command);
+    assert_eq!(config.args, ["--serve"]);
+    assert_eq!(config.cwd.as_deref(), Some("project"));
+    assert_eq!(config.env_vars, ["SERVICE_KEY"]);
+    let saved = tempfile::tempdir().unwrap();
+    for (name, bytes) in &data.files {
+        write(saved.path(), name, bytes);
+    }
+    let reloaded = read_installed(saved.path(), data.origin.clone()).unwrap();
+    assert_eq!(reloaded.digest, data.digest);
+    assert_eq!(reloaded.servers, data.servers);
+    let mut runtime = McpConfig {
+        servers: BTreeMap::from([(
+            "local".into(),
+            McpServerConfig {
+                owner: McpOwner::ExternalPlugin(data.id),
+                enabled: true,
+                url: String::new(),
+                enabled_tools: vec!["lookup".into()],
+                plugin_headers: None,
+                allow_resources: false,
+                transport: McpTransport::Stdio(config.clone()),
+            },
+        )]),
+    };
+    runtime.validate().unwrap();
+    runtime.servers.get_mut("local").unwrap().allow_resources = true;
+    assert!(runtime.validate().is_err());
+}
+
+#[test]
+fn unsupported_stdio_declarations_stay_blocked_and_are_stripped() {
+    let root = fixture();
+    let command = if cfg!(windows) {
+        "C:/fixture/service.exe"
+    } else {
+        "/usr/local/bin/service"
+    };
+    let shell = if cfg!(windows) {
+        "C:/Windows/System32/cmd.exe"
+    } else {
+        "/bin/sh"
+    };
+    mcp(
+        root.path(),
+        json!({
+            "plain":{"type":"stdio","command":command,"env":{"TOKEN":"private-value"}},
+            "different":{"type":"stdio","command":command,"env":{"TOKEN":"${OTHER}"}},
+            "reserved":{"type":"stdio","command":command,"env":{"PLUGIN_DATA":"${PLUGIN_DATA}"}},
+            "path":{"type":"stdio","command":command,"env":{"PATH":"${PATH}"}},
+            "variable":{"type":"stdio","command":command,"args":["${PLUGIN_ROOT}/script"]},
+            "cwd":{"type":"stdio","command":command,"cwd":"${PLUGIN_DATA}"},
+            "outside":{"type":"stdio","command":command,"cwd":"../outside"},
+            "shell":{"type":"stdio","command":shell},
+            "relative":{"type":"stdio","command":"node"}
+        }),
+    );
+    let data = parse_package(
+        origin(root.path()),
+        read_local_files(root.path()).unwrap(),
+        false,
+    )
+    .unwrap();
+    for server in data.servers {
+        assert_eq!(
+            server.blocked_reason,
+            Some(BlockedReason::LocalCommand),
+            "{}",
+            server.id
+        );
+        assert!(server.stdio.is_none());
+    }
+    let stored = std::str::from_utf8(&data.files["mcp.json"]).unwrap();
+    for literal in [
+        "private-value",
+        "PLUGIN_DATA",
+        "PLUGIN_ROOT",
+        "OTHER",
+        command,
+        shell,
+    ] {
+        assert!(!stored.contains(literal));
+    }
+}

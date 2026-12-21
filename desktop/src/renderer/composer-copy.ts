@@ -121,10 +121,52 @@ const copy: Record<string, readonly [string, string]> = {
     "The model service could not be reached or timed out. Check the connection.",
     "這次無法連線至模型服務或等待逾時，請檢查連線。",
   ],
-  "模型返回了未能处理的响应。请检查服务或尝试其他模型。": [
-    "The model returned an unreadable response. Check the service or try another model.",
-    "模型回傳了無法處理的回應，請檢查服務或嘗試其他模型。",
+  "模型没有返回正文或工具调用。请检查服务是否支持当前协议。": [
+    "The model returned neither text nor a tool call. Check that the service supports the selected protocol.",
+    "模型沒有傳回正文或工具呼叫。請檢查服務是否支援目前的協定。",
   ],
+  "响应流结束时缺少完成事件。请检查网络或代理是否中断了传输。": [
+    "The response stream ended without a completion event. Check for a network or proxy interruption.",
+    "回應串流結束時缺少完成事件。請檢查網路或代理是否中斷了傳輸。",
+  ],
+  "模型返回的工具调用缺少完整的标识或名称。请检查模型的工具调用支持。": [
+    "A model tool call had an incomplete ID or name. Check the model’s tool calling support.",
+    "模型傳回的工具呼叫缺少完整的識別碼或名稱。請檢查模型的工具呼叫支援。",
+  ],
+  "模型返回的工具参数格式无效。请检查模型的工具调用支持。": [
+    "The model returned malformed tool arguments. Check the model’s tool calling support.",
+    "模型傳回的工具參數格式無效。請檢查模型的工具呼叫支援。",
+  ],
+  "模型在同一批调用中重复使用了工具调用 ID。请检查服务的工具调用兼容性。": [
+    "The model repeated a tool call ID in one batch. Check the service’s tool calling compatibility.",
+    "模型在同一批呼叫中重複使用了工具呼叫 ID。請檢查服務的工具呼叫相容性。",
+  ],
+  "无法按当前协议解析模型响应。请核对接入协议，使用 clew logs 查找诊断日志。": [
+    "Could not parse the model response using the selected protocol. Check the protocol and use clew logs to locate diagnostics.",
+    "無法依目前協定解析模型回應。請核對接入協定，使用 clew logs 尋找診斷記錄。",
+  ],
+  "会话历史无法转换为当前模型的请求格式。请切回原模型或新建会话。": [
+    "Conversation history could not be converted to this model’s request format. Switch back to the previous model or start a new conversation.",
+    "對話歷史無法轉換為目前模型的請求格式。請切回原模型或開啟新對話。",
+  ],
+  "模型服务在响应流中报告了限流。请稍后再试。": [
+    "The model service reported a rate limit during streaming. Try again later.",
+    "模型服務在回應串流中回報了限流。請稍後再試。",
+  ],
+  "模型服务报告可用额度已耗尽。请检查账号配额或账单。": [
+    "The model service reported exhausted quota. Check your quota or billing.",
+    "模型服務回報可用額度已耗盡。請檢查帳號配額或帳單。",
+  ],
+  "模型服务在响应流中报告错误，具体原因尚未识别。请使用 clew logs 查找诊断日志。":
+    [
+      "The model service reported an unclassified error during streaming. Use clew logs to locate diagnostics.",
+      "模型服務在回應串流中回報錯誤，具體原因尚未識別。請使用 clew logs 尋找診斷記錄。",
+    ],
+  "模型响应无效，具体原因未明。请使用 clew logs 查找日志，核对本轮的 model_attempt_failure 记录。":
+    [
+      "The model response was invalid for an unknown reason. Use clew logs to locate the model_attempt_failure entry for this turn.",
+      "模型回應無效，具體原因未明。請使用 clew logs 尋找記錄，核對本輪的 model_attempt_failure 記錄。",
+    ],
   "本轮未能使用会话记录。请重新打开会话确认状态。": [
     "This turn could not use the conversation history. Reopen the conversation to check its state.",
     "本輪無法使用對話記錄，請重新開啟對話確認狀態。",

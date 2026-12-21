@@ -162,6 +162,56 @@
     "context": "Access failure explanation from bounded facts",
     "max_columns": null
   },
+  "diagnostics-empty-response": {
+    "args": {},
+    "context": "Model failure reason from typed host data",
+    "max_columns": null
+  },
+  "diagnostics-missing-terminal-event": {
+    "args": {},
+    "context": "Model failure reason from typed host data",
+    "max_columns": null
+  },
+  "diagnostics-incomplete-tool-identity": {
+    "args": {},
+    "context": "Model failure reason from typed host data",
+    "max_columns": null
+  },
+  "diagnostics-malformed-tool-arguments": {
+    "args": {},
+    "context": "Model failure reason from typed host data",
+    "max_columns": null
+  },
+  "diagnostics-duplicate-tool-call-id": {
+    "args": {},
+    "context": "Model failure reason from typed host data",
+    "max_columns": null
+  },
+  "diagnostics-provider-response-parse": {
+    "args": {},
+    "context": "Model failure reason from typed host data",
+    "max_columns": null
+  },
+  "diagnostics-history-projection-invalid": {
+    "args": {},
+    "context": "Model failure reason from typed host data",
+    "max_columns": null
+  },
+  "diagnostics-stream-rate-limited": {
+    "args": {},
+    "context": "Model failure reason from typed host data",
+    "max_columns": null
+  },
+  "diagnostics-quota-exhausted": {
+    "args": {},
+    "context": "Model failure reason from typed host data",
+    "max_columns": null
+  },
+  "diagnostics-images-unsupported": {
+    "args": {},
+    "context": "Model failure reason from typed host data",
+    "max_columns": null
+  },
   "diagnostics-invalid-response": {
     "args": {},
     "context": "Access failure explanation from bounded facts",

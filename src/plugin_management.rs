@@ -171,7 +171,7 @@ fn checked_projection(
     if *row == expected {
         return Some(expected);
     }
-    // Accept only the exact older repository selection that predates get_me.
+    // Older installs omitted get_me entirely or when Repositories was off.
     if matches!(plugin.settings, SettingsKind::GitHub) {
         let mut prior = expected.clone();
         prior.enabled_tools.retain(|name| name != "get_me");
@@ -1659,7 +1659,24 @@ mod tests {
         let row = &doc.mcp.servers["clew_github"];
         assert_eq!(bearer(row), Some(reference));
         assert!(row.enabled_tools.contains(&"issue_write".to_owned()));
-        assert!(!row.enabled_tools.iter().any(|name| name == "get_me"));
+        assert!(row.enabled_tools.iter().any(|name| name == "get_me"));
+        assert!(
+            !row.enabled_tools
+                .iter()
+                .any(|name| name == "search_repositories")
+        );
+        let mut old_issues = doc.clone();
+        old_issues
+            .mcp
+            .servers
+            .get_mut("clew_github")
+            .unwrap()
+            .enabled_tools
+            .retain(|name| name != "get_me");
+        assert_eq!(
+            &effective_mcp(&old_issues, Some(&f.root)).servers["clew_github"],
+            row
+        );
         assert!(
             !row.enabled_tools
                 .contains(&"create_pull_request".to_owned())

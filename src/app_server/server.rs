@@ -2392,13 +2392,32 @@ fn public_turn_failure(error: &TurnError) -> &'static str {
             ..
         } => "model_request_too_large",
         TurnError::Model {
-            reason: Some(ModelErrorReason::UnsupportedUserImages),
+            facts: Some(ModelFailureFacts::SiwcServiceError),
             ..
-        } => "model_images_unsupported",
+        } => "model_service_failed",
         TurnError::Model {
-            reason: Some(ModelErrorReason::UnsupportedReasoningEffort),
+            kind,
+            reason: Some(reason),
             ..
-        } => "model_reasoning",
+        } => match reason {
+            ModelErrorReason::EmptyResponse => "model_empty_response",
+            ModelErrorReason::MissingTerminalEvent => "model_missing_terminal_event",
+            ModelErrorReason::IncompleteToolIdentity => "model_incomplete_tool_identity",
+            ModelErrorReason::MalformedToolArguments => "model_malformed_tool_arguments",
+            ModelErrorReason::DuplicateToolCallId => "model_duplicate_tool_call_id",
+            ModelErrorReason::ProviderResponseParse => "model_provider_response_parse",
+            ModelErrorReason::HistoryProjectionInvalid => "model_history_projection_invalid",
+            ModelErrorReason::ResponsesStreamRateLimit => "model_stream_rate_limited",
+            ModelErrorReason::ProviderQuotaExhausted => "model_quota_exhausted",
+            ModelErrorReason::ResponsesServiceFailure
+                if *kind == ModelErrorKind::Authentication =>
+            {
+                "model_auth"
+            }
+            ModelErrorReason::ResponsesServiceFailure => "model_service_failed",
+            ModelErrorReason::UnsupportedUserImages => "model_images_unsupported",
+            ModelErrorReason::UnsupportedReasoningEffort => "model_reasoning",
+        },
         TurnError::Model { kind, .. } => match kind {
             ModelErrorKind::Authentication => "model_auth",
             ModelErrorKind::RateLimited => "model_rate_limited",
@@ -2808,6 +2827,93 @@ mod turn_failure_projection_tests {
             completed_with_model_preparation(&adc_failure, Some(&state)),
             json!({"type":"turn_result","outcome":"failed","failure_kind":"vertex_adc_source_unavailable",
                    "failure_service":"vertex-fixture"}),
+        );
+    }
+
+    #[test]
+    fn terminal_failure_preserves_model_reasons_without_provider_text() {
+        use ModelErrorReason::*;
+        for (kind, reason, expected) in [
+            (
+                ModelErrorKind::InvalidResponse,
+                Some(EmptyResponse),
+                "model_empty_response",
+            ),
+            (
+                ModelErrorKind::InvalidResponse,
+                Some(MissingTerminalEvent),
+                "model_missing_terminal_event",
+            ),
+            (
+                ModelErrorKind::InvalidResponse,
+                Some(IncompleteToolIdentity),
+                "model_incomplete_tool_identity",
+            ),
+            (
+                ModelErrorKind::InvalidResponse,
+                Some(MalformedToolArguments),
+                "model_malformed_tool_arguments",
+            ),
+            (
+                ModelErrorKind::InvalidResponse,
+                Some(DuplicateToolCallId),
+                "model_duplicate_tool_call_id",
+            ),
+            (
+                ModelErrorKind::InvalidResponse,
+                Some(ProviderResponseParse),
+                "model_provider_response_parse",
+            ),
+            (
+                ModelErrorKind::InvalidResponse,
+                None,
+                "model_invalid_response",
+            ),
+            (
+                ModelErrorKind::RequestRejected,
+                Some(HistoryProjectionInvalid),
+                "model_history_projection_invalid",
+            ),
+            (
+                ModelErrorKind::RateLimited,
+                Some(ResponsesStreamRateLimit),
+                "model_stream_rate_limited",
+            ),
+            (
+                ModelErrorKind::RequestRejected,
+                Some(ProviderQuotaExhausted),
+                "model_quota_exhausted",
+            ),
+            (
+                ModelErrorKind::Unavailable,
+                Some(ResponsesServiceFailure),
+                "model_service_failed",
+            ),
+            (
+                ModelErrorKind::Authentication,
+                Some(ResponsesServiceFailure),
+                "model_auth",
+            ),
+        ] {
+            let error = TurnError::Model {
+                kind,
+                reason,
+                diagnostic: "Authorization: Bearer secret prompt".into(),
+                facts: None,
+            };
+            assert_eq!(
+                completed(&TurnCompletion::Regular(Err(error))),
+                json!({"type":"turn_result","outcome":"failed","failure_kind":expected})
+            );
+        }
+        assert_eq!(
+            public_turn_failure(&TurnError::Model {
+                kind: ModelErrorKind::Unavailable,
+                reason: None,
+                diagnostic: "private".into(),
+                facts: Some(ModelFailureFacts::SiwcServiceError),
+            }),
+            "model_service_failed"
         );
     }
 

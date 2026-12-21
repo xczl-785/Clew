@@ -14,12 +14,14 @@ import type {
 } from "../shared";
 
 export function ExternalDetails({
+  projectId,
   item,
   pending,
   version,
   back,
   action,
   restore,
+  checkUpdate,
   problem,
   pluginStatus,
   initialUninstall = false,
@@ -31,6 +33,7 @@ export function ExternalDetails({
   completion,
 }: {
   item: PackageInfo;
+  projectId?: string;
   pending: boolean;
   version: string;
   pluginStatus: string;
@@ -42,6 +45,7 @@ export function ExternalDetails({
   back: () => void;
   action: (action: "enable" | "disable" | "uninstall") => Promise<boolean>;
   restore: () => void;
+  checkUpdate: () => void;
   update: (state: PluginSettings) => void;
   onWorking: (working: boolean) => void;
   problem: (error: unknown) => void;
@@ -101,7 +105,7 @@ export function ExternalDetails({
     setNotice("");
     try {
       const result = await window.clew.pluginsExternalProbe(
-        undefined,
+        server.transport === "stdio" ? projectId : undefined,
         version,
         item.id,
         server.id,
@@ -156,7 +160,7 @@ export function ExternalDetails({
     setNotice("");
     try {
       const result = await window.clew.pluginsExternalSetTools(
-        undefined,
+        server.transport === "stdio" ? projectId : undefined,
         version,
         item.id,
         server.id,
@@ -312,6 +316,30 @@ export function ExternalDetails({
           </div>
         </section>
       )}
+      {installed &&
+        item.source?.kind === "github" &&
+        !packageMissing &&
+        !cleanupPending &&
+        !remove && (
+          <section className="cba-settings-area">
+            <div className="cba-settings-card cba-settings-row">
+              <p className="cba-settings-row-description">
+                {st(
+                  "比较 GitHub 默认分支与当前插件的内容。检查不会更改锁定提交。",
+                )}
+              </p>
+              <button
+                type="button"
+                className="cba-settings-secondary"
+                data-testid="external-check-update"
+                disabled={operating}
+                onClick={checkUpdate}
+              >
+                {st("检查更新")}
+              </button>
+            </div>
+          </section>
+        )}
       {completion && (
         <p className="cba-settings-footnote" role="status">
           {completion}
@@ -362,21 +390,23 @@ export function ExternalDetails({
                 {st("允许的工具")} · {service.id}
               </h3>
               <div className="cba-settings-card clew-plugin-external-facts">
-                <p className="cba-settings-row-description">
-                  {st("认证")} ·{" "}
-                  {st(
-                    service.status === "auth_expired" ||
-                      service.authorization === "expired"
-                      ? "授权已失效"
-                      : service.status === "needs_setup" ||
-                          result?.status === "needs_authorization"
-                        ? "需要登录或凭证"
-                        : service.hasCredential ||
-                            service.authorization === "authorized"
-                          ? "已保存凭证"
-                          : "连接时确认登录状态",
-                  )}
-                </p>
+                {service.transport !== "stdio" && (
+                  <p className="cba-settings-row-description">
+                    {st("认证")} ·{" "}
+                    {st(
+                      service.status === "auth_expired" ||
+                        service.authorization === "expired"
+                        ? "授权已失效"
+                        : service.status === "needs_setup" ||
+                            result?.status === "needs_authorization"
+                          ? "需要登录或凭证"
+                          : service.hasCredential ||
+                              service.authorization === "authorized"
+                            ? "已保存凭证"
+                            : "连接时确认登录状态",
+                    )}
+                  </p>
+                )}
                 {service.enabledTools.length ? (
                   <ul className="clew-plugin-tool-tokens">
                     {service.enabledTools.map((name) => (

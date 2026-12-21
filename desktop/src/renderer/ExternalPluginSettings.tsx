@@ -75,7 +75,7 @@ const authLabel = (auth: string) =>
 
 const blockedLabel = (reason: string) =>
   ({
-    localCommand: "不会运行本机命令",
+    localCommand: "此启动声明不受支持",
     legacyTransport: "不支持旧版 SSE",
     insecureEndpoint: "仅支持 HTTPS 端点",
     customHeaders: "不加载包内自定义请求头",
@@ -207,6 +207,7 @@ function OperationFeedback({ completion }: LocalFeedback) {
 }
 
 export function InstallExternal({
+  updating,
   preview,
   pending,
   back,
@@ -216,6 +217,7 @@ export function InstallExternal({
   ...feedback
 }: LocalFeedback & {
   preview?: InstallPreview;
+  updating?: PackageInfo;
   pending: boolean;
   back: () => void;
   inspect: (kind: SourceKind, url?: string) => void;
@@ -235,8 +237,12 @@ export function InstallExternal({
   };
   return (
     <ExternalPane
-      title={st("安装外部插件")}
-      intro={st("先核对来源和声明的能力。预览不会安装插件或启用任何工具。")}
+      title={st(updating ? "更新外部插件" : "安装外部插件")}
+      intro={st(
+        updating
+          ? "默认分支的内容有变化，版本未必更高。更新后请重新检查服务连接和工具授权。"
+          : "先核对来源和声明的能力。预览不会安装插件或启用任何工具。",
+      )}
       back={back}
       pending={pending}
     >
@@ -260,9 +266,15 @@ export function InstallExternal({
               <Badge text={st("待确认")} warning />
             </div>
           </section>
+          {updating?.source?.kind === "github" && (
+            <p className="cba-settings-footnote">
+              {st("当前锁定提交")} <code>{updating.source.commit}</code>{" "}
+              {updating.version}
+            </p>
+          )}
           <PackageFacts item={preview.package} />
           <p className="cba-settings-footnote">
-            {st("插件脚本不会运行。安装后须另行确认允许的 MCP 工具。")}
+            {st("安装时不会运行插件脚本。安装后须另行确认允许的 MCP 工具。")}
           </p>
           <div className="clew-plugin-actions">
             <button
@@ -276,7 +288,11 @@ export function InstallExternal({
               }}
             >
               {st(
-                pending && operation === "apply" ? "正在安装…" : "确认并安装",
+                pending && operation === "apply"
+                  ? "正在安装…"
+                  : updating
+                    ? "确认并更新"
+                    : "确认并安装",
               )}
             </button>
           </div>

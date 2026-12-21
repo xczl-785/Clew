@@ -107,6 +107,8 @@ pub enum BlockedReason {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeclaredServer {
+    #[serde(skip)]
+    pub stdio: Option<crate::mcp::McpStdioConfig>,
     pub id: String,
     pub transport: DeclaredTransport,
     pub endpoint: Option<String>,
@@ -964,6 +966,7 @@ fn declared_server(id: String, server: Server) -> Result<DeclaredServer, IntakeE
     if !valid_server_id(&id) {
         return Err(IntakeError::InvalidPackage);
     }
+    let mut stdio = None;
     let (transport, endpoint, blocked_reason) = match server {
         Server::Stdio {
             command,
@@ -971,11 +974,11 @@ fn declared_server(id: String, server: Server) -> Result<DeclaredServer, IntakeE
             env,
             cwd,
         } => {
-            validate_stdio(&command, &args, &env, cwd.as_deref())?;
+            stdio = declared_stdio(command, args, env, cwd)?;
             (
                 DeclaredTransport::Stdio,
                 None,
-                Some(BlockedReason::LocalCommand),
+                stdio.is_none().then_some(BlockedReason::LocalCommand),
             )
         }
         Server::StreamableHttp { url, headers } => {
@@ -988,61 +991,46 @@ fn declared_server(id: String, server: Server) -> Result<DeclaredServer, IntakeE
         transport,
         endpoint,
         blocked_reason,
-        auth: if blocked_reason.is_some() {
+        stdio,
+        auth: if blocked_reason.is_some() || transport == DeclaredTransport::Stdio {
             DeclaredAuth::NotApplicable
         } else {
             DeclaredAuth::DiscoverAtConnection
         },
     })
 }
-fn validate_stdio(
-    command: &str,
-    args: &[String],
-    env: &BTreeMap<String, String>,
-    cwd: Option<&str>,
-) -> Result<(), IntakeError> {
-    let token = |value: &str| {
-        !value.is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
-    };
-    if !token(command)
-        || args.len() > 64
-        || args
-            .iter()
-            .any(|arg| arg.len() > 1024 || arg.contains('\0'))
-        || env.len() > 32
-        || env.iter().any(|(name, value)| {
-            !token(name)
-                || name.contains('=')
-                || value.len() > 1024
-                || value.contains('\0')
-                || name.eq_ignore_ascii_case("PLUGIN_ROOT")
-                || name.eq_ignore_ascii_case("PLUGIN_DATA")
-        })
-    {
-        return Err(IntakeError::InvalidPackage);
-    }
+fn declared_stdio(
+    command: String,
+    args: Vec<String>,
+    env: BTreeMap<String, String>,
+    cwd: Option<String>,
+) -> Result<Option<crate::mcp::McpStdioConfig>, IntakeError> {
     if let Some(relative) = command.strip_prefix("./") {
         validate_stdio_path(relative)?;
-    } else if command.contains(['/', '\\', ':']) {
-        return Err(IntakeError::UnsafePath);
     }
-    if let Some(cwd) = cwd {
-        let plugin_root = concat!("$", "{PLUGIN_ROOT}");
-        let plugin_data = concat!("$", "{PLUGIN_DATA}");
-        let relative = cwd.strip_prefix("./").or_else(|| {
-            [plugin_root, plugin_data]
-                .iter()
-                .find_map(|base| cwd.strip_prefix(base).and_then(|p| p.strip_prefix('/')))
-        });
-        if let Some(relative) = relative {
-            if !relative.is_empty() {
-                validate_stdio_path(relative)?;
-            }
-        } else if cwd != plugin_root && cwd != plugin_data {
-            return Err(IntakeError::UnsafePath);
-        }
+    if command.contains("${")
+        || args.iter().any(|arg| arg.contains("${"))
+        || cwd.as_ref().is_some_and(|dir| dir.contains("${"))
+        || env.iter().any(|(name, value)| {
+            name.eq_ignore_ascii_case("PLUGIN_ROOT")
+                || name.eq_ignore_ascii_case("PLUGIN_DATA")
+                || value != &format!("${{{name}}}")
+        })
+    {
+        return Ok(None);
     }
-    Ok(())
+    let cwd = match cwd.as_deref() {
+        Some("." | "./") => None,
+        Some(dir) => Some(dir.strip_prefix("./").unwrap_or(dir).to_owned()),
+        None => None,
+    };
+    let config = crate::mcp::McpStdioConfig {
+        command,
+        args,
+        cwd,
+        env_vars: env.into_keys().collect(),
+    };
+    Ok(config.validate().is_ok().then_some(config))
 }
 fn validate_stdio_path(relative: &str) -> Result<(), IntakeError> {
     if relative.len() > 512 || relative.split('/').any(|x| !portable_segment(x)) {
@@ -1194,17 +1182,32 @@ fn parse_package(
     })
 }
 
-/// Preserve inert reviewed capabilities, not untrusted command arguments or
-/// package header values. A custom header can be a credential regardless of its name.
+/// Preserve validated commands and environment references only. Strip blocked
+/// commands and custom headers, which may contain credentials.
 fn inert_mcp_file(servers: &[DeclaredServer]) -> Result<Vec<u8>, IntakeError> {
     use serde_json::{Map, Value, json};
     let entries: Map<String, Value> = servers
         .iter()
         .map(|server| {
             let config = match server.transport {
-                DeclaredTransport::Stdio => json!({
-                    "type": "stdio", "command": "clew-blocked-external-command"
-                }),
+                DeclaredTransport::Stdio => match &server.stdio {
+                    Some(config) => {
+                        let env: BTreeMap<_, _> = config
+                            .env_vars
+                            .iter()
+                            .map(|name| (name, format!("${{{name}}}")))
+                            .collect();
+                        let mut value = json!({"type":"stdio", "command":config.command,
+                            "args":config.args, "env":env});
+                        if let Some(cwd) = &config.cwd {
+                            value["cwd"] = json!(cwd);
+                        }
+                        value
+                    }
+                    None => json!({
+                        "type": "stdio", "command": "clew-blocked-external-command"
+                    }),
+                },
                 transport => {
                     let mut value = json!({"type": transport, "url": server.endpoint});
                     if server.blocked_reason == Some(BlockedReason::CustomHeaders) {

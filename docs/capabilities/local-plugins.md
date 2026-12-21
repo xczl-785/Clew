@@ -41,9 +41,11 @@ never an app secret or private key. Override the [Cargo default](../../.cargo/co
 with `CLEW_GITHUB_APP_CLIENT_ID` in the build environment.
 Without a valid ID the login control stays hidden.
 
-With Repositories enabled, Clew requests GitHub’s `context` toolset and admits
-only its read-only `get_me` tool. For “my repositories”, resolve the signed-in
-login first and use `user:<login>` in `search_repositories`. This search covers
+Clew requests GitHub’s `context` toolset with every category selection and
+admits only its read-only `get_me` tool. You can check the signed-in account
+even with just Issues or Pull requests enabled. For “my repositories”, enable
+Repositories, get the login with `get_me` and use `user:<login>` in
+`search_repositories`. This search covers
 repositories owned by the account and visible to the connection. It does not
 enumerate the app installation or include every organization repository.
 
@@ -202,6 +204,10 @@ without a registered project. The repository root is the package; a GitHub
 `/tree/…` URL names a ref, not a monorepo subdirectory. The preview identifies
 the source, resolved commit/content digest, service declarations, and Skills
 before anything is installed. Confirmation rechecks the exact package identity.
+For an installed GitHub package, **Check for updates** compares the accepted
+content digest against the repository's default branch. The installation stores
+a commit, so the check does not follow an original tag or custom branch. A
+different snapshot may be older. Review the proposed commit before confirming.
 There is no automatic update, clone hook, package installation command, or
 registry-driven trust. Private repositories are not fetched with host tokens.
 
@@ -214,10 +220,18 @@ text snapshot is mounted: no scripts, executable packages, symlink escapes,
 or reading resources that were not part of the accepted snapshot. The Skill
 can be used even while the plugin's connector has not been configured.
 
-Only public HTTPS Streamable HTTP MCP declarations are eligible for external
-runtime use. The preview identifies unsupported local STDIO, legacy SSE, or
-unsupported custom headers; no package command, environment expansion, or
-credential-bearing header is executed or forwarded. Authentication requirements
+For STDIO, use an absolute path to an already installed program, literal
+non-secret arguments, an optional project-relative working directory and
+optional environment names mapped to themselves (for example `"KEY":"${KEY}"`).
+Select a registered project. Test Connection and saving a nonempty tool
+selection both launch the program after native confirmation of the project,
+program, arguments, directory and environment names. Tool grants apply across
+projects under each session's own execution permissions. Installation alone
+never launches the program. Reinstall previously blocked packages from source
+to recover declarations omitted by older installations.
+
+Remote services require public HTTPS Streamable HTTP. Legacy SSE and
+unsupported custom headers remain blocked. Authentication requirements
 for a supported endpoint are determined during connection. Test Connection only
 negotiates and lists tools. Select and confirm individual tools before any enter
 the runtime; a tool list is never granted by the package itself. The application

@@ -414,7 +414,7 @@ export const settingsCatalog: Record<string, [string, string]> = {
   内容摘要: ["Content digest", "內容摘要"],
   插件版本: ["Plugin version", "外掛程式版本"],
   声明能力: ["Declared capabilities", "宣告的功能"],
-  不会运行本机命令: ["Local commands not executed", "不會執行本機命令"],
+  此启动声明不受支持: ["Unsupported launch configuration", "此啟動宣告不受支援"],
   "不支持旧版 SSE": ["Legacy SSE unsupported", "不支援舊版 SSE"],
   "仅支持 HTTPS 端点": ["HTTPS endpoints only", "僅支援 HTTPS 端點"],
   不加载包内自定义请求头: [
@@ -433,11 +433,36 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "Review the source and its capabilities before installation. Preview installs nothing and enables no tools.",
     "先確認來源和宣告的功能。預覽不會安裝外掛程式或啟用任何工具。",
   ],
-  "插件脚本不会运行。安装后须另行确认允许的 MCP 工具。": [
-    "Plugin scripts are not run. Select and confirm allowed MCP tools separately after installing.",
-    "不會執行外掛程式指令碼。安裝後須另行確認允許的 MCP 工具。",
+  "安装时不会运行插件脚本。安装后须另行确认允许的 MCP 工具。": [
+    "Installation does not run plugin scripts. Select and confirm allowed MCP tools separately after installing.",
+    "安裝時不會執行外掛程式指令碼。安裝後須另行確認允許的 MCP 工具。",
   ],
   确认并安装: ["Confirm and install", "確認並安裝"],
+  检查更新: ["Check for updates", "檢查更新"],
+  确认并更新: ["Confirm and update", "確認並更新"],
+  更新外部插件: ["Update external plugin", "更新外部外掛程式"],
+  当前锁定提交: ["Currently pinned commit", "目前鎖定的提交"],
+  "比较 GitHub 默认分支与当前插件的内容。检查不会更改锁定提交。": [
+    "Compare this plugin with the default GitHub branch. Checking keeps your pinned commit.",
+    "比較 GitHub 預設分支與目前外掛程式的內容。檢查不會變更鎖定的提交。",
+  ],
+  "默认分支的插件标识、来源或内容校验不匹配，无法更新。": [
+    "Cannot update. The plugin ID, source or content check failed on the default branch.",
+    "預設分支的外掛程式識別碼、來源或內容驗證不符，無法更新。",
+  ],
+  "默认分支与已安装的插件内容相同。": [
+    "Plugin content on the default branch matches the installed copy.",
+    "預設分支與已安裝的外掛程式內容相同。",
+  ],
+  "默认分支的内容有变化，版本未必更高。更新后请重新检查服务连接和工具授权。": [
+    "The default branch has different content, possibly an older version. Check service connections and tool permissions again after updating.",
+    "預設分支的內容有變化，版本未必更高。更新後請重新檢查服務連線和工具授權。",
+  ],
+  "更新尚未完成，请检查插件状态。": [
+    "Update incomplete. Check the plugin status.",
+    "更新尚未完成，請檢查外掛程式狀態。",
+  ],
+  "插件已更新。": ["Plugin updated.", "外掛程式已更新。"],
   索引中的插件: ["Plugins in catalog", "索引中的外掛程式"],
   "索引中没有插件。": ["No plugins in this catalog.", "索引中沒有外掛程式。"],
   预览所选插件: ["Preview selected plugin", "預覽選取的外掛程式"],

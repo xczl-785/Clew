@@ -1312,6 +1312,7 @@ function routes() {
       (protectedKeyInput ??= new ProtectedKeyInput(modelSettingsWindow())),
   });
   const reviewedPlugins = createExternalPluginHandlers({
+    checkRepo: mcpRegisteredRepo,
     owner: () => {
       const owner = modelSettingsWindow();
       if (!readyWorkbenchWindow(owner)) throw Error("confirmation_cancelled");
@@ -1414,6 +1415,11 @@ function routes() {
           action: "应用更改",
           message: "导入并应用这些插件配置？",
           detail: `将尝试应用 ${detail} 项更改。不会导入凭证或覆盖手动 MCP 服务。`,
+        },
+        stdio: {
+          action: "确认启动",
+          message: "在项目受管环境中启动插件的本地 MCP 服务？",
+          detail,
         },
         tools: {
           action: "确认工具范围",

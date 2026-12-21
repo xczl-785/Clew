@@ -1203,7 +1203,8 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             plugin_id,
             server_id,
         } => {
-            let store = config_store(root, repo.as_deref())?;
+            let repo = repo.as_deref().map(exact_binding).transpose()?;
+            let store = config_store(root, repo.as_ref().map(RepositoryBinding::root))?;
             crate::plugin_management::external_probe(&store, root, &version, &plugin_id, &server_id)
                 .await
         }
@@ -1214,7 +1215,8 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             server_id,
             enabled_tools,
         } => {
-            let store = config_store(root, repo.as_deref())?;
+            let repo = repo.as_deref().map(exact_binding).transpose()?;
+            let store = config_store(root, repo.as_ref().map(RepositoryBinding::root))?;
             crate::plugin_management::external_set_tools(
                 &store,
                 root,

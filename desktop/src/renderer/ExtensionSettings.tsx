@@ -23,6 +23,7 @@ import { Icon } from "./parts";
 import { CopyText } from "./rich";
 import {
   isPluginInstalled,
+  compareGithubUpdate,
   pluginNetworkFailure,
   pluginGroups,
   pluginOverview,
@@ -1130,7 +1131,9 @@ export function ExtensionSettings({
   const [query, setQuery] = useState("");
   const [installedOnly, setInstalledOnly] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [workflow, setWorkflow] = useState<"install" | "import" | "export">();
+  const [workflow, setWorkflow] = useState<
+    "install" | "update" | "import" | "export"
+  >();
   const [externalPreview, setExternalPreview] =
     useState<ExternalInstallPreview>();
   const [portablePreview, setPortablePreview] = useState<PluginImportPreview>();
@@ -1180,6 +1183,12 @@ export function ExtensionSettings({
   }
   function closeDetail() {
     if (busy.current || childBusy) return;
+    if (workflow === "update") {
+      setWorkflow(undefined);
+      setExternalPreview(undefined);
+      setError("");
+      return;
+    }
     selected.current = undefined;
     setInitialUninstall(false);
     restoring.current = true;
@@ -1252,6 +1261,7 @@ export function ExtensionSettings({
     const code = problem instanceof Error ? problem.message : "";
     if (code.includes("confirmation_cancelled")) return;
     if (code.includes("version_conflict")) {
+      if (workflow === "update") setWorkflow(undefined);
       setExternalPreview(undefined);
       setPortablePreview(undefined);
       void api.pluginsSettings().then(setState, () => {});
@@ -1328,6 +1338,40 @@ export function ExtensionSettings({
       () => api.pluginsPortablePreview(undefined, state!.version),
       (result) => {
         if (result) setPortablePreview(result);
+      },
+    );
+  }
+
+  function checkUpdate() {
+    const current = plugin?.external;
+    const origin = current?.source;
+    if (!state || !current || origin?.kind !== "github") return;
+    void runExternal(
+      () =>
+        api.pluginsExternalPreview(
+          undefined,
+          state.version,
+          "github",
+          origin.repository,
+        ),
+      (result) => {
+        if (result?.kind !== "package") {
+          setError(st("无法读取这个插件或配置文件。请核对来源和版本。"));
+          return;
+        }
+        switch (compareGithubUpdate(current, result.package)) {
+          case "invalid":
+            setError(
+              st("默认分支的插件标识、来源或内容校验不匹配，无法更新。"),
+            );
+            return;
+          case "unchanged":
+            setMessage(st("默认分支与已安装的插件内容相同。"));
+            return;
+          case "changed":
+            setExternalPreview(result);
+            setWorkflow("update");
+        }
       },
     );
   }
@@ -1584,8 +1628,9 @@ export function ExtensionSettings({
       data-testid="extension-settings"
     >
       {workflow && state ? (
-        workflow === "install" ? (
+        workflow === "install" || workflow === "update" ? (
           <InstallExternal
+            updating={workflow === "update" ? plugin?.external : undefined}
             preview={externalPreview}
             pending={pending}
             completion={message}
@@ -1614,6 +1659,20 @@ export function ExtensionSettings({
                   setWorkflow(undefined);
                   setExternalPreview(undefined);
                   const id = externalPreview.package.id;
+                  if (workflow === "update") {
+                    const actual = next.items.find((item) => item.id === id);
+                    if (
+                      !actual?.installed ||
+                      actual.cleanupPending ||
+                      !actual.external?.packageReady ||
+                      actual.external.digest !== externalPreview.package.digest
+                    ) {
+                      setError(st("更新尚未完成，请检查插件状态。"));
+                    } else {
+                      setMessage(st("插件已更新。"));
+                    }
+                    return;
+                  }
                   if (next.items.some((item) => item.id === id)) openDetail(id);
                   setMessage(st("插件已安装。"));
                 },
@@ -2033,7 +2092,8 @@ export function ExtensionSettings({
         state &&
         (plugin.external ? (
           <ExternalDetails
-            key={plugin.id}
+            key={plugin.id + ":" + (projectId ?? "")}
+            projectId={projectId}
             item={plugin.external}
             version={state.version}
             pending={pending}
@@ -2046,6 +2106,7 @@ export function ExtensionSettings({
             problem={externalProblem}
             update={setState}
             restore={restorePlugin}
+            checkUpdate={checkUpdate}
             action={(kind) => change(plugin, kind)}
             back={closeDetail}
             onWorking={setChildBusy}

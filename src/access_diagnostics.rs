@@ -140,6 +140,17 @@ pub(crate) enum Operation {
     Catalog,
 }
 
+impl Operation {
+    fn name(self) -> clew::i18n::Message {
+        use clew::i18n::messages;
+        match self {
+            Self::Generation => messages::diagnostics_operation_generation(),
+            Self::DraftProbe => messages::diagnostics_operation_probe(),
+            Self::Catalog => messages::diagnostics_operation_catalog(),
+        }
+    }
+}
+
 pub(crate) fn failure_message(
     kind: ModelErrorKind,
     facts: Option<ModelFailureFacts>,
@@ -147,11 +158,7 @@ pub(crate) fn failure_message(
     operation: Operation,
 ) -> clew::i18n::Message {
     use clew::i18n::messages;
-    let operation_name = match operation {
-        Operation::Generation => messages::diagnostics_operation_generation(),
-        Operation::DraftProbe => messages::diagnostics_operation_probe(),
-        Operation::Catalog => messages::diagnostics_operation_catalog(),
-    };
+    let operation_name = operation.name();
     let explanation = match facts {
         Some(ModelFailureFacts::SiwcAuthorizationHttpStatus(status)) => {
             messages::diagnostics_authorization_http(u64::from(status))
@@ -246,22 +253,36 @@ pub(crate) fn failure_message_with_reason(
     context: AccessContext,
     operation: Operation,
 ) -> clew::i18n::Message {
+    use clew::ModelErrorReason::*;
     use clew::i18n::messages;
-    if kind == ModelErrorKind::RequestRejected
-        && reason == Some(clew::ModelErrorReason::UnsupportedReasoningEffort)
-        && let Some(ModelFailureFacts::HttpStatus(status)) = facts
-    {
-        let operation_name = match operation {
-            Operation::Generation => messages::diagnostics_operation_generation(),
-            Operation::DraftProbe => messages::diagnostics_operation_probe(),
-            Operation::Catalog => messages::diagnostics_operation_catalog(),
-        };
-        return messages::diagnostics_failed(
-            operation_name,
-            messages::diagnostics_http(messages::diagnostics_reasoning_effort(), u64::from(status)),
-        );
+    // Service-specific facts already have localized repair guidance.
+    if !matches!(facts, None | Some(ModelFailureFacts::HttpStatus(_))) {
+        return failure_message(kind, facts, context, operation);
     }
-    failure_message(kind, facts, context, operation)
+    let explanation = match reason {
+        Some(EmptyResponse) => messages::diagnostics_empty_response(),
+        Some(MissingTerminalEvent) => messages::diagnostics_missing_terminal_event(),
+        Some(IncompleteToolIdentity) => messages::diagnostics_incomplete_tool_identity(),
+        Some(MalformedToolArguments) => messages::diagnostics_malformed_tool_arguments(),
+        Some(DuplicateToolCallId) => messages::diagnostics_duplicate_tool_call_id(),
+        Some(ProviderResponseParse) => messages::diagnostics_provider_response_parse(),
+        Some(HistoryProjectionInvalid) => messages::diagnostics_history_projection_invalid(),
+        Some(ResponsesStreamRateLimit) => messages::diagnostics_stream_rate_limited(),
+        Some(ProviderQuotaExhausted) => messages::diagnostics_quota_exhausted(),
+        Some(ResponsesServiceFailure) if kind != ModelErrorKind::Authentication => {
+            messages::diagnostics_service_error()
+        }
+        Some(UnsupportedReasoningEffort) => messages::diagnostics_reasoning_effort(),
+        Some(UnsupportedUserImages) => messages::diagnostics_images_unsupported(),
+        _ => return failure_message(kind, facts, context, operation),
+    };
+    let explanation = match facts {
+        Some(ModelFailureFacts::HttpStatus(status)) => {
+            messages::diagnostics_http(explanation, u64::from(status))
+        }
+        _ => explanation,
+    };
+    messages::diagnostics_failed(operation.name(), explanation)
 }
 
 #[cfg(test)]
@@ -279,6 +300,35 @@ pub(crate) fn format_failure(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn invalid_response_reasons_are_distinct_in_each_locale() {
+        use clew::ModelErrorReason::*;
+        for locale in ["zh-Hans", "zh-Hant", "en"] {
+            let locale = clew::i18n::LocaleSnapshot::new(locale).unwrap();
+            let mut seen = std::collections::BTreeSet::new();
+            for reason in [
+                None,
+                Some(EmptyResponse),
+                Some(MissingTerminalEvent),
+                Some(IncompleteToolIdentity),
+                Some(MalformedToolArguments),
+                Some(DuplicateToolCallId),
+                Some(ProviderResponseParse),
+                Some(HistoryProjectionInvalid),
+            ] {
+                let message = failure_message_with_reason(
+                    ModelErrorKind::InvalidResponse,
+                    reason,
+                    None,
+                    AccessContext::Generic,
+                    Operation::Generation,
+                );
+                let rendered = locale.format(&message);
+                assert!(seen.insert(rendered.clone()), "{rendered}");
+            }
+        }
+    }
+
     #[test]
     fn rejected_reasoning_has_actionable_localized_message_and_keeps_http_status() {
         let message = failure_message_with_reason(

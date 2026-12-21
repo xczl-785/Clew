@@ -2,6 +2,10 @@
 
 本文拥有生产请求编码、流式完整响应接受、思考策略与跨协议历史投影；服务配置、身份与目录资料见[模型服务管理契约](MODEL_SERVICE_CONTRACT.md)，事实提交与恢复见[持久恢复契约](PERSISTENCE_CONTRACT.md)，用户呈现见[界面契约](INTERFACE_CONTRACT.md)。发送侧兼容不放宽接收侧原子接受。
 
+## 模型失败原因
+
+模型适配器已识别空响应、流缺少完成事件、工具调用格式错误、响应解析失败或会话历史转换失败时，TUI 提示与桌面失败回执应区分相应原因。服务在流中报告的限流和额度耗尽也应分别提示。原因未知时如实说明，不推测具体故障。对外仅投影固定分类及对应文案，不透传原始响应、凭据或工具参数。
+
 ## 独立规则上下文投影
 
 `ModelRequest.instructions` 只承载固定基础编码指令。宿主能力与权限说明继续由 [World State](WORLD_STATE_CONTRACT.md) 按原角色投影。全局与项目规则的版本及位置可随 World State 记录，正文只由当前请求临时携带。自定义 Chat、固定厂商 SDK Chat、自定义及固定厂商 Responses、ChatGPT 登录（SIWC）与 Gemini GenerateContent 都在同一合法规则变更位置编码独立的 `user` 项，不把规则追加到基础 `system` 指令、提升为 `developer`，或伪造成用户提交。DeepSeek Responses 的宿主项仍为 `system`，规则项仍为 `user`。投影不跨未收口的 Call/Output 批次，不改动已有工具、原生状态或真实消息的顺序。只有版本元数据或没有获准正文时，不补造规则项。

@@ -573,8 +573,14 @@ fn valid_env_name(name: &str) -> bool {
         )
 }
 
+impl std::fmt::Debug for McpStdioConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpStdioConfig").finish_non_exhaustive()
+    }
+}
+
 impl McpStdioConfig {
-    fn validate(&self) -> Result<(), McpError> {
+    pub(crate) fn validate(&self) -> Result<(), McpError> {
         let env_names: BTreeSet<_> = self
             .env_vars
             .iter()
@@ -643,7 +649,8 @@ impl McpServerConfig {
                 || self.plugin_headers.is_some()
                 || !matches!(
                     self.transport,
-                    McpTransport::StreamableHttp
+                    McpTransport::Stdio(_)
+                        | McpTransport::StreamableHttp
                         | McpTransport::BearerHttp(_)
                         | McpTransport::OAuthHttp(_)
                 ))

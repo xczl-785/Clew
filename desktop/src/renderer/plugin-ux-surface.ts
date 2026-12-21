@@ -1,5 +1,24 @@
-import type { PluginSettings } from "../shared";
+import type { ExternalPackage, PluginSettings } from "../shared";
 type Plugin = PluginSettings["items"][number];
+
+export function compareGithubUpdate(
+  current: ExternalPackage,
+  candidate: ExternalPackage,
+) {
+  if (
+    current.id !== candidate.id ||
+    !current.digest ||
+    !candidate.digest ||
+    current.source?.kind !== "github" ||
+    candidate.source?.kind !== "github" ||
+    current.source.repository !== candidate.source.repository
+  )
+    return "invalid";
+  if (current.digest === candidate.digest) return "unchanged";
+  return current.source.commit === candidate.source.commit
+    ? "invalid"
+    : "changed";
+}
 
 export function pluginNetworkFailure(error: unknown) {
   const value =

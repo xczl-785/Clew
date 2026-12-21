@@ -152,6 +152,9 @@ pub(crate) struct ConfigStore {
 }
 
 impl ConfigStore {
+    pub(crate) fn repository(&self) -> Option<&Path> {
+        self.repository.as_deref()
+    }
     pub fn new(path: impl AsRef<Path>, repository: Option<&Path>) -> Result<Self, String> {
         Ok(Self {
             path: resolve_path(path.as_ref())?,
