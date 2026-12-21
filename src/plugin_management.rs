@@ -90,6 +90,12 @@ fn bearer(row: &McpServerConfig) -> Option<&str> {
         _ => None,
     }
 }
+// Keep the raw reference for cleanup even when it cannot authenticate this plugin.
+fn active_bearer<'a>(plugin: &Builtin, row: &'a McpServerConfig) -> Option<&'a str> {
+    bearer(row).filter(|reference| {
+        plugin.auth != AuthKind::GithubDevice || crate::mcp_auth::is_github_device(reference)
+    })
+}
 fn default_transport(plugin: &Builtin) -> Option<McpTransport> {
     match plugin.auth {
         AuthKind::Oauth => Some(McpTransport::OAuthHttp(OAuthConfig::default())),
@@ -109,7 +115,7 @@ fn server(plugin: &Builtin, wanted: &PluginInstall, transport: McpTransport) -> 
     McpServerConfig {
         owner: McpOwner::Plugin(plugin.id.into()),
         enabled: wanted.enabled
-            && (plugin.auth != AuthKind::RequiredKey
+            && (plugin.auth != AuthKind::GithubDevice
                 || matches!(transport, McpTransport::BearerHttp(_))),
         transport,
         url: plugin.endpoint.into(),
@@ -190,6 +196,8 @@ pub(crate) fn effective_mcp(doc: &ConfigFile, root: Option<&LocalDataRoot>) -> M
         row.owner == McpOwner::Manual
             || plugins::by_server(id).is_some_and(|plugin| {
                 if !row.enabled
+                    || (plugin.auth == AuthKind::GithubDevice
+                        && active_bearer(plugin, row).is_none())
                     || guided_receipt(row).is_some_and(|r| !r.auth_current())
                     || root.is_some_and(|root| !plugin.mcp_present(root))
                 {
@@ -285,7 +293,8 @@ fn view(
             mcp.and_then(|mcp|OAuthBinding::for_server(plugin.server,mcp).ok().flatten())
                 .map(|binding|vault.status(&binding))
         } else {None};
-        let has_bearer=mcp.and_then(bearer).is_some();
+        let credential=mcp.and_then(|row|active_bearer(plugin,row));
+        let has_bearer=credential.is_some();
         let guided_stale=mcp.and_then(guided_receipt).is_some_and(|receipt|!receipt.auth_current());
         let guided=(plugin.auth==AuthKind::GuidedCli).then(||match check {
             Some(Check::Guided(GuidedState::Ready)) if guided_stale=>GuidedState::NeedsAuthorization,
@@ -294,10 +303,10 @@ fn view(
             _ if valid=>GuidedState::Ready,
             _=>GuidedState::NotChecked,
         });
-        let auth_expired=mcp.and_then(bearer).is_some_and(|reference|vault.bearer_rejected(plugin, reference))
+        let auth_expired=credential.is_some_and(|reference|vault.bearer_rejected(plugin, reference))
             || matches!(check,Some(Check::AuthExpired)) || auth==Some(AuthorizationStatus::ReauthorizationRequired);
         let no_setup=match plugin.auth {
-            AuthKind::RequiredKey=>!has_bearer,
+            AuthKind::GithubDevice=>!has_bearer,
             AuthKind::Oauth=>auth==Some(AuthorizationStatus::SignedOut),
             AuthKind::OptionalKey | AuthKind::GuidedCli=>false,
         };
@@ -315,7 +324,7 @@ fn view(
             else if !valid {("error",Some(if mcp.is_none() {"plugin_mcp_owner_conflict"} else {"plugin_mcp_package_invalid"}))}
             else if auth==Some(AuthorizationStatus::Unavailable) {("error",Some(if McpAuthVault::supported() {"plugin_credential_unavailable"} else {"plugin_oauth_platform_unsupported"}))}
             else if auth_expired {("auth_expired",Some("plugin_auth_expired"))}
-            else if no_setup {("needs_setup",(plugin.auth==AuthKind::RequiredKey).then_some("plugin_credential_required"))}
+            else if no_setup {("needs_setup",(plugin.auth==AuthKind::GithubDevice).then_some("plugin_credential_required"))}
             else {match check {
                 Some(Check::Probe(report))=>match report.selected_diagnostic(&plugin.tools(options)) {
                     None=>("connected",None),
@@ -352,7 +361,7 @@ fn view(
                 || matches!(auth,Some(AuthorizationStatus::Authorized|AuthorizationStatus::ReauthorizationRequired)),
             "authorization":authorization,"cleanupPending":cleanup.is_some(),
             "githubDeviceLogin":plugin.id=="github" && McpAuthVault::supported() && github_device::client_id().is_some(),
-            "githubDeviceConnected":plugin.id=="github" && mcp.and_then(bearer).is_some_and(crate::mcp_auth::is_github_device),
+            "githubDeviceConnected":plugin.auth==AuthKind::GithubDevice && has_bearer,
             "mcpStatus":mcp_status,"skillStatus":skill_status,
             "diagnostic":if cleanup.is_some() {Some("plugin_cleanup_pending")} else {diagnostic},
             "mcp":mcp_view,"guided":guide,
@@ -595,7 +604,7 @@ pub(crate) async fn github_login(
     if cancellation.is_cancelled() {
         return Err("oauth_cancelled");
     }
-    // Recheck the revision and ownership under the lifecycle lock before replacing any PAT.
+    // Recheck the revision and ownership under the lifecycle lock before replacing the saved credential.
     edit_with(
         store,
         root,
@@ -626,10 +635,12 @@ fn edit_with(
         options,
     } = edit;
     if matches!(action, Action::CredentialSave) != secret.is_some()
+        || (matches!(secret, Some(Credential::Manual(_))) && plugin.auth != AuthKind::OptionalKey)
+        || (matches!(secret, Some(Credential::Device(_))) && plugin.auth != AuthKind::GithubDevice)
         || matches!(action, Action::SetOptions) != options.is_some()
         || options.as_ref().is_some_and(|o| !plugin.options_valid(o))
         || (matches!(action, Action::CredentialSave | Action::CredentialClear)
-            && !matches!(plugin.auth, AuthKind::OptionalKey | AuthKind::RequiredKey))
+            && !matches!(plugin.auth, AuthKind::OptionalKey | AuthKind::GithubDevice))
     {
         return Err("invalid_plugin_edit");
     }
@@ -1390,24 +1401,18 @@ mod tests {
             .unwrap()
     }
 
-    #[test]
-    fn github_device_login_rechecks_revision_and_replaces_only_the_current_credential() {
-        let f = Fixture::new();
-        f.edit_plugin("github", Action::Install, None, None)
-            .unwrap();
-        let stale = f.version();
-        f.edit_plugin("github", Action::CredentialSave, Some("old-pat"), None)
-            .unwrap();
-        let grant = github_device::Tokens {
-            access_token: "device-access".into(),
-            refresh_token: Some("device-refresh".into()),
-            expires_at: Some(100),
-            refresh_token_expires_at: Some(200),
-        };
-        let finish = |version: &str| {
+    impl Fixture {
+        fn finish_github(&self, version: &str) -> Reply {
+            let grant = github_device::Tokens {
+                access_token: "device-access".into(),
+                refresh_token: Some("device-refresh".into()),
+                expires_at: Some(100),
+                refresh_token_expires_at: Some(200),
+            };
+
             edit_with(
-                &f.store,
-                &f.root,
+                &self.store,
+                &self.root,
                 version,
                 "github",
                 Edit {
@@ -1415,12 +1420,41 @@ mod tests {
                     secret: Some(Credential::Device(&grant)),
                     options: None,
                 },
-                &f.vault,
+                &self.vault,
             )
-        };
-        assert_eq!(finish(&stale), Err("version_conflict"));
+        }
+    }
+
+    #[test]
+    fn github_device_login_rechecks_revision_and_replaces_only_the_current_credential() {
+        let f = Fixture::new();
+        f.edit_plugin("github", Action::Install, None, None)
+            .unwrap();
+        let stale = f.version();
+        assert_eq!(
+            f.edit_plugin("github", Action::CredentialSave, Some("manual"), None),
+            Err("invalid_plugin_edit")
+        );
+        assert!(f.vault.records.borrow().is_empty());
+        let plugin = plugins::by_id("github").unwrap();
+        let reference = f.vault.create(plugin, "old-pat").unwrap();
+        let base = load(&f.store, None).unwrap();
+        let mut doc = f.current();
+        project(&mut doc, plugin, Some(McpTransport::BearerHttp(reference)));
+        let saved = save(&f.store, &base, &doc).unwrap();
+        assert!(
+            !effective_mcp(&doc, None)
+                .servers
+                .contains_key(plugin.server)
+        );
+        let snapshot = view(&saved, &f.root, None, &f.vault).unwrap();
+        let github = item(&snapshot, "github");
+        assert_eq!(github["authKind"], "githubDevice");
+        assert_eq!(github["hasCredential"], false);
+        assert_eq!(github["status"], "needs_setup");
+        assert_eq!(f.finish_github(&stale), Err("version_conflict"));
         assert_eq!(f.vault.records.borrow().values().next().unwrap(), "old-pat");
-        let view = finish(&f.version()).unwrap();
+        let view = f.finish_github(&f.version()).unwrap();
         assert_eq!(item(&view, "github")["githubDeviceConnected"], true);
         assert_eq!(f.vault.records.borrow().len(), 1);
         assert!(!view.to_string().contains("device-access"));
@@ -1430,7 +1464,7 @@ mod tests {
         assert!(f.vault.records.borrow().is_empty());
         f.edit_plugin("github", Action::Disable, None, None)
             .unwrap();
-        assert_eq!(finish(&f.version()), Err("invalid_plugin_edit"));
+        assert_eq!(f.finish_github(&f.version()), Err("invalid_plugin_edit"));
     }
 
     #[test]
@@ -1486,13 +1520,7 @@ mod tests {
                 .servers
                 .contains_key("clew_github")
         );
-        f.edit_plugin(
-            "github",
-            Action::CredentialSave,
-            Some("fixture-github-pat"),
-            None,
-        )
-        .unwrap();
+        f.finish_github(&f.version()).unwrap();
         let doc = f.current();
         let config = effective_mcp(&doc, Some(&f.root));
         assert_eq!(config.servers.len(), 11);
@@ -1508,7 +1536,7 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&doc)
                 .unwrap()
-                .contains("fixture-github-pat"),
+                .contains("device-access"),
             false
         );
         f.edit_plugin("notion", Action::Disable, None, None)
@@ -1541,13 +1569,7 @@ mod tests {
             .edit_plugin("github", Action::Install, None, None)
             .unwrap();
         assert_eq!(item(&other, "github")["status"], "needs_setup");
-        f.edit_plugin(
-            "github",
-            Action::CredentialSave,
-            Some("fixture-github-pat"),
-            None,
-        )
-        .unwrap();
+        f.finish_github(&f.version()).unwrap();
         f.vault.failed_purge.set(false);
         f.edit_plugin("github", Action::Disable, None, None)
             .unwrap();
@@ -1556,7 +1578,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             f.vault.records.borrow().values().collect::<Vec<_>>(),
-            vec!["fixture-github-pat"]
+            vec!["device-access"]
         );
         assert!(plugins::by_id("github").unwrap().skill_present(&f.root));
         let legacy = serde_json::from_value::<plugins::PluginSettings>(json!({
@@ -1597,8 +1619,7 @@ mod tests {
         assert_eq!(options[1]["choices"][1]["labelZh"], "Issue");
         assert_eq!(options[1]["choices"][2]["labelZh"], "PR");
         assert_eq!(github["diagnostic"], "plugin_credential_required");
-        f.edit_plugin("github", Action::CredentialSave, Some("fixture-pat"), None)
-            .unwrap();
+        f.finish_github(&f.version()).unwrap();
         let previous = f.current();
         let reference = bearer(&previous.mcp.servers["clew_github"]).unwrap();
         let mut legacy = previous.clone();
@@ -1695,8 +1716,7 @@ mod tests {
         let f = Fixture::new();
         f.edit_plugin("github", Action::Install, None, None)
             .unwrap();
-        f.edit_plugin("github", Action::CredentialSave, Some("synthetic"), None)
-            .unwrap();
+        f.finish_github(&f.version()).unwrap();
         let base = load(&f.store, None).unwrap();
         let report = McpProbeReport {
             status: McpProbeStatus::Available,

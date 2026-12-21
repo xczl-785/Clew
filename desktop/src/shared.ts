@@ -630,7 +630,7 @@ export type PluginSettings = {
     localCli?: boolean;
     githubDeviceLogin?: boolean;
     githubDeviceConnected?: boolean;
-    authKind: "optionalKey" | "requiredKey" | "oauth" | "guidedCli" | "none";
+    authKind: "optionalKey" | "githubDevice" | "oauth" | "guidedCli" | "none";
     external?: ExternalPackage;
     guided?: GuidedCliSetup;
     ghStatus?: PluginGhStatus;

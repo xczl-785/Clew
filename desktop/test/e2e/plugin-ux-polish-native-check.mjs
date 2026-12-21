@@ -359,15 +359,8 @@ int main(int argc, char **argv) {
       await noAuthEscape();
     }
     if (id === "github") {
-      await principal(/添加.*PAT|配置.*PAT|添加凭证/, by("plugin-key-section"));
-      assert.equal(
-        await by("github-remote-status").innerText(),
-        "尚未添加 PAT",
-      );
-      assert.equal(
-        await by("github-pat-create").getAttribute("title"),
-        "https://github.com/settings/personal-access-tokens/new",
-      );
+      await principal(/登录 GitHub/, by("github-device-section"));
+      assert.equal(await by("plugin-key-section").count(), 0);
       assert(await by("github-readonly").isChecked());
       assert(await button("测试连接", details).isDisabled());
       assert.equal(
@@ -389,7 +382,7 @@ int main(int argc, char **argv) {
       assert(await ghDetect.isEnabled());
       await ghDetect.click();
       await visible(gh, "gh 尚未登录");
-      await screenshot("clew-polish-07-github-pat.png");
+      await screenshot("clew-polish-07-github-device.png");
     }
     if (id === "google-workspace") {
       await button("重新检测", details).first().click();
@@ -598,10 +591,7 @@ int main(int argc, char **argv) {
   const restored = by("external-plugin-detail");
   await restored.waitFor();
   await visible(restored, "本机待恢复");
-  await visible(
-    area,
-    "本机还没有这个版本的插件。恢复后可查看它的工具和技能。",
-  );
+  await visible(area, "本机还没有这个版本的插件。恢复后可查看它的工具和技能。");
   await principal("恢复插件包");
   assert.equal(
     await area.getByText("未声明 MCP 服务或技能。", { exact: true }).count(),
@@ -668,7 +658,7 @@ int main(int argc, char **argv) {
         rejectedProxyConnections: rejectedConnections.length,
         manualHttpPosts,
         localStdioNeedsRegisteredProject: true,
-        missingGithubPat: true,
+        missingGithubLogin: true,
         importPreviewBeforeUpdateAndNoGrants: true,
         externalLocalPackageUnavailable: true,
       },

@@ -163,7 +163,7 @@ test("isolated sandboxed partition blocks network, popup and permission requests
     assert.deepEqual(answer, { cancel: false });
   }));
 
-test("PAT layout is fixed before loading the private document and cannot be restyled with late IPC", async () =>
+test("Bearer layout is fixed before loading the private document and cannot be restyled with late IPC", async () =>
   fixture(async ({ field, parent, wc: apiContents }) => {
     const apiUrl = apiContents.mainFrame.url;
     assert.match(apiUrl, /credential\.html#inline$/);
@@ -174,9 +174,9 @@ test("PAT layout is fixed before loading the private document and cannot be rest
         completeLoad = resolve;
       }),
     );
-    const pending = field.mount(scope, id, bounds, "pat");
+    const pending = field.mount(scope, id, bounds, "bearer");
     const wc = parent.children[0].webContents;
-    const expected = apiUrl + "-pat";
+    const expected = apiUrl + "-bearer";
     try {
       assert.equal(wc.mainFrame.url, expected);
       assert.equal(parent.children[0].visible, false);

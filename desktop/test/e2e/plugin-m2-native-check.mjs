@@ -109,9 +109,9 @@ try {
     .click();
   await by("settings-page").locator("#cba-settings-tab-mcp").click();
   for (const [id, label, install] of [
-    ["context7", "API Key 可选", "安装并启用"],
-    ["github", "需要 PAT", "安装插件"],
-    ["notion", "OAuth 授权", "安装插件"],
+    ["context7", "免配置查阅最新官方文档和代码示例", "安装并启用"],
+    ["github", "查看仓库、Issue 和 PR", "安装插件"],
+    ["notion", "搜索和读取 Notion 工作区", "安装插件"],
   ]) {
     await card(id).getByText(label, { exact: true }).waitFor();
     await card(id).click();
@@ -137,9 +137,7 @@ try {
   await screenshot("clew-m2-plugin-list.png");
 
   await card("github").click();
-  await by("plugin-key-section")
-    .getByText("GitHub 远程工具", { exact: true })
-    .waitFor();
+  await by("github-device-section").waitFor();
   await by("plugin-gh-section").waitFor();
   assert.equal(await by("plugin-oauth-section").count(), 0);
   const githubOptions = by("plugin-option-section");
@@ -149,17 +147,10 @@ try {
   await by("plugin-gh-section")
     .getByText(/gh 已登录|gh 尚未登录|未找到 gh CLI|无法读取 gh 状态/)
     .waitFor();
-  await action("添加 PAT").click();
-  await detail.locator("[data-protected-key-field]").waitFor();
-  assert.deepEqual(await readInlineCredential("#inline-pat"), {
-    label: "PAT",
-    placeholder: "PAT",
-  });
-
+  await action("登录 GitHub").waitFor();
+  assert.equal(await by("plugin-key-section").count(), 0);
   assert.equal(await page.locator('input[type="password"]').count(), 0);
-  // No credential typed; this snapshot only shows the ready field.
   await screenshot("clew-m2-github-detail.png");
-  await action("取消").click();
   await back();
 
   await card("notion").click();
@@ -193,7 +184,7 @@ try {
         nativeElectron: true,
         actualRust: true,
         listShowsAllThree: true,
-        githubPATPrivateView: true,
+        githubDeviceLogin: true,
         context7APIKeyPrivateView: true,
         notionReadOnlyRoundTrip: true,
         credentialPosted: false,
@@ -204,7 +195,7 @@ try {
     ),
   );
   console.log(
-    "PASS Mac native Clew M2 list, GitHub PAT and gh, Notion OAuth controls and read-only round trip",
+    "PASS Mac native Clew M2 list, GitHub device login and gh, Notion OAuth controls and read-only round trip",
   );
 } finally {
   await app?.close();

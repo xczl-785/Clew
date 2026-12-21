@@ -1,5 +1,5 @@
 //! A GitHub App login owns one protected record. The MCP row holds only a
-//! fresh reference so replacing it invalidates stale connections like a PAT.
+//! fresh reference so replacing it invalidates stale connections.
 use super::*;
 use crate::github_device::{self, Tokens};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -80,7 +80,7 @@ impl McpAuthVault {
     }
 
     fn check_device(&self, device: &Device) -> Result<(), OAuthError> {
-        let row = self.managed_server(device.id, false)?;
+        let row = self.managed_server(device.id, AuthKind::GithubDevice)?;
         if !matches!(row.owner, McpOwner::Plugin(owner) if owner == "github")
             || !matches!(row.transport, McpTransport::BearerHttp(saved) if saved == device.reference)
         {
@@ -303,7 +303,7 @@ mod tests {
         super::super::tests::managed_fixture_server(
             &f,
             id,
-            McpTransport::BearerHttp("mcp-bearer-pat".into()),
+            McpTransport::BearerHttp("mcp-bearer-github-device-replacement".into()),
         );
         assert!(matches!(
             db.device_step(&key, "client", true),

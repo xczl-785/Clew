@@ -385,20 +385,21 @@ impl McpAuthVault {
                     McpOwner::ExternalPlugin(owner) => {
                         self.external_authorized(&snap, doc, id, owner, server)
                     }
-                    _ => self.external_probe.is_none() && server.enabled,
+                    McpOwner::Plugin(owner) => {
+                        self.external_probe.is_none()
+                            && server.enabled
+                            && plugins::by_server(id).is_some_and(|plugin| {
+                                plugin.id == owner && plugin.auth == AuthKind::OptionalKey
+                            })
+                    }
+                    McpOwner::Manual => self.external_probe.is_none() && server.enabled,
                 };
                 admitted
                     && matches!(&server.transport,McpTransport::BearerHttp(saved) if saved == reference)
                     && url::Url::parse(&server.url).is_ok_and(|saved| &saved == url)
             })
             .ok_or(OAuthError::BindingChanged)?;
-        if (matches!(&current.owner, McpOwner::ExternalPlugin(_))
-            || plugins::by_server(id).is_some_and(|plugin| {
-                matches!(plugin.auth, AuthKind::OptionalKey | AuthKind::RequiredKey)
-                    && matches!(&current.owner, McpOwner::Plugin(owner) if owner == plugin.id)
-            }))
-            && self.is_bearer_rejected(id, url.as_str(), reference)?
-        {
+        if !current.owner.is_manual() && self.is_bearer_rejected(id, url.as_str(), reference)? {
             return Err(OAuthError::Required);
         }
         let Some(secret) = SystemCredentials
@@ -443,7 +444,7 @@ impl McpAuthVault {
             .unwrap_or(false)
     }
 
-    fn managed_server(&self, id: &str, oauth: bool) -> Result<McpServerConfig, OAuthError> {
+    fn managed_server(&self, id: &str, auth: AuthKind) -> Result<McpServerConfig, OAuthError> {
         let store = ConfigStore::new(&self.config, None).map_err(|_| OAuthError::Storage)?;
         let snapshot = store.load_unobserved().map_err(|_| OAuthError::Storage)?;
         let doc = snapshot
@@ -462,22 +463,14 @@ impl McpAuthVault {
                             && doc.plugins.enabled(owner)
                             && row.enabled
                             && row.url == plugin.endpoint
-                            && if oauth {
-                                plugin.auth == AuthKind::Oauth
-                            } else {
-                                matches!(plugin.auth, AuthKind::OptionalKey | AuthKind::RequiredKey)
-                            }
+                            && plugin.auth == auth
                     })
             }
             McpOwner::Manual => false,
         };
-        if !admitted
-            || if oauth {
-                !matches!(&row.transport, McpTransport::OAuthHttp(_))
-            } else {
-                !matches!(&row.transport, McpTransport::BearerHttp(_))
-            }
-        {
+        // Each caller checks the exact transport and reference against the
+        // request it sent. A device grant and a static key both use BearerHttp.
+        if !admitted {
             return Err(OAuthError::BindingChanged);
         }
         Ok(row.clone())
@@ -490,7 +483,7 @@ impl McpAuthVault {
         reference: &str,
     ) -> Result<(), OAuthError> {
         let _state = self.lock(id, "state-lock-v1")?.ok_or(OAuthError::Storage)?;
-        let row = self.managed_server(id, false)?;
+        let row = self.managed_server(id, AuthKind::OptionalKey)?;
         if row.url != url.as_str()
             || !matches!(&row.transport, McpTransport::BearerHttp(current) if current == reference)
             || !reference.starts_with("mcp-bearer-")
@@ -516,7 +509,7 @@ impl McpAuthVault {
     ) -> Result<(), OAuthError> {
         let id = binding.server_id();
         let _state = self.lock(id, "state-lock-v1")?.ok_or(OAuthError::Storage)?;
-        let row = self.managed_server(id, true)?;
+        let row = self.managed_server(id, AuthKind::Oauth)?;
         if OAuthBinding::for_server(id, &row)?.as_ref() != Some(binding) {
             return Err(OAuthError::BindingChanged);
         }

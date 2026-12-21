@@ -1,7 +1,7 @@
 //! Transactional merge of the portable desired state, not an install/credential shortcut.
 use super::{
-    Reply, bearer, document, external, guided_receipt, install_package, lifecycle_lock, load,
-    owned, owned_mcp, project, remove_package, save, valid_projection, view,
+    Reply, active_bearer, document, external, guided_receipt, install_package, lifecycle_lock,
+    load, owned, owned_mcp, project, remove_package, save, valid_projection, view,
 };
 use crate::{
     app_config::ConfigFile,
@@ -352,11 +352,11 @@ fn builtin_details(
                     prerequisites.push(Prerequisite::OauthRequired);
                 }
             }
-            AuthKind::RequiredKey | AuthKind::OptionalKey => {
-                let saved = owned_mcp(projected, plugin).and_then(bearer);
+            AuthKind::GithubDevice | AuthKind::OptionalKey => {
+                let saved = owned_mcp(projected, plugin).and_then(|row| active_bearer(plugin, row));
                 if saved.is_some_and(|reference| {
                     vault.bearer_rejected(plugin.server, plugin.endpoint, reference)
-                }) || (plugin.auth == AuthKind::RequiredKey && saved.is_none())
+                }) || (plugin.auth == AuthKind::GithubDevice && saved.is_none())
                 {
                     prerequisites.push(Prerequisite::CredentialsRequired);
                 }

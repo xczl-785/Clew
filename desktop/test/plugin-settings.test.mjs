@@ -332,7 +332,7 @@ test("per-plugin controls: choices are validated against the scoped catalog, and
         ...item,
         id: "github",
         icon: "github",
-        authKind: "requiredKey",
+        authKind: "githubDevice",
         localCli: true,
         options: [
           { id: "readonly", label: "Read only", kind: "toggle", value: true },
@@ -383,12 +383,36 @@ test("per-plugin controls: choices are validated against the scoped catalog, and
   }
 });
 
+test("GitHub supports disconnect but never mounts or saves a manual key", async () => {
+  const { routes, update } = setup();
+  update({
+    ...snapshot,
+    items: [
+      {
+        ...item,
+        id: "github",
+        authKind: "githubDevice",
+        githubDeviceConnected: true,
+      },
+    ],
+  });
+  await assert.rejects(
+    routes.pluginProtectedKeyMount(undefined, revision, "github", "field", {}),
+    /invalid_plugin_request/,
+  );
+  await assert.rejects(
+    routes.pluginsWrite(undefined, revision, "github", "credential_save"),
+    /invalid_plugin_request/,
+  );
+  await routes.pluginsWrite(undefined, revision, "github", "credential_clear");
+});
+
 test("GitHub device sign-in requires the configured built-in and returns only public state", async () => {
   const { routes, update, setOAuth, calls } = setup();
   const github = {
     ...item,
     id: "github",
-    authKind: "requiredKey",
+    authKind: "githubDevice",
     hasCredential: true,
     mcp: {
       ...item.mcp,
@@ -495,7 +519,7 @@ test("M2 status and localized option catalog survive projection without inventin
         ...item,
         id: "github",
         icon: "github",
-        authKind: "requiredKey",
+        authKind: "githubDevice",
         status: "needs_setup",
         mcpStatus: "needs_setup",
         localCli: true,

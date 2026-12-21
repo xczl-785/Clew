@@ -1,5 +1,5 @@
 // Real Electron settings UI; diagnostic IPC replies are controlled fixtures.
-// Does not establish real PAT connectivity or invoke an external business tool.
+// Does not establish real GitHub connectivity or invoke an external business tool.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -134,7 +134,7 @@ try {
         nativeElectron: true,
         entry: "settings/extensions/github/check",
         controlledIpcDiagnostics: true,
-        realPAT: false,
+        realGitHub: false,
         externalBusinessCalls: 0,
         cases: 6,
         pageErrors: errors,

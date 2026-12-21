@@ -39,15 +39,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   保存凭证: ["Save credential", "儲存憑證"],
   "GitHub 远程工具": ["GitHub remote tools", "GitHub 遠端工具"],
   "登录 GitHub": ["Sign in to GitHub", "登入 GitHub"],
-  "切换到 GitHub 登录": ["Switch to GitHub sign-in", "切換至 GitHub 登入"],
-  "安装插件后即可登录 GitHub。": [
-    "Install the plugin to sign in to GitHub.",
-    "安裝外掛程式後即可登入 GitHub。",
-  ],
-  "登录成功后将替换已保存的 PAT。取消登录会保留原凭据。": [
-    "Signing in replaces your saved PAT. Cancelling keeps your current credentials.",
-    "登入成功後會取代已儲存的 PAT。取消登入會保留原本的憑證。",
-  ],
   "记下弹窗中的设备码，前往 GitHub 完成授权。": [
     "Note the device code from the dialog and enter it on GitHub.",
     "記下彈出視窗中的裝置碼，前往 GitHub 完成授權。",
@@ -85,37 +76,10 @@ export const settingsCatalog: Record<string, [string, string]> = {
   ],
   插件工具: ["Plugin tools", "外掛程式工具"],
   配套技能: ["Companion skill", "配套技能"],
-  "请先添加 PAT，再测试连接。": [
-    "Add a PAT before testing the connection.",
-    "請先新增 PAT，再測試連線。",
-  ],
-  "尚未添加 PAT": ["No PAT added", "尚未新增 PAT"],
-  "PAT 已失效": ["PAT expired", "PAT 已失效"],
-  "用个人访问令牌（PAT）连接 GitHub 远程工具（MCP）。在 GitHub 创建细粒度 PAT，只选需要的仓库和权限，再回这里添加。":
-    [
-      "Connect GitHub’s remote tools (MCP) with a personal access token (PAT). Create a fine-grained PAT on GitHub, select only the repositories and permissions you need, then add it here.",
-      "使用個人存取權杖（PAT）連線至 GitHub 遠端工具（MCP）。到 GitHub 建立細緻權限 PAT，只選所需的儲存庫和權限，再回到這裡新增。",
-    ],
-  "在 GitHub 创建 PAT": ["Create a PAT on GitHub", "在 GitHub 建立 PAT"],
-  "无法打开 GitHub。": ["Could not open GitHub.", "無法開啟 GitHub。"],
-  复制创建链接: ["Copy creation link", "複製建立連結"],
-  "安装插件后即可添加 PAT。": [
-    "Install the plugin to add a PAT.",
-    "安裝外掛程式後即可新增 PAT。",
-  ],
-  "PAT 只保存在本机系统凭证库中。": [
-    "Your PAT is stored only in this device’s system credential store.",
-    "PAT 只儲存在本機的系統憑證庫中。",
-  ],
   "备选方式：本机 gh 命令行": [
     "Alternative: local gh CLI",
     "備選方式：本機 gh 命令列",
   ],
-  "不想配置 PAT？已登录的 gh 可在终端配合 GitHub 技能使用，但不能连接上面的远程工具。":
-    [
-      "Prefer not to add a PAT? Use your signed-in gh in the terminal alongside the GitHub skill. It doesn’t connect the remote tools above.",
-      "不想新增 PAT？已登入的 gh 可在終端機搭配 GitHub 技能使用，但不能連線至上方的遠端工具。",
-    ],
   "让 Clew 使用 gh 时，请在对话中说明。受限命令默认断网，可只为这条命令批准联网。":
     [
       "Ask Clew to use gh explicitly. Restricted commands are offline by default; you can approve network access for that command only.",
@@ -131,15 +95,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   ],
   远程工具权限: ["Remote tool permissions", "遠端工具權限"],
   只读模式: ["Read-only mode", "唯讀模式"],
-  "当前只能查看。关闭后，Agent 可创建或编辑 Issue 和 PR，但仍须勾选对应类别，且 PAT 有写入权限。":
-    [
-      "Read only. Turn this off to let the agent create or edit issues and PRs for selected categories when the PAT has write access.",
-      "目前只能查看。關閉後，Agent 可建立或編輯 Issue 和 PR，但仍須勾選對應類別，且 PAT 須有寫入權限。",
-    ],
-  "允许 Agent 创建或编辑 Issue 和 PR；仅限选中的类别，且 PAT 须有写入权限。": [
-    "The agent can create or edit issues and PRs in selected categories when the PAT has write access.",
-    "允許 Agent 建立或編輯 Issue 和 PR；僅限勾選的類別，且 PAT 須有寫入權限。",
-  ],
   可用类别: ["Tool categories", "可用類別"],
   "默认只读。开启写入后，操作仍按当前会话权限处理。": [
     "Read-only by default. Writes follow the current session’s permissions.",
@@ -351,14 +306,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   插件操作: ["Plugin actions", "外掛程式操作"],
   "更多插件操作：": ["More actions: ", "更多外掛程式操作："],
   "查看插件：": ["View plugin: ", "查看外掛程式："],
-  "添加 PAT 后可以测试连接。": [
-    "Add a PAT to test the connection.",
-    "新增 PAT 後即可測試連線。",
-  ],
-  "更换 PAT 后可以测试连接。": [
-    "Replace the PAT to test the connection.",
-    "更換 PAT 後即可測試連線。",
-  ],
   "完成授权后可以测试连接。": [
     "Finish authorization to test the connection.",
     "完成授權後即可測試連線。",
@@ -1562,7 +1509,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "不填也能連線。新增 API Key 可提高限額。",
   ],
   "API Key 可选": ["Optional API key", "API Key 選用"],
-  "需要 PAT": ["PAT required", "需要 PAT"],
   "OAuth 授权": ["OAuth authorization", "OAuth 授權"],
   待配置: ["Setup required", "待設定"],
   授权已失效: ["Authorization expired", "授權已失效"],
@@ -1571,8 +1517,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "授權已失效，請重新授權。",
   ],
   本机授权不可用: ["Local authorization unavailable", "本機授權無法使用"],
-  "个人访问令牌（PAT）": ["Personal access token (PAT)", "個人存取權杖（PAT）"],
-  "已保存 PAT": ["PAT saved", "已儲存 PAT"],
   尚未检查: ["Not checked", "尚未檢查"],
   "未找到 gh CLI": ["gh CLI not found", "找不到 gh CLI"],
   "gh 尚未登录": ["gh not signed in", "gh 尚未登入"],
@@ -1593,8 +1537,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   断开授权: ["Disconnect authorization", "中斷授權"],
   插件选项: ["Plugin options", "外掛選項"],
   安装插件: ["Install plugin", "安裝外掛"],
-  "已移除 PAT。": ["PAT removed.", "已移除 PAT。"],
-  "PAT 已保存。": ["PAT saved.", "PAT 已儲存。"],
   "插件选项已保存。": ["Plugin options saved.", "外掛選項已儲存。"],
   "已断开授权。": ["Authorization disconnected.", "已中斷授權。"],
   "已完成授权。": ["Authorization complete.", "已完成授權。"],

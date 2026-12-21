@@ -534,36 +534,54 @@ fn managed_oauth_late_401_never_expires_same_epoch_rotated_access() {
 
 #[cfg(any(target_os = "macos", windows))]
 #[test]
+fn github_legacy_static_reference_cannot_resolve_or_mark_device_credentials() {
+    let f = Fixture::new();
+    let id = "clew_github";
+    let reference = "mcp-bearer-old-fixture";
+    let (row, _) = managed_fixture_server(&f, id, McpTransport::BearerHttp(reference.into()));
+    let url = url::Url::parse(&row.url).unwrap();
+    assert!(matches!(
+        f.vault.resolve_bearer(id, &url, reference),
+        Err(OAuthError::BindingChanged)
+    ));
+    assert_eq!(
+        f.vault.mark_bearer_rejected(id, &url, reference),
+        Err(OAuthError::BindingChanged)
+    );
+    assert_eq!(f.memory.reads.load(Ordering::Relaxed), 0);
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[test]
 fn managed_bearer_401_marks_only_exact_reference_without_reading_native_secret() {
-    for id in ["clew_github", "clew_context7"] {
-        let f = Fixture::new();
-        let old = "mcp-bearer-old-fixture";
-        let new = "mcp-bearer-new-fixture";
-        let (row, _) = managed_fixture_server(&f, id, McpTransport::BearerHttp(old.into()));
-        let url = url::Url::parse(&row.url).unwrap();
-        f.vault.mark_bearer_rejected(id, &url, old).unwrap();
-        assert!(f.vault.bearer_rejected(id, &row.url, old));
-        assert!(!f.vault.bearer_rejected(id, &row.url, new));
-        assert!(
-            !f.vault
-                .bearer_rejected(id, "https://other.example.test/mcp/", old)
-        );
-        assert!(matches!(
-            f.vault.resolve_bearer(id, &url, old),
-            Err(OAuthError::Required)
-        ));
+    let id = "clew_context7";
+    let f = Fixture::new();
+    let old = "mcp-bearer-old-fixture";
+    let new = "mcp-bearer-new-fixture";
+    let (row, _) = managed_fixture_server(&f, id, McpTransport::BearerHttp(old.into()));
+    let url = url::Url::parse(&row.url).unwrap();
+    f.vault.mark_bearer_rejected(id, &url, old).unwrap();
+    assert!(f.vault.bearer_rejected(id, &row.url, old));
+    assert!(!f.vault.bearer_rejected(id, &row.url, new));
+    assert!(
+        !f.vault
+            .bearer_rejected(id, "https://other.example.test/mcp/", old)
+    );
+    assert!(matches!(
+        f.vault.resolve_bearer(id, &url, old),
+        Err(OAuthError::Required)
+    ));
 
-        managed_fixture_server(&f, id, McpTransport::BearerHttp(new.into()));
-        assert_eq!(
-            f.vault.mark_bearer_rejected(id, &url, old),
-            Err(OAuthError::BindingChanged)
-        );
-        assert!(!f.vault.bearer_rejected(id, &row.url, new));
-        assert_eq!(f.memory.reads.load(Ordering::Relaxed), 0);
+    managed_fixture_server(&f, id, McpTransport::BearerHttp(new.into()));
+    assert_eq!(
+        f.vault.mark_bearer_rejected(id, &url, old),
+        Err(OAuthError::BindingChanged)
+    );
+    assert!(!f.vault.bearer_rejected(id, &row.url, new));
+    assert_eq!(f.memory.reads.load(Ordering::Relaxed), 0);
 
-        let marker = fs::read_to_string(f.vault.fence_path(id)).unwrap();
-        assert!(!marker.contains(old) && !marker.contains(&row.url));
-    }
+    let marker = fs::read_to_string(f.vault.fence_path(id)).unwrap();
+    assert!(!marker.contains(old) && !marker.contains(&row.url));
 }
 
 #[cfg(any(target_os = "macos", windows))]

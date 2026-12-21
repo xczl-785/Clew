@@ -15,7 +15,7 @@ the Manage menu stay available in either filter.
 | Built-in package | Service | Default access |
 | --- | --- | --- |
 | Context7 | Optional API Key; anonymous access when no key is saved | The two named documentation tools only |
-| GitHub | GitHub App device login when configured, or a protected PAT | Read-only; repositories, issues and pull requests toolsets |
+| GitHub | GitHub App device login | Read-only; repositories, issues and pull requests toolsets |
 | Notion | Browser OAuth with PKCE; no manually entered key | Read-only Notion tools |
 | Google Workspace | Explicit setup for your locally installed official `gwscli` | Search/read Drive files and Gmail threads; optional writes are off by default and controlled per service |
 
@@ -47,15 +47,13 @@ login first and use `user:<login>` in `search_repositories`. This search covers
 repositories owned by the account and visible to the connection. It does not
 enumerate the app installation or include every organization repository.
 
-### Personal access token and local CLI
+### GitHub permissions and local CLI
 
-To use a PAT for **GitHub remote tools**, create a
-[fine-grained personal access token](https://github.com/settings/personal-access-tokens/new)
-on GitHub, select the repositories and permissions needed, then add the token in
-the plugin. The plugin saves it in the system credential store. Read-only is on
-by default; turning it off allows supported Issue and PR edits for the selected
-tool groups if the token has write access. GitHub’s own account and organization
-policies still apply. The tool groups and read-only switch scope the explicit
+Sign in again if you previously used a personal access token. Clew ignores
+the old credential and removes its local reference after successful login.
+Read-only is on by default. Turning it off allows supported Issue and PR edits
+for selected tool groups when both the app and account have write access.
+The tool groups and read-only switch scope the explicit
 local tool list and the [GitHub request headers](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md#optional-headers).
 
 Prefer plugin tools for repository, issue and PR work, local git for branch,
@@ -279,4 +277,4 @@ See the [MCP contract](../contracts/MCP_CONTRACT.md), the
 
 ### GitHub 工具 Schema 与检查诊断
 
-GitHub 远程 MCP 沿用通用离线 Schema 编译器，不为 GitHub 特判放行，也不要求安装 Node/Go。工具白名单、readonly/toolsets 请求头和受保护 PAT 存取不变。连接检查的认证拒绝、网络/代理失败、工具名未匹配、全部 Schema 不兼容分别显示原因；部分已选工具不兼容时保留其他工具并列出排除名称及原因/路径。检查本身只初始化和列目录，不发业务调用。运行期持有相同编译规则，在审批前和发送前校验参数；Skill 和本机 gh 不是远程 MCP 成功的替代证明。Schema 边界与实证范围见 [MCP-002](mcp-client.md#mcp-002-探测目录与调用归同一接入)。
+GitHub 远程 MCP 沿用通用离线 Schema 编译器，不为 GitHub 特判放行，也不要求安装 Node/Go。工具白名单和 readonly/toolsets 请求头不变。连接检查的认证拒绝、网络/代理失败、工具名未匹配、全部 Schema 不兼容分别显示原因；部分已选工具不兼容时保留其他工具并列出排除名称及原因/路径。检查本身只初始化和列目录，不发业务调用。运行期持有相同编译规则，在审批前和发送前校验参数；Skill 和本机 gh 不是远程 MCP 成功的替代证明。Schema 边界与实证范围见 [MCP-002](mcp-client.md#mcp-002-探测目录与调用归同一接入)。

@@ -49,7 +49,7 @@ type DetailAction = PluginAction | "probe_gh";
 
 const authLabels = {
   optionalKey: "API Key 可选",
-  requiredKey: "需要 PAT",
+  githubDevice: "登录 GitHub",
   oauth: "OAuth 授权",
   guidedCli: "本机 CLI",
   none: "外部插件",
@@ -82,7 +82,6 @@ const catalogSummary = (plugin: Plugin) =>
     ? st(catalogSummaries[plugin.id]!)
     : pluginCopy(plugin);
 
-const GITHUB_PAT_URL = "https://github.com/settings/personal-access-tokens/new";
 const builtinCapabilities: Record<string, [tools: string, skill: string]> = {
   context7: ["文档查询", "文档查阅指南"],
   github: ["GitHub 远程工具", "GitHub 工作流技能"],
@@ -201,7 +200,11 @@ function ActionResult({
 
 const lifecycleActions = ["install", "enable", "disable", "uninstall"] as const;
 const credentialActions = ["credential_save", "credential_clear"] as const;
-const authorizeActions = ["authorize", "oauth_disconnect"] as const;
+const authorizeActions = [
+  "authorize",
+  "oauth_disconnect",
+  "credential_clear",
+] as const;
 
 function checkMessage(plugin?: Plugin) {
   if (plugin?.guided) {
@@ -215,13 +218,7 @@ function checkMessage(plugin?: Plugin) {
     plugin?.diagnostic === "plugin_credential_required" ||
     plugin?.status === "needs_setup"
   )
-    return st(
-      plugin?.id === "github" &&
-        !plugin.githubDeviceLogin &&
-        !plugin.githubDeviceConnected
-        ? "请先添加 PAT，再测试连接。"
-        : "请先登录服务，再测试连接。",
-    );
+    return st("请先登录服务，再测试连接。");
   if (plugin?.status === "auth_expired") return st("授权已失效，请重新授权。");
   if (plugin?.diagnostic === "plugin_mcp_owner_conflict")
     return st("同名的手动 MCP 服务仍在使用。没有修改该服务。");
@@ -283,8 +280,7 @@ function PluginDetails({
   const github = plugin.id === "github";
   const githubLogin = github && !!plugin.githubDeviceLogin;
   const githubConnected = github && !!plugin.githubDeviceConnected;
-  const required = plugin.authKind === "requiredKey";
-  const credentialName = required ? "PAT" : "API Key";
+  const credentialName = "API Key";
   const oauth = plugin.authKind === "oauth";
   const guided = plugin.guided;
   const guidedEnabled = (service: "drive" | "gmail") =>
@@ -302,23 +298,18 @@ function PluginDetails({
     scopeInsufficient: "写入权限不足",
   } as const;
   const connected =
-    (plugin.authorization === "authorized" ||
-      (plugin.authorization === undefined && plugin.hasCredential)) &&
+    (github
+      ? githubConnected
+      : plugin.authorization === "authorized" ||
+        (plugin.authorization === undefined && plugin.hasCredential)) &&
     plugin.status !== "auth_expired";
   const expired =
     plugin.authorization === "expired" || plugin.status === "auth_expired";
-  const oauthUnavailable = plugin.authorization === "unavailable";
+  const oauthUnavailable =
+    plugin.authorization === "unavailable" ||
+    (github && !githubLogin && !githubConnected);
   const checkBlocked =
-    required &&
-    !githubLogin &&
-    !githubConnected &&
-    (!plugin.hasCredential || expired)
-      ? expired
-        ? "更换 PAT 后可以测试连接。"
-        : "添加 PAT 后可以测试连接。"
-      : (oauth || githubLogin || githubConnected) && !connected
-        ? "完成授权后可以测试连接。"
-        : undefined;
+    (oauth || github) && !connected ? "完成授权后可以测试连接。" : undefined;
   const checkOutcome = outcome?.action === "check" ? outcome : undefined;
   const canCheckGuided = plugin.installed && plugin.enabled && !pending;
   const canStartOAuth =
@@ -338,7 +329,6 @@ function PluginDetails({
   const ghStatus = plugin.localCli
     ? (plugin.ghStatus ?? "notChecked")
     : undefined;
-  const [patLinkError, setPatLinkError] = useState(false);
   const [editingKey, setEditingKey] = useState(false);
   const [hasDraft, setHasDraft] = useState(false);
   const [confirmUninstall, setConfirmUninstall] = useState(initialUninstall);
@@ -487,7 +477,7 @@ function PluginDetails({
         <ActionResult result={checkOutcome} actions={["check"]} />
       )}
 
-      {(githubLogin || githubConnected) && plugin.installed && (
+      {github && plugin.installed && (
         <section
           className="cba-settings-area"
           data-testid="github-device-section"
@@ -495,21 +485,14 @@ function PluginDetails({
           <h3>{st("登录 GitHub")}</h3>
           <div className="cba-settings-card cba-settings-row">
             <div className="cba-settings-row-copy">
-              <div className="cba-settings-row-title">
-                {st(
-                  !authorizing && !githubConnected && plugin.hasCredential
-                    ? "已保存 PAT"
-                    : authTitle,
-                )}
-              </div>
+              <div className="cba-settings-row-title">{st(authTitle)}</div>
               <p className="cba-settings-row-description">
-                {st(
-                  githubConnected && (!expired || !githubLogin)
-                    ? "通过系统浏览器授权，可在此断开。"
-                    : plugin.hasCredential && !githubConnected
-                      ? "登录成功后将替换已保存的 PAT。取消登录会保留原凭据。"
+                {!oauthUnavailable &&
+                  st(
+                    connected
+                      ? "通过系统浏览器授权，可在此断开。"
                       : "记下弹窗中的设备码，前往 GitHub 完成授权。",
-                )}
+                  )}
               </p>
             </div>
             <div className="cba-settings-row-control">
@@ -530,13 +513,7 @@ function PluginDetails({
                       disabled={!plugin.enabled || pending || editingKey}
                       onClick={authorize}
                     >
-                      {st(
-                        githubConnected
-                          ? "重新连接"
-                          : plugin.hasCredential
-                            ? "切换到 GitHub 登录"
-                            : "登录 GitHub",
-                      )}
+                      {st(githubConnected ? "重新连接" : "登录 GitHub")}
                     </button>
                   )}
                   {githubConnected && (
@@ -557,83 +534,24 @@ function PluginDetails({
         </section>
       )}
 
-      {!oauth && !guided && !githubConnected && (
+      {plugin.authKind === "optionalKey" && (
         <section className="cba-settings-area" data-testid="plugin-key-section">
-          <h3>
-            {st(
-              github
-                ? "GitHub 远程工具"
-                : required
-                  ? "个人访问令牌（PAT）"
-                  : "API Key（可选）",
-            )}
-          </h3>
+          <h3>{st("API Key（可选）")}</h3>
           <div className="cba-settings-card cba-settings-group">
             <div className="cba-settings-row">
               <div className="cba-settings-row-copy">
-                <div
-                  className="cba-settings-row-title"
-                  data-testid={github ? "github-remote-status" : undefined}
-                >
-                  {st(
-                    github && expired
-                      ? "PAT 已失效"
-                      : plugin.hasCredential
-                        ? required
-                          ? "已保存 PAT"
-                          : "已保存 API Key"
-                        : required
-                          ? "尚未添加 PAT"
-                          : "使用匿名连接",
-                  )}
+                <div className="cba-settings-row-title">
+                  {st(plugin.hasCredential ? "已保存 API Key" : "使用匿名连接")}
                 </div>
                 <p className="cba-settings-row-description">
-                  {st(
-                    required
-                      ? "用个人访问令牌（PAT）连接 GitHub 远程工具（MCP）。在 GitHub 创建细粒度 PAT，只选需要的仓库和权限，再回这里添加。"
-                      : "不填也能连接。添加 API Key 可提高限额。",
-                  )}
+                  {st("不填也能连接。添加 API Key 可提高限额。")}
                 </p>
-                {github && (
-                  <div className="clew-plugin-provider-actions">
-                    <button
-                      className="clew-plugin-guide-link"
-                      type="button"
-                      title={GITHUB_PAT_URL}
-                      data-testid="github-pat-create"
-                      onClick={() => {
-                        setPatLinkError(false);
-                        void api
-                          .openWebLink(GITHUB_PAT_URL)
-                          .catch(() => setPatLinkError(true));
-                      }}
-                    >
-                      {st("在 GitHub 创建 PAT")}
-                    </button>
-                    {patLinkError && (
-                      <span className="clew-plugin-guide-copy">
-                        <span role="status">{st("无法打开 GitHub。")}</span>
-                        <CopyText
-                          text={GITHUB_PAT_URL}
-                          label={st("复制创建链接")}
-                          compact
-                        />
-                      </span>
-                    )}
-                  </div>
-                )}
               </div>
               {plugin.installed && !editingKey && (
                 <div className="cba-settings-row-control">
                   <button
                     type="button"
-                    className={
-                      required &&
-                      !githubLogin &&
-                      (!plugin.hasCredential || expired)
-                        ? "cba-settings-primary"
-                        : "cba-settings-secondary"
-                    }
+                    className="cba-settings-secondary"
                     disabled={pending}
                     onClick={() => setEditingKey(true)}
                   >
@@ -653,30 +571,6 @@ function PluginDetails({
                 </div>
               )}
             </div>
-            {github && !plugin.installed && !plugin.cleanupPending && (
-              <div className="cba-settings-row clew-plugin-key">
-                <p className="cba-settings-row-description">
-                  {st(
-                    githubLogin
-                      ? "安装插件后即可登录 GitHub。"
-                      : "安装插件后即可添加 PAT。",
-                  )}
-                </p>
-                <button
-                  type="button"
-                  className="cba-settings-primary"
-                  disabled={pending}
-                  onClick={() => void action("install")}
-                >
-                  {st(
-                    outcome?.action === "install" && outcome.phase === "working"
-                      ? "正在安装…"
-                      : "安装插件",
-                  )}
-                </button>
-                <ActionResult result={outcome} actions={["install"]} />
-              </div>
-            )}
             {editingKey && plugin.installed && (
               <form
                 className="clew-plugin-key"
@@ -687,15 +581,9 @@ function PluginDetails({
                     api={protectedAPI}
                     version={version}
                     draft={{ serviceId: plugin.id }}
-                    pat={required}
                     disabled={pending}
                     onChange={setHasDraft}
                   />
-                  {github && (
-                    <p className="cba-settings-row-description">
-                      {st("PAT 只保存在本机系统凭证库中。")}
-                    </p>
-                  )}
                 </div>
                 <div className="clew-plugin-actions">
                   <button
@@ -734,9 +622,7 @@ function PluginDetails({
               </div>
               <p className="cba-settings-row-description">
                 {st(
-                  githubLogin || githubConnected
-                    ? "gh 与插件独立登录。插件登录或断开不会更改本机 gh 的账号。"
-                    : "不想配置 PAT？已登录的 gh 可在终端配合 GitHub 技能使用，但不能连接上面的远程工具。",
+                  "gh 与插件独立登录。插件登录或断开不会更改本机 gh 的账号。",
                 )}
               </p>
               <p className="cba-settings-row-description">
@@ -835,17 +721,7 @@ function PluginDetails({
               </p>
             </div>
             <Badge
-              text={
-                github &&
-                !githubLogin &&
-                !githubConnected &&
-                plugin.mcpStatus === "needs_setup" &&
-                !plugin.hasCredential
-                  ? "需要 PAT"
-                  : plugin.installed
-                    ? mcpStates[plugin.mcpStatus]
-                    : "未安装"
-              }
+              text={plugin.installed ? mcpStates[plugin.mcpStatus] : "未安装"}
               positive={["connected", "ready"].includes(plugin.mcpStatus)}
               warning={["error", "needs_setup", "auth_expired"].includes(
                 plugin.mcpStatus,
@@ -957,11 +833,7 @@ function PluginDetails({
                     {github && option.id === "readonly" ? (
                       <p className="cba-settings-row-description">
                         {st(
-                          githubLogin || githubConnected
-                            ? "关闭只读后，Agent 可在所选类别内创建或编辑 Issue 和 PR，仍需 GitHub 授予相应写入权限。"
-                            : option.value
-                              ? "当前只能查看。关闭后，Agent 可创建或编辑 Issue 和 PR，但仍须勾选对应类别，且 PAT 有写入权限。"
-                              : "允许 Agent 创建或编辑 Issue 和 PR；仅限选中的类别，且 PAT 须有写入权限。",
+                          "关闭只读后，Agent 可在所选类别内创建或编辑 Issue 和 PR，仍需 GitHub 授予相应写入权限。",
                         )}
                       </p>
                     ) : (
@@ -1186,14 +1058,10 @@ function PluginDetails({
         {!confirmUninstall && (
           <ActionResult
             result={outcome}
-            actions={
-              guided || (github && !plugin.installed)
-                ? ["enable", "disable"]
-                : lifecycleActions
-            }
+            actions={guided ? ["enable", "disable"] : lifecycleActions}
           />
         )}
-        {(plugin.cleanupPending || guided || github) &&
+        {(plugin.cleanupPending || guided) &&
         !plugin.installed ? null : !plugin.installed ? (
           <button
             type="button"
@@ -1560,15 +1428,11 @@ export function ExtensionSettings({
                 ? "插件已停用，本机登录不受影响。"
                 : "插件已停用。保存的凭证已保留。",
               uninstall: "插件已卸载。",
-              credential_save:
-                item.authKind === "requiredKey"
-                  ? "PAT 已保存。"
-                  : "API Key 已保存。",
-              credential_clear: item.githubDeviceConnected
-                ? "已断开授权。"
-                : item.authKind === "optionalKey"
+              credential_save: "API Key 已保存。",
+              credential_clear:
+                item.authKind === "optionalKey"
                   ? "已移除 API Key，将使用匿名连接。"
-                  : "已移除 PAT。",
+                  : "已断开授权。",
               set_options: "插件选项已保存。",
               oauth_disconnect: "已断开授权。",
             }[kind],

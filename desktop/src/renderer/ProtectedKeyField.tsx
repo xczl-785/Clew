@@ -45,7 +45,6 @@ export function ProtectedKeyField({
   draft,
   onChange,
   disabled = false,
-  pat = false,
   bearer = false,
 }: {
   api: ProtectedKeyFieldAPI;
@@ -54,7 +53,6 @@ export function ProtectedKeyField({
   draft: ProtectedKeyDraft;
   onChange?: (hasValue: boolean) => void;
   disabled?: boolean;
-  pat?: boolean;
   bearer?: boolean;
 }) {
   useLanguage();
@@ -279,7 +277,7 @@ export function ProtectedKeyField({
       data-state={state}
       data-protected-key-field="true"
       role="group"
-      aria-label={bearer ? "Bearer token" : pat ? "PAT" : "API Key"}
+      aria-label={bearer ? "Bearer token" : "API Key"}
       aria-busy={state === "loading"}
       aria-disabled={disabled || state !== "ready"}
       tabIndex={disabled ? -1 : 0}
@@ -297,9 +295,7 @@ export function ProtectedKeyField({
               ? st("准备输入…")
               : bearer
                 ? "Bearer token"
-                : pat
-                  ? "PAT"
-                  : "sk-..."}
+                : "sk-..."}
       </span>
     </div>
   );

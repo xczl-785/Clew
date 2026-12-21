@@ -13,7 +13,7 @@
 本机插件 M0–M4 已进入主线。
 包含 Context7、GitHub、Notion 和 Google Workspace（Drive/Gmail）本机 CLI；Google 默认只读，可分别开启已授权的服务写入。Windows 原生 OAuth 以及 M4 仍需覆盖 Windows 端到端实测。实际平台能力与配置入口见
 [本机扩展与插件](capabilities/local-plugins.md)。M4 增加外部包预览/安装、逐项工具授权和本机期望状态迁移。[公共 CIMD](https://xczl-785.github.io/Clew/oauth/client-metadata.json) 已上线并接入本地及发行构建。
-GitHub 设备登录已配置公开 Client ID，已验证 GitHub 可签发设备码。Notion 与 GitHub 真实授权验收见 [Deferred](DEFERRED.md#插件体系后续阶段)。
+内置 GitHub 仅支持设备登录。切换前的真实会话已验证账号、公开和私有仓库目录、分支、提交、Issue #2 创建至关闭及历史 PR 读取，未辨识该会话凭据来源。Notion 与 GitHub 真实授权验收见 [Deferred](DEFERRED.md#插件体系后续阶段)。
 
 本轮插件列表已按内置固定网格与独立外部分区调整；Windows 裸代理地址、
 SOCKS 路由和手动 HTTP/Bearer MCP 代理已补齐。内置/外部 MCP 与 OAuth 后端
@@ -25,7 +25,7 @@ Windows 原生网络体验与真实 OAuth 帐号流程仍待 LC 复验，自动�
 全局插件与 CLI 状态检测无需登记项目；Google 就绪检测仍禁网，STDIO 仍要登记项目且受文件系统沙箱约束。
 网页联网操作保留 Ask／Auto 审批，与命令联网设置无关；受限 Shell 命令仍默认禁网。
 
-GitHub 工具 Schema 已改为通用离线编译与逐工具降级，不再用小关键字白名单误拒标准约束和注释。公开上游 23 项快照、默认 12 项本地 HTTP 目录/参数回放与桌面诊断夹具已覆盖；这不替代真实 PAT、Windows 与模型供应商联机复验。边界见 [通用 MCP](capabilities/mcp-client.md)。
+GitHub 工具 Schema 已改为通用离线编译与逐工具降级，不再用小关键字白名单误拒标准约束和注释。公开上游 23 项快照、默认 12 项本地 HTTP 目录/参数回放与桌面诊断夹具已覆盖；这不替代真实账号、Windows 与模型供应商联机复验。边界见 [通用 MCP](capabilities/mcp-client.md)。
 
 ## 接手入口
 

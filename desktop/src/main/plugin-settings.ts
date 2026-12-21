@@ -74,7 +74,7 @@ const skillStates = [
 ] as const;
 const authKinds = [
   "optionalKey",
-  "requiredKey",
+  "githubDevice",
   "oauth",
   "guidedCli",
   "none",
@@ -265,7 +265,7 @@ function visibleGuidedSetup(value: unknown): GuidedCliSetup {
 }
 
 const usesProtectedKey = (kind: PluginSettings["items"][number]["authKind"]) =>
-  kind === "optionalKey" || kind === "requiredKey";
+  kind === "optionalKey";
 
 function visibleToolDiagnostics(raw: unknown) {
   if (!Array.isArray(raw) || raw.length > 32) throw invalid();
@@ -347,7 +347,7 @@ export function visiblePluginSnapshot(raw: unknown): PluginSettings {
           ...(item.localCli === undefined
             ? {}
             : { localCli: flag(item.localCli) }),
-          ...(item.id === "github" && authKind === "requiredKey"
+          ...(item.id === "github" && authKind === "githubDevice"
             ? {
                 ...(item.githubDeviceLogin === true
                   ? { githubDeviceLogin: true }
@@ -517,7 +517,7 @@ export function createPluginSettingsHandlers(deps: Options) {
         version = text(revision, 256),
         pluginId = id(rawId);
       const item = await installed(owner, version, pluginId);
-      if (!item.localCli || item.authKind !== "requiredKey") throw invalid();
+      if (!item.localCli || item.authKind !== "githubDevice") throw invalid();
       const excludedRepos = deps.cliExcludedRepos();
       const result = record(
         await deps.query({
@@ -599,12 +599,7 @@ export function createPluginSettingsHandlers(deps: Options) {
       // The existing native WebContents validates field identity and viewport bounds.
       return deps
         .protectedInput()
-        .mount(
-          scope(version, pluginId),
-          fieldId,
-          bounds,
-          item.authKind === "requiredKey" ? "pat" : "apiKey",
-        );
+        .mount(scope(version, pluginId), fieldId, bounds, "apiKey");
     },
   };
 }

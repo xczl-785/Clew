@@ -177,10 +177,10 @@ try {
     .click();
   await by("settings-page").locator("#cba-settings-tab-mcp").click();
   for (const [id, label] of [
-    ["context7", "API Key 可选"],
-    ["github", "需要 PAT"],
-    ["notion", "OAuth 授权"],
-    ["google-workspace", "本机 CLI"],
+    ["context7", "免配置查阅最新官方文档和代码示例"],
+    ["github", "查看仓库、Issue 和 PR"],
+    ["notion", "搜索和读取 Notion 工作区"],
+    ["google-workspace", "搜索和读取 Drive 文件与 Gmail 邮件"],
   ])
     await card(id).getByText(label, { exact: true }).waitFor();
   await screenshot("clew-m3-plugin-list.png");

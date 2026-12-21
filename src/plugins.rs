@@ -24,7 +24,7 @@ const MCP_SCHEMA: &str = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.jso
 #[serde(rename_all = "camelCase")]
 pub enum AuthKind {
     OptionalKey,
-    RequiredKey,
+    GithubDevice,
     Oauth,
     GuidedCli,
 }
@@ -117,7 +117,7 @@ pub static CATALOG: &[Builtin] = &[
         homepage: "https://github.com",
         server: "clew_github",
         endpoint: "https://api.githubcopilot.com/mcp/",
-        auth: AuthKind::RequiredKey,
+        auth: AuthKind::GithubDevice,
         settings: SettingsKind::GitHub,
         local_cli: true,
         skill: "github-workflow",
