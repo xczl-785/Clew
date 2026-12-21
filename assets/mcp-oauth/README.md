@@ -1,9 +1,12 @@
 # Clew MCP OAuth client metadata
 
 The [published client identity](https://xczl-785.github.io/Clew/oauth/client-metadata.json)
-is a public JSON document. The [repository copy](client-metadata.json) must
-match the file at `oauth/client-metadata.json` on the independent `gh-pages`
-branch. Only publish that document, never credentials or local settings.
+is a public JSON document. The [Pages workflow](../../.github/workflows/oauth-pages.yml)
+publishes only [client-metadata.json](client-metadata.json) from `master` at
+`oauth/client-metadata.json` when the document or workflow changes. To republish
+the current version, run **Publish OAuth client metadata** from Actions on
+`master`. Keep Pages set to GitHub Actions and restrict the `github-pages`
+environment to `master`. Never include credentials or local settings.
 After any change, verify a direct HTTPS 200 response, JSON content type,
 identical bytes and a `client_id` equal to the exact document URL.
 
