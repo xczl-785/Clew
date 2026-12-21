@@ -2,6 +2,7 @@ import type {
   McpDestination,
   McpEdit,
   McpProbeReport,
+  McpRuntimeStatus,
   McpSettings,
 } from "../shared.ts";
 import type { McpBrowserHandoff, McpProbeFlight } from "./transport.ts";
@@ -88,7 +89,12 @@ function boolean(value: unknown): boolean {
   return value;
 }
 function tools(value: unknown): string[] {
-  return list(value, 32, (entry) => name(entry, 128));
+  return list(value, 32, toolName);
+}
+function toolName(value: unknown) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_.-]{1,128}$/.test(value))
+    throw invalid();
+  return value;
 }
 function envName(value: unknown): string {
   const entry = literal(value, 128);
@@ -243,6 +249,65 @@ function visibleSnapshot(raw: unknown): McpSettings {
     throw Error("invalid_data_reply");
   }
 }
+export function visibleMcpRuntimeStatus(raw: unknown): McpRuntimeStatus {
+  const status = record(raw);
+  const code = (value: unknown) => {
+    if (typeof value !== "string" || !/^Mcp[A-Za-z0-9]{1,80}$/.test(value))
+      throw Error("invalid_mcp_runtime_status");
+    return value;
+  };
+  switch (status.state) {
+    case "inactive":
+    case "pending":
+    case "refreshing":
+    case "ready":
+      return { state: status.state };
+    case "partial": {
+      const entries = Object.entries(record(status.serverErrors));
+      if (!entries.length) throw Error("invalid_mcp_runtime_status");
+      return {
+        state: "partial",
+        serverErrors: Object.fromEntries(
+          entries.map(([id, error]) => [name(id), code(error)]),
+        ),
+      };
+    }
+    case "failed":
+      return { state: "failed", code: code(status.code) };
+    default:
+      throw Error("invalid_mcp_runtime_status");
+  }
+}
+export function visibleMcpProbeTools(raw: unknown): McpProbeReport["tools"] {
+  return list(raw, 256, (entry) => {
+    const tool = record(entry);
+    if (
+      tool.description != null &&
+      (typeof tool.description !== "string" ||
+        Buffer.byteLength(tool.description) > 2048)
+    )
+      throw invalid();
+    return {
+      name: toolName(tool.name),
+      schemaSupported: boolean(tool.schemaSupported),
+      ...(tool.description == null
+        ? {}
+        : {
+            description: tool.description
+              .replace(/[\p{Cc}\p{Cf}]/gu, " ")
+              .trim(),
+          }),
+      ...(tool.schemaDiagnostic == null
+        ? {}
+        : {
+            schemaDiagnostic: {
+              code: name(record(tool.schemaDiagnostic).code, 80),
+              path: literal(record(tool.schemaDiagnostic).path, 1024, true),
+            },
+          }),
+    };
+  });
+}
 function visibleReport(raw: unknown): McpProbeReport {
   try {
     const v = record(raw);
@@ -264,21 +329,7 @@ function visibleReport(raw: unknown): McpProbeReport {
           !/^(?:Mcp|OAuth)[A-Za-z0-9]{1,80}$/.test(code)))
     )
       throw invalid();
-    const visibleTools = list(v.tools, 256, (entry) => {
-      const tool = record(entry);
-      return {
-        name: name(tool.name, 128),
-        schemaSupported: boolean(tool.schemaSupported),
-        ...(tool.schemaDiagnostic == null
-          ? {}
-          : {
-              schemaDiagnostic: {
-                code: name(record(tool.schemaDiagnostic).code, 80),
-                path: literal(record(tool.schemaDiagnostic).path, 1024, true),
-              },
-            }),
-      };
-    });
+    const visibleTools = visibleMcpProbeTools(v.tools);
     if (
       status === "available"
         ? code !== null ||

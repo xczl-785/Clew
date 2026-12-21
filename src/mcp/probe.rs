@@ -19,6 +19,8 @@ use tokio::runtime::Handle;
 #[serde(rename_all = "camelCase")]
 pub struct McpProbeTool {
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub schema_supported: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schema_diagnostic: Option<schema::SchemaDiagnostic>,
@@ -196,7 +198,7 @@ impl McpSession {
         let inspect = async {
             let negotiated = connection.initialize().await?;
             let tools = if negotiated.tools {
-                collect_listing(&connection, negotiated.bytes, &endpoint.allowed).await?
+                collect_listing(&connection, negotiated.bytes).await?
             } else {
                 Vec::new()
             };
@@ -226,6 +228,7 @@ impl McpSession {
                                 .err();
                         McpProbeTool {
                             name: tool.name.to_string(),
+                            description: tool.description.map(|s| s.to_string()),
                             schema_supported: schema_diagnostic.is_none(),
                             schema_diagnostic,
                         }

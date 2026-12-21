@@ -14,6 +14,7 @@ mcp-panel-resources-allowed = Resource access allowed in settings
 mcp-panel-state-inactive = No MCP servers are enabled in this session.
 mcp-panel-state-pending = This session will try to load the saved configuration on the next turn.
 mcp-panel-state-refreshing = This session is refreshing its MCP tool catalog.
+mcp-panel-state-partial = Some MCP tools are unavailable.
 mcp-panel-state-ready = MCP is connected and the runtime tool catalog has been updated.
 mcp-panel-state-failed = This session could not refresh its MCP tool catalog.
 mcp-panel-no-probe = This view does not start servers or test connections.

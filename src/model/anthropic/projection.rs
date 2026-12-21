@@ -137,7 +137,14 @@ pub(super) fn messages(
             ),
             Entry::Host(text) | Entry::User(text) => wire.text("user", text),
             Entry::ProjectRule(rule) => wire.text("user", rule.text().to_owned()),
-            Entry::ToolCatalog { .. } => {} // The adapter declares the complete current top-level list.
+            Entry::ToolCatalog { delta, .. } => {
+                // A resumed Chat window can retain its dispatch tool across a provider change.
+                if request.dispatches_mcp_tools()
+                    && let Some(text) = history_projection::mcp_catalog_notice(&delta)
+                {
+                    wire.text("user", text);
+                }
+            }
             Entry::UserImages { index, text, count } => {
                 if let Some(images) = include_images
                     .then(|| request.user_images_at(index))

@@ -600,6 +600,10 @@ pub(crate) async fn probe(
     )
     .await
     .map_err(mcp_management::EditError::code)?;
+    Ok(probe_view(version, &report))
+}
+
+pub(super) fn probe_view(version: &str, report: &clew::mcp::McpProbeReport) -> Value {
     let status = match report.status {
         McpProbeStatus::Available => "available",
         McpProbeStatus::NeedsAuthorization => "needs_authorization",
@@ -608,11 +612,7 @@ pub(crate) async fn probe(
         McpProbeStatus::Cancelled => "cancelled",
         _ => "unavailable",
     };
-    Ok(
-        json!({"version":version,"status":status,"diagnostic":report.code,
-        "tools":report.tools.into_iter().filter(|tool|tool.schema_supported && intake::valid_tool(&tool.name))
-            .map(|tool|json!({"name":tool.name})).collect::<Vec<_>>()}),
-    )
+    json!({"version":version,"status":status,"diagnostic":report.code,"tools":report.tools})
 }
 
 pub(crate) async fn set_tools(

@@ -455,6 +455,7 @@ export type McpAuthorization =
   "signedOut" | "authorized" | "reauthorizationRequired" | "unavailable";
 export type McpRuntimeStatus =
   | { state: "inactive" | "pending" | "refreshing" | "ready" }
+  | { state: "partial"; serverErrors: Record<string, string> }
   | { state: "failed"; code: string };
 export type McpDestination =
   | {
@@ -615,7 +616,7 @@ export type PluginImportPreview = {
 export type ExternalProbe = {
   status: string;
   diagnostic?: string;
-  tools: { name: string; description?: string }[];
+  tools: McpProbeReport["tools"];
 };
 export type PluginSettings = {
   version: string;
@@ -700,6 +701,7 @@ export type McpProbeReport = {
     | "insufficientScope";
   tools: {
     name: string;
+    description?: string;
     schemaSupported: boolean;
     schemaDiagnostic?: { code: string; path: string };
   }[];

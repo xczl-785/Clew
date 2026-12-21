@@ -110,7 +110,13 @@ function fixture(overrides = {}) {
           return {
             version: request.version,
             status: "available",
-            tools: [{ name: "read_weather", description: "Read weather." }],
+            tools: [
+              {
+                name: "read_weather",
+                schemaSupported: true,
+                description: "Read weather.",
+              },
+            ],
           };
         default:
           return externalState;
@@ -390,7 +396,11 @@ test("probe is independent of enabled tool selection; wildcards and duplicates a
     "weather",
   );
   assert.deepEqual(probe.tools, [
-    { name: "read_weather", description: "Read weather." },
+    {
+      name: "read_weather",
+      schemaSupported: true,
+      description: "Read weather.",
+    },
   ]);
   assert.equal(prompts.length, 0);
   for (const draft of [["*"], ["read_weather", "read_weather"]]) {
@@ -409,6 +419,30 @@ test("probe is independent of enabled tool selection; wildcards and duplicates a
   ]);
   assert.equal(prompts.length, 1);
   assert.deepEqual(calls[1].enabledTools, ["read_weather"]);
+});
+
+test("external probes keep the full MCP directory, descriptions and rejected schema diagnostics", async () => {
+  const tools = Array.from({ length: 256 }, (_, i) => ({
+    name: `_tool.${i}`,
+    schemaSupported: true,
+  }));
+  tools[0].description = "x".repeat(2046) + "\n!";
+  tools[128] = {
+    name: ".incompatible",
+    schemaSupported: false,
+    schemaDiagnostic: { code: "schema_invalid", path: "/properties/query" },
+  };
+  const { handlers } = fixture({
+    query: async () => ({ version: "rev1", status: "available", tools }),
+  });
+  const probe = () =>
+    handlers.pluginsExternalProbe("abc", "rev1", data.id, "weather");
+  const result = await probe();
+  assert.equal(result.tools.length, 256);
+  assert.equal(result.tools[0].description, "x".repeat(2046) + " !");
+  assert.deepEqual(result.tools[128], tools[128]);
+  tools.push({ name: "extra", schemaSupported: true });
+  await assert.rejects(probe(), /invalid_data_reply/);
 });
 
 test("Bearer data never comes from the renderer and is bound to a single installed plugin service", async () => {

@@ -14,6 +14,7 @@ mcp-panel-resources-allowed = 設定已允許資源存取
 mcp-panel-state-inactive = 目前工作階段沒有啟用的 MCP 服務。
 mcp-panel-state-pending = 目前工作階段會在下一輪嘗試載入已儲存的設定。
 mcp-panel-state-refreshing = 目前工作階段正在重新整理 MCP 工具目錄。
+mcp-panel-state-partial = 部分 MCP 工具無法使用。
 mcp-panel-state-ready = 已連線至 MCP 服務並更新執行階段工具目錄。
 mcp-panel-state-failed = 目前工作階段無法重新整理 MCP 工具目錄。
 mcp-panel-no-probe = 本頁面不啟動服務，也不檢查連線。

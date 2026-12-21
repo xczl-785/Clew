@@ -60,6 +60,7 @@ pub enum McpError {
     InvalidArguments,
     ArgumentsTooLarge,
     Catalog,
+    CatalogBudget,
     CatalogChanged,
     Unavailable,
     NetworkDns,
@@ -94,6 +95,7 @@ impl McpError {
             Self::NoMatchingTools => "McpNoMatchingTools",
             Self::InvalidArguments => "McpInvalidArguments",
             Self::ArgumentsTooLarge => "McpArgumentsTooLarge",
+            Self::CatalogBudget => "McpCatalogBudget",
             Self::Catalog => "McpCatalogUnavailable",
             Self::CatalogChanged => "McpCatalogChanged",
             Self::Unavailable => "McpUnavailable",
@@ -220,6 +222,7 @@ impl McpToolSnapshot {
 
 #[derive(Default)]
 struct State {
+    server_errors: BTreeMap<String, McpError>,
     // Initialized once; failure/retirement cannot silently negotiate a replacement.
     result: Option<Result<(), McpError>>,
     handle: Option<Handle>,
@@ -332,14 +335,13 @@ impl McpSession {
     }
 
     /// Called by the authorized host before its first model sample. There is one
-    /// publication point and one deadline for every endpoint and catalog page.
+    /// publication point. Each endpoint has its own deadline across all pages.
     pub async fn discover(&self, cancellation: &TurnCancellation) -> Result<(), McpError> {
         if self.0.endpoints.is_empty() {
             let mut state = self.0.state.lock().unwrap();
             state.result.get_or_insert(Ok(()));
             return Ok(());
         }
-        let deadline = Instant::now() + DISCOVERY_TIMEOUT;
         let discover = async {
             let _operation = self.0.operation.lock().await;
             let handle = Handle::current();
@@ -391,7 +393,6 @@ impl McpSession {
             biased;
             _ = self.0.stopped.cancelled() => Err(McpError::Stopped),
             _ = cancellation.cancelled() => Err(McpError::Cancelled),
-            _ = tokio::time::sleep_until(deadline) => Err(McpError::Timeout),
             result = discover => result,
         }
     }
@@ -434,11 +435,8 @@ impl McpSession {
             .clone()
             .map(http_route::WireClient::from)
             .or(oauth_client);
-        let mut catalogs = Catalogs::default();
-        let mut last_error = None;
-        let mut available = false;
-        let mut exposed_bytes: usize = 0;
-        for endpoint in &self.0.endpoints {
+        // Discover concurrently but allocate the shared budget in configuration order.
+        let discover = async |endpoint: &Endpoint| {
             if self.0.stopped.is_cancelled() {
                 return Err(McpError::Stopped);
             }
@@ -452,8 +450,7 @@ impl McpSession {
                     .blocked_stdio
                     .contains(target)
             }) {
-                last_error = Some(McpError::CleanupUnconfirmed);
-                continue;
+                return Err(McpError::CleanupUnconfirmed);
             }
             let connection = match Connection::open(
                 &endpoint.target,
@@ -483,8 +480,7 @@ impl McpSession {
                             .blocked_stdio
                             .insert(target);
                     }
-                    last_error = Some(error);
-                    continue;
+                    return Err(error);
                 }
             };
             {
@@ -497,7 +493,7 @@ impl McpSession {
                     return Err(McpError::Stopped);
                 }
             }
-            let catalog = async {
+            let catalog = tokio::time::timeout(DISCOVERY_TIMEOUT, async {
                 let negotiated = connection.initialize().await?;
                 let resources = endpoint.allow_resources && negotiated.resources;
                 let tools = if !endpoint.allowed.is_empty() && negotiated.tools {
@@ -512,17 +508,32 @@ impl McpSession {
                     });
                 };
                 Ok((tools, resources))
+            })
+            .await
+            .unwrap_or(Err(McpError::Timeout));
+            if catalog.is_err() {
+                connection.close(false, true);
             }
-            .await;
-            let (catalog, resources) = match catalog {
-                Ok(catalog) => catalog,
+            catalog.map(|(tools, resources)| (connection, tools, resources))
+        };
+        let results = futures::future::join_all(self.0.endpoints.iter().map(discover)).await;
+        let mut catalogs = Catalogs::default();
+        let mut state = self.0.state.lock().unwrap();
+        let mut count = state.live.reserved_tools.len();
+        let mut bytes = state
+            .live
+            .reserved_tools
+            .values()
+            .map(tool_bytes)
+            .sum::<usize>();
+        for (endpoint, result) in self.0.endpoints.iter().zip(results) {
+            let (connection, tools, resources) = match result {
+                Ok(result) => result,
                 Err(error) => {
-                    last_error = Some(error);
-                    connection.close(false, true);
+                    state.server_errors.insert(endpoint.id.clone(), error);
                     continue;
                 }
             };
-            available = true;
             if resources {
                 catalogs.resources.insert(
                     endpoint.id.clone(),
@@ -532,22 +543,34 @@ impl McpSession {
                     )?,
                 );
             }
-            for item in catalog {
-                exposed_bytes += item.specification().description().len()
-                    + item.alias().len()
-                    + serde_json::to_vec(item.specification().parameters())
-                        .map_err(|_| McpError::Catalog)?
-                        .len();
-                if catalogs.tools.len() >= MAX_EXPOSED_TOOLS
-                    || exposed_bytes > MAX_EXPOSED_BYTES
+            let before = count;
+            for item in tools {
+                let size = tool_bytes(&item);
+                if count >= MAX_EXPOSED_TOOLS || bytes + size > MAX_EXPOSED_BYTES {
+                    state
+                        .server_errors
+                        .insert(endpoint.id.clone(), McpError::CatalogBudget);
+                    continue;
+                }
+                if state.live.reserved_tools.contains_key(item.alias())
                     || catalogs.tools.insert(item.alias().into(), item).is_some()
                 {
                     return Err(McpError::Catalog);
                 }
+                count += 1;
+                bytes += size;
+            }
+            if count == before && !resources {
+                connection.close(false, true);
             }
         }
-        if !available {
-            return Err(last_error.unwrap_or(McpError::Catalog));
+        if catalogs.tools.is_empty() && catalogs.resources.is_empty() {
+            return Err(state
+                .server_errors
+                .values()
+                .next_back()
+                .copied()
+                .unwrap_or(McpError::Catalog));
         }
         Ok(catalogs)
     }
@@ -835,6 +858,11 @@ impl Drop for InFlight<'_> {
     }
 }
 
+fn tool_bytes(item: &McpToolSnapshot) -> usize {
+    let spec = item.specification();
+    item.alias().len() + spec.description().len() + spec.parameters().to_string().len()
+}
+
 fn authentication_note(endpoint: &Endpoint, tool: &str) -> Option<&'static str> {
     if tool == "get_me"
         && matches!(&endpoint.target, Target::BearerHttp { catalog: true, .. })
@@ -855,7 +883,7 @@ async fn collect_catalog(
     initial_bytes: usize,
     resources: bool,
 ) -> Result<Vec<McpToolSnapshot>, McpError> {
-    let tools = collect_listing(connection, initial_bytes, &endpoint.allowed).await?;
+    let tools = collect_listing(connection, initial_bytes).await?;
     let mut catalog = Vec::new();
     let mut matched = false;
     for tool in tools
@@ -912,7 +940,6 @@ fn requires_mcp_approval(annotations: Option<&rmcp::model::ToolAnnotations>) -> 
 async fn collect_listing(
     connection: &Connection,
     mut bytes: usize,
-    selected: &BTreeSet<String>,
 ) -> Result<Vec<rmcp::model::Tool>, McpError> {
     let mut cursor = None;
     let mut cursors = BTreeSet::new();
@@ -925,17 +952,18 @@ async fn collect_listing(
         }
         let (page, read) = connection.list(cursor.take(), remaining).await?;
         bytes += read;
-        for tool in page.tools {
-            if names.len() >= MAX_CATALOG_ENTRIES
-                || !valid_tool_name(&tool.name)
-                || (selected.contains(tool.name.as_ref())
-                    && tool
-                        .description
-                        .as_ref()
-                        .is_some_and(|text| text.len() > MAX_DESCRIPTION_BYTES))
-                || !names.insert(tool.name.to_string())
-            {
+        for mut tool in page.tools {
+            if names.len() >= MAX_CATALOG_ENTRIES || !names.insert(tool.name.to_string()) {
                 return Err(McpError::Catalog);
+            }
+            if !valid_tool_name(&tool.name) {
+                continue;
+            }
+            if let Some(description) = tool.description.as_mut()
+                && description.len() > MAX_DESCRIPTION_BYTES
+            {
+                let end = description.floor_char_boundary(MAX_DESCRIPTION_BYTES - '…'.len_utf8());
+                *description = format!("{}…", &description[..end]).into();
             }
             listed.push(tool);
         }

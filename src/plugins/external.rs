@@ -145,7 +145,6 @@ pub fn valid_tool(value: &str) -> bool {
     let bytes = value.as_bytes();
     !bytes.is_empty()
         && bytes.len() <= 128
-        && bytes[0].is_ascii_alphanumeric()
         && bytes
             .iter()
             .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(b))

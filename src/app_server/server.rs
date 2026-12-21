@@ -2479,7 +2479,7 @@ mod tests {
         use clew::mcp::{McpRuntimeStatus, McpRuntimeView};
         let state = Arc::new(Mutex::new(McpRuntimeStatus::Pending));
         let held = state.clone();
-        let view: McpRuntimeView = Arc::new(move || *held.lock().unwrap());
+        let view: McpRuntimeView = Arc::new(move || held.lock().unwrap().clone());
         assert_eq!(mcp_runtime_status(None), Err("mcp_runtime_unavailable"));
         assert_eq!(
             mcp_runtime_status(Some(&view)).unwrap(),
@@ -2489,6 +2489,13 @@ mod tests {
         assert_eq!(
             mcp_runtime_status(Some(&view)).unwrap(),
             json!({"state": "refreshing"})
+        );
+        *state.lock().unwrap() = McpRuntimeStatus::Partial {
+            server_errors: [("example".into(), "McpCatalogBudget")].into(),
+        };
+        assert_eq!(
+            mcp_runtime_status(Some(&view)).unwrap(),
+            json!({"state":"partial","serverErrors":{"example":"McpCatalogBudget"}})
         );
         *state.lock().unwrap() = McpRuntimeStatus::Failed { code: "McpTimeout" };
         assert_eq!(

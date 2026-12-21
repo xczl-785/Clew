@@ -589,7 +589,9 @@ fn project_history(
             }
             Entry::ProjectRule(rule) => push_text(&mut contents, "user", rule.text().to_owned()),
             Entry::ToolCatalog { delta, .. } => {
-                if let Some(text) = super::history_projection::mcp_catalog_notice(&delta) {
+                if request.dispatches_mcp_tools()
+                    && let Some(text) = super::history_projection::mcp_catalog_notice(&delta)
+                {
                     push_text(&mut contents, "user", text);
                 }
             }

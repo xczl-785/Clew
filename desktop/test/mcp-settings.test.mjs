@@ -3,9 +3,42 @@ import test from "node:test";
 import {
   checkedMcpEdit,
   createMcpSettingsHandlers,
+  visibleMcpRuntimeStatus,
+  visibleMcpProbeTools,
 } from "../src/main/mcp-settings.ts";
 
 const version = "a".repeat(64);
+test("tool names follow MCP independently of server IDs", () => {
+  const enabledTools = ["_helper", ".view", "-info"];
+  const edit = { action: "update", id: "valid", enabledTools };
+  assert.deepEqual(checkedMcpEdit(edit).enabledTools, enabledTools);
+  assert.throws(() => checkedMcpEdit({ ...edit, id: "_server" }));
+  const tools = enabledTools.map((name) => ({ name, schemaSupported: true }));
+  assert.deepEqual(visibleMcpProbeTools(tools), tools);
+  assert.throws(() =>
+    visibleMcpProbeTools([{ name: "*", schemaSupported: true }]),
+  );
+});
+
+test("runtime status preserves only server identities and stable partial failure codes", () => {
+  const partial = {
+    state: "partial",
+    serverErrors: { a: "McpTimeout", b: "McpCatalogBudget" },
+  };
+  assert.deepEqual(
+    visibleMcpRuntimeStatus({ ...partial, diagnostic: "private" }),
+    partial,
+  );
+  for (const serverErrors of [
+    {},
+    { a: "private detail" },
+    { "bad id": "McpTimeout" },
+  ]) {
+    assert.throws(() =>
+      visibleMcpRuntimeStatus({ state: "partial", serverErrors }),
+    );
+  }
+});
 const newer = "b".repeat(64);
 const local = {
   id: "local",

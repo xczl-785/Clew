@@ -1,4 +1,5 @@
 import { settingsText as st } from "./settings-locales";
+import { pluginNetworkFailure } from "./plugin-ux-surface";
 import { useI18n } from "./i18n";
 import {
   type FormEvent,
@@ -63,12 +64,24 @@ function describeRuntime(
       return st("当前会话正在刷新 MCP 工具目录。");
     case "ready":
       return st("当前会话已连接 MCP 服务并更新工具目录。");
+    case "partial":
+      return [
+        st("部分 MCP 服务未能加载。"),
+        ...Object.entries(status.serverErrors).map(([id, code]) => {
+          const message = pluginNetworkFailure(code);
+          return message
+            ? `${id} · ${st(message)} (${code})`
+            : `${id} · ${code}`;
+        }),
+      ].join(" ");
     case "failed":
       if (status.code === "McpInvalidConfig")
         return st("当前会话无法读取有效的 MCP 配置。");
       if (status.code === "McpCleanupUnconfirmed")
         return st("当前会话无法确认旧 MCP 进程已退出。");
-      return st("当前会话未能刷新 MCP 工具目录。");
+      return st(
+        pluginNetworkFailure(status.code) ?? "当前会话未能刷新 MCP 工具目录。",
+      );
     default:
       return st("尚未确认当前会话的 MCP 工具目录状态。");
   }
@@ -792,6 +805,7 @@ function ServerDetails({
                   <label className="cba-mcp-tool" key={name}>
                     <span>
                       <b>{name}</b>
+                      {tool?.description && <small>{tool.description}</small>}
                       {unavailable && (
                         <small>
                           {tool

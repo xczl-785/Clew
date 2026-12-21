@@ -18,6 +18,8 @@ export function pluginNetworkFailure(error: unknown) {
     return "已连接服务，但没有找到所选工具。请检查工具类别与选择。";
   if (/\bMcpCatalogUnavailable\b/.test(value))
     return "服务返回的工具目录不完整或超过限制，暂时无法加载。";
+  if (/\bMcpCatalogBudget\b/.test(value))
+    return "当前会话的工具目录已达上限。请减少启用的工具。";
   if (/\bMcpInvalidSchema\b/.test(value))
     return "已连接服务，但 Clew 暂时无法识别所选工具的参数格式。";
   if (/\bMcpPartialTools\b/.test(value))

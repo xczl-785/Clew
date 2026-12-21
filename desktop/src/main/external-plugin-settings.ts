@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { visibleMcpProbeTools } from "./mcp-settings.ts";
 import type {
   ExternalInstallPreview,
   ExternalPackage,
@@ -745,18 +746,7 @@ export function createExternalPluginHandlers(host: Host) {
           return {
             status: text(row.status, 64),
             ...(row.diagnostic ? { diagnostic: text(row.diagnostic, 96) } : {}),
-            tools: unique(
-              list(row.tools, 128, (value) => {
-                const tool = extObject(value);
-                return {
-                  name: toolName(tool.name),
-                  ...(tool.description
-                    ? { description: copy(tool.description, 512) }
-                    : {}),
-                };
-              }),
-              (tool) => tool.name,
-            ),
+            tools: unique(visibleMcpProbeTools(row.tools), (tool) => tool.name),
           };
         });
       });

@@ -24,7 +24,7 @@
 
 ## Anthropic 原生 Messages
 
-官方 Anthropic 和显式 Custom Messages 使用同一个原生适配器。请求目标为该接入的 Messages API（已选基址追加 messages），发送 anthropic-version 和该接入的 x-api-key；Custom 无认证则省略后者。不重定向或降级协议。使用当前完整顶层 tools，不支持 Responses 增量声明、Chat MCP 派发总机或 Anthropic 服务端工具。
+官方 Anthropic 和显式 Custom Messages 使用同一个原生适配器。请求目标为该接入的 Messages API（已选基址追加 messages），发送 anthropic-version 和该接入的 x-api-key；Custom 无认证则省略后者。不重定向或降级协议。使用顶层 tools，不创建 Chat MCP 派发入口，不支持 Responses 增量声明或 Anthropic 服务端工具。Anthropic 和 Gemini 仅在切换后仍保留已接纳的 call_mcp_tool 入口时投影对应的宿主目录消息。
 
 只有收到合法终态 message_stop 后才交付本次完整、按 ID 配对的工具调用。思考、签名和私有状态不作为正文；仅同路由且历史前缀未变时原样回放，压缩、编辑或跨路由时退到有标记的公开历史。合法回执图片在原 tool_result 内，不伪装为用户附件；来源、模型能力、大小及格式受既有边界。用量按累计更新，已报输入含缓存读和写；显式缓存断点不代表服务端一定命中。
 

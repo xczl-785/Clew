@@ -116,10 +116,18 @@ impl Panel {
                 McpRuntimeStatus::Inactive => messages::mcp_panel_state_inactive(),
                 McpRuntimeStatus::Pending => messages::mcp_panel_state_pending(),
                 McpRuntimeStatus::Refreshing => messages::mcp_panel_state_refreshing(),
+                McpRuntimeStatus::Partial { .. } => messages::mcp_panel_state_partial(),
                 McpRuntimeStatus::Ready => messages::mcp_panel_state_ready(),
                 McpRuntimeStatus::Failed { .. } => messages::mcp_panel_state_failed(),
             };
             lines.push(locale.format(&message));
+            if let McpRuntimeStatus::Partial { server_errors } = runtime {
+                lines.extend(
+                    server_errors
+                        .iter()
+                        .map(|(id, code)| format!("    {id}: {code}")),
+                );
+            }
         }
         lines.push(locale.format(&messages::mcp_panel_no_probe()));
         lines.join("\n")

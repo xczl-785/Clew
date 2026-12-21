@@ -30,7 +30,7 @@ const PRIVATE_ARGV: &str = "PRIVATE_FIXTURE_ARGV_f8dc";
 const PRIVATE_ENV: &str = "PRIVATE_UNSELECTED_PARENT_VALUE_e151";
 const PRIVATE_STDERR: &str = "PRIVATE_STDIO_FIXTURE_STDERR_5c2c";
 const PRIVATE_RAW_STDOUT: &str = "PRIVATE_INVALID_PROTOCOL_STDOUT_44f3";
-const TRY_RETIRED_TOOL: &str = "verify-retired-tool-is-rejected";
+const AFTER_INTERRUPT: &str = "verify-new-turn-after-interrupt";
 
 struct Case {
     root: PathBuf,
@@ -429,7 +429,7 @@ async fn fake_model() -> Server {
         let Some(prompt) = messages.iter().rev()
             .find(|item| item["role"] == "user")
             .and_then(|item| item["content"].as_str())
-            .filter(|p| matches!(*p, "allow" | "deny" | "interrupt" | TRY_RETIRED_TOOL))
+            .filter(|p| matches!(*p, "allow" | "deny" | "interrupt" | AFTER_INTERRUPT))
         else {
             let chunk = json!({"id":"w2-metadata","object":"chat.completion.chunk","created":1,"model":"fixture",
                 "choices":[{"index":0,"delta":{"role":"assistant","content":"Synthetic metadata"},"finish_reason":"stop"}]});
@@ -442,16 +442,14 @@ async fn fake_model() -> Server {
             assert_eq!(tools.iter().filter(|item| item["function"]["name"] == DISPATCH).count(), 1);
             assert!(tools.iter().all(|item| !item["function"]["name"].as_str().unwrap_or_default().starts_with("mcp__")));
             let published = http::published_mcp_catalog(messages);
-            if prompt == TRY_RETIRED_TOOL {
-                assert!(published.is_empty(), "retired tool is not republished");
-            } else {
+            {
                 assert_eq!(published.len(), 1, "exact selected STDIO MCP target");
                 assert_eq!(published[TOOL], json!({
                     "type":"object","properties":{"query":{"type":"string"}},
                     "required":["query"],"additionalProperties":false
                 }));
             }
-        } else if prompt == TRY_RETIRED_TOOL {
+        } else if prompt == AFTER_INTERRUPT {
             let output = last.unwrap();
             assert_eq!(output["tool_call_id"], format!("provider-{prompt}"));
             let content: Value = serde_json::from_str(output["content"].as_str().unwrap()).unwrap();
@@ -775,7 +773,7 @@ async fn default_shell_deny_still_allows_stdio_network_and_each_call_needs_real_
     windows,
     ignore = "requires native MXC and an explicit MXC_TEST_HELPER"
 )]
-async fn interrupt_reaps_both_managed_pids_and_does_not_reopen_stdio() {
+async fn interrupt_reaps_both_pids_and_next_turn_requires_new_approval() {
     let provider = fake_model().await;
     let case = Case::new(Some(&provider)).await;
     case.add("hold", "none").await;
@@ -815,13 +813,16 @@ async fn interrupt_reaps_both_managed_pids_and_does_not_reopen_stdio() {
     );
     assert_eq!(case.calls().len(), 1);
 
-    // The legacy provider retains its declaration prefix. A call to the
-    // stale alias must fail without reopening the transport.
-    start(&client, TRY_RETIRED_TOOL).await;
+    // A new turn can rediscover the saved service, never reuse the interrupted grant.
+    start(&client, AFTER_INTERRUPT).await;
+    let fresh = ask(&mut client, AFTER_INTERRUPT).await;
+    assert_ne!(fresh["request_id"], approved["request_id"]);
+    assert_eq!(case.calls().len(), 1);
+    decision(&client, &fresh, HumanDecision::Deny).await;
     terminal(&mut client, "completed").await;
     close(client).await;
     assert_eq!(case.calls().len(), 1);
-    assert_eq!(case.launches().len(), 1);
+    assert_eq!(case.launches().len(), 2);
     let requests = provider.requests();
     assert_eq!(requests.len(), 3);
     assert_eq!(requests[0].body["tools"], requests[1].body["tools"]);

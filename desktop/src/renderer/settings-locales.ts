@@ -1,6 +1,18 @@
 // Authored settings UI only. Never translate provider data, names, paths or diagnostics.
 import { translate } from "./i18n";
 export const settingsCatalog: Record<string, [string, string]> = {
+  "当前会话的工具目录已达上限。请减少启用的工具。": [
+    "This session’s tool catalog is full. Enable fewer tools.",
+    "目前會話的工具目錄已達上限。請減少啟用的工具。",
+  ],
+  "部分 MCP 服务未能加载。": [
+    "Some MCP servers could not be loaded.",
+    "部分 MCP 服務未能載入。",
+  ],
+  "下列已授权工具本次不可用，保存新选择时将移除这些授权。": [
+    "These previously allowed tools are unavailable. Saving a new selection will remove their grants.",
+    "下列已授權工具本次無法使用，儲存新選擇時將移除這些授權。",
+  ],
   "服务拒绝了当前凭证或权限。请检查令牌或重新授权。": [
     "The service rejected these credentials or permissions. Check your token or sign in again.",
     "服務拒絕了目前憑證或權限。請檢查權杖或重新授權。",

@@ -880,7 +880,7 @@ pub fn valid_server_id(value: &str) -> bool {
     ascii_name(value, 32)
 }
 pub fn valid_tool(value: &str) -> bool {
-    ascii_name(value, 128)
+    crate::plugins::external::valid_tool(value)
 }
 
 fn optional_text(value: &Option<String>, limit: usize) -> bool {

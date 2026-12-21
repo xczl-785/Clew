@@ -1725,11 +1725,13 @@ mod tests {
             cleanup: McpProbeCleanup::TransportClosed,
             tools: vec![
                 McpProbeTool {
+                    description: None,
                     name: "get_file_contents".into(),
                     schema_supported: true,
                     schema_diagnostic: None,
                 },
                 McpProbeTool {
+                    description: None,
                     name: "list_commits".into(),
                     schema_supported: false,
                     schema_diagnostic: Some(SchemaDiagnostic {

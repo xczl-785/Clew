@@ -454,7 +454,7 @@ fn valid_name(value: &str, max: usize) -> bool {
 }
 
 pub(super) fn valid_tool_name(value: &str) -> bool {
-    valid_name(value, 128)
+    crate::plugins::external::valid_tool(value)
 }
 
 fn endpoint(raw: &str) -> Result<Url, McpError> {

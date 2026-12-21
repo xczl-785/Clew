@@ -47,7 +47,10 @@ import {
   startChatgptLogin,
 } from "./chatgpt-login.ts";
 import { createModelSetupHandlers } from "./model-settings.ts";
-import { createMcpSettingsHandlers } from "./mcp-settings.ts";
+import {
+  createMcpSettingsHandlers,
+  visibleMcpRuntimeStatus,
+} from "./mcp-settings.ts";
 import {
   createPluginSettingsHandlers,
   visiblePluginSnapshot,
@@ -96,7 +99,6 @@ import type {
   DraftPermission,
   DraftImage,
   ImageDraftScope,
-  McpRuntimeStatus,
   PermissionMode,
   PermissionState,
   PublicFrame,
@@ -2147,26 +2149,10 @@ function routes() {
         version: text(version, 256),
       }),
     openSession,
-    mcpRuntimeStatus: async (id): Promise<McpRuntimeStatus> => {
-      const status = (await peer(id).ask({ method: "mcp_runtime_status" })) as {
-        state?: unknown;
-        code?: unknown;
-      } | null;
-      switch (status?.state) {
-        case "inactive":
-        case "pending":
-        case "refreshing":
-        case "ready":
-          return { state: status.state };
-        case "failed":
-          if (
-            typeof status.code === "string" &&
-            /^Mcp[A-Za-z0-9]{1,80}$/.test(status.code)
-          )
-            return { state: "failed", code: status.code };
-      }
-      throw Error("invalid_mcp_runtime_status");
-    },
+    mcpRuntimeStatus: async (id) =>
+      visibleMcpRuntimeStatus(
+        await peer(id).ask({ method: "mcp_runtime_status" }),
+      ),
     threadPermission: (k, tid) =>
       query(bin, {
         op: "threadPermission",

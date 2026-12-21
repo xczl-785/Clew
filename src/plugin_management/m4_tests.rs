@@ -355,22 +355,35 @@ async fn exact_tools_proof_publishes_only_selected_supported_names_and_is_revoca
         tools: vec![
             McpProbeTool {
                 name: "allowed_read".into(),
+                description: Some("Read the forecast.".into()),
                 schema_supported: true,
                 schema_diagnostic: None,
             },
             McpProbeTool {
                 name: "unselected_write".into(),
+                description: None,
                 schema_supported: true,
                 schema_diagnostic: None,
             },
             McpProbeTool {
                 name: "unsupported_schema".into(),
+                description: None,
                 schema_supported: false,
-                schema_diagnostic: None,
+                schema_diagnostic: Some(clew::mcp::SchemaDiagnostic {
+                    code: "schema_invalid",
+                    path: "/properties/q".into(),
+                }),
             },
         ],
     };
     let version = f.version();
+    let visible = external::probe_view(&version, &proof);
+    assert_eq!(visible["tools"][0]["description"], "Read the forecast.");
+    assert_eq!(visible["tools"][2]["schemaSupported"], false);
+    assert_eq!(
+        visible["tools"][2]["schemaDiagnostic"]["path"],
+        "/properties/q"
+    );
     for bad in ["not_advertised", "unsupported_schema"] {
         assert_eq!(
             external::set_probed_tools(
@@ -611,6 +624,7 @@ async fn portable_preview_keeps_external_requested_tools_distinct_from_local_aut
         cleanup: McpProbeCleanup::TransportClosed,
         tools: vec![McpProbeTool {
             name: "approved_read".into(),
+            description: None,
             schema_supported: true,
             schema_diagnostic: None,
         }],

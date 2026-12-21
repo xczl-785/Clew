@@ -110,7 +110,9 @@ export function ExternalDetails({
       setSelections((existing) => ({
         ...existing,
         [server.id]: server.enabledTools.filter((name) =>
-          result.tools.some((tool) => tool.name === name),
+          result.tools.some(
+            (tool) => tool.name === name && tool.schemaSupported,
+          ),
         ),
       }));
       if (result.status === "needs_authorization")
@@ -128,7 +130,7 @@ export function ExternalDetails({
         st(
           pluginNetworkFailure(result.diagnostic) ??
             message ??
-            (result.tools.length
+            (result.tools.some((tool) => tool.schemaSupported)
               ? "找到工具了。勾选后保存，即可允许 Agent 使用。"
               : "服务没有返回可用工具。"),
         ),
@@ -341,6 +343,15 @@ export function ExternalDetails({
         .map((service) => {
           const result = probes[service.id];
           const chosen = selections[service.id] ?? [];
+          const missing =
+            result?.status === "available"
+              ? service.enabledTools.filter(
+                  (name) =>
+                    !result.tools.some(
+                      (tool) => tool.name === name && tool.schemaSupported,
+                    ),
+                )
+              : [];
           return (
             <section
               className="cba-settings-area"
@@ -386,6 +397,24 @@ export function ExternalDetails({
                       <code>{service.desiredTools.join(", ")}</code>
                     </p>
                   )}
+                {missing.length > 0 && (
+                  <p className="cba-settings-row-description">
+                    {st(
+                      "下列已授权工具本次不可用，保存新选择时将移除这些授权。",
+                    )}
+                    {missing.map((name) => (
+                      <span key={name}>
+                        {" "}
+                        <code>{name}</code> ·{" "}
+                        {st(
+                          result.tools.some((tool) => tool.name === name)
+                            ? "不支持的工具参数结构"
+                            : "本次未发现",
+                        )}
+                      </span>
+                    ))}
+                  </p>
+                )}
                 {result?.tools.length ? (
                   <fieldset className="clew-plugin-option" disabled={operating}>
                     <legend>{st("选择允许的工具")}</legend>
@@ -396,7 +425,9 @@ export function ExternalDetails({
                             type="checkbox"
                             checked={chosen.includes(tool.name)}
                             disabled={
-                              chosen.length >= 32 && !chosen.includes(tool.name)
+                              !tool.schemaSupported ||
+                              (chosen.length >= 32 &&
+                                !chosen.includes(tool.name))
                             }
                             onChange={(event) => {
                               const next = event.currentTarget.checked
@@ -412,6 +443,13 @@ export function ExternalDetails({
                             <code>{tool.name}</code>
                             {tool.description && (
                               <small>{tool.description}</small>
+                            )}
+                            {!tool.schemaSupported && (
+                              <small>
+                                {st("不支持的工具参数结构")}{" "}
+                                {tool.schemaDiagnostic?.code}{" "}
+                                {tool.schemaDiagnostic?.path || "/"}
+                              </small>
                             )}
                           </span>
                         </label>
@@ -569,7 +607,7 @@ export function ExternalDetails({
                         : "检查可用工具",
                     )}
                   </button>
-                  {result?.tools.length ? (
+                  {result?.tools.some((tool) => tool.schemaSupported) ? (
                     <button
                       type="button"
                       className="cba-settings-primary"

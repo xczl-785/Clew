@@ -1,4 +1,6 @@
 use super::*;
+#[path = "reload_tests.rs"]
+mod reload_tests;
 use crate::permissions::NetworkPermission;
 use rmcp::model::RequestId;
 
@@ -1209,11 +1211,13 @@ async fn explicit_disabled_probe_reads_actual_catalog_without_calling_or_enablin
             result.tools,
             [
                 McpProbeTool {
+                    description: Some("Fixture lookup".into()),
                     name: "lookup".into(),
                     schema_supported: true,
                     schema_diagnostic: None
                 },
                 McpProbeTool {
+                    description: None,
                     name: "not_supported".into(),
                     schema_supported: false,
                     schema_diagnostic: Some(SchemaDiagnostic {
@@ -3013,13 +3017,16 @@ async fn probe_and_runtime_share_description_budget() {
     let cancel = TurnCancellation::new();
     let report =
         McpSession::probe_saved("fixture", &config.servers["fixture"], None, &cancel).await;
-    assert_eq!(report.code, Some("McpCatalogUnavailable"));
+    assert_eq!(report.code, None);
+    let description = report.tools[0].description.as_deref().unwrap();
+    assert!(description.len() <= MAX_DESCRIPTION_BYTES && description.ends_with('…'));
     let session = McpSession::new(config).unwrap();
-    assert_eq!(
-        session.discover(&cancel).await.unwrap_err(),
-        McpError::Catalog
+    session.discover(&cancel).await.unwrap();
+    assert!(
+        session.specifications()[0]
+            .description()
+            .ends_with(description)
     );
-    assert!(session.specifications().is_empty());
     session.shutdown().await;
     server.abort();
 }
@@ -3180,4 +3187,47 @@ fn tool_error_is_distinct_from_rpc_failure_and_hides_diagnostic() {
     let result = error.tool_failure(true, false);
     assert!(result.content().contains("tool reported an error"));
     assert!(!result.content().contains("private"));
+}
+
+#[tokio::test]
+async fn stalled_endpoint_cannot_discard_a_healthy_sibling() {
+    let (mut config, mut stalled, slow) = fixture(|_| None).await;
+    let (mut healthy, mut ready, fast) = fixture(|request| {
+        if request.method == "DELETE" {
+            return Some(response("204 No Content", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_response(request),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "tools/list" => json_response(
+                request,
+                json!({"tools":[definition("_lookup"),definition("bad/name")]}),
+            ),
+            _ => panic!("unexpected business call"),
+        })
+    })
+    .await;
+    let mut row = healthy.servers.remove("fixture").unwrap();
+    row.enabled_tools = vec!["_lookup".into()];
+    config.servers.insert("second".into(), row);
+    let session = McpSession::new(config).unwrap();
+    let cancel = TurnCancellation::new();
+    let observe = async {
+        assert_eq!(recv(&mut stalled).await.body["method"], "initialize");
+        assert_eq!(recv(&mut ready).await.body["method"], "initialize");
+    };
+    let (result, ()) = tokio::join!(session.discover(&cancel), observe);
+    result.unwrap();
+    assert!(
+        session
+            .resolve(&config::alias("second", "_lookup"))
+            .is_some()
+    );
+    assert_eq!(
+        session.0.state.lock().unwrap().server_errors["fixture"],
+        McpError::Timeout
+    );
+    session.shutdown().await;
+    slow.abort();
+    fast.abort();
 }

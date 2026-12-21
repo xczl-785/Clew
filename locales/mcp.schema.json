@@ -79,6 +79,11 @@
     "context": "MCP runtime is refreshing the current tool catalog",
     "max_columns": null
   },
+  "mcp-panel-state-partial": {
+    "args": {},
+    "context": "Some MCP tools are unavailable; followed by server identifiers and error codes",
+    "max_columns": null
+  },
   "mcp-panel-state-ready": {
     "args": {},
     "context": "Current session has adopted its MCP tool catalog",

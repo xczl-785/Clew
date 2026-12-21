@@ -5,19 +5,27 @@ use std::path::PathBuf;
 pub type McpConfigSource = Arc<dyn Fn() -> Result<McpConfig, McpError> + Send + Sync>;
 pub type McpRuntimeView = Arc<dyn Fn() -> McpRuntimeStatus + Send + Sync>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum McpRuntimeStatus {
     Inactive,
     Pending,
     Refreshing,
     Ready,
-    Failed { code: &'static str },
+    Partial {
+        #[serde(rename = "serverErrors")]
+        server_errors: BTreeMap<String, &'static str>,
+    },
+    Failed {
+        code: &'static str,
+    },
 }
 
 #[derive(Default)]
 pub(super) struct LiveState {
     pub(super) endpoints: Vec<Endpoint>,
+    // A candidate discovers only changed services, within the remaining shared budget.
+    pub(super) reserved_tools: BTreeMap<String, McpToolSnapshot>,
     pub(super) blocked_stdio: BTreeSet<PathBuf>,
     pinned: Option<McpConfig>,
     revision: Option<Result<McpConfig, McpError>>,
@@ -177,21 +185,30 @@ impl McpSession {
                 McpRuntimeStatus::Inactive
             }
             Ok(_) if state.live.revision.as_ref() != Some(&saved) => McpRuntimeStatus::Pending,
-            Ok(_) => match state.result {
-                None => McpRuntimeStatus::Pending,
-                Some(Ok(()))
-                    if state
-                        .connections
-                        .values()
-                        .any(|connection| connection.is_open()) =>
-                {
-                    McpRuntimeStatus::Ready
-                }
-                Some(Ok(())) => McpRuntimeStatus::Failed {
-                    code: McpError::Unavailable.code(),
-                },
-                Some(Err(error)) => McpRuntimeStatus::Failed { code: error.code() },
+            Ok(_) if state.result.is_none() => McpRuntimeStatus::Pending,
+            Ok(_) if !state.connections.values().any(|c| c.is_open()) => McpRuntimeStatus::Failed {
+                code: state
+                    .result
+                    .and_then(Result::err)
+                    .unwrap_or(McpError::Unavailable)
+                    .code(),
             },
+            Ok(_) => {
+                let mut server_errors = BTreeMap::new();
+                for endpoint in &state.live.endpoints {
+                    let id = &endpoint.id;
+                    if let Some(error) = state.server_errors.get(id) {
+                        server_errors.insert(id.clone(), error.code());
+                    } else if !state.connections.get(id).is_some_and(|c| c.is_open()) {
+                        server_errors.insert(id.clone(), McpError::Unavailable.code());
+                    }
+                }
+                if server_errors.is_empty() {
+                    McpRuntimeStatus::Ready
+                } else {
+                    McpRuntimeStatus::Partial { server_errors }
+                }
+            }
         }
     }
 
@@ -199,7 +216,7 @@ impl McpSession {
     /// The bound configuration can be used again after eligibility returns.
     pub(crate) fn suspend_reload(&self) {
         let mut state = self.0.state.lock().unwrap();
-        retire_changed(&mut state, &[], false);
+        retire_changed(&mut state, &[], false, false);
         state.live.retire_candidate(false);
         state.live.close(false);
         state.live.revision = None;
@@ -253,7 +270,15 @@ impl McpSession {
         };
         if unchanged {
             self.retire_stale_auth_connections().await;
-            return;
+            let state = self.0.state.lock().unwrap();
+            if state
+                .live
+                .endpoints
+                .iter()
+                .all(|endpoint| keep_endpoint(&state, endpoint, true))
+            {
+                return;
+            }
         }
 
         let endpoints = saved
@@ -268,7 +293,7 @@ impl McpSession {
             state.live.revision = None;
             let network = broker.mode_snapshot().1 == version;
             state.live.retire_candidate(network);
-            retire_changed(&mut state, &desired, network);
+            retire_changed(&mut state, &desired, network, unchanged);
         }
         let _refreshing = Refreshing(&self.0);
         let cleanup_unconfirmed = self.settle_retiring().await;
@@ -291,7 +316,11 @@ impl McpSession {
                     self.0.permissions.clone(),
                     self.0.auth.clone(),
                 );
-                owner.0.state.lock().unwrap().live.blocked_stdio = state.live.blocked_stdio.clone();
+                {
+                    let mut candidate = owner.0.state.lock().unwrap();
+                    candidate.live.blocked_stdio = state.live.blocked_stdio.clone();
+                    candidate.live.reserved_tools = state.tools.clone();
+                }
                 state.live.candidate = Some(owner.clone());
                 Some(owner)
             }
@@ -327,10 +356,29 @@ impl McpSession {
             let mut state = self.0.state.lock().unwrap();
             let published = current && eligible();
             if published {
-                if failure.is_none()
-                    && let Some(candidate) = &candidate
-                {
-                    failure = merge_candidate(&mut state, candidate).err();
+                if let Some(candidate) = &candidate {
+                    let mut next = candidate.0.state.lock().unwrap();
+                    state.server_errors.append(&mut next.server_errors);
+                    if let Some(error) = failure {
+                        for endpoint in &candidate.0.endpoints {
+                            state
+                                .server_errors
+                                .entry(endpoint.id.clone())
+                                .or_insert(error);
+                        }
+                    } else {
+                        // Leave failed workers with the candidate so retirement also
+                        // observes process cleanup before a later turn reconnects.
+                        let (open, closed): (BTreeMap<_, _>, _) =
+                            std::mem::take(&mut next.connections)
+                                .into_iter()
+                                .partition(|(_, connection)| connection.is_open());
+                        next.connections = closed;
+                        state.connections.extend(open);
+                        state.tools.append(&mut next.tools);
+                        state.resources.append(&mut next.resources);
+                        state.handle = next.handle.take().or_else(|| state.handle.take());
+                    }
                 }
                 if failure.is_none()
                     && !desired.is_empty()
@@ -417,15 +465,35 @@ impl McpSession {
     }
 }
 
-fn retire_changed(state: &mut State, desired: &[Endpoint], allow_network: bool) {
+// A closed connection requires a fresh discovery on the next regular turn.
+// Budget exclusions can only be reconsidered once the configured catalog changes.
+fn keep_endpoint(state: &State, endpoint: &Endpoint, unchanged: bool) -> bool {
+    if state.server_errors.get(&endpoint.id) == Some(&McpError::CatalogBudget) {
+        return unchanged
+            && state
+                .connections
+                .get(&endpoint.id)
+                .is_none_or(|c| c.is_open());
+    }
+    state
+        .connections
+        .get(&endpoint.id)
+        .is_some_and(|c| c.is_open())
+}
+
+fn retire_changed(state: &mut State, desired: &[Endpoint], allow_network: bool, unchanged: bool) {
     let removals: Vec<_> = state
         .live
         .endpoints
         .iter()
-        .filter(|endpoint| !desired.contains(endpoint))
+        .filter(|endpoint| {
+            !desired.contains(endpoint) || !keep_endpoint(state, endpoint, unchanged)
+        })
         .map(|endpoint| (endpoint.id.clone(), endpoint.target.stdio_executable()))
         .collect();
     for (id, target) in removals {
+        state.live.endpoints.retain(|endpoint| endpoint.id != id);
+        state.server_errors.remove(&id);
         state.tools.retain(|_, tool| tool.server_id() != id);
         state.resources.remove(&id);
         if let Some(connection) = state.connections.remove(&id) {
@@ -433,38 +501,4 @@ fn retire_changed(state: &mut State, desired: &[Endpoint], allow_network: bool) 
             state.live.retiring.push((target, connection));
         }
     }
-    state
-        .live
-        .endpoints
-        .retain(|endpoint| desired.contains(endpoint));
-}
-
-fn merge_candidate(state: &mut State, candidate: &McpSession) -> Result<(), McpError> {
-    let mut next = candidate.0.state.lock().unwrap();
-    state
-        .live
-        .blocked_stdio
-        .append(&mut next.live.blocked_stdio);
-    if state.tools.len() + next.tools.len() > MAX_EXPOSED_TOOLS {
-        return Err(McpError::Catalog);
-    }
-    let mut exposed_bytes = 0;
-    for (name, item) in state.tools.iter().chain(&next.tools) {
-        let spec = item.specification();
-        exposed_bytes += name.len()
-            + spec.description().len()
-            + serde_json::to_vec(spec.parameters())
-                .map_err(|_| McpError::Catalog)?
-                .len();
-        if exposed_bytes > MAX_EXPOSED_BYTES
-            || next.tools.contains_key(name) && state.tools.contains_key(name)
-        {
-            return Err(McpError::Catalog);
-        }
-    }
-    state.connections.append(&mut next.connections);
-    state.tools.append(&mut next.tools);
-    state.resources.append(&mut next.resources);
-    state.handle = next.handle.take().or_else(|| state.handle.take());
-    Ok(())
 }

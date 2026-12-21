@@ -504,6 +504,70 @@ fn responses_hybrid_withdraws_changed_top_level_tools_without_replacing_the_pref
 }
 
 #[test]
+fn inherited_mcp_catalog_requires_a_live_dispatch_prefix_on_anthropic_and_gemini() {
+    use crate::model::{AnthropicModelConfig, GeminiModelConfig, GeminiRoute};
+    use std::time::Duration;
+    let timeout = Duration::from_secs(1);
+    let anthropic =
+        AnthropicModelConfig::new("fixture", "fixture-only".into(), 1024, timeout, timeout)
+            .unwrap();
+    let gemini = GeminiModelConfig {
+        route: GeminiRoute::Developer,
+        model_name: "gemini-2.5-flash".into(),
+        max_output_tokens: 1024,
+        connect_timeout: timeout,
+        read_timeout: timeout,
+        replay_scope: "a".repeat(64),
+        thinking: None,
+        image_input: None,
+    };
+    let mcp = crate::ToolSpec::new("mcp__board__get", "get board", json!({"type":"object"}));
+    for dispatch in [false, true] {
+        let mut before = world_snapshot("workspace");
+        let tools = if dispatch {
+            let gateway = crate::tools::mcp_dispatch_specification();
+            before.tool_prefix = Some(vec![
+                crate::world_state::WorldStateToolDeclaration::from_spec(&gateway),
+            ]);
+            vec![gateway]
+        } else {
+            vec![crate::ToolSpec::new(
+                "read_file",
+                "read",
+                json!({"type":"object"}),
+            )]
+        };
+        before.set_tool_catalog(std::slice::from_ref(&mcp));
+        let mut after = before.clone();
+        after.set_tool_catalog(&[]);
+        let history = vec![
+            HistoryEntry::UserMessage("question".into()),
+            HistoryEntry::WorldState(before.full_update()),
+            HistoryEntry::AssistantMessage("answer".into()),
+            HistoryEntry::UserMessage("continue".into()),
+            HistoryEntry::WorldState(after.update_from(Some(&before)).unwrap()),
+        ];
+        let request = ModelRequest::new("instructions".into(), history, tools)
+            .with_preserved_tool_prefix(dispatch);
+        for (body, key) in [
+            (anthropic.request_body(&request).unwrap(), "messages"),
+            (gemini.request_body(&request).unwrap(), "contents"),
+        ] {
+            let messages = body[key].to_string();
+            assert_eq!(
+                body["tools"].to_string().contains("call_mcp_tool"),
+                dispatch
+            );
+            assert_eq!(messages.contains("call_mcp_tool"), dispatch);
+            assert_eq!(
+                messages.matches("mcp__board__get").count(),
+                if dispatch { 2 } else { 0 }
+            );
+        }
+    }
+}
+
+#[test]
 fn chat_mcp_dispatch_keeps_serialized_tools_and_messages_when_the_catalog_changes() {
     let gateway = crate::tools::mcp_dispatch_specification();
     let mut before = world_snapshot("workspace");

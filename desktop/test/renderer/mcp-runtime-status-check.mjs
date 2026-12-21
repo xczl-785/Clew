@@ -124,6 +124,7 @@ try {
         tools:
           mock.status[id]?.state === "ready" ? ["mcp__fixture__lookup"] : [],
       }),
+      pluginsSettings: async () => ({ version: "1", items: [] }),
       mcpSettings: async () => snapshot(),
       mcpRuntimeStatus: async (id) => {
         mock.reads.push(id);
@@ -171,6 +172,7 @@ try {
     await by("settings-page")
       .locator('[aria-controls="cba-settings-panel-mcp"]')
       .click();
+    await page.getByRole("tab", { name: "MCP 服务", exact: true }).click();
     await openRuntimeDetails();
   };
   const closeSettings = async () => {
@@ -253,6 +255,15 @@ try {
   ]);
   await setState("alpha", { state: "refreshing" });
   await status("refreshing");
+  await setState("alpha", {
+    state: "partial",
+    serverErrors: { serverA: "McpTimeout", serverB: "McpCatalogBudget" },
+  });
+  await status("partial");
+  assert.match(
+    await by("mcp-runtime-status").innerText(),
+    /serverA.*McpTimeout.*serverB.*McpCatalogBudget/,
+  );
   await setState("alpha", { state: "failed", code: "McpTimeout" });
   await status("failed");
   await by("mcp-back").click();
