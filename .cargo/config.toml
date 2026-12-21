@@ -1,4 +1,5 @@
 [env]
+CLEW_GITHUB_APP_CLIENT_ID = "Iv23li83HYH42UCbprvf"
 CLEW_MCP_CIMD_URL = "https://xczl-785.github.io/Clew/oauth/client-metadata.json"
 
 [alias]

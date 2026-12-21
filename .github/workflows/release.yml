@@ -16,8 +16,6 @@ permissions:
 
 jobs:
   build-release:
-    env:
-      CLEW_GITHUB_APP_CLIENT_ID: ${{ vars.CLEW_GITHUB_APP_CLIENT_ID }}
     strategy:
       fail-fast: false
       matrix:

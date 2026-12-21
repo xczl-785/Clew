@@ -30,12 +30,15 @@ Clew keeps the token pair in protected storage and refreshes it on demand.
 An interrupted rotation can require signing in again. Disconnect clears the local
 credential. Manage remote access in GitHub's application settings.
 
-For maintainers, [register a GitHub App](https://github.com/settings/apps/new)
+Local and release builds use [Clew by xczl-785](https://github.com/apps/clew-by-xczl-785/installations/new)
+by default. Install it on your account and select the repositories you want to use.
+
+Distributors using their own identity can [register a GitHub App](https://github.com/settings/apps/new)
 with Device Flow enabled, expiring user tokens and no webhook. For existing tool
 groups, start with Contents read and Issues and Pull requests read/write.
 Install the app on the selected repositories. Use only the public Client ID,
-never an app secret or private key. Set `CLEW_GITHUB_APP_CLIENT_ID` in the build
-environment locally and as a repository Actions variable for releases.
+never an app secret or private key. Override the [Cargo default](../../.cargo/config.toml)
+with `CLEW_GITHUB_APP_CLIENT_ID` in the build environment.
 Without a valid ID the login control stays hidden.
 
 ### Personal access token and local CLI
