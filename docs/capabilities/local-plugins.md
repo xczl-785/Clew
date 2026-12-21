@@ -41,6 +41,12 @@ never an app secret or private key. Override the [Cargo default](../../.cargo/co
 with `CLEW_GITHUB_APP_CLIENT_ID` in the build environment.
 Without a valid ID the login control stays hidden.
 
+With Repositories enabled, Clew requests GitHub’s `context` toolset and admits
+only its read-only `get_me` tool. For “my repositories”, resolve the signed-in
+login first and use `user:<login>` in `search_repositories`. This search covers
+repositories owned by the account and visible to the connection. It does not
+enumerate the app installation or include every organization repository.
+
 ### Personal access token and local CLI
 
 To use a PAT for **GitHub remote tools**, create a

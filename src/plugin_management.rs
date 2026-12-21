@@ -149,13 +149,34 @@ fn project(doc: &mut ConfigFile, plugin: &Builtin, transport: Option<McpTranspor
             .insert(plugin.server.into(), server(plugin, wanted, transport));
     }
 }
+fn checked_projection(
+    doc: &ConfigFile,
+    plugin: &Builtin,
+    row: &McpServerConfig,
+) -> Option<McpServerConfig> {
+    let wanted = doc.plugins.installed.get(plugin.id)?;
+    if !owned(plugin, row)
+        || !plugin.options_valid(&wanted.options)
+        || !valid_transport(plugin, &row.transport)
+    {
+        return None;
+    }
+    let expected = server(plugin, wanted, row.transport.clone());
+    if *row == expected {
+        return Some(expected);
+    }
+    // Accept only the exact older repository selection that predates get_me.
+    if matches!(plugin.settings, SettingsKind::GitHub) {
+        let mut prior = expected.clone();
+        prior.enabled_tools.retain(|name| name != "get_me");
+        if *row == prior {
+            return Some(expected);
+        }
+    }
+    None
+}
 fn valid_projection(doc: &ConfigFile, plugin: &Builtin, row: &McpServerConfig) -> bool {
-    doc.plugins.installed.get(plugin.id).is_some_and(|wanted| {
-        owned(plugin, row)
-            && plugin.options_valid(&wanted.options)
-            && valid_transport(plugin, &row.transport)
-            && *row == server(plugin, wanted, row.transport.clone())
-    })
+    checked_projection(doc, plugin, row).is_some()
 }
 fn guided_receipt(row: &McpServerConfig) -> Option<&clew::mcp::McpGuidedCliReceipt> {
     match &row.transport {
@@ -168,10 +189,17 @@ pub(crate) fn effective_mcp(doc: &ConfigFile, root: Option<&LocalDataRoot>) -> M
     out.servers.retain(|id, row| {
         row.owner == McpOwner::Manual
             || plugins::by_server(id).is_some_and(|plugin| {
-                row.enabled
-                    && valid_projection(doc, plugin, row)
-                    && guided_receipt(row).is_none_or(|r| r.auth_current())
-                    && root.is_none_or(|root| plugin.mcp_present(root))
+                if !row.enabled
+                    || guided_receipt(row).is_some_and(|r| !r.auth_current())
+                    || root.is_some_and(|root| !plugin.mcp_present(root))
+                {
+                    return false;
+                }
+                let Some(current) = checked_projection(doc, plugin, row) else {
+                    return false;
+                };
+                *row = current;
+                true
             })
     });
     if let Some(root) = root {
@@ -1573,6 +1601,32 @@ mod tests {
             .unwrap();
         let previous = f.current();
         let reference = bearer(&previous.mcp.servers["clew_github"]).unwrap();
+        let mut legacy = previous.clone();
+        let tools = &mut legacy
+            .mcp
+            .servers
+            .get_mut("clew_github")
+            .unwrap()
+            .enabled_tools;
+        assert!(tools.iter().any(|name| name == "get_me"));
+        tools.retain(|name| name != "get_me");
+        let upgraded = effective_mcp(&legacy, Some(&f.root));
+        assert_eq!(
+            upgraded.servers["clew_github"],
+            previous.mcp.servers["clew_github"]
+        );
+        legacy
+            .mcp
+            .servers
+            .get_mut("clew_github")
+            .unwrap()
+            .enabled_tools
+            .push("issue_write".into());
+        assert!(
+            !effective_mcp(&legacy, Some(&f.root))
+                .servers
+                .contains_key("clew_github")
+        );
         let changes = PluginOptions {
             readonly: Some(false),
             toolsets: Some(vec![McpGitHubToolset::Issues]),
@@ -1584,6 +1638,7 @@ mod tests {
         let row = &doc.mcp.servers["clew_github"];
         assert_eq!(bearer(row), Some(reference));
         assert!(row.enabled_tools.contains(&"issue_write".to_owned()));
+        assert!(!row.enabled_tools.iter().any(|name| name == "get_me"));
         assert!(
             !row.enabled_tools
                 .contains(&"create_pull_request".to_owned())

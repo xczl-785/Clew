@@ -682,6 +682,13 @@ fn request_with_session(
                 .toolsets
                 .iter()
                 .map(|toolset| toolset.name())
+                // GitHub serves get_me in context, separate from repository search.
+                .chain(
+                    headers
+                        .toolsets
+                        .contains(&super::McpGitHubToolset::Repos)
+                        .then_some("context"),
+                )
                 .collect::<Vec<_>>()
                 .join(","),
         );

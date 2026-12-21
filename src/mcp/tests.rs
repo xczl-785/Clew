@@ -2164,7 +2164,7 @@ async fn github_plugin_headers_are_sent_only_by_the_selected_http_transport() {
             assert!(
                 request
                     .headers
-                    .contains("x-mcp-toolsets: repos,pull_requests")
+                    .contains("x-mcp-toolsets: repos,pull_requests,context")
             );
             assert_eq!(request.headers.contains("x-mcp-readonly: true"), readonly);
             assert_eq!(
@@ -2827,11 +2827,11 @@ async fn github_upstream_catalog_probe_runtime_and_read_only_call_agree() {
     let fixture_data: Value =
         serde_json::from_str(include_str!("../../tests/fixtures/mcp/github-tools.json")).unwrap();
     let tools = fixture_data["tools"].as_array().unwrap().clone();
-    let selected: Vec<String> = tools
-        .iter()
-        .take(11)
-        .map(|t| t["name"].as_str().unwrap().to_string())
-        .collect();
+    let selected = crate::plugins::by_id("github")
+        .unwrap()
+        .tools(&Default::default());
+    assert!(selected.iter().any(|name| name == "get_me"));
+    assert!(!selected.iter().any(|name| name == "get_team_members"));
     let (mut config, mut requests, server) = fixture(move |request| {
         if request.method == "DELETE" {
             return Some(response("204 No Content", "", ""));
@@ -2841,6 +2841,13 @@ async fn github_upstream_catalog_probe_runtime_and_read_only_call_agree() {
             "notifications/initialized" => response("202 Accepted", "", ""),
             "tools/list" => json_response(request, json!({"tools":tools})),
             "tools/call" => {
+                if request.body["params"]["name"] == "get_me" {
+                    assert_eq!(request.body["params"]["arguments"], json!({}));
+                    return Some(json_response(
+                        request,
+                        json!({"content":[{"type":"text","text":"fixture-owner"}]}),
+                    ));
+                }
                 assert_eq!(request.body["params"]["name"], "list_branches");
                 assert_eq!(
                     request.body["params"]["arguments"],
@@ -2860,7 +2867,7 @@ async fn github_upstream_catalog_probe_runtime_and_read_only_call_agree() {
     let report =
         McpSession::probe_saved("fixture", &config.servers["fixture"], None, &cancel).await;
     assert_eq!(report.status, McpProbeStatus::Available);
-    assert_eq!(report.tools.len(), 22);
+    assert_eq!(report.tools.len(), 23);
     assert!(
         report
             .tools
@@ -2875,9 +2882,14 @@ async fn github_upstream_catalog_probe_runtime_and_read_only_call_agree() {
     assert!(requests.try_recv().is_err()); // Check connection never calls business tools.
     let session = McpSession::new(config).unwrap();
     session.discover(&cancel).await.unwrap();
-    assert_eq!(session.specifications().len(), 11);
+    assert_eq!(session.specifications().len(), selected.len());
     let sample = json!({"owner":"github","repo":"github-mcp-server","sha":"main","query":"repo:github/github-mcp-server","method":"get","issue_number":1,"pullNumber":1});
-    for original in fixture_data["tools"].as_array().unwrap().iter().take(11) {
+    for original in fixture_data["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|tool| selected.iter().any(|name| tool["name"] == *name))
+    {
         let tool = session
             .resolve(&format!(
                 "mcp__fixture__{}",
@@ -2906,6 +2918,9 @@ async fn github_upstream_catalog_probe_runtime_and_read_only_call_agree() {
             );
         }
     }
+    let identity = session.resolve("mcp__fixture__get_me").unwrap();
+    let profile = session.call_async(&identity, "{}", &cancel).await;
+    assert!(!profile.is_error() && profile.content().contains("fixture-owner"));
     let tool = session.resolve("mcp__fixture__list_branches").unwrap();
     let result = session
         .call_async(
@@ -2919,6 +2934,7 @@ async fn github_upstream_catalog_probe_runtime_and_read_only_call_agree() {
         "initialize",
         "notifications/initialized",
         "tools/list",
+        "tools/call",
         "tools/call",
     ] {
         assert_eq!(recv(&mut requests).await.body["method"], expected);

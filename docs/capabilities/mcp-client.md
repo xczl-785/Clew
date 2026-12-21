@@ -28,7 +28,7 @@
 
 探测与运行期复用同一编译规则：仅剔除不兼容的已选工具，其他兼容工具仍可发布；全部已选工具均不兼容时报告 `McpInvalidSchema`，完全没有匹配名称时报告 `McpNoMatchingTools`。插件检查存在部分可用工具时显示 `McpPartialTools` 并列出未接入名称及有界原因/路径。传输、认证、目录完整性和资源预算错误仍按服务边界处理。已选工具的单条描述 2 KiB 上限统一在列目录检查，探测与运行期使用同一已选集合；未选中项的描述不影响已选工具。单服务探测不证明多个服务合并后仍满足会话总目录预算；后者继续在发布阶段检查。外部包安装与授权的显式逐项选择不变。检查只做发现、不调用业务工具；参数在审批前和传输前均使用同一份已编译规则验证。
 
-**Schema evidence**: `tests/fixtures/mcp/github-tools.json` 固定 GitHub 官方源码的 22 项快照，新规则 22 项编译通过、默认 11 项经真实本地 HTTP 发现和参数验证；不是 LC hosted 22 项抓包，也不代表真实 PAT 或模型联机验收。来源和旧门禁路径见同目录 README。
+**Schema evidence**: `tests/fixtures/mcp/github-tools.json` 固定 GitHub 官方源码的 23 项快照，新规则 23 项编译通过、默认 12 项经真实本地 HTTP 发现和参数验证；不是 LC hosted 22 项抓包，也不代表真实 PAT 或模型联机验收。来源和旧门禁路径见同目录 README。
 
 **Evidence**:
 - `src/mcp/mod.rs` — `McpSession`；`src/agent/mod.rs` — `run_turn_steps`。

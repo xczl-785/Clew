@@ -274,7 +274,7 @@ fn github_upstream_read_only_schemas_compile() {
     let fixture: Value =
         serde_json::from_str(include_str!("../../tests/fixtures/mcp/github-tools.json")).unwrap();
     let tools = fixture["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 22);
+    assert_eq!(tools.len(), 23);
     let rejected: Vec<_> = tools
         .iter()
         .filter(|t| compile(&t["inputSchema"]).is_err())
