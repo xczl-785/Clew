@@ -12,9 +12,6 @@ use std::{
 };
 use url::{Host, Url};
 
-pub(super) const MAX_MANUAL_SERVERS: usize = 8;
-const MAX_BUILTIN_SERVERS: usize = plugins::CATALOG.len();
-const MAX_SERVERS: usize = MAX_MANUAL_SERVERS + MAX_BUILTIN_SERVERS + plugins::MAX_EXTERNAL_SERVERS;
 pub(super) const MAX_ALLOWLIST: usize = 32;
 
 /// Only the application configuration owner supplies this value. It does not grant permission.
@@ -416,7 +413,7 @@ fn unique_servers<'de, D: Deserializer<'de>>(
         type Value = BTreeMap<String, McpServerConfig>;
 
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("a bounded MCP server map with unique identities")
+            f.write_str("an MCP server map with unique identities")
         }
 
         fn visit_map<A: serde::de::MapAccess<'de>>(
@@ -425,15 +422,13 @@ fn unique_servers<'de, D: Deserializer<'de>>(
         ) -> Result<Self::Value, A::Error> {
             let mut result = BTreeMap::<String, McpServerConfig>::new();
             while let Some((key, value)) = map.next_entry()? {
-                if result.len() >= MAX_SERVERS || result.insert(key, value).is_some() {
-                    return Err(serde::de::Error::custom(
-                        "duplicate or too many MCP server identities",
-                    ));
+                if result.insert(key, value).is_some() {
+                    return Err(serde::de::Error::custom("duplicate MCP server identity"));
                 }
             }
-            if !within_owner_quotas(&result) {
+            if !fits_builtin_catalog(&result) {
                 return Err(serde::de::Error::custom(
-                    "too many MCP services for their owner kind",
+                    "more built-in services than catalog entries",
                 ));
             }
             Ok(result)
@@ -442,18 +437,11 @@ fn unique_servers<'de, D: Deserializer<'de>>(
     deserializer.deserialize_map(Unique)
 }
 
-fn within_owner_quotas(rows: &BTreeMap<String, McpServerConfig>) -> bool {
-    let (mut manual, mut builtin, mut external) = (0usize, 0usize, 0usize);
-    for row in rows.values() {
-        match row.owner {
-            McpOwner::Manual => manual += 1,
-            McpOwner::Plugin(_) => builtin += 1,
-            McpOwner::ExternalPlugin(_) => external += 1,
-        }
-    }
-    manual <= MAX_MANUAL_SERVERS
-        && builtin <= MAX_BUILTIN_SERVERS
-        && external <= plugins::MAX_EXTERNAL_SERVERS
+fn fits_builtin_catalog(rows: &BTreeMap<String, McpServerConfig>) -> bool {
+    rows.values()
+        .filter(|row| matches!(row.owner, McpOwner::Plugin(_)))
+        .count()
+        <= plugins::CATALOG.len()
 }
 
 fn valid_name(value: &str, max: usize) -> bool {
@@ -758,7 +746,7 @@ impl McpConfig {
     }
 
     pub(super) fn endpoints(&self) -> Result<Vec<Endpoint>, McpError> {
-        if !within_owner_quotas(&self.servers) {
+        if !fits_builtin_catalog(&self.servers) {
             return Err(McpError::InvalidConfig);
         }
         let mut endpoints = Vec::new();

@@ -164,11 +164,6 @@ fn conflict_for(doc: &ConfigFile, package: &Package) -> Result<(), &'static str>
     {
         return Err("plugin_id_conflict");
     }
-    if !doc.plugins.external.contains_key(&package.id)
-        && doc.plugins.external.len() >= plugins::MAX_EXTERNAL_PLUGINS
-    {
-        return Err("plugin_external_quota");
-    }
     if doc
         .plugins
         .cleanup
@@ -212,17 +207,6 @@ fn conflict_for(doc: &ConfigFile, package: &Package) -> Result<(), &'static str>
         {
             return Err("plugin_mcp_owner_conflict");
         }
-    }
-    let owned_external = doc
-        .mcp
-        .servers
-        .values()
-        .filter(|r| matches!(&r.owner, McpOwner::ExternalPlugin(owner) if owner != &package.id))
-        .count();
-    if owned_external + package.servers.iter().filter(|s| supports(s)).count()
-        > plugins::MAX_EXTERNAL_SERVERS
-    {
-        return Err("plugin_external_quota");
     }
     Ok(())
 }

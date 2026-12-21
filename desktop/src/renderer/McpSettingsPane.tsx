@@ -40,7 +40,6 @@ export const stdioProjectRequired =
   "本地 STDIO MCP 服务需要已登记的项目作为工作目录。请在工作台通过「打开文件夹」登记项目后重试。";
 
 const toolLimit = 32;
-const manualServerLimit = 8;
 const transportName = (t: Server["transport"]) =>
   t === "guided_cli"
     ? st("本机命令行")
@@ -1288,9 +1287,6 @@ export function McpSettingsPane({
   const working = !!pending;
   const pluginOwner = (owner?: string) =>
     /^(?:external-)?plugin:(.+)$/.exec(owner ?? "")?.[1];
-  const fullManualBudget =
-    (snapshot?.servers.filter((server) => !pluginOwner(server.owner)).length ??
-      0) >= manualServerLimit;
   const open = (value: Editor) => {
     setProblem("");
     setNotice("");
@@ -1360,7 +1356,7 @@ export function McpSettingsPane({
               type="button"
               className="cba-settings-secondary cba-mcp-add"
               data-testid="mcp-add"
-              disabled={working || !snapshot || fullManualBudget}
+              disabled={working || !snapshot}
               onClick={() => open({ kind: "add" })}
             >
               <Icon n="plus" size={14} />
@@ -1533,11 +1529,6 @@ export function McpSettingsPane({
               );
             })}
           </div>
-          {snapshot && fullManualBudget && (
-            <p className="cba-settings-footnote">
-              {st("手动配置的 MCP 服务已达到 8 个上限。")}
-            </p>
-          )}
           {notice && (
             <p className="cba-settings-footnote" role="status">
               {notice}

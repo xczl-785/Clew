@@ -2063,7 +2063,7 @@ fn github_plugin_headers_are_typed_and_bound_to_the_exact_managed_endpoint() {
 }
 
 #[test]
-fn mcp_manual_and_managed_slots_remain_independent() {
+fn mcp_accepts_many_manual_servers_but_keeps_builtin_catalog_bound() {
     let row = github_header_row(true);
     let mut servers = BTreeMap::from([("clew_github".into(), row.clone())]);
     let mut extra = row;
@@ -2076,20 +2076,18 @@ fn mcp_manual_and_managed_slots_remain_independent() {
         servers.insert(plugin.server.into(), extra.clone());
     }
     extra.owner = McpOwner::Manual;
-    for id in 0..8 {
+    for id in 0..33 {
         servers.insert(format!("manual{id}"), extra.clone());
     }
     let config = McpConfig { servers };
     assert!(config.validate().is_ok());
     let stored = serde_json::to_value(&config).unwrap();
-    assert!(serde_json::from_value::<McpConfig>(stored.clone()).is_ok());
-    for owner in ["manual", "plugin:extra"] {
-        let mut over = stored.clone();
-        let mut added = over["servers"]["manual0"].clone();
-        added["owner"] = json!(owner);
-        over["servers"]["extra"] = added;
-        assert!(serde_json::from_value::<McpConfig>(over).is_err());
-    }
+    let mut loaded = serde_json::from_value::<McpConfig>(stored).unwrap();
+    loaded.validate().unwrap();
+    loaded.servers.get_mut("manual0").unwrap().owner = McpOwner::Plugin("extra".into());
+    assert!(loaded.validate().is_err());
+    let invalid = serde_json::to_value(&loaded).unwrap();
+    assert!(serde_json::from_value::<McpConfig>(invalid).is_err());
 }
 
 #[tokio::test]

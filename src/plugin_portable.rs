@@ -15,8 +15,6 @@ const FORMAT: &str = "clew-plugin-desired-state";
 const VERSION: u32 = 1;
 // The Desktop query frame also carries the JSON as an escaped string.
 pub(crate) const MAX_PORTABLE_BYTES: usize = 32 * 1024;
-const MAX_PLUGINS: usize = 32;
-const MAX_TOOL_SERVERS: usize = 16;
 const MAX_TOOLS: usize = 32;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -196,9 +194,6 @@ impl PortablePlugin {
                 if !source.is_valid() {
                     return Err("invalid_external_plugin_source");
                 }
-                if tools.len() > MAX_TOOL_SERVERS {
-                    return Err("invalid_external_tool_selection");
-                }
                 let mut servers = BTreeSet::new();
                 for selection in tools.iter_mut() {
                     if !valid_server_id(&selection.server_id)
@@ -262,9 +257,6 @@ impl PortableFile {
     fn validate_and_normalize(mut self) -> Result<Self, &'static str> {
         if self.format != FORMAT || self.format_version != VERSION {
             return Err("unsupported_plugin_state_format");
-        }
-        if self.plugins.len() > MAX_PLUGINS {
-            return Err("too_many_plugins");
         }
         let mut ids = BTreeSet::new();
         for entry in &mut self.plugins {

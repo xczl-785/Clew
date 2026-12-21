@@ -1130,7 +1130,7 @@ fn parse_package(
     let mut servers = Vec::new();
     if let Some(raw) = files.get("mcp.json") {
         let mcp: Mcp = strict_json(raw, IntakeError::InvalidPackage)?;
-        if mcp.schema != MCP || mcp.servers.len() > 8 {
+        if mcp.schema != MCP {
             return Err(IntakeError::InvalidPackage);
         }
         if mcp

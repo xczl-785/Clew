@@ -87,7 +87,6 @@ const changeReason = (reason: string) =>
     plugin_id_conflict: "插件标识与本机已有设置冲突。",
     plugin_mcp_owner_conflict: "本机的同名 MCP 服务不会被覆盖。",
     plugin_source_conflict: "本机插件与导入的来源或锁定版本冲突。",
-    plugin_external_quota: "外部插件名额已满。",
   })[reason] ?? "";
 
 export function PackageFacts({ item }: { item: PackageInfo }) {

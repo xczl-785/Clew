@@ -1,6 +1,6 @@
 # Current Status
 
-截至 2026-12-18。本文维护当前推进重点和待观察事项；已实现能力以[能力索引](capabilities/README.md)为准，可观察语义以[行为契约](contracts/BEHAVIOR_CONTRACT.md)为准。
+截至 2026-12-21。本文维护当前推进重点和待观察事项；已实现能力以[能力索引](capabilities/README.md)为准，可观察语义以[行为契约](contracts/BEHAVIOR_CONTRACT.md)为准。
 
 ## 实际使用与当前重点
 
@@ -8,9 +8,9 @@
 - **Desktop 是当前日常推进重心。** TUI 继续作为共享本地 Rust 控制面的现有客户端，界面优化暂缓；重启条件与已保留设计稿见 [Deferred](DEFERRED.md#tui-设计重做)。这不改变双端共享配置、凭据、会话事实和权限语义，同一 Thread 仍为单写者。
 - 需要继续观察：真实供应商的账户、网络、权限和上下文行为，以及 Windows 原生输入、窗口、焦点和子 Agent 协作。已有日常使用，不把这些列作「从未实测」；仅在出现具体可复现问题时补相应证据。公共模型目录和回环测试不证明某帐号可调用或命中真实供应商缓存。发行相关的 macOS CI 和在线安装等路径不以日常使用代替验收。
 
-## 本机插件评审
+## 本机插件
 
-评审线 `feature/clew-plugins-m0-m1` 连续承载 M0–M4，尚未合入主线。
+本机插件 M0–M4 已进入主线。
 包含 Context7、GitHub、Notion 和 Google Workspace（Drive/Gmail）本机 CLI；Google 默认只读，可分别开启已授权的服务写入。Windows 原生 OAuth 以及 M4 仍需覆盖 Windows 端到端实测。实际平台能力与配置入口见
 [本机扩展与插件](capabilities/local-plugins.md)。M4 增加外部包预览/安装、逐项工具授权和本机期望状态迁移。尚未发布公共 CIMD 地址；
 发布项仍登记在 [Deferred](DEFERRED.md#插件体系后续阶段)。

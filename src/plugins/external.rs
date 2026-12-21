@@ -11,8 +11,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const MAX_EXTERNAL_PLUGINS: usize = 16;
-pub const MAX_EXTERNAL_SERVERS: usize = 16;
 pub const MAX_EXTERNAL_TOOLS: usize = 32;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -135,13 +133,12 @@ impl ExternalCredential {
 }
 
 fn valid_map(map: &BTreeMap<String, Vec<String>>) -> bool {
-    map.len() <= MAX_EXTERNAL_SERVERS
-        && map.iter().all(|(id, tools)| {
-            crate::external_plugin_package::valid_server_id(id)
-                && tools.len() <= MAX_EXTERNAL_TOOLS
-                && tools.iter().collect::<BTreeSet<_>>().len() == tools.len()
-                && tools.iter().all(|name| valid_tool(name))
-        })
+    map.iter().all(|(id, tools)| {
+        crate::external_plugin_package::valid_server_id(id)
+            && tools.len() <= MAX_EXTERNAL_TOOLS
+            && tools.iter().collect::<BTreeSet<_>>().len() == tools.len()
+            && tools.iter().all(|name| valid_tool(name))
+    })
 }
 
 pub fn valid_tool(value: &str) -> bool {

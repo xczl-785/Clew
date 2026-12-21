@@ -97,6 +97,47 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn plugin_and_server_counts_survive_install_reload_and_portable_import() {
+    let f = Fixture::new();
+    for i in 0..9 {
+        f.add_manual(&format!("manual_{i}"));
+    }
+    let manifest = std::fs::read_to_string(f.source.join("plugin.json")).unwrap();
+    let mut mcp: Value =
+        serde_json::from_slice(&std::fs::read(f.source.join("mcp.json")).unwrap()).unwrap();
+    let service = mcp["mcpServers"]["m4_reader"].clone();
+    for i in 0..33 {
+        std::fs::write(
+            f.source.join("plugin.json"),
+            manifest.replace("m4-fixture", &format!("fixture-{i}")),
+        )
+        .unwrap();
+        let count = if i == 0 { 17 } else { 1 };
+        mcp["mcpServers"] = Value::Object(
+            (0..count)
+                .map(|j| (format!("reader_{i}_{j}"), service.clone()))
+                .collect(),
+        );
+        std::fs::write(f.source.join("mcp.json"), mcp.to_string()).unwrap();
+        let preview = f.preview(&f.version()).await.unwrap();
+        f.install(&preview).await.unwrap();
+    }
+    let doc = f.config();
+    assert_eq!(doc.plugins.external.len(), 33);
+    assert_eq!(doc.mcp.servers.len(), 9 + 17 + 32);
+    let exported = portable_export(&f.store, &f.version()).unwrap();
+    let target = Fixture::new();
+    portable_apply(
+        &target.store,
+        &target.root,
+        &target.version(),
+        exported["content"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(target.config().plugins.external.len(), 33);
+}
+
+#[tokio::test]
 async fn exact_preview_confirm_keeps_tools_off_then_revokes_mount_and_owned_row() {
     let f = Fixture::new();
     let version = f.version();

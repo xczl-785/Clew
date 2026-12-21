@@ -1391,10 +1391,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   "配置 ": ["Configure ", "設定 "],
   服务详情: ["Server details", "服務詳細資料"],
   "启用 ": ["Enable ", "啟用 "],
-  "已达到 8 个服务的上限。": [
-    "The limit of 8 servers has been reached.",
-    "已達到 8 個服務的上限。",
-  ],
   "ChatGPT 账号": ["ChatGPT account", "ChatGPT 帳號"],
   查找技能: ["Find skills", "尋找技能"],
   "草稿已变化，请重新打开技能目录后再插入。": [
@@ -1576,10 +1572,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   工具集: ["Toolsets", "工具集"],
   更换: ["Replace", "更換"],
   重试清理: ["Retry cleanup", "重試清理"],
-  "手动配置的 MCP 服务已达到 8 个上限。": [
-    "The limit of eight manually configured MCP servers has been reached.",
-    "手動設定的 MCP 服務已達八個上限。",
-  ],
   "当前平台不支持 OAuth 登录": [
     "OAuth sign-in is not supported on this platform",
     "目前平台不支援 OAuth 登入",

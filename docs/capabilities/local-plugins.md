@@ -28,6 +28,11 @@ tool groups if the token has write access. GitHub’s own account and organizati
 policies still apply. The tool groups and read-only switch scope the explicit
 local tool list and the [GitHub request headers](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md#optional-headers).
 
+Prefer plugin tools for repository, issue and PR work, local git for branch,
+commit and push operations, and gh for current-branch PR discovery or Actions
+logs. Verify the acting account and target when switching channels for writes.
+A denial does not authorize another channel.
+
 The **local gh command line** can be used without the plugin’s token when you
 already signed in to gh. A status check uses the installed CLI for GitHub.com,
 requires no registered project, and does not import that login into the plugin.
@@ -224,12 +229,11 @@ background updates are required.
 The compiled [catalog](../../src/plugins.rs) declares the package identities,
 capabilities and closed option types. Agent Plugins 1.0.0 manifest, service definition and Skill bytes are packaged under the corresponding built-in
 identity in the local application root's `plugins/` directory. External
-snapshots use `plugins/external/<id>/<digest>/`; their cutoff is 16 external
-packages and 16 external MCP services. The shared configuration compare-and-swap
+snapshots use `plugins/external/<id>/<digest>/`. The shared configuration compare-and-swap
 commits desired state and managed MCP projection; only per-plugin cleanup can
 retire that plugin's package or credential. Manual MCP/Skill writes keep their
-existing path; earlier ownerless MCP records read as manual. The eight manual
-MCP slots are independent of both the four built-in slots and external quota.
+existing path; earlier ownerless MCP records read as manual. Plugin and MCP server counts have no fixed quota.
+Package size, import byte and tool limits still apply.
 
 Secrets never enter plugin files, options, config, renderer snapshots, or
 non-sensitive header options. The native vault owns credential material and

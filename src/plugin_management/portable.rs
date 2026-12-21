@@ -78,7 +78,6 @@ fn compatible(old: &ExternalInstall, incoming: &PortableSource) -> bool {
 
 fn blocked(doc: &ConfigFile, incoming: &PortableFile) -> BTreeMap<String, &'static str> {
     let mut blocked = BTreeMap::new();
-    let mut capacity = doc.plugins.external.len();
     let mut reserved = BTreeSet::new();
     for item in incoming.entries() {
         let id = item.id();
@@ -116,10 +115,7 @@ fn blocked(doc: &ConfigFile, incoming: &PortableFile) -> BTreeMap<String, &'stat
                             .any(|t|t.server_id().eq_ignore_ascii_case(&server))
                         }) {
                             Some("plugin_mcp_owner_conflict")
-                        } else if current.is_none() && capacity >= plugins::MAX_EXTERNAL_PLUGINS {
-                            Some("plugin_external_quota")
                         } else {
-                            capacity += usize::from(current.is_none());
                             reserved.extend(tools.iter().map(|t| t.server_id.to_ascii_lowercase()));
                             None
                         }

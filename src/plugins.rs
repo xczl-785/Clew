@@ -13,9 +13,8 @@ use std::{
 pub(crate) mod external;
 pub(crate) use external::external_skill_snapshot;
 pub use external::{
-    ExternalCredential, ExternalInstall, ExternalOrigin, MAX_EXTERNAL_PLUGINS,
-    MAX_EXTERNAL_SERVERS, external_directory, external_skill_enabled, external_skill_identity,
-    external_skill_roots,
+    ExternalCredential, ExternalInstall, ExternalOrigin, external_directory,
+    external_skill_enabled, external_skill_identity, external_skill_roots,
 };
 
 const MANIFEST: &str = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
@@ -283,10 +282,9 @@ impl<'de> Deserialize<'de> for PluginSettings {
             old.retired_bearers.sort();
             old.retired_bearers.dedup();
         }
-        if external.len() > MAX_EXTERNAL_PLUGINS
-            || external.iter().any(|(id, item)| {
-                by_id(id).is_some() || !external::valid_id(id) || !item.well_formed()
-            })
+        if external
+            .iter()
+            .any(|(id, item)| by_id(id).is_some() || !external::valid_id(id) || !item.well_formed())
         {
             return Err(serde::de::Error::custom("invalid external plugin state"));
         }
