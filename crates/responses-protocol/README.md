@@ -9,8 +9,8 @@ A caller selects one fixed mode when creating a session:
 
 | Mode | Completion and stream rules |
 | --- | --- |
-| `ResponsesOff` | Complete terminal output is authoritative; incrementals may omit item IDs; finalized items use the existing selected-field comparison. Reasoning/signatures and native-only events remain unsupported. |
-| `Native` | Output identities are mandatory and consistent; reasoning ciphertext comes from `output_item.done` when present; every other finalized field, including phase, must match the terminal item exactly. Ciphertext must be absent, null, or a string. An empty terminal output may use actual done items only when all indexes are contiguous and complete. |
+| `ResponsesOff` | Complete terminal output is authoritative; incrementals may omit item IDs; finalized items use the existing selected-field comparison. Reasoning/signatures remain unsupported. |
+| `Native` | Output identities are mandatory and consistent; reasoning ciphertext comes from `output_item.done` when present; check identity, text, reasoning and tool facts without comparing whole JSON objects. Ciphertext must be absent, null, or a string. An empty terminal output may use actual done items only when all indexes are contiguous and complete. |
 
 ```rust
 use responses_protocol::{Mode, Session};
@@ -34,11 +34,13 @@ turn raw facts into application answers, execute tools, normalize arguments or
 save History. Off answer/tool projection stays in `model::responses`; native
 schema, call/answer agreement and durable replay remain in `responses_state`
 and `ResponsesReplyState`. Native item lifecycle forbids reopening a done item.
-Native `response.metadata` is ancillary and nonterminal: it creates no output
+In both modes, `response.metadata` is ancillary and nonterminal: it creates no output
 item and does not enter the returned response. An optional `response_id` must
-be valid and consistent. ResponsesOff does not accept this native event.
+be valid and consistent. Unknown extension events cannot create items or complete a stream.
+For a message, the first non-null phase from done, terminal, then added determines
+where the text belongs. Preview and final delivery use the same classification.
 A completed envelope with failure details, EOF, contradiction, duplicate
-finalization or unknown event fails the turn;
+finalization or unknown output item fails the turn;
 errors never include provider message text or arbitrary event names.
 
 ## Source and experimental baseline

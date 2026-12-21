@@ -26,7 +26,7 @@
 
 普通API、Custom Responses及SIWC共用`src/model/responses_diagnostics.rs`的正式诊断。默认WARN在request_projection、sse_decode、stream_event、final_admission、stream_finish阶段记录`responses_protocol_failure`或`responses_service_failure`；原因、事件类型、状态、未完成原因及服务code/type只保留固定白名单，未知值归类，既有协议接受/失败和重试语义不变。DEBUG才生成`responses_request_shape`及`responses_failure_details`，数值预算/输出/思考tokens经过as_u64读取，缺失不输出；结构摘要只列固定字段的存在性与JSON类型，不含值、未知键名、正文、思考、密文或凭据。无正常流逐token/chunk日志，既有队列、过滤、身份、轮转及保留规则共用。
 
-证据：`model::production::tests::openai_responses_failures_log_stage_terminal_reason_and_safe_debug_details`验证实际HTTP的未完成、服务失败、未知事件、最终准入和EOF诊断及敏感内容隔离；`model::responses_diagnostics::tests`验证严格白名单和类型摘要；`logging::tests::responses_numeric_details_survive_safe_projection_only_when_debug_enabled`验证落盘过滤、数值字段及attempt/Thread关联。旧SIWC temporary诊断已迁入公共模块；历史故障的具体服务端根因仍由Deferred维护，日志补齐不等同于根因修复。
+证据：`model::production::tests::openai_responses_failures_log_stage_terminal_reason_and_safe_debug_details`验证实际HTTP的未完成、服务失败、未知事件后缺少终态、最终准入和EOF诊断及敏感内容隔离；`model::responses_diagnostics::tests`验证严格白名单和类型摘要；`logging::tests::responses_numeric_details_survive_safe_projection_only_when_debug_enabled`验证落盘过滤、数值字段及attempt/Thread关联。旧SIWC temporary诊断已迁入公共模块；历史故障的具体服务端根因仍由Deferred维护，日志补齐不等同于根因修复。
 
 ## 已知边界与变更影响
 

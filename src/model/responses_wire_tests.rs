@@ -257,13 +257,11 @@ async fn off_stream_keeps_optional_event_ids_and_selected_done_field_comparison(
 }
 
 #[tokio::test]
-async fn off_stream_does_not_adopt_native_empty_output_or_metadata_events() {
+async fn off_stream_rejects_empty_output_and_reasoning() {
     let done = json!({"type":"function_call","id":"item-1","call_id":"call-1","name":"read_file","arguments":"{}"});
     for body in [
         sse(json!({"type":"response.output_item.done","output_index":0,"item":done}))
             + &completed(json!([])),
-        sse(json!({"type":"response.queued","response":{"id":"resp-1"}}))
-            + &completed(json!([done])),
         sse(
             json!({"type":"response.reasoning_summary_text.delta","output_index":0,"item_id":"item-1","summary_index":0,"delta":"private"}),
         ) + &completed(json!([done])),
@@ -413,6 +411,28 @@ async fn observed_partial_response_still_fails_without_terminal() {
         observer.updates,
         vec![ModelContentUpdate::Snapshot("unfinished".into())]
     );
+}
+
+#[tokio::test]
+async fn off_stream_accepts_phase_updates_and_ignores_display_extensions() {
+    let item = json!({"type":"message","id":"m","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"answer"}]});
+    let body = sse(json!({"type":"response.queued","response":{"id":"resp-1"}}))
+        + "data:   \n\n"
+        + &sse(
+            json!({"type":"response.output_item.added","output_index":0,"item":{"id":"m","type":"message","role":"assistant","phase":"commentary","content":[]}}),
+        )
+        + &sse(
+            json!({"type":"response.output_text.delta","output_index":0,"item_id":"m","content_index":0,"delta":"answer"}),
+        )
+        + &sse(json!({"type":"response.future_display","output_index":9}))
+        + &sse(json!({"type":"response.output_item.done","output_index":0,"item":item}))
+        + &completed(json!([item]));
+    let (url, worker) = mock(body, 200);
+    let response = model(url, ModelAuth::None).sample(request()).await.unwrap();
+    worker.join().unwrap();
+    let (reply, state) = response.into_assistant_parts();
+    assert_eq!(reply, ModelResponse::final_text("answer"));
+    assert!(state.process_messages.is_empty());
 }
 
 #[tokio::test]

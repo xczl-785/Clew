@@ -38,19 +38,19 @@ fn empty_terminal_is_reconstructed_only_in_native_mode() {
     assert_eq!(run(Mode::Native, &data).unwrap()["output"], json!([call()]));
 }
 #[test]
-fn native_reasoning_and_queued_events_never_enable_off_thinking() {
+fn native_reasoning_is_not_accepted_in_off_mode() {
     let reasoning =
         json!({"type":"reasoning","id":"reason","summary":[],"encrypted_content":"opaque"});
-    for data in [
-        vec![terminal(json!([reasoning]))],
-        vec![
-            json!({"type":"response.queued","response":{"id":"reply"}}),
-            terminal(json!([call()])),
-        ],
-    ] {
-        assert!(run(Mode::ResponsesOff, &data).is_err());
-        assert!(run(Mode::Native, &data).is_ok());
-    }
+    let data = [terminal(json!([reasoning]))];
+    assert!(run(Mode::ResponsesOff, &data).is_err());
+    assert!(run(Mode::Native, &data).is_ok());
+}
+
+#[test]
+fn off_does_not_dispatch_foreign_namespace_as_a_local_function() {
+    let mut foreign = call();
+    foreign["namespace"] = json!("remote");
+    assert!(run(Mode::ResponsesOff, &[terminal(json!([foreign]))]).is_err());
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn done_comparison_preserves_each_modes_metadata_policy() {
 }
 
 #[test]
-fn both_modes_reject_contradictions_duplicates_eof_and_unknown_events() {
+fn both_modes_reject_contradictions_duplicates_and_eof() {
     let prefix = json!({"type":"response.function_call_arguments.delta","output_index":0,"item_id":"item","delta":"{\"path\":"});
     let done = json!({"type":"response.output_item.done","output_index":0,"item":call()});
     for mode in [Mode::ResponsesOff, Mode::Native] {
@@ -139,5 +139,80 @@ fn no_stream_mode_accepts_a_success_envelope_with_failure_details() {
             let error = run(mode, &[event]).unwrap_err();
             assert!(!format!("{error:?}").contains("private-failure-details"));
         }
+    }
+}
+#[test]
+fn message_phase_follows_done_then_terminal_then_added() {
+    for mode in [Mode::Native, Mode::ResponsesOff] {
+        for (start, done, end, expected) in [
+            (
+                "commentary",
+                Some("final_answer"),
+                "commentary",
+                "final_answer",
+            ),
+            (
+                "final_answer",
+                Some("commentary"),
+                "final_answer",
+                "commentary",
+            ),
+            ("commentary", None, "final_answer", "final_answer"),
+            ("final_answer", None, "commentary", "commentary"),
+        ] {
+            let message = |phase: &str| json!({"type":"message","role":"assistant","id":"m","phase":phase,"content":[{"type":"output_text","text":"hello"}]});
+            let mut session = Session::new(mode);
+            let mut initial = message(start);
+            initial["content"] = json!([]);
+            for event in [
+                json!({"type":"response.output_item.added","output_index":0,"item":initial}),
+                json!({"type":"response.output_text.delta","output_index":0,"content_index":0,"item_id":"m","delta":"hello"}),
+            ] {
+                session.push(&event.to_string()).unwrap();
+            }
+            if let Some(phase) = done {
+                session.push(&json!({"type":"response.output_item.done","output_index":0,"item":message(phase)}).to_string()).unwrap();
+            }
+            let reply = session
+                .push(&terminal(json!([message(end)])).to_string())
+                .unwrap()
+                .unwrap();
+            assert_eq!(reply["output"][0]["phase"], expected);
+            assert_eq!(
+                session.process_preview().len(),
+                usize::from(expected == "commentary")
+            );
+            assert_eq!(
+                session.content_preview(),
+                responses_protocol::ContentPreview::Text(if expected == "commentary" {
+                    String::new()
+                } else {
+                    "hello".into()
+                })
+            );
+            session.finish().unwrap();
+        }
+    }
+}
+
+#[test]
+fn extension_events_do_not_finish_or_invalidate_a_stream() {
+    for mode in [Mode::ResponsesOff, Mode::Native] {
+        let extra = json!({"type":"response.future_notification","metadata":"opaque"});
+        assert!(matches!(
+            run(mode, std::slice::from_ref(&extra)),
+            Err(responses_protocol::Error::MissingTerminal)
+        ));
+        assert!(
+            run(
+                mode,
+                &[
+                    json!({"type":"response.queued","response":{"id":"reply"}}),
+                    extra,
+                    terminal(json!([call()]))
+                ]
+            )
+            .is_ok()
+        );
     }
 }

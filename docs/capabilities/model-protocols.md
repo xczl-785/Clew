@@ -35,7 +35,7 @@ DeepSeek SDK和明确声明的DeepSeek兼容自定义Chat支持关闭、服务�
 
 ### MS-014: OpenAI API SDK与Responses工具恢复
 
-完整 Responses 响应的 `commentary` 独立保存为过程回复，不与最终正文拼接；公共 Session 保留较早事件已确认的 phase，terminal 省略 phase 不会把过程正文变成最终回答。只有 commentary、无工具或有效最终回答时拒绝。离线证据：`responses_wire_tests::process_reply_off_commentary_is_not_part_of_final_answer`、`process_reply_off_preserves_early_commentary_when_terminal_omits_phase`；用户可见投影见 [tui-conversation](tui-conversation.md) 的 CV-009；产出频率取决于供应商，不由离线测试保证。
+完整 Responses 响应的 `commentary` 独立保存为过程回复，不与最终正文拼接；公共 Session 允许完成时修正早期 phase。消息优先使用 done 阶段的非空值，其次采用终态和 added；两者都省略时仍能保留早期过程标记。只有 commentary、无工具或有效最终回答时拒绝。离线证据：`responses_wire_tests::process_reply_off_commentary_is_not_part_of_final_answer`、`process_reply_off_preserves_early_commentary_when_terminal_omits_phase`；用户可见投影见 [tui-conversation](tui-conversation.md) 的 CV-009；产出频率取决于供应商，不由离线测试保证。
 
 明确 commentary 通过公共 Session 的 `process_preview` 提供源消息快照，独立于最终候选；模型适配层在完整响应校验后提供正式过程消息映射，不将应用 History 编号规则放进协议 crate。Custom Responses、固定 OpenAI 接入和 SIWC Native 共用此路径。离线 HTTP gate 证据：`process_stream_off_commentary_arrives_before_terminal_and_survives_tools`、`fixed_openai_process_stream_precedes_completed_response`、`native_preview_separates_process_messages_and_hides_reasoning`；协议多消息、晚 phase、工具并存及终态正文替换由 `session::process_tests` 验证。Chat 保持第一版行为，不能因 Responses 通过就声明所有协议都提供过程流式。
 
@@ -62,6 +62,8 @@ DeepSeek SDK和明确声明的DeepSeek兼容自定义Chat支持关闭、服务�
 ### MS-018: SIWC Native 流式协议装配
 
 流式处理调用[公共Responses协议库](../../crates/responses-protocol/README.md)的单一Session并显式选择Native模式；应用Custom与OpenAI固定接入均按策略选择ResponsesOff或Native模式。Pi转换基线只保留在独立移植实验，生产库无兼容特性、请求转换器或JS JSON层，不并行归约或生成便利快照。空completed.output按全部真实done项收尾，原生事实经领域准入保存；普通Responses-Off保留独立应用映射。模块独立测试与生产HTTP工具/恢复场景共同证明接入，不能仅以小模块单独通过视为已装配。层级与职责归ARCHITECTURE。
+
+两轮回放测试 `deepseek_responses_phase_update_survives_stream_and_next_request` 覆盖从过程预览到最终回答的阶段变化，并检查第二轮请求保留最终 phase、排除展示用标注。`extension_events_do_not_finish_or_invalidate_a_stream` 验证额外通知不会创建输出项或取代成功终态。
 
 **Stream evidence**: `crates/responses-protocol/tests/native_session.rs` — raw有序项/usage、queued、缺项/重复/矛盾、done后迟到added、仅done/仅终态、交错正文/思考与错误脱敏；`crates/responses-protocol/src/lib.rs` — 生产公开面编译拒绝回归；`src/model/siwc/stream.rs` — 直接Session调用与领域准入；`src/model/siwc/tests.rs::actual_http_empty_terminal_preserves_streamed_answer_tools_and_resumed_state` — 原实测格式的工具执行/回传/重开；`tests/responses_state.rs::nullable_phase_and_empty_probability_metadata_preserve_native_final_and_replay` — 合法空字段无损保留。
 

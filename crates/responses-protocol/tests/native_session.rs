@@ -86,7 +86,7 @@ fn native_mode_rejects_incomplete_duplicate_sparse_or_contradictory_streams() {
 #[test]
 fn native_errors_do_not_copy_provider_text_or_unknown_event_names() {
     for event in [
-        json!({"type":"private-event-name","text":"private-text"}),
+        json!({"type":"response.output_item.added","item":{"type":"private-event-name","id":"private-id"},"output_index":0}),
         json!({"type":"response.failed","response":{"error":{"message":"private-message"}}}),
     ] {
         let error = Session::new(Mode::Native)
@@ -106,27 +106,8 @@ fn finalized_item_mismatch_identifies_only_known_fields_without_values() {
         ),
         (
             json!({"type":"message","id":"m","role":"assistant","content":[{"type":"output_text","text":"private-before"}]}),
-            json!({"type":"message","id":"m","role":"assistant","phase":null,"content":[{"type":"output_text","text":"private-before"}]}),
-            "phase_presence",
-        ),
-        (
-            json!({"type":"message","id":"m","role":"assistant","content":[{"type":"output_text","text":"private-before"}]}),
             json!({"type":"message","id":"m","role":"assistant","content":[{"type":"output_text","text":"private-after"}]}),
             "content.text",
-        ),
-        (
-            json!({"type":"message","id":"m","role":"assistant","content":[{"type":"output_text","text":"same","logprobs":null}]}),
-            json!({"type":"message","id":"m","role":"assistant","content":[{"type":"output_text","text":"same"}]}),
-            "content.logprobs",
-        ),
-        (
-            item(),
-            {
-                let mut final_item = item();
-                final_item["private_field"] = json!("private-value");
-                final_item
-            },
-            "other_fields",
         ),
     ] {
         let events = [
@@ -265,7 +246,8 @@ fn response_metadata_does_not_relax_identity_or_finalized_output_checks() {
     let mut off = Session::new(Mode::ResponsesOff);
     assert!(
         off.push(&json!({"type":"response.metadata"}).to_string())
-            .is_err()
+            .unwrap()
+            .is_none()
     );
 }
 

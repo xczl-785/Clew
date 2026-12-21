@@ -587,9 +587,12 @@ mod tests {
             );
         }
         let mut turn = super::stream::Stream::new(scope);
-        let error = turn
-            .push(&json!({"type":"opaque-private-server-error"}).to_string())
-            .unwrap_err();
+        assert!(
+            turn.push(&json!({"type":"opaque-private-server-error"}).to_string())
+                .unwrap()
+                .is_none()
+        );
+        let error = turn.finish().unwrap_err();
         assert!(!format!("{error:?}").contains("opaque-private-server-error"));
     }
 }

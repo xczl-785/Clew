@@ -19,6 +19,12 @@ impl Mode {
             }
             Self::Native => Err("unsupported native Responses output item".into()),
             Self::ResponsesOff => {
+                if kind == Some("function_call")
+                    && !item["namespace"].is_null()
+                    && item["namespace"] != "functions"
+                {
+                    return Err("unsupported Responses tool namespace".into());
+                }
                 if [
                     "encrypted_content",
                     "thought_signature",
@@ -58,15 +64,7 @@ impl Mode {
     pub(crate) fn check_added(self, added: &Value, final_item: &Value) -> Result<(), String> {
         let keys: &[&str] = match self {
             Self::ResponsesOff => &["type", "id", "call_id", "name"],
-            Self::Native => &[
-                "type",
-                "id",
-                "call_id",
-                "name",
-                "namespace",
-                "role",
-                "phase",
-            ],
+            Self::Native => &["type", "id", "call_id", "name", "namespace", "role"],
         };
         check_fields("added", added, final_item, keys)
     }
@@ -86,8 +84,9 @@ impl Mode {
                     );
                 }
             }
-            let mut canonical = final_item.clone();
-            let fields = canonical.as_object_mut().expect("validated reasoning item");
+            let fields = final_item
+                .as_object_mut()
+                .expect("validated reasoning item");
             match done.get("encrypted_content") {
                 Some(value) => {
                     fields.insert("encrypted_content".into(), value.clone());
@@ -96,88 +95,82 @@ impl Mode {
                     fields.remove("encrypted_content");
                 }
             }
-            if done != &canonical {
-                return Err(format!(
-                    "completed output changed finalized native item: {}",
-                    finalized_item_difference(done, &canonical)
-                ));
-            }
-            *final_item = canonical;
-            return Ok(());
         }
-        match self {
-            Self::Native if done != final_item => Err(format!(
-                "completed output changed finalized native item: {}",
-                finalized_item_difference(done, final_item)
-            )),
-            Self::Native => Ok(()),
-            Self::ResponsesOff => check_fields(
+        if self == Self::ResponsesOff {
+            check_fields(
                 "done",
                 done,
                 final_item,
-                &[
-                    "type",
-                    "id",
-                    "call_id",
-                    "name",
-                    "arguments",
-                    "role",
-                    "content",
-                ],
-            ),
+                &["type", "id", "call_id", "name", "arguments", "role"],
+            )?;
+            if done["content"].is_null() {
+                return Ok(());
+            }
+        } else {
+            // Compare replay and execution facts only. Provider metadata can
+            // legitimately differ between a completed item and the envelope.
+            for key in [
+                "type",
+                "id",
+                "role",
+                "call_id",
+                "name",
+                "arguments",
+                "namespace",
+                "encrypted_content",
+                "summary",
+            ] {
+                if done.get(key) != final_item.get(key) {
+                    return Err(format!(
+                        "completed output changed finalized native item: {key}"
+                    ));
+                }
+            }
+            if done["status"] != final_item["status"]
+                && [done, &*final_item]
+                    .iter()
+                    .any(|item| !item["status"].is_null() && item["status"] != "completed")
+            {
+                return Err("completed output changed finalized native item: status".into());
+            }
+            if done["type"] != "message" && done.get("phase") != final_item.get("phase") {
+                return Err("completed output changed finalized native item: phase_value".into());
+            }
         }
+        if let Some(field) = content_difference(done, final_item) {
+            return Err(match self {
+                Self::Native => format!("completed output changed finalized native item: {field}"),
+                Self::ResponsesOff => "completed output vs done: content changed".into(),
+            });
+        }
+        Ok(())
     }
 }
 
-// Diagnostics only: rejection stays strict and no provider value or unknown key
-// can become part of the returned error.
-fn finalized_item_difference(done: &Value, final_item: &Value) -> &'static str {
-    for (field, label) in [
-        ("type", "type"),
-        ("id", "id"),
-        ("status", "status"),
-        ("role", "role"),
-        ("call_id", "call_id"),
-        ("name", "name"),
-        ("arguments", "arguments"),
-        ("namespace", "namespace"),
-        ("encrypted_content", "encrypted_content"),
-        ("summary", "summary"),
-    ] {
-        if done.get(field) != final_item.get(field) {
-            return label;
-        }
+// Only message presentation metadata (annotations, logprobs, etc.) can vary.
+// Reasoning content remains a replay fact.
+fn content_difference(done: &Value, final_item: &Value) -> Option<&'static str> {
+    if done.get("content") == final_item.get("content") {
+        return None;
     }
-    if done.get("phase") != final_item.get("phase") {
-        return if done.get("phase").is_none() || final_item.get("phase").is_none() {
-            "phase_presence"
-        } else {
-            "phase_value"
-        };
-    }
-    if done.get("content") != final_item.get("content") {
-        if let (Some(before), Some(after)) =
+    if done["type"] == "message"
+        && let (Some(before), Some(after)) =
             (done["content"].as_array(), final_item["content"].as_array())
-        {
-            if before.len() == after.len() {
-                for (before, after) in before.iter().zip(after) {
-                    for (field, label) in [
-                        ("type", "content.type"),
-                        ("text", "content.text"),
-                        ("annotations", "content.annotations"),
-                        ("logprobs", "content.logprobs"),
-                    ] {
-                        if before.get(field) != after.get(field) {
-                            return label;
-                        }
-                    }
-                }
+        && before.len() == after.len()
+    {
+        for (left, right) in before.iter().zip(after) {
+            if left["type"] != "output_text" || right["type"] != "output_text" {
+                return Some("content.type");
+            }
+            if left["text"] != right["text"] {
+                return Some("content.text");
             }
         }
-        return "content";
+        return None;
     }
-    "other_fields"
+    Some("content")
 }
+
 fn check_fields(
     stage: &'static str,
     source: &Value,

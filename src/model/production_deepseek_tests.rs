@@ -230,6 +230,51 @@ async fn deepseek_automatic_and_explicit_chat_send_different_real_requests() {
 }
 
 #[tokio::test]
+async fn deepseek_responses_phase_update_survives_stream_and_next_request() {
+    let item = json!({"type":"message","id":"m","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"answer"}]});
+    let mut snapshot = item.clone();
+    snapshot["content"][0]["annotations"] =
+        json!([{"type":"url_citation","url":"https://example.invalid"}]);
+    let body = sse(
+        json!({"type":"response.output_item.added","output_index":0,"item":{"id":"m","type":"message","role":"assistant","phase":"commentary","content":[]}}),
+    ) + &sse(
+        json!({"type":"response.output_text.delta","output_index":0,"item_id":"m","content_index":0,"delta":"answer"}),
+    ) + &sse(json!({"type":"response.output_item.done","output_index":0,"item":item}))
+        + &terminal("first", json!([snapshot]));
+    let (url, worker) = mock_sse_sequence(vec![
+        body,
+        terminal(
+            "second",
+            json!([{"type":"message","id":"n","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]),
+        ),
+    ]);
+    let mut model = ProductionModel::new(ProductionModelConfig::Sdk(config(
+        &url,
+        ReasoningPolicy::Enabled {
+            effort: Some("low".into()),
+        },
+    )));
+    let mut history = vec![HistoryEntry::UserMessage("hello".into())];
+    let response = model
+        .sample(ModelRequest::new("rules".into(), history.clone(), vec![]))
+        .await
+        .unwrap();
+    let (reply, state) = response.into_assistant_parts();
+    assert_eq!(reply, ModelResponse::final_text("answer"));
+    history.push(HistoryEntry::AssistantMessageWithState {
+        content: "answer".into(),
+        state,
+    });
+    history.push(HistoryEntry::UserMessage("again".into()));
+    model
+        .sample(ModelRequest::new("rules".into(), history, vec![]))
+        .await
+        .unwrap();
+    let requests = worker.join().unwrap();
+    assert!(requests[1].1["input"].as_array().unwrap().contains(&item));
+}
+
+#[tokio::test]
 async fn deepseek_responses_tools_replay_exact_plaintext_state_and_host_roles() {
     let reasoning = json!({"type":"reasoning","id":"reason-1","content":[{"type":"reasoning_text","text":"private continuation"}]});
     let calls = json!([

@@ -174,10 +174,10 @@ mod tests {
     }
 
     #[test]
-    fn malformed_error_and_unknown_event_remain_protocol_failures() {
+    fn malformed_errors_remain_protocol_failures() {
         for event in [
             serde_json::json!({"type":"error","error":"bad"}),
-            serde_json::json!({"type":"response.unknown"}),
+            serde_json::json!({"type":"response.error"}),
         ] {
             let mut stream = Stream::new(ResponsesReplayScope {
                 connection: "fixture".into(),
@@ -201,6 +201,7 @@ mod tests {
             json!({"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"msg","role":"assistant","phase":"final_answer","content":[]}}),
             json!({"type":"response.output_text.delta","output_index":0,"item_id":"msg","content_index":0,"delta":"answer"}),
             json!({"type":"response.metadata","response_id":"reply","metadata":{"display_hint":"private-metadata"}}),
+            json!({"type":"response.unknown","output_index":99}),
         ] {
             assert!(stream.push(&event.to_string()).unwrap().is_none());
         }

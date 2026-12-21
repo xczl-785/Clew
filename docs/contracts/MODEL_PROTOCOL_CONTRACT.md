@@ -93,7 +93,9 @@ Go复用公共Responses终态、完整原生状态和工具批次准入，回放
 ## Responses协议
 
 - profile显式选择`responses`，发送完整本地History、instructions和函数工具；function_call_output使用原call_id。请求使用`store=false`，不依赖previous_response_id或服务端会话。
-- 仅接受`response.completed`且status为completed、error/incomplete_details均缺省或为null的完整output；终态output是权威结果，已收到的增量身份、参数和正文必须与其一致。完整终态中的所有工具调用都必须保留。
+- 仅接受`response.completed`且status为completed、error/incomplete_details均缺省或为null的完整output；终态output是权威结果，已收到的增量身份、参数和正文必须与其一致。完整终态中的所有工具调用都必须保留。只允许本地函数命名空间（缺省、null 或 `functions`）。
+- 两种模式均接受排队通知、空心跳和附加事件。未知事件不创建输出项、不授予执行权，也不代表成功。已知错误、无类型事件、非法 JSON、未知输出项和不支持的正文类型仍失败。`response.metadata` 的非空 response_id 必须合法且与本次响应一致。
+- 同一消息的 phase 按非空值依次取 `output_item.done`、`completed.output`、`output_item.added`。预览可随消息完成而重新归类，过程说明不得作为最终答案。终态与 done 核对正文和工具事实，展示属性变化不导致整轮失败。
 - EOF、failed、incomplete、重复调用ID、畸形参数或矛盾增量明确失败，不提交部分批次。
 - 普通 SDK/Custom Responses 的 2xx 流内 `error`、`response.failed` 以结构化错误对象识别临时限流、硬配额和身份拒绝。格式正确但无法识别的服务错误非解析失败且不自动重试。坏 JSON、非法结构及无成功终态仍不接受；`response.incomplete` 不当作限流。HTTP 429 独立记录状态；若有界 JSON 明确给出硬配额或身份拒绝，不按临时 429 重试。诊断与回执都不传递原始供应商报文。
 - ResponsesOff模式支持关闭思考的assistant/output_text和function_call，发送reasoning.effort=none；refusal、reasoning项、签名及加密状态明确拒绝，不能在当前History中无损保存的状态不隐式丢弃。不请求summary/include等可选能力。
@@ -123,8 +125,8 @@ Go复用公共Responses终态、完整原生状态和工具批次准入，回放
 
 显式`accept_responses_reply`拥有严格原生响应准入，由SIWC生产适配器复用；`replay_responses_history`通过统一目标投影组装请求。普通Chat、自定义Responses与OpenAI API SDK的接收能力仍按上述范围运行，但可读取已有Responses记录并发送可移植表示；不得将发送侧兼容误当作放宽原生响应接受。
 
-- 仅接受completed回复及受支持的reasoning、assistant message和function_call项；保留顺序、item ID、phase、密文和允许的namespace，未知字段/类型及坏参数明确拒绝。S0a仅接受缺省/null/`functions`工具namespace，其他名称空间不能落到本地同名工具；扩展映射需独立实现。
-- 调用批次与回复状态整体校验；嵌套状态不能遮蔽内层原生状态。没有工具调用时，带phase的commentary不成为最终回答；有效final_answer或无phase普通最终消息才可交付，null phase等同未标注但原值保留，空最终正文拒绝。output_text可保留空logprobs数组，非空概率数据仍拒绝，不隐式丢字段。
+- 仅接受completed回复及受支持的reasoning、assistant message和function_call项；保留顺序、item ID、phase、密文和允许的namespace，网络输入只提取可回放字段，忽略额外元数据。未知项类型和坏参数明确拒绝，已保存的本地状态仍严格校验。S0a仅接受缺省/null/`functions`工具namespace，其他名称空间不能落到本地同名工具；扩展映射需独立实现。
+- 调用批次与回复状态整体校验；嵌套状态不能遮蔽内层原生状态。没有工具调用时，带phase的commentary不成为最终回答；优先交付显式 final_answer，缺少显式最终消息时采用未标注或 phase 为 null 的普通正文，空最终正文拒绝。output_text 的 annotations 和 logprobs 仅保留兼容历史的空数组，其他展示数据不写入原生回放。
 - 原生回放仅在连接、端点和精确模型scope相同，且原生item/call编号无跨历史冲突时复用完整原件。其他段保留全部受支持message（含commentary）、summary/content和真实工具事实，密文和原生item身份留在原件而不送给异源。Chat文字reasoning作为标注资料，不能冒充Responses原生状态。普通工具批次可编码成function_call/function_call_output，无须伪造原生item。
 - 领域CallId及实际Output各自唯一并成对，ProviderCallId仅批内唯一。跨批编号碰撞时生成确定性wire ID并同步映射调用和结果；受冲突影响的原生段降为可移植表示，不改变其他无冲突原生段，不改持久编号。
 - 请求投影不得跨过未收口调用追加用户/助手消息，不得接受重复/未知Output、重复领域Call或未完成调用链；不制造工具执行结果。目标投影不修改原始历史，切回或重启仍重新按目标判断原生复用。
@@ -133,6 +135,6 @@ Go复用公共Responses终态、完整原生状态和工具批次准入，回放
 
 ## SIWC 原生协议
 
-- 流中`error`或`response.failed`携带对象形式的error时，先沿已有服务错误分类处理；未识别的错误保留为独立服务错误事实，不伪装成协议解析失败，不自动重试，也不接受为成功回复。错误对象缺失/结构不合法及未知事件仍按协议失败处理。诊断仅保留error.code/type的有界标识符，不记录message、param或错误对象原文；缺失/非法字段如实标记，不能据此猜测根因。
+- 流中`error`或`response.failed`携带对象形式的error时，先沿已有服务错误分类处理；未识别的错误保留为独立服务错误事实，不伪装成协议解析失败，不自动重试，也不接受为成功回复。错误事件中的错误对象缺失或结构不合法仍按协议失败处理。诊断仅保留error.code/type的有界标识符，不记录message、param或错误对象原文；缺失/非法字段如实标记，不能据此猜测根因。
 
-- 模型固定公开Responses端点，发送`store=false`、`stream=true`及完整本地有序输入；函数工具在`functions`命名空间，由原Agent执行和持久化。保留必要思考密文、item ID与phase，界面不展示思考正文。独立模块收集原生done项，终态与流中间状态必须一致；completed.output为空时，仅能按连续output_index使用真实、全部完成的done项，缺项/未done/矛盾均拒绝，不从delta补造完成结果。Native模式接收`response.metadata`附加元数据，但不将它作为输出项、History内容或完成信号；可选response_id须合法且一致，其他未知事件仍拒绝。非空终态output须与流事实一致；reasoning项的encrypted_content以output_item.done中真实值（含缺失或null）为回放依据，不要求与终态密文逐字节相等，两处密文均须为字符串、null或缺失；该项其他字段仍严格相等。无done项时保留终态原值。该规则适用于普通API与SIWC共用的Native模式，只有成功完成回复可接受。不发送SIWC不支持的输出token上限或采样参数，输出预算只作为本地预留。
+- 模型固定公开Responses端点，发送`store=false`、`stream=true`及完整本地有序输入；函数工具在`functions`命名空间，由原Agent执行和持久化。保留必要思考密文、item ID与phase，界面不展示思考正文。独立模块收集原生done项，终态核对流中的身份、正文和执行事实；completed.output为空时，仅能按连续output_index使用真实、全部完成的done项，缺项/未done/矛盾均拒绝，不从delta补造完成结果。reasoning项的encrypted_content以output_item.done中真实值（含缺失或null）为回放依据，不要求与终态密文逐字节相等，两处密文均须为字符串、null或缺失；该项的身份、摘要和推理正文仍需一致。无done项时保留终态原值。该规则适用于普通API与SIWC共用的Native模式，只有成功完成回复可接受。不发送SIWC不支持的输出token上限或采样参数，输出预算只作为本地预留。

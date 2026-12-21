@@ -17,7 +17,7 @@ pub fn accept_responses_reply(
     {
         return Err(invalid("Responses reply did not complete"));
     }
-    let state = ResponsesReplyState::new(
+    let state = ResponsesReplyState::from_provider(
         scope,
         response["id"]
             .as_str()
@@ -102,4 +102,45 @@ fn invalid(message: &'static str) -> ModelError {
         ModelErrorReason::ProviderResponseParse,
         message,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn native_projection_accepts_display_extensions_without_replaying_them() {
+        let scope = ResponsesReplayScope {
+            connection: "test".into(),
+            endpoint: "https://example.invalid/responses".into(),
+            model: "test".into(),
+        };
+        let response = json!({"id":"r","status":"completed","output":[
+            {"type":"reasoning","id":"a","encrypted_content":"opaque","summary":[],"extra":42},
+            {"type":"message","id":"b","role":"assistant","phase":"commentary",
+             "content":[{"type":"output_text","text":"working"}]},
+            {"type":"message","id":"c","role":"assistant","display":true,
+             "content":[{"type":"output_text","text":"answer","future":true,
+                         "annotations":[{"type":"url_citation"}],"logprobs":[{"token":"hidden"}]}]}
+        ]});
+        let (reply, state) = accept_responses_reply(scope.clone(), response)
+            .unwrap()
+            .into_assistant_parts();
+        let ModelResponse::FinalText(content) = reply else {
+            panic!("missing final answer")
+        };
+        assert_eq!(content, "answer");
+        let history = [HistoryEntry::AssistantMessageWithState { content, state }];
+        let replay = replay_responses_history(&scope, &history).unwrap();
+        assert_eq!(
+            replay[0],
+            json!({"type":"reasoning","id":"a","encrypted_content":"opaque","summary":[]})
+        );
+        assert_eq!(replay[1]["phase"], "commentary");
+        assert_eq!(
+            replay[2],
+            json!({"type":"message","id":"c","role":"assistant","content":[{"type":"output_text","text":"answer"}]})
+        );
+    }
 }

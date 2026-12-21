@@ -47,7 +47,68 @@ impl std::fmt::Debug for ResponsesReplyState {
     }
 }
 
+fn replay_fields(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "reasoning" => &[
+            "type",
+            "id",
+            "status",
+            "summary",
+            "content",
+            "encrypted_content",
+        ],
+        "message" => &["type", "id", "status", "role", "phase", "content"],
+        "function_call" => &[
+            "type",
+            "id",
+            "status",
+            "call_id",
+            "name",
+            "arguments",
+            "namespace",
+        ],
+        _ => &[],
+    }
+}
+
 impl ResponsesReplyState {
+    /// Strip display-only wire extensions once, before creating durable replay state.
+    /// Deserialization of stored history still uses the strict constructor directly.
+    pub(crate) fn from_provider(
+        scope: ResponsesReplayScope,
+        response_id: String,
+        mut output: Vec<Value>,
+    ) -> Result<Self, &'static str> {
+        for item in &mut output {
+            let allowed = replay_fields(required_string(item, "type")?);
+            if allowed.is_empty() {
+                return Err("unsupported Responses output item");
+            }
+            let object = item
+                .as_object_mut()
+                .ok_or("Responses item must be an object")?;
+            object.retain(|key, _| allowed.contains(&key.as_str()));
+            for field in ["summary", "content"] {
+                if let Some(parts) = object.get_mut(field).and_then(Value::as_array_mut) {
+                    for part in parts.iter_mut().filter_map(Value::as_object_mut) {
+                        let output_text =
+                            part.get("type").and_then(Value::as_str) == Some("output_text");
+                        // Preserve historical empty arrays without retaining citation
+                        // payloads or token probabilities in future model requests.
+                        part.retain(|key, value| match key.as_str() {
+                            "type" | "text" => true,
+                            "annotations" | "logprobs" => {
+                                output_text && value.as_array().is_some_and(Vec::is_empty)
+                            }
+                            _ => false,
+                        });
+                    }
+                }
+            }
+        }
+        Self::new(scope, response_id, output)
+    }
+
     pub fn new(
         scope: ResponsesReplayScope,
         response_id: String,
@@ -74,27 +135,10 @@ impl ResponsesReplyState {
                 return Err("duplicate Responses item identity");
             }
             let kind = required_string(item, "type")?;
-            let allowed: &[&str] = match kind {
-                "reasoning" => &[
-                    "type",
-                    "id",
-                    "status",
-                    "summary",
-                    "content",
-                    "encrypted_content",
-                ],
-                "message" => &["type", "id", "status", "role", "phase", "content"],
-                "function_call" => &[
-                    "type",
-                    "id",
-                    "status",
-                    "call_id",
-                    "name",
-                    "arguments",
-                    "namespace",
-                ],
-                _ => return Err("unsupported Responses output item"),
-            };
+            let allowed = replay_fields(kind);
+            if allowed.is_empty() {
+                return Err("unsupported Responses output item");
+            }
             if object.keys().any(|key| !allowed.contains(&key.as_str())) {
                 return Err("unsupported Responses output field");
             }
@@ -177,14 +221,16 @@ impl ResponsesReplyState {
             .filter(|item| item["type"] == "function_call")
     }
     pub(crate) fn text(&self) -> String {
-        let phased = self
+        let explicit_final = self
             .output
             .iter()
-            .any(|item| item["type"] == "message" && item["phase"].is_string());
+            .any(|item| item["type"] == "message" && item["phase"] == "final_answer");
         self.output
             .iter()
             .filter(|item| {
-                item["type"] == "message" && (!phased || item["phase"] == "final_answer")
+                item["type"] == "message"
+                    && (item["phase"] == "final_answer"
+                        || (!explicit_final && item["phase"].is_null()))
             })
             .flat_map(|item| item["content"].as_array().into_iter().flatten())
             .filter_map(|part| part["text"].as_str())

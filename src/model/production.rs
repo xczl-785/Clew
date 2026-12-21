@@ -170,13 +170,13 @@ mod tests {
             ),
             (
                 json!({"type":"response.private_secret","delta":"PRIVATE"}),
-                "stream_event",
-                "unknown_event_type",
+                "stream_finish",
+                "Responses stream ended without response.completed",
             ),
             (
-                json!({"type":"response.completed","response":{"id":"r","status":"completed","output":[{"type":"message","id":"m","role":"assistant","content":[{"type":"output_text","text":"PRIVATE","annotations":[{"private":"PRIVATE"}]}]}]}}),
+                json!({"type":"response.completed","response":{"id":"r","status":"completed","output":[{"type":"message","id":"m","role":"assistant","content":[{"type":"refusal","refusal":"PRIVATE"}]}]}}),
                 "final_admission",
-                "unsupported Responses annotations",
+                "unsupported Responses content part",
             ),
             (
                 json!({"type":"response.created","response":{"id":"private-id"}}),
