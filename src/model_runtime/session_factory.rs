@@ -305,7 +305,11 @@ impl SessionFactory {
                 .as_ref()
                 .map(|broker| broker.mode_snapshot().0)
                 .unwrap_or(self.startup_settings.permissions().mode);
-            return Ok((permissions.clone(), mode, Default::default()));
+            return Ok((
+                permissions.clone(),
+                mode,
+                self.startup_settings.mcp().clone(),
+            ));
         }
         let (settings, protected) = if let Some(environment) = &self.skill_environment {
             managed_permission_settings(
@@ -617,10 +621,11 @@ impl SessionFactory {
             &permissions,
             mode_store,
         );
-        let tools = if store.subagent_origin().is_none() {
-            // Only this root factory opens the user-local authorization
-            // namespace. All saved registrations still use the already-bound
-            // repository policy; children and anonymous owners stay unchanged.
+        // Managed children use the parent's trusted settings and policy, but
+        // each Session owns its connections, catalog tickets and approvals.
+        let tools = if store.subagent_origin().is_none()
+            || (self.inherited_permissions.is_some() && self.inherited_approval_broker.is_some())
+        {
             if let Some(environment) = &self.skill_environment {
                 let config = crate::config_store::ConfigStore::new(
                     &environment.config_path,

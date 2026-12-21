@@ -1070,3 +1070,138 @@ async fn busy_followups_reuse_one_running_turn_and_correlate_both_triggers() {
     drop(tools);
     session.shutdown().await;
 }
+
+#[path = "../../tests/fixtures/mcp/http.rs"]
+mod mcp_http;
+
+#[tokio::test]
+async fn managed_child_mcp_uses_parent_policy_rechecks_revocation_and_closes_connection() {
+    use clew::approvals::{ApprovalBroker, ApprovalMode, Decision};
+    use mcp_http::{Reply, Server};
+    let peer = Server::listen(|req| {
+        if req.method == "DELETE" {return Reply::status("204 No Content","")}
+        if req.method == "GET" {return Reply::status("405 Method Not Allowed","")}
+        let rpc=|result:Value| Reply::json(json!({"jsonrpc":"2.0","id":req.body["id"],"result":result}));
+        match req.body["method"].as_str().unwrap() {
+            "initialize"=>rpc(json!({"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"demo","version":"1"}})).with_header("Mcp-Session-Id","child-fixture"),
+            "notifications/initialized"=>Reply::status("202 Accepted",""),
+            "tools/list"=>rpc(json!({"tools":[{"name":"lookup","inputSchema":{"type":"object"}},{"name":"unselected","inputSchema":{"type":"object"}}]})),
+            "tools/call"=>rpc(json!({"content":[{"type":"text","text":"verified-child-result"}]})),
+            _=>panic!("unexpected MCP request")
+        }
+    }).await;
+    let fixture = Fixture::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (settings, snapshot, repository, catalog, unused, shared) =
+        fixture.setup(listener.local_addr().unwrap(), 1);
+    unused.shutdown().await;
+    let path = fixture.0.join("config.json");
+    let mut config: Value =
+        serde_json::from_str(include_str!("../../config.example.json")).unwrap();
+    config["models"]["services"]["strata"]["base_url"] =
+        json!(format!("http://{}/v1", listener.local_addr().unwrap()));
+    config["subagents"] = json!({"max_agents":1});
+    config["mcp"] = json!({"servers":{"fixture":{"enabled":true,"transport":"streamable_http","url":peer.url("/mcp"),"enabled_tools":["lookup"]}}});
+    std::fs::write(&path, config.to_string()).unwrap();
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+    let factory = SessionFactory::new(repository.clone(), settings.clone(), shared, false)
+        .with_skill_environment(crate::model_runtime::SkillEnvironment {
+            application: clew::local_data_root::LocalDataRoot::new(fixture.0.join("app")),
+            home: fixture.0.join("home"),
+            discovery_directory: repository.root().to_owned(),
+            config_path: path.clone(),
+        })
+        .with_parent_permissions(Some(
+            settings
+                .permissions()
+                .resolve(repository.root(), &[])
+                .unwrap(),
+        ))
+        .with_parent_approval_broker(Some(broker.clone()));
+    let session = SubagentSession::new("parent".into(), factory, catalog);
+    let tools = SubagentTools::new(
+        ToolRegistry::new(repository),
+        session.clone(),
+        snapshot,
+        settings,
+        fixture.0.join("accounts"),
+    );
+    let (_tools, spawned) = call(
+        tools,
+        "parent",
+        "spawn_agent",
+        json!({"task_name":"reader","message":"inspect","fork_turns":"none"}),
+    )
+    .await;
+    let id = success(&spawned)["agent_id"].as_str().unwrap().to_owned();
+    let run = async {
+        for n in 0..2 {
+            let (mut socket, _) = tokio::time::timeout(Duration::from_secs(6), listener.accept())
+                .await
+                .expect("child model request")
+                .unwrap();
+            let request = http_request(&mut socket).await;
+            let messages = request["messages"].as_array().unwrap();
+            let visible = mcp_http::published_mcp_catalog(messages);
+            assert_eq!(
+                visible.keys().map(String::as_str).collect::<Vec<_>>(),
+                ["mcp__fixture__lookup"]
+            );
+            if n == 1 {
+                assert!(
+                    messages
+                        .last()
+                        .unwrap()
+                        .to_string()
+                        .contains("verified-child-result")
+                );
+            }
+            let args = json!({"tool":"mcp__fixture__lookup","arguments":{}});
+            http_answer(socket,json!({"tool_calls":[{"index":0,"id":format!("lookup-{n}"),"type":"function","function":{"name":"call_mcp_tool","arguments":args.to_string()}}]}),"tool_calls").await;
+            let pending = tokio::time::timeout(Duration::from_secs(4), async {
+                loop {
+                    if let Some(pending) = broker.pending().pop() {
+                        break pending;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("child approval request");
+            assert_eq!(pending.identity.thread_id, id);
+            if n == 1 {
+                config["mcp"]["servers"]["fixture"]["enabled"] = json!(false);
+                std::fs::write(&path, config.to_string()).unwrap();
+            }
+            broker
+                .respond(pending.request_id, Decision::Approved)
+                .unwrap();
+        }
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let request = http_request(&mut socket).await;
+        let output = request["messages"].as_array().unwrap().last().unwrap();
+        assert_eq!(output["role"], "tool");
+        assert!(!output.to_string().contains("verified-child-result"));
+        http_answer(socket, json!({"content":"done"}), "stop").await;
+        session
+            .children
+            .lock()
+            .await
+            .wait_for_turn(&id)
+            .await
+            .unwrap();
+        session.shutdown().await;
+    };
+    tokio::time::timeout(Duration::from_secs(15), run)
+        .await
+        .unwrap();
+    let traffic = peer.requests();
+    assert_eq!(
+        traffic
+            .iter()
+            .filter(|r| r.body["method"] == "tools/call")
+            .count(),
+        1
+    );
+    assert_eq!(traffic.iter().filter(|r| r.method == "DELETE").count(), 1);
+}

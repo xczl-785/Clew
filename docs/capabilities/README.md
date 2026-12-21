@@ -20,6 +20,6 @@
 | `cli-views` | 开发构建安装、普通受管入口、会话归档/恢复与 Thread 创建、查看、显式压缩 | `scripts/package-tui.ps1` / `.sh`、`tui`、`thread`、`config`、`logs` | 消费 `agent-runtime` 与 `durable-thread-recovery` | [cli-views.md](cli-views.md) |
 | `tui-conversation` | 实时/恢复对话、工作过程、权限审批呈现、子方只读查看、文件路径补全、Queue/Steer 与会话管理 | 托管启动、`tui`、`/agents`、`Ctrl+G`、`/permissions`、`@路径片段`、Enter/Tab/Esc、会话命令 | 消费 `agent-runtime`、`durable-thread-recovery`及`subagents`；模型管理归 `model-services` | [tui-conversation.md](tui-conversation.md) |
 | `app-server-stdio` | 显式同用户跨进程调用，按 ID 独立应答，有序事实与安全审批路由 | `app-server --stdio`，Rust `Client` | 复用宿主、存储与原 broker；供桌面执行会话，默认 TUI 不改线 | [本机 App Server](app-server-stdio.md) |
-| `mcp-client` | 用户登记的外部工具发现、单次审批、真实调用及会话回收 | `mcp.servers`、普通根会话 | 复用 Rust 工具监督、审核和持久历史 | [通用 MCP](mcp-client.md) |
+| `mcp-client` | 用户登记的外部工具发现、单次审批、真实调用及会话回收 | `mcp.servers`、根会话与受管子会话 | 复用 Rust 工具监督、审核和持久历史 | [通用 MCP](mcp-client.md) |
 | `local-plugins` | Desktop 管理四个内置插件和外部包，支持期望状态迁移 | Desktop 与 TUI 共享 Skill 和授权工具 | 外部包支持本地目录、公开 GitHub 仓库与静态注册表，工具须单独授权 | [本机扩展与插件](local-plugins.md) |
 | `desktop-local` | 本地项目、会话、审批、设置、Git 工作树审阅、本机终端和网页预览 | Desktop → 本机 stdio、受限数据入口 | 共用 Rust、配置与持久会话；界面状态独立 | [本地桌面能力](desktop-local.md) |

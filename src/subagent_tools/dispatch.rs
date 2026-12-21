@@ -750,6 +750,39 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
     }
 }
 impl ToolExecutor for ChildTools {
+    fn prepare_initial_tool_catalog(
+        &self,
+        cancellation: TurnCancellation,
+    ) -> Option<futures::future::BoxFuture<'static, ()>> {
+        self.repository_tools
+            .prepare_initial_tool_catalog(cancellation)
+    }
+
+    fn prepare_tool_catalog(
+        &self,
+        cancellation: TurnCancellation,
+    ) -> Option<futures::future::BoxFuture<'static, ()>> {
+        self.repository_tools.prepare_tool_catalog(cancellation)
+    }
+
+    fn mcp_runtime_view(&self) -> Option<clew::mcp::McpRuntimeView> {
+        self.repository_tools.mcp_runtime_view()
+    }
+
+    fn mcp_published_tools_view(
+        &self,
+    ) -> Option<std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync>> {
+        self.repository_tools.mcp_published_tools_view()
+    }
+
+    fn mcp_published_tools(&self) -> Vec<String> {
+        self.repository_tools.mcp_published_tools()
+    }
+
+    fn shutdown_tool_catalog(&self) -> Option<futures::future::BoxFuture<'static, ()>> {
+        self.repository_tools.shutdown_tool_catalog()
+    }
+
     fn idle_child_unload_check(&self) -> Option<Arc<dyn Fn() -> bool + Send + Sync>> {
         self.repository_tools.idle_child_unload_check()
     }

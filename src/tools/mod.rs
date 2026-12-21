@@ -625,7 +625,7 @@ impl ToolRegistry {
         Ok(self)
     }
 
-    /// Bind the root Session to the host's saved MCP fragment, including an
+    /// Bind the Session to the host's saved MCP fragment, including an
     /// initially empty configuration. The host controls when a reload is safe.
     pub fn with_mcp_config_source(
         mut self,
@@ -1190,11 +1190,7 @@ impl ToolExecutor for ToolRegistry {
         Some(self.current_permissions())
     }
     fn idle_child_unload_check(&self) -> Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>> {
-        // Children do not install MCP today. Do not assume that a future
-        // session with a catalog or owned server is disposable.
-        if self.mcp.is_some() {
-            return None;
-        }
+        // The child worker awaits catalog shutdown before releasing its slot.
         let approvals = self.approvals.clone();
         #[cfg(any(windows, target_os = "macos"))]
         let commands = self

@@ -377,6 +377,8 @@ where
         let worker_inbox = inbox.clone();
         let worker_cancel = cancellation.clone();
         let parent_inbox = self.parent_inbox.clone();
+        // Retain the cleanup handle across drive_child, including a worker panic.
+        let catalog_shutdown = agent.shutdown_tool_catalog();
         let worker = tokio::spawn(async move {
             let result = AssertUnwindSafe(drive_child(
                 agent,
@@ -392,6 +394,9 @@ where
             ))
             .catch_unwind()
             .await;
+            if let Some(shutdown) = catalog_shutdown {
+                shutdown.await;
+            }
             if result.is_err() {
                 let trigger_ids = close_failed_input(&worker_state, &worker_inbox);
                 let delivered = parent_inbox
