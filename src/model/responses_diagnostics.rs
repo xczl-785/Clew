@@ -2,6 +2,31 @@
 use serde_json::Value;
 
 pub(super) fn code(value: &str) -> &'static str {
+    macro_rules! field_diagnostics {
+        ($($label:literal),+ $(,)?) => {
+            &[$(
+                concat!("completed output vs ", $label, " missing"),
+                concat!("completed output vs ", $label, " null"),
+                concat!("completed output vs ", $label, " changed"),
+            )+]
+        };
+    }
+    const FIELD_DIAGNOSTICS: &[&str] = field_diagnostics!(
+        "added: type",
+        "added: id",
+        "added: call_id",
+        "added: name",
+        "added: namespace",
+        "added: role",
+        "added: phase",
+        "done: type",
+        "done: id",
+        "done: call_id",
+        "done: name",
+        "done: arguments",
+        "done: role",
+        "done: content",
+    );
     const FINALIZED_DIAGNOSTICS: &[&str] = &[
         "completed output changed finalized native item: type",
         "completed output changed finalized native item: id",
@@ -22,7 +47,11 @@ pub(super) fn code(value: &str) -> &'static str {
         "completed output changed finalized native item: content",
         "completed output changed finalized native item: other_fields",
     ];
-    if let Some(&known) = FINALIZED_DIAGNOSTICS.iter().find(|&&known| known == value) {
+    if let Some(&known) = FINALIZED_DIAGNOSTICS
+        .iter()
+        .chain(FIELD_DIAGNOSTICS)
+        .find(|&&known| known == value)
+    {
         return known;
     }
     match value {
@@ -484,6 +513,17 @@ mod tests {
         );
         assert_eq!(
             code("completed output changed finalized native item: private_field"),
+            "unmapped_protocol_diagnostic"
+        );
+        for label in [
+            "completed output vs added: id changed",
+            "completed output vs done: arguments missing",
+            "completed output vs added: phase null",
+        ] {
+            assert_eq!(code(label), label);
+        }
+        assert_eq!(
+            code("completed output vs added: SECRET changed"),
             "unmapped_protocol_diagnostic"
         );
         assert_eq!(event_kind("response.metadata"), "response.metadata");

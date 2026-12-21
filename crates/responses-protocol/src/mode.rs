@@ -68,7 +68,7 @@ impl Mode {
                 "phase",
             ],
         };
-        check_fields(added, final_item, keys)
+        check_fields("added", added, final_item, keys)
     }
     pub(crate) fn reconcile_done(self, done: &Value, final_item: &mut Value) -> Result<(), String> {
         if self == Self::Native && done["type"] == "reasoning" && final_item["type"] == "reasoning"
@@ -112,6 +112,7 @@ impl Mode {
             )),
             Self::Native => Ok(()),
             Self::ResponsesOff => check_fields(
+                "done",
                 done,
                 final_item,
                 &[
@@ -177,14 +178,24 @@ fn finalized_item_difference(done: &Value, final_item: &Value) -> &'static str {
     }
     "other_fields"
 }
-fn check_fields(source: &Value, target: &Value, keys: &[&str]) -> Result<(), String> {
+fn check_fields(
+    stage: &'static str,
+    source: &Value,
+    target: &Value,
+    keys: &[&str],
+) -> Result<(), String> {
     for key in keys {
         if source
             .get(*key)
             .is_some_and(|value| !value.is_null() && target.get(*key) != Some(value))
         {
             // Do not include provider-controlled keys or values in diagnostics.
-            return Err("completed output changed a streamed or finalized field".into());
+            let change = match target.get(*key) {
+                None => "missing",
+                Some(Value::Null) => "null",
+                Some(_) => "changed",
+            };
+            return Err(format!("completed output vs {stage}: {key} {change}"));
         }
     }
     Ok(())
@@ -213,4 +224,31 @@ pub fn validate_complete_response(mode: Mode, response: &Value) -> Result<(), Er
         .as_array()
         .ok_or_else(|| Error::Invalid("completed response lacks output array".into()))?;
     mode.check_output(output).map_err(Error::Invalid)
+}
+
+#[cfg(test)]
+mod field_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn field_conflicts_report_only_stage_key_and_change() {
+        let added = json!({"id":"secret"});
+        for (item, change) in [
+            (json!({}), "missing"),
+            (json!({"id":null}), "null"),
+            (json!({"id":"other"}), "changed"),
+        ] {
+            assert_eq!(
+                Mode::Native.check_added(&added, &item).unwrap_err(),
+                format!("completed output vs added: id {change}")
+            );
+        }
+        assert_eq!(
+            Mode::ResponsesOff
+                .reconcile_done(&json!({"arguments":"secret"}), &mut json!({}))
+                .unwrap_err(),
+            "completed output vs done: arguments missing"
+        );
+    }
 }
