@@ -264,14 +264,24 @@ package. Scripts are inert until an approved STDIO launch. The Skill
 can be used even while the plugin's connector has not been configured.
 
 For STDIO, use an absolute path to an already installed program or a supported
-runner (`npx`, `uvx`, `uv tool run`, `node`, `python` or `python3`). Shell
+runner (`npx`, `uvx`, `uv tool run`, `uv run`, `node`, `python` or `python3`). Shell
 wrappers and inline interpreter commands are not accepted. Use separate,
 literal non-secret arguments and optional environment names mapped to
 themselves (for example `"KEY":"${KEY}"`). To reference an installed script
 or directory, use `${CLEW_PLUGIN_ROOT}/relative/path` (or
 `${CLAUDE_PLUGIN_ROOT}`) in an argument or working directory. Paths cannot
 escape the current package. An ordinary relative working directory remains
-project-relative. A missing local runner is reported before launch.
+project-relative. `uvx` and `uv tool run` accept `--from` and `--with`
+with package requirements or credential-free HTTPS sources. Sources must
+work without building from source. `uv run` starts an installed plugin's
+explicit `${CLEW_PLUGIN_ROOT}/...py` script and accepts `--with` and a
+project-relative or package-contained `--directory`; this selects the
+working directory, not a project environment. Clew does not load project
+configuration or synchronize a project virtual environment for that launch.
+On Windows Clew first tries Node with the installed npm JavaScript CLI,
+including layouts near a PATH shim, then a native `npx.exe`. A batch shim
+without a discoverable JavaScript CLI is not executed. A missing runner is
+reported before launch.
 
 Select a registered project. Test Connection and saving a tool policy that
 admits discovery launch only after the native confirmation of the project,
@@ -280,6 +290,10 @@ Tool grants apply across projects under each session's own execution
 permissions. Installation and preview never run a program, download runner
 dependencies, or run hooks. Supported package-runner execution starts only
 after approval; lifecycle scripts and build-from-source hooks are suppressed.
+npm and uv reuse an app-managed cache under `runner-cache/`, isolated per
+installed plugin revision from global caches. The application does not purge
+these caches on connection close. Package resolution can still require
+network access; a warm cache is not an offline guarantee.
 The app does not manage dependency environments. Reinstall previously blocked
 packages from source to recover declarations omitted by older installations.
 

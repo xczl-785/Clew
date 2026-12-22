@@ -42,12 +42,164 @@ fn npm_package(s: &str) -> bool {
         && (!s.contains('/') || (s.starts_with('@') && s.matches('/').count() == 1))
 }
 
-fn python_package(s: &str) -> bool {
-    !s.is_empty()
+fn python_source(s: &str) -> bool {
+    if !s.is_empty()
         && s.len() <= 214
         && s.as_bytes()[0].is_ascii_alphanumeric()
         && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b".-_=".contains(&b))
+            .all(|b| b.is_ascii_alphanumeric() || b".-_=<>!~,[]".contains(&b))
+    {
+        return true;
+    }
+    let url = s.strip_prefix("git+").unwrap_or(s);
+    url.starts_with("https://")
+        && url::Url::parse(url).is_ok_and(|url| {
+            url.host_str().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+        })
+}
+
+fn uv_entry(s: &str, tool: bool) -> bool {
+    let lower = s.to_ascii_lowercase();
+    let name = lower.split(['=', '[']).next().unwrap_or_default();
+    let basename = name.strip_suffix(".exe").unwrap_or(name);
+    !super::config::is_shell_launcher(Path::new(basename))
+        && !matches!(
+            basename,
+            "busybox"
+                | "wscript"
+                | "cscript"
+                | "node"
+                | "npm"
+                | "npx"
+                | "uv"
+                | "uvx"
+                | "py"
+                | "ruby"
+                | "perl"
+                | "rundll32"
+                | "mshta"
+                | "wsl"
+        )
+        && !basename.starts_with("python")
+        && !basename.starts_with("pypy")
+        && ![".cmd", ".bat", ".ps1"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+        && if tool {
+            !s.contains("://") && python_source(s)
+        } else {
+            !s.is_empty()
+                && s.as_bytes()[0].is_ascii_alphanumeric()
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
+        }
+}
+
+struct UvArgs<'a> {
+    controls_at: usize,
+    entry_at: usize,
+    directory: Option<(std::ops::Range<usize>, &'a str)>,
+    project_run: bool,
+}
+
+fn uv_args<'a>(command: &str, args: &'a [String]) -> Option<UvArgs<'a>> {
+    let mut i = 0;
+    let mut directory = None;
+    let mut take_directory = |i: &mut usize| -> Option<()> {
+        let start = *i;
+        let flag = args.get(start)?;
+        let value = if let Some(value) = flag.strip_prefix("--directory=") {
+            *i += 1;
+            value
+        } else if flag == "--directory" {
+            *i += 2;
+            args.get(start + 1)?
+        } else {
+            return None;
+        };
+        if directory.is_some()
+            || !(value == "."
+                || crate::external_plugin_package::valid_managed_path(
+                    value.strip_prefix("./").unwrap_or(value),
+                )
+                || root_argument(value).is_some_and(|(prefix, _)| prefix.is_empty()))
+        {
+            return None;
+        }
+        directory = Some((start..*i, value));
+        Some(())
+    };
+    let is_directory = |i| {
+        args.get(i)
+            .is_some_and(|s: &String| s == "--directory" || s.starts_with("--directory="))
+    };
+    if command == "uv" && is_directory(i) {
+        take_directory(&mut i)?;
+    }
+    let mut project_run = false;
+    if command == "uv" {
+        match args.get(i)?.as_str() {
+            "run" => {
+                project_run = true;
+                i += 1;
+            }
+            "tool" if args.get(i + 1)?.as_str() == "run" => i += 2,
+            _ => return None,
+        }
+    }
+    let controls_at = i;
+    let mut from = false;
+    loop {
+        let flag = args.get(i)?;
+        if flag == "--" {
+            // Normalize the boundary when preparing the approved launch.
+            break;
+        }
+        if command == "uv" && is_directory(i) {
+            take_directory(&mut i)?;
+            continue;
+        }
+        if !flag.starts_with('-') {
+            break;
+        }
+        let (name, inline) = flag
+            .split_once('=')
+            .map_or((flag.as_str(), None), |(k, v)| (k, Some(v)));
+        match name {
+            "--with" | "-w" => {}
+            "--from" if !project_run && !from => from = true,
+            _ => return None,
+        }
+        i += 1;
+        let source = match inline {
+            Some(value) => value,
+            None => {
+                let value = args.get(i)?;
+                i += 1;
+                value
+            }
+        };
+        if !python_source(source) {
+            return None;
+        }
+    }
+    let entry_at = i + usize::from(args.get(i)?.as_str() == "--");
+    let entry = args.get(entry_at)?;
+    let valid_entry = if project_run {
+        root_argument(entry)
+            .is_some_and(|(prefix, path)| prefix.is_empty() && path.ends_with(".py"))
+    } else {
+        uv_entry(entry, !from)
+    };
+    valid_entry.then_some(UvArgs {
+        controls_at,
+        entry_at,
+        directory,
+        project_run,
+    })
 }
 
 pub(crate) fn valid_runner_args(command: &str, args: &[String]) -> bool {
@@ -57,10 +209,7 @@ pub(crate) fn valid_runner_args(command: &str, args: &[String]) -> bool {
             .skip_while(|s| matches!(s.as_str(), "--yes" | "-y" | "--"))
             .next()
             .is_some_and(|s| npm_package(s)),
-        "uvx" => args.first().is_some_and(|s| python_package(s)),
-        "uv" => {
-            matches!(args, [a, b, package, ..] if a == "tool" && b == "run" && python_package(package))
-        }
+        "uvx" | "uv" => uv_args(command, args).is_some(),
         "node" | "python" | "python3" => args.first().is_some_and(|s| {
             root_argument(s).is_some_and(|(prefix, path)| {
                 prefix.is_empty()
@@ -75,13 +224,14 @@ pub(crate) fn valid_runner_args(command: &str, args: &[String]) -> bool {
     }
 }
 
-pub(crate) fn interpreter_name(path: &Path) -> Option<&str> {
+pub(crate) fn interpreter_name(path: &Path) -> Option<&'static str> {
     let name = path.file_name()?.to_str()?;
-    let name = name.strip_suffix(".exe").unwrap_or(name);
-    if let Some(n) = runner(name) {
-        return Some(n);
-    }
-    name.starts_with("python3.").then_some("python3")
+    let folded = name.to_ascii_lowercase();
+    let name = folded.strip_suffix(".exe").unwrap_or(&folded);
+    ["npx", "uvx", "uv", "node", "python", "python3"]
+        .into_iter()
+        .find(|runner| *runner == name)
+        .or_else(|| name.starts_with("python3.").then_some("python3"))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
@@ -164,6 +314,48 @@ fn resolve_from_path(command: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
     )
 }
 
+#[cfg(any(windows, test))]
+fn adjacent_npx_cli(node: Option<&Path>, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    fn layouts(dir: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+        std::iter::once(dir.to_path_buf())
+            .chain(dir.parent().map(Path::to_path_buf))
+            .flat_map(|base| {
+                [
+                    base.join("node_modules/npm/bin/npx-cli.js"),
+                    base.join("lib/node_modules/npm/bin/npx-cli.js"),
+                    base.join("npm/bin/npx-cli.js"),
+                ]
+            })
+    }
+    node.and_then(Path::parent)
+        .into_iter()
+        .flat_map(layouts)
+        .chain(
+            std::env::split_paths(path)
+                .filter(|dir| {
+                    dir.is_absolute()
+                        && ["npx", "npx.cmd", "npx.exe"]
+                            .iter()
+                            .any(|name| dir.join(name).is_file())
+                })
+                .flat_map(|dir| {
+                    let resolved_shim_parent = ["npx", "npx.cmd", "npx.exe"]
+                        .iter()
+                        .filter_map(|name| canonical_path(dir.join(name)).ok())
+                        .filter_map(|shim| shim.parent().map(Path::to_path_buf))
+                        .collect::<Vec<_>>();
+                    layouts(&dir).chain(
+                        resolved_shim_parent
+                            .iter()
+                            .flat_map(|base| layouts(base))
+                            .collect::<Vec<_>>(),
+                    )
+                }),
+        )
+        .filter_map(|cli| canonical_path(cli).ok())
+        .find(|cli| cli.is_file() && cli.file_name().and_then(|s| s.to_str()) == Some("npx-cli.js"))
+}
+
 pub fn resolve_managed_stdio(
     launch: &McpStdioConfig,
     root: &Path,
@@ -178,7 +370,7 @@ fn resolve_with_path(
     path: &std::ffi::OsStr,
 ) -> Result<McpStdioConfig, McpError> {
     launch.validate_external_declaration()?;
-    if runner(&launch.command).is_none()
+    if interpreter_name(Path::new(&launch.command)).is_none()
         && !launch
             .args
             .iter()
@@ -206,45 +398,69 @@ fn resolve_with_path(
     let mut runtime = None;
     if let Some(name) = name {
         let program = if name == "npx" {
-            // Invoke the JavaScript CLI with node directly. npm's .cmd shim on
-            // Windows and env-node shebang on Unix are never used as launchers.
-            let node = resolve_from_path("node", path).ok_or(McpError::RunnerUnavailable)?;
+            let node = resolve_from_path("node", path);
             #[cfg(windows)]
-            let cli = node
-                .parent()
-                .ok_or(McpError::RunnerUnavailable)?
-                .join("node_modules/npm/bin/npx-cli.js");
-            #[cfg(not(windows))]
-            let cli = if literal.is_absolute() {
-                canonical_path(literal).map_err(|_| McpError::RunnerUnavailable)?
-            } else {
-                resolve_from_path("npx", path).ok_or(McpError::RunnerUnavailable)?
+            let (program, cli) = match node
+                .as_ref()
+                .and_then(|node| adjacent_npx_cli(Some(node), path))
+            {
+                Some(cli) => (node.ok_or(McpError::RunnerUnavailable)?, Some(cli)),
+                None => {
+                    // The existing restricted launcher uses CREATE_NO_WINDOW.
+                    // A .cmd is only a lookup hint; executing it would require cmd.exe.
+                    let executable = if literal.is_absolute() {
+                        program_at(std::iter::once(literal.to_owned()))
+                    } else {
+                        resolve_from_path("npx", path)
+                    }
+                    .filter(|p| {
+                        p.file_name()
+                            .and_then(|name| name.to_str())
+                            .is_some_and(|name| name.eq_ignore_ascii_case("npx.exe"))
+                    })
+                    .ok_or(McpError::RunnerUnavailable)?;
+                    (executable, None)
+                }
             };
-            let cli = canonical_path(cli).map_err(|_| McpError::RunnerUnavailable)?;
-            if !cli.is_file() || cli.file_name().and_then(|s| s.to_str()) != Some("npx-cli.js") {
-                return Err(McpError::RunnerUnavailable);
-            }
+            #[cfg(not(windows))]
+            let (program, cli) = {
+                let cli = if literal.is_absolute() {
+                    canonical_path(literal).map_err(|_| McpError::RunnerUnavailable)?
+                } else {
+                    resolve_from_path("npx", path).ok_or(McpError::RunnerUnavailable)?
+                };
+                if !cli.is_file() || cli.file_name().and_then(|s| s.to_str()) != Some("npx-cli.js")
+                {
+                    return Err(McpError::RunnerUnavailable);
+                }
+                (node.ok_or(McpError::RunnerUnavailable)?, Some(cli))
+            };
             let start = actual
                 .args
                 .iter()
                 .take_while(|arg| matches!(arg.as_str(), "--yes" | "-y" | "--"))
                 .count();
-            actual.args.splice(
-                ..start,
-                [
-                    cli.to_str().ok_or(McpError::RunnerUnavailable)?.to_owned(),
-                    "--yes".to_owned(),
-                    "--ignore-scripts".to_owned(),
-                    "--location=global".to_owned(),
-                    "--".to_owned(),
-                ],
+            let mut controls = Vec::new();
+            if let Some(cli) = cli {
+                controls.push(cli.to_str().ok_or(McpError::RunnerUnavailable)?.to_owned());
+            }
+            controls.extend(
+                ["--yes", "--ignore-scripts", "--location=global", "--"].map(str::to_owned),
             );
+            actual.args.splice(..start, controls);
             runtime = Some(PackageRuntime::Npm);
-            node
+            program
         } else {
             runtime = Some(if matches!(name, "uvx" | "uv") {
-                let n = if name == "uv" { 2 } else { 0 };
+                let layout = uv_args(name, &launch.args).ok_or(McpError::LaunchDenied)?;
                 let mut controls = vec!["--no-build".to_owned(), "--no-config".to_owned()];
+                if layout.project_run {
+                    // Run an explicit entry point without materializing a project
+                    // .venv, executing project builds or changing the lockfile.
+                    controls.push("--no-project".into());
+                    controls.push("--no-env-file".into());
+                    controls.push("--script".into());
+                }
                 if let Some(python) =
                     resolve_from_path("python3", path).or_else(|| resolve_from_path("python", path))
                 {
@@ -256,7 +472,29 @@ fn resolve_with_path(
                             .to_owned(),
                     );
                 }
-                controls.push("--".to_owned());
+                let mut n = layout.controls_at;
+                let mut entry = layout.entry_at;
+                if entry > 0 && actual.args[entry - 1] == "--" {
+                    actual.args.remove(entry - 1);
+                    entry -= 1;
+                }
+                if let Some((range, directory)) = layout.directory {
+                    if actual.cwd.is_some() {
+                        return Err(McpError::LaunchDenied);
+                    }
+                    if directory != "." {
+                        actual.cwd = Some(expand(
+                            root,
+                            directory.strip_prefix("./").unwrap_or(directory),
+                        )?);
+                    }
+                    if range.start < n {
+                        n -= range.len();
+                    }
+                    entry -= range.len();
+                    actual.args.drain(range);
+                }
+                actual.args.insert(entry, "--".to_owned());
                 actual.args.splice(n..n, controls);
                 PackageRuntime::Uv
             } else {
@@ -313,6 +551,37 @@ mod tests {
         for (command, args) in [
             ("npx", vec!["-y", "@example/service@1.2.3"]),
             ("uvx", vec!["sample-tool==1.2.3"]),
+            (
+                "uvx",
+                vec!["--with", "helper>=1.0", "--from", "example-tool", "example"],
+            ),
+            (
+                "uvx",
+                vec![
+                    "--from=git+https://github.com/example/tool",
+                    "example",
+                    "--help",
+                ],
+            ),
+            (
+                "uv",
+                vec![
+                    "--directory",
+                    "project files",
+                    "run",
+                    "--with=helper",
+                    "${CLEW_PLUGIN_ROOT}/serve.py",
+                ],
+            ),
+            (
+                "uv",
+                vec![
+                    "run",
+                    "--directory",
+                    "${CLEW_PLUGIN_ROOT}/scripts",
+                    "${CLEW_PLUGIN_ROOT}/scripts/serve.py",
+                ],
+            ),
             ("uv", vec!["tool", "run", "sample-tool==1.2.3"]),
             ("node", vec!["${CLEW_PLUGIN_ROOT}/src/serve.js"]),
             ("python3", vec!["${CLAUDE_PLUGIN_ROOT}/src/serve.py"]),
@@ -329,6 +598,21 @@ mod tests {
             ("npx", vec!["--ignore-scripts=false", "some-package"]),
             ("uvx", vec!["--allow-insecure-host", "example.test", "pkg"]),
             ("uv", vec!["run", "sh", "-c", "arg"]),
+            ("uv", vec!["run", "python3.13", "-c", "arg"]),
+            ("uv", vec!["run", "awk", "arg"]),
+            ("uvx", vec!["--with", "--no-build=false", "example"]),
+            ("uvx", vec!["--from", "http://example.test/tool", "example"]),
+            (
+                "uvx",
+                vec!["--from", "https://user:secret@example.test/tool", "example"],
+            ),
+            ("uvx", vec!["--from", "some-package", "cmd", "/c", "arg"]),
+            (
+                "uvx",
+                vec!["--from", "some-package", "powershell", "-c", "arg"],
+            ),
+            ("uv", vec!["--directory", "../outside", "run", "example"]),
+            ("uvx", vec!["--directory=example", "sample-tool"]),
             ("node", vec!["-e", "arg"]),
             ("python", vec!["-c", "arg"]),
         ] {
@@ -339,6 +623,142 @@ mod tests {
                 "{command}"
             );
         }
+    }
+
+    #[test]
+    fn explicitly_named_absolute_runners_do_not_bypass_the_inline_guards() {
+        let dir = tempfile::tempdir().unwrap();
+        for (binary, args) in [("node.exe", ["-e", "arg"]), ("PYTHON3.EXE", ["-c", "arg"])] {
+            let command = dir.path().join(binary);
+            assert!(
+                declaration(command.to_str().unwrap(), &args, None)
+                    .validate_external_declaration()
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn npm_windows_shim_layout_looks_up_cli_without_running_script() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = canonical_path(temp.path()).unwrap();
+        let node = root.join("node/node.exe");
+        let preferred = root.join("node/node_modules/npm/bin/npx-cli.js");
+        let recovered = root.join("version-manager/lib/node_modules/npm/bin/npx-cli.js");
+        let shim = root.join("version-manager/bin");
+        std::fs::create_dir_all(&shim).unwrap();
+        std::fs::write(shim.join("npx.cmd"), b"not invoked").unwrap();
+        let path = std::env::join_paths([&shim]).unwrap();
+        assert_eq!(adjacent_npx_cli(Some(&node), &path), None);
+        std::fs::create_dir_all(recovered.parent().unwrap()).unwrap();
+        std::fs::write(&recovered, b"fixture").unwrap();
+        assert_eq!(adjacent_npx_cli(Some(&node), &path), Some(recovered));
+        std::fs::create_dir_all(preferred.parent().unwrap()).unwrap();
+        std::fs::write(&preferred, b"fixture").unwrap();
+        assert_eq!(adjacent_npx_cli(Some(&node), &path), Some(preferred));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_falls_back_only_to_native_npx_with_literal_argv() {
+        let root = tempfile::tempdir().unwrap();
+        let root = canonical_path(root.path()).unwrap();
+        let cmd = root.join("npx.cmd");
+        std::fs::write(cmd, b"never used as the executable").unwrap();
+        let path = std::env::join_paths([&root]).unwrap();
+        let requested = declaration("npx", &["-y", "example", "a & b"], None);
+        assert!(matches!(
+            resolve_with_path(&requested, &root, &path),
+            Err(McpError::RunnerUnavailable)
+        ));
+        let native = root.join("npx.exe");
+        std::fs::write(&native, b"fixture (resolution only)").unwrap();
+        let resolved = resolve_with_path(&requested, &root, &path).unwrap();
+        assert_eq!(Path::new(&resolved.command), native);
+        assert_eq!(
+            resolved.args,
+            [
+                "--yes",
+                "--ignore-scripts",
+                "--location=global",
+                "--",
+                "example",
+                "a & b"
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn uv_resolution_applies_guard_flags_and_lowers_directory_into_reviewed_cwd() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let root = canonical_path(temp.path()).unwrap();
+        for name in ["uv", "uvx"] {
+            let bin = root.join(name);
+            std::fs::write(&bin, b"fixture").unwrap();
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let path = std::env::join_paths([&root]).unwrap();
+        let script = root.join("serve.py");
+        std::fs::write(&script, b"# fixture").unwrap();
+        let resolved = resolve_with_path(
+            &declaration(
+                "uv",
+                &[
+                    "--directory",
+                    "./project files",
+                    "run",
+                    "--with=helper",
+                    "--",
+                    "${CLEW_PLUGIN_ROOT}/serve.py",
+                    "--config=plugin",
+                ],
+                None,
+            ),
+            &root,
+            &path,
+        )
+        .unwrap();
+        assert_eq!(resolved.cwd.as_deref(), Some("project files"));
+        assert_eq!(
+            resolved.args,
+            [
+                "run",
+                "--no-build",
+                "--no-config",
+                "--no-project",
+                "--no-env-file",
+                "--script",
+                "--with=helper",
+                "--",
+                script.to_str().unwrap(),
+                "--config=plugin"
+            ]
+        );
+        let resolved = resolve_with_path(
+            &declaration(
+                "uvx",
+                &["--from", "example", "--with=helper", "entry", "--arg"],
+                None,
+            ),
+            &root,
+            &path,
+        )
+        .unwrap();
+        assert_eq!(
+            resolved.args,
+            [
+                "--no-build",
+                "--no-config",
+                "--from",
+                "example",
+                "--with=helper",
+                "--",
+                "entry",
+                "--arg"
+            ]
+        );
     }
 
     #[test]

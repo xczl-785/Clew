@@ -660,14 +660,8 @@ impl McpStdioConfig {
                     Path::new(cwd).is_absolute()
                 }
             })
-            || (runner(&self.command).is_some()
-                || self
-                    .args
-                    .iter()
-                    .chain(self.cwd.iter())
-                    .any(|arg| arg.contains("${")))
-                && interpreter_name(Path::new(&self.command))
-                    .is_some_and(|name| !valid_runner_args(name, &self.args))
+            || interpreter_name(Path::new(&self.command))
+                .is_some_and(|name| !valid_runner_args(name, &self.args))
         {
             return Err(McpError::InvalidConfig);
         }

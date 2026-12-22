@@ -991,6 +991,18 @@ readline.createInterface({input: process.stdin}).on('line', line => {
 #[tokio::test]
 #[ignore = "requires optional native Python runtime on PATH"]
 async fn bundled_python_stdio_starts_only_on_project_probe() {
+    assert_bundled_python_project_probe(false).await;
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+#[ignore = "requires optional native uv and Python runtimes on PATH"]
+async fn bundled_uv_run_starts_after_approval_with_managed_script_and_directory() {
+    assert_bundled_python_project_probe(true).await;
+}
+
+#[cfg(target_os = "macos")]
+async fn assert_bundled_python_project_probe(uv: bool) {
     let f = Fixture::new();
     let marker = f.store.repository().unwrap().join("started.txt");
     std::fs::create_dir(f.source.join("scripts")).unwrap();
@@ -998,6 +1010,9 @@ async fn bundled_python_stdio_starts_only_on_project_probe() {
 import json, os, sys
 with open(sys.argv[1], "w") as marker:
     marker.write(os.getcwd())
+    if cache := os.environ.get("UV_CACHE_DIR"):
+        with open(os.path.join(cache, "clew-uv-ran-test"), "w") as stamp:
+            stamp.write("fixture")
 for line in sys.stdin:
     request = json.loads(line)
     if "id" not in request:
@@ -1011,16 +1026,23 @@ for line in sys.stdin:
 "#).unwrap();
     let source = f.source.join("mcp.json");
     let mut spec: Value = serde_json::from_slice(&std::fs::read(&source).unwrap()).unwrap();
-    spec["mcpServers"]["m4_reader"] = serde_json::json!({
-        "type":"stdio","command":"python3",
-        "args":["${CLAUDE_PLUGIN_ROOT}/scripts/server.py", marker],
-        "cwd":"${CLEW_PLUGIN_ROOT}/scripts"
-    });
+    spec["mcpServers"]["m4_reader"] = if uv {
+        serde_json::json!({
+            "type":"stdio","command":"uv",
+            "args":["--directory", "${CLEW_PLUGIN_ROOT}/scripts", "run", "${CLAUDE_PLUGIN_ROOT}/scripts/server.py", marker],
+        })
+    } else {
+        serde_json::json!({
+            "type":"stdio","command":"python3",
+            "args":["${CLAUDE_PLUGIN_ROOT}/scripts/server.py", marker],
+            "cwd":"${CLEW_PLUGIN_ROOT}/scripts"
+        })
+    };
     std::fs::write(source, spec.to_string()).unwrap();
     let preview = f.preview(&f.version()).await.unwrap();
     assert_eq!(
         preview["package"]["services"][0]["launch"]["command"],
-        "python3"
+        if uv { "uv" } else { "python3" }
     );
     let installed = f.install(&preview).await.unwrap();
     assert!(!marker.exists());
@@ -1038,6 +1060,18 @@ for line in sys.stdin:
     assert_eq!(report["status"], "available", "{report}");
     assert_eq!(report["tools"][0]["name"], "read_fixture");
     assert_eq!(std::fs::read_to_string(&marker).unwrap(), cwd);
+    if uv {
+        let digest = preview["package"]["digest"].as_str().unwrap();
+        assert!(
+            f.root
+                .path()
+                .join("runner-cache/uv/m4-fixture")
+                .join(digest)
+                .join("clew-uv-ran-test")
+                .is_file()
+        );
+        assert!(!std::path::Path::new(cwd).join(".venv").exists());
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1071,7 +1105,12 @@ async fn bundled_npx_exec_respects_probe_and_ignores_project_scripts() {
 const fs = require('fs');
 const readline = require('readline');
 if (process.env.npm_config_ignore_scripts !== 'true') process.exit(4);
-fs.writeFileSync(process.argv[2], 'fixture');
+const cache = process.env.npm_config_cache;
+if (!cache || process.env.npm_config_prefer_offline !== 'true') process.exit(5);
+const cachedMarker = require('path').join(cache, 'clew-warm-cache-test');
+const warm = fs.existsSync(cachedMarker);
+fs.writeFileSync(cachedMarker, 'fixture');
+fs.writeFileSync(process.argv[2], (warm ? 'warm:' : 'cold:') + cache);
 readline.createInterface({input: process.stdin}).on('line', line => {
   const req = JSON.parse(line);
   if (req.id === undefined) return;
@@ -1115,4 +1154,23 @@ readline.createInterface({input: process.stdin}).on('line', line => {
     assert_eq!(report["status"], "available", "{report}");
     assert_eq!(report["tools"][0]["name"], "read_fixture");
     assert!(marker.is_file() && !hook.exists());
+    let first = std::fs::read_to_string(&marker).unwrap();
+    let cache = first.strip_prefix("cold:").unwrap();
+    assert!(
+        std::path::Path::new(cache).starts_with(f.root.path().join("runner-cache/npm/m4-fixture"))
+    );
+    assert!(
+        std::path::Path::new(cache)
+            .join("clew-warm-cache-test")
+            .is_file()
+    );
+    let report = external_probe(&f.store, &f.root, &f.version(), "m4-fixture", "m4_reader")
+        .await
+        .unwrap();
+    assert_eq!(report["status"], "available", "{report}");
+    assert_eq!(
+        std::fs::read_to_string(&marker).unwrap(),
+        format!("warm:{cache}")
+    );
+    assert!(!hook.exists());
 }

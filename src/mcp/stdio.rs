@@ -288,19 +288,27 @@ pub(super) fn prepare_start(
     if config.managed.as_ref().and_then(|managed| managed.runtime)
         == Some(super::PackageRuntime::Npm)
     {
+        #[cfg(windows)]
+        let native_npx = canonical
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("npx.exe"));
+        #[cfg(not(windows))]
+        let native_npx = false;
         let npm = config
             .args
             .first()
             .map(Path::new)
             .ok_or(McpError::LaunchDenied)?;
-        if !crate::plugins::is_direct(npm)
-            || same_tree(npm, workspace)
-            || config
-                .managed
-                .as_ref()
-                .is_some_and(|managed| same_tree(npm, &managed.root))
-            || !permissions.can_read(npm)
-            || permissions.can_write_declared(npm)
+        if !native_npx
+            && (!crate::plugins::is_direct(npm)
+                || same_tree(npm, workspace)
+                || config
+                    .managed
+                    .as_ref()
+                    .is_some_and(|managed| same_tree(npm, &managed.root))
+                || !permissions.can_read(npm)
+                || permissions.can_write_declared(npm))
         {
             return Err(McpError::LaunchDenied);
         }
@@ -378,13 +386,73 @@ pub(super) fn prepare_start(
     })
 }
 
+// Keep each accepted package revision's writable cache separate. The
+// configured plugin store is its authority (not the launch cwd or user env).
+fn managed_runner_cache(
+    root: &Path,
+    runtime: super::PackageRuntime,
+    permissions: &EffectivePermissions,
+) -> Result<PathBuf, McpError> {
+    let unavailable = || McpError::EnvironmentUnavailable;
+    let [installed, id, external, plugins, data] =
+        <[&Path; 5]>::try_from(root.ancestors().take(5).collect::<Vec<_>>())
+            .map_err(|_| unavailable())?;
+    if external.file_name().and_then(|s| s.to_str()) != Some("external")
+        || plugins.file_name().and_then(|s| s.to_str()) != Some("plugins")
+        || !crate::plugins::is_direct(root)
+    {
+        return Err(unavailable());
+    }
+    let runtime = match runtime {
+        super::PackageRuntime::Npm => "npm",
+        super::PackageRuntime::Uv => "uv",
+        _ => return Err(unavailable()),
+    };
+    let mut cache = super::plugin_runner::canonical_path(data).map_err(|_| unavailable())?;
+    let parts = [
+        std::ffi::OsStr::new("runner-cache"),
+        std::ffi::OsStr::new(runtime),
+        id.file_name().ok_or_else(unavailable)?,
+        installed.file_name().ok_or_else(unavailable)?,
+    ];
+    for part in parts {
+        cache.push(part);
+        if permissions
+            .denied()
+            .iter()
+            .any(|root| same_tree(&cache, root))
+        {
+            return Err(McpError::LaunchDenied);
+        }
+        // Do not create descendants through a pre-existing symlink/junction.
+        match std::fs::create_dir(&cache) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(unavailable()),
+        }
+        if !cache.is_dir() || !crate::plugins::is_direct(&cache) {
+            return Err(unavailable());
+        }
+    }
+    if permissions
+        .denied()
+        .iter()
+        .any(|root| same_tree(root, &cache))
+    {
+        return Err(McpError::LaunchDenied);
+    }
+    Ok(cache)
+}
+
 fn runner_scratch(
     config: &McpStdioConfig,
     permissions: &EffectivePermissions,
     request: &mut ExecutionRequest,
 ) -> Result<Option<tempfile::TempDir>, McpError> {
-    let Some(runtime @ (super::PackageRuntime::Npm | super::PackageRuntime::Uv)) =
-        config.managed.as_ref().and_then(|managed| managed.runtime)
+    let Some(managed) = &config.managed else {
+        return Ok(None);
+    };
+    let Some(runtime @ (super::PackageRuntime::Npm | super::PackageRuntime::Uv)) = managed.runtime
     else {
         return Ok(None);
     };
@@ -393,6 +461,10 @@ fn runner_scratch(
     if !permissions.include_temp() || !permissions.can_write_declared(&temp) {
         return Err(McpError::EnvironmentUnavailable);
     }
+    let persistent = managed_runner_cache(&managed.root, runtime, permissions)?;
+    // Only grant this subprocess its exact cache, never the application tree.
+    let cache = path_text(&persistent)?;
+    request.filesystem.readwrite.push(cache.clone());
     let scratch = tempfile::Builder::new()
         .prefix("clew-stdio-runtime-")
         .tempdir_in(temp)
@@ -408,7 +480,8 @@ fn runner_scratch(
     environment.push(format!("TEMP={dir}"));
     match runtime {
         super::PackageRuntime::Npm => {
-            environment.push(format!("npm_config_cache={dir}"));
+            environment.push(format!("npm_config_cache={cache}"));
+            environment.push("npm_config_prefer_offline=true".into());
             let config = scratch.path().join("npmrc");
             std::fs::File::create(&config).map_err(|_| McpError::EnvironmentUnavailable)?;
             environment.push(format!("npm_config_userconfig={}", path_text(&config)?));
@@ -431,11 +504,15 @@ fn runner_scratch(
             }
         }
         super::PackageRuntime::Uv => {
-            environment.push(format!("UV_CACHE_DIR={dir}"));
+            environment.push(format!("UV_CACHE_DIR={cache}"));
             environment.push("UV_NO_BUILD=1".into());
             environment.push("UV_NO_CONFIG=1".into());
             environment.push("UV_PYTHON_DOWNLOADS=never".into());
-            environment.push(format!("UV_TOOL_DIR={dir}"));
+            environment.push("UV_NO_ENV_FILE=1".into());
+            environment.push(format!(
+                "UV_TOOL_DIR={}",
+                path_text(&persistent.join("tools"))?
+            ));
         }
         _ => unreachable!(),
     }
@@ -677,5 +754,92 @@ impl FrameReader {
             }
             self.buffer.extend_from_slice(&bytes[..n]);
         }
+    }
+}
+
+#[cfg(test)]
+mod runner_cache_tests {
+    use super::*;
+    use crate::permissions::PermissionSettings;
+
+    #[test]
+    fn managed_package_cache_survives_connections_with_only_exact_child_write_grant() {
+        let temp = tempfile::tempdir().unwrap();
+        let fixture = super::super::plugin_runner::canonical_path(temp.path()).unwrap();
+        let data = fixture.join("data");
+        let installed = data.join("plugins/external/plugin-id/revision");
+        let workspace = fixture.join("workspace");
+        std::fs::create_dir_all(&installed).unwrap();
+        std::fs::create_dir(&workspace).unwrap();
+        let permissions = PermissionSettings::default()
+            .resolve(&workspace, &[data.clone()])
+            .unwrap();
+        for (runtime, namespace, env) in [
+            (super::super::PackageRuntime::Npm, "npm", "npm_config_cache"),
+            (super::super::PackageRuntime::Uv, "uv", "UV_CACHE_DIR"),
+        ] {
+            let config = McpStdioConfig {
+                command: "fixture".into(),
+                args: vec![],
+                env_vars: vec![],
+                cwd: None,
+                managed: Some(super::super::ManagedPluginLaunch {
+                    root: installed.clone(),
+                    runtime: Some(runtime),
+                }),
+            };
+            let expected = data
+                .join("runner-cache")
+                .join(namespace)
+                .join("plugin-id/revision");
+            for i in 0..2 {
+                let mut request = ExecutionRequest {
+                    argv: vec![workspace.join("fixture").to_str().unwrap().to_owned()],
+                    cwd: workspace.to_str().unwrap().to_owned(),
+                    environment: Environment::Explicit(vec![]),
+                    filesystem: FileSystemPolicy::default(),
+                    network: NetworkMode::Allow,
+                };
+                let connection = runner_scratch(&config, &permissions, &mut request)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(request.filesystem.readwrite, [expected.to_str().unwrap()]);
+                let Environment::Explicit(environment) = request.environment else {
+                    unreachable!()
+                };
+                assert!(environment.contains(&format!("{env}={}", expected.display())));
+                let fixture = expected.join("warm-cache");
+                if i == 0 {
+                    std::fs::write(&fixture, b"fixture").unwrap();
+                } else {
+                    assert_eq!(std::fs::read(&fixture).unwrap(), b"fixture");
+                }
+                let scratch = connection.path().to_path_buf();
+                drop(connection);
+                assert!(!scratch.exists());
+                assert!(fixture.is_file());
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cache_parent_may_not_be_a_symlink_outside_application_data() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = super::super::plugin_runner::canonical_path(temp.path()).unwrap();
+        let data = base.join("data");
+        let installed = data.join("plugins/external/plugin-id/revision");
+        let workspace = base.join("workspace");
+        std::fs::create_dir_all(&installed).unwrap();
+        std::fs::create_dir(&workspace).unwrap();
+        std::os::unix::fs::symlink(&workspace, data.join("runner-cache")).unwrap();
+        let permissions = PermissionSettings::default()
+            .resolve(&workspace, &[data])
+            .unwrap();
+        assert!(matches!(
+            managed_runner_cache(&installed, super::super::PackageRuntime::Npm, &permissions),
+            Err(McpError::EnvironmentUnavailable)
+        ));
+        assert!(!workspace.join("npm").exists());
     }
 }
