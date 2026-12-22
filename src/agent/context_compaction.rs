@@ -743,14 +743,19 @@ where
         {
             current.tool_prefix = Some(self.tool_prefix(true));
             let mcp_tools: Vec<_> = self
-                .tool_executor
-                .specifications()
+                .model_tool_specifications()
                 .into_iter()
                 .filter(|tool| crate::tools::is_mcp_operation(tool.name()))
                 .collect();
             current.set_tool_catalog(&mcp_tools);
         } else if self.model.capabilities().incremental_tool_declarations {
-            current.set_tool_catalog(&self.tool_executor.specifications());
+            current.set_tool_catalog(
+                &self
+                    .model_tool_specifications()
+                    .into_iter()
+                    .filter(|tool| tool.name() != crate::tools::MCP_TOOL_SEARCH)
+                    .collect::<Vec<_>>(),
+            );
         } else if latest_world_state(request.history())
             .is_some_and(|state| state.tool_prefix.is_some())
         {

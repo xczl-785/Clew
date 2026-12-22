@@ -12,10 +12,7 @@ fn fixture() -> (tempfile::TempDir, RepositoryBinding, PathBuf) {
 fn snapshot(text: &str) -> WorldStateSnapshot {
     WorldStateSnapshot {
         sections: [(WorldStateSectionId::Permissions, text.into())].into(),
-        tool_catalog: None,
-        tool_prefix: None,
-        tool_prefix_replacements_blocked: false,
-        project_rules: None,
+        ..Default::default()
     }
 }
 fn latest(history: &InMemoryHistory) -> Option<&WorldStateSnapshot> {
@@ -461,10 +458,7 @@ fn world_state_cannot_advance_an_unannounced_section_in_memory_or_recovery() {
             (WorldStateSectionId::Environment, "old environment".into()),
         ]
         .into(),
-        tool_catalog: None,
-        tool_prefix: None,
-        tool_prefix_replacements_blocked: false,
-        project_rules: None,
+        ..Default::default()
     };
     store
         .append(

@@ -432,6 +432,28 @@ impl ModelRequest {
     }
 
     pub(crate) fn frozen_mcp_declarations(&self) -> Option<Vec<ToolSpec>> {
+        if self
+            .top_level_tools()
+            .any(|tool| tool.name() == crate::tools::MCP_TOOL_SEARCH)
+        {
+            let mut visible: Vec<_> = self.top_level_tools().cloned().collect();
+            if self.incremental_tool_declarations
+                && let Some(catalog) = self.history.iter().rev().find_map(|entry| match entry {
+                    HistoryEntry::WorldState(update) => update.snapshot.tool_catalog.as_ref(),
+                    _ => None,
+                })
+            {
+                for tool in catalog
+                    .iter()
+                    .filter(|tool| crate::tools::is_mcp_operation(&tool.name))
+                {
+                    if !visible.iter().any(|prior| prior.name() == tool.name) {
+                        visible.push(tool.specification());
+                    }
+                }
+            }
+            return Some(visible);
+        }
         if !self.preserve_tool_prefix {
             return None;
         }

@@ -70,10 +70,7 @@ fn world_snapshot(environment: &str) -> crate::world_state::WorldStateSnapshot {
                 "network denied".to_owned(),
             ),
         ]),
-        tool_catalog: None,
-        tool_prefix: None,
-        tool_prefix_replacements_blocked: false,
-        project_rules: None,
+        ..Default::default()
     }
 }
 
@@ -658,6 +655,7 @@ fn invalid_world_state_update_is_rejected_before_projection() {
         project_rules_changed: false,
         tool_prefix_rebased: false,
         tool_catalog_delta: None,
+        mcp_service_delta: Default::default(),
     };
     assert!(project(&[HistoryEntry::WorldState(invalid)], None).is_err());
 }

@@ -27,7 +27,7 @@ pub(super) struct LiveState {
     // A candidate discovers only changed services, within the remaining shared budget.
     pub(super) reserved_tools: BTreeMap<String, McpToolSnapshot>,
     pub(super) blocked_stdio: BTreeSet<PathBuf>,
-    pinned: Option<McpConfig>,
+    pub(super) pinned: Option<McpConfig>,
     revision: Option<Result<McpConfig, McpError>>,
     refreshing: bool,
     candidate: Option<McpSession>,

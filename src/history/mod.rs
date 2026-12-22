@@ -667,10 +667,7 @@ mod tests {
                 crate::world_state::WorldStateSectionId::Permissions,
                 "workspace write; network denied".into(),
             )]),
-            tool_catalog: None,
-            tool_prefix: None,
-            tool_prefix_replacements_blocked: false,
-            project_rules: None,
+            ..Default::default()
         }
         .full_update();
         let mut history = InMemoryHistory::new();

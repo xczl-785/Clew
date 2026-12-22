@@ -1,3 +1,5 @@
+mod mcp_search;
+pub use mcp_search::NAME as MCP_TOOL_SEARCH;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
@@ -13,6 +15,7 @@ use crate::project_instructions::{
 use crate::{RepositoryBinding, RepositoryEntryKind, RepositoryError};
 
 pub(crate) const READ_COMMAND_OUTPUT: &str = "read_command_output";
+pub(crate) const READ_MCP_OUTPUT: &str = "read_mcp_output";
 
 mod approval;
 mod command_policy;
@@ -459,6 +462,17 @@ pub trait ToolExecutor {
         Vec::new()
     }
 
+    /// Selected schema snapshots, in publication order. None means do not defer.
+    #[doc(hidden)]
+    fn mcp_deferred_declarations(&self) -> Option<Vec<ToolSpec>> {
+        None
+    }
+
+    #[doc(hidden)]
+    fn mcp_service_directory(&self) -> Vec<crate::mcp::McpServiceDirectoryEntry> {
+        Vec::new()
+    }
+
     fn specifications(&self) -> Vec<ToolSpec> {
         Vec::new()
     }
@@ -550,6 +564,8 @@ pub struct ToolRegistry {
     web: Option<web::WebTools>,
     mcp: Option<crate::mcp::McpSession>,
     mcp_source: Option<crate::mcp::McpConfigSource>,
+    mcp_directory_hints: Option<crate::mcp::McpDirectoryHintsSource>,
+    mcp_search_loaded: std::sync::Arc<std::sync::Mutex<Vec<ToolSpec>>>,
     #[cfg(any(windows, target_os = "macos"))]
     command_execution: Option<run_command::CommandExecution>,
 }
@@ -568,6 +584,8 @@ impl ToolRegistry {
             web: None,
             mcp: None,
             mcp_source: None,
+            mcp_directory_hints: None,
+            mcp_search_loaded: Default::default(),
             #[cfg(any(windows, target_os = "macos"))]
             command_execution: None,
         }
@@ -644,8 +662,15 @@ impl ToolRegistry {
         Ok(self)
     }
 
+    pub fn with_mcp_directory_hints(mut self, source: crate::mcp::McpDirectoryHintsSource) -> Self {
+        self.mcp_directory_hints = Some(source);
+        self
+    }
+
     fn replace_mcp_owner(&mut self, owner: crate::mcp::McpSession) {
         self.mcp_source = None;
+        self.mcp_directory_hints = None;
+        self.mcp_search_loaded = Default::default();
         if let Some(prior) = self.mcp.replace(owner) {
             prior.revoke();
         }
@@ -668,6 +693,19 @@ impl ToolRegistry {
         let broker = self.approvals.as_ref()?.broker();
         let (_, version) = broker.mode_snapshot();
         Some((session, broker, version))
+    }
+
+    fn eligible_mcp_search_catalog(&self) -> Vec<crate::mcp::McpToolSnapshot> {
+        self.mcp_access().map_or_else(Vec::new, |(mcp, _, _)| {
+            mcp.specifications()
+                .iter()
+                .filter_map(|spec| {
+                    let tool = mcp.resolve(spec.name())?;
+                    self.mcp_permission_scope(tool.uses_network()).ok()?;
+                    Some(tool)
+                })
+                .collect()
+        })
     }
 
     fn mcp_specs(&self) -> Vec<ToolSpec> {
@@ -1222,6 +1260,9 @@ impl ToolExecutor for ToolRegistry {
         context: &ToolCallContext<'_>,
         cancellation: TurnCancellation,
     ) -> Option<ToolAuthorizationFuture> {
+        if name == MCP_TOOL_SEARCH {
+            return None;
+        }
         if name == MCP_DISPATCH_TOOL || is_mcp_operation(name) {
             return Some(self.authorize_mcp(name, args, context, cancellation));
         }
@@ -1334,6 +1375,80 @@ impl ToolExecutor for ToolRegistry {
         context: ToolCallContext<'_>,
         cancellation: TurnCancellation,
     ) -> ToolFuture {
+        if name == MCP_TOOL_SEARCH {
+            let advertised = context
+                .legacy_tools
+                .is_some_and(|tools| tools.iter().any(|tool| tool.name() == MCP_TOOL_SEARCH));
+            let Some((owner, broker, version)) = self.mcp_access().filter(|_| advertised) else {
+                return Box::pin(async {
+                    failure(
+                        "UnknownTool",
+                        "Tool search is not available for this model request.",
+                    )
+                });
+            };
+            let owner = owner.clone();
+            let mut catalog = self.eligible_mcp_search_catalog();
+            let source = self.mcp_source.clone();
+            let loaded = self.mcp_search_loaded.clone();
+            let arguments = arguments.to_owned();
+            return Box::pin(async move {
+                tokio::task::spawn_blocking(move || {
+                    if cancellation.is_cancelled() || broker.mode_snapshot().1 != version {
+                        return failure("Cancelled", "Tool search is no longer available.");
+                    }
+                    if let Some(source) = source {
+                        let saved = source();
+                        let source: crate::mcp::McpConfigSource =
+                            std::sync::Arc::new(move || saved.clone());
+                        catalog.retain(|tool| {
+                            owner
+                                .check_saved_binding(
+                                    &source,
+                                    tool.server_id(),
+                                    Some(tool.tool_name()),
+                                )
+                                .is_ok()
+                        });
+                    }
+                    let mut loaded = loaded.lock().unwrap();
+                    if cancellation.is_cancelled() || broker.mode_snapshot().1 != version {
+                        return failure("Cancelled", "Tool search is no longer available.");
+                    }
+                    mcp_search::search(&arguments, &catalog, &mut loaded)
+                })
+                .await
+                .unwrap_or_else(|_| failure("McpSearchUnavailable", "Tool search failed."))
+            });
+        }
+        if name == READ_MCP_OUTPUT
+            && let Some((owner, broker, version)) = self.mcp_access()
+        {
+            let owner = owner.clone();
+            let source = self.mcp_source.clone();
+            let arguments = arguments.to_owned();
+            return Box::pin(async move {
+                let read = tokio::task::spawn_blocking(move || {
+                    if cancellation.is_cancelled() || broker.mode_snapshot().1 != version {
+                        return failure(
+                            "McpOutputUnavailable",
+                            "MCP output read is no longer authorized",
+                        );
+                    }
+                    let result =
+                        owner.read_retained_output(&arguments, source.as_ref(), &cancellation);
+                    if cancellation.is_cancelled() || broker.mode_snapshot().1 != version {
+                        return failure(
+                            "McpOutputUnavailable",
+                            "MCP output read is no longer authorized",
+                        );
+                    }
+                    result
+                });
+                read.await
+                    .unwrap_or_else(|_| failure("McpOutputUnavailable", "MCP output read failed"))
+            });
+        }
         #[cfg(any(windows, target_os = "macos"))]
         if matches!(
             name,
@@ -1363,6 +1478,35 @@ impl ToolExecutor for ToolRegistry {
         self.skills.clone()
     }
 
+    fn mcp_deferred_declarations(&self) -> Option<Vec<ToolSpec>> {
+        self.mcp_access()?;
+        let loaded = self.mcp_search_loaded.lock().unwrap();
+        (!loaded.is_empty()
+            || self.eligible_mcp_search_catalog().len() > mcp_search::DIRECT_THRESHOLD)
+            .then(|| loaded.clone())
+    }
+
+    fn mcp_service_directory(&self) -> Vec<crate::mcp::McpServiceDirectoryEntry> {
+        let Some((owner, _, _)) = self.mcp_access() else {
+            return Vec::new();
+        };
+        let mut entries = std::collections::BTreeMap::new();
+        if let Some(hints) = &self.mcp_directory_hints {
+            entries.extend(
+                hints()
+                    .into_iter()
+                    .map(|entry| (entry.server.clone(), entry)),
+            );
+        }
+        entries.extend(
+            owner
+                .service_directory()
+                .into_iter()
+                .map(|entry| (entry.server.clone(), entry)),
+        );
+        entries.into_values().collect()
+    }
+
     fn specifications(&self) -> Vec<ToolSpec> {
         let mut specs = repository_tool_specs();
         if self.editing.is_some() {
@@ -1383,6 +1527,29 @@ impl ToolExecutor for ToolRegistry {
             for spec in &mut specs {
                 approval::decorate_spec(spec);
             }
+        }
+        if self.mcp_deferred_declarations().is_some() {
+            specs.push(mcp_search::specification());
+        }
+        if self.mcp_access().is_some() {
+            specs.push(
+                ToolSpec::new(
+                    READ_MCP_OUTPUT,
+                    "Read a bounded UTF-8 span from an oversized MCP result retained in this session. Pass the exact path returned by the tool, not a filesystem path. Use nextOffsetBytes for continuation; null means EOF. Does not run a remote tool, grant filesystem access or reopen expired results.",
+                    json!({
+                        "type":"object",
+                        "properties":{
+                            "path":{"type":"string"},
+                            "offset_bytes":{"type":"integer","minimum":0,"default":0},
+                            "limit_bytes":{"type":"integer","minimum":4,"maximum":2048,"default":2048}
+                        },
+                        "required":["path"],
+                        "additionalProperties":false
+                    }),
+                )
+                .with_concurrency(ToolConcurrency::Shared)
+                .with_execution_kind(ToolExecutionKind::Coordination),
+            );
         }
         specs.extend(self.mcp_specs());
         specs

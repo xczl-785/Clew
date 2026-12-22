@@ -636,23 +636,49 @@ impl SessionFactory {
                     &environment.application,
                     &config,
                 ));
+                // Keep display-only first-login hints alongside the same
+                // config read as discovery. No per-sample config or credential
+                // lookup; managed children see only their adopted directory.
+                let observed_hints = store
+                    .subagent_origin()
+                    .is_none()
+                    .then(|| std::sync::Arc::new(std::sync::Mutex::new(Vec::new())));
+                let hints: Option<clew::mcp::McpDirectoryHintsSource> =
+                    observed_hints.as_ref().map(|observed| {
+                        let observed = observed.clone();
+                        std::sync::Arc::new(move || observed.lock().unwrap().clone())
+                            as clew::mcp::McpDirectoryHintsSource
+                    });
                 let application = environment.application.clone();
                 let source = std::sync::Arc::new(move || {
                     use clew::mcp::McpError;
-                    config
+                    let document = config
                         .ensure_writable()
-                        .map_err(|_| McpError::InvalidConfig)?;
-                    config
-                        .load_unobserved()
-                        .map_err(|_| McpError::Unavailable)?
-                        .document
-                        .map(|doc| {
-                            crate::plugin_management::effective_mcp(&doc, Some(&application))
-                        })
                         .map_err(|_| McpError::InvalidConfig)
+                        .and_then(|()| config.load_unobserved().map_err(|_| McpError::Unavailable))
+                        .and_then(|snapshot| {
+                            snapshot.document.map_err(|_| McpError::InvalidConfig)
+                        });
+                    if let Some(observed) = &observed_hints {
+                        let hints = document.as_ref().ok().map_or_else(Vec::new, |doc| {
+                            crate::plugin_management::mcp_directory_hints(doc, &application)
+                        });
+                        *observed.lock().unwrap() = hints;
+                    }
+                    document.map(|doc| {
+                        crate::plugin_management::effective_mcp(&doc, Some(&application))
+                    })
                 });
                 let mcp = source().unwrap_or(mcp);
-                tools.with_mcp_config_source(mcp, Some(auth), source)
+                tools
+                    .with_mcp_config_source(mcp, Some(auth), source)
+                    .map(|tools| {
+                        if let Some(hints) = hints {
+                            tools.with_mcp_directory_hints(hints)
+                        } else {
+                            tools
+                        }
+                    })
             } else if mcp.has_enabled_servers() {
                 tools.with_mcp_config(mcp)
             } else {

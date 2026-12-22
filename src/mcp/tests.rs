@@ -3276,3 +3276,134 @@ async fn stalled_endpoint_cannot_discard_a_healthy_sibling() {
     slow.abort();
     fast.abort();
 }
+
+#[tokio::test]
+async fn github_issues_scope_only_offers_account_lookup_when_peer_publishes_it() {
+    let mut ready_revision = None;
+    for (publishes_account, description) in [(true, "first"), (true, "changed"), (false, "changed")]
+    {
+        let (fixture_config, mut requests, worker) = fixture(move |request| {
+            if request.method == "DELETE" {
+                return Some(response("204 No Content", "", ""));
+            }
+            assert!(
+                request
+                    .headers
+                    .lines()
+                    .any(|header| header == "x-mcp-toolsets: issues,context")
+            );
+            Some(match request.body["method"].as_str().unwrap() {
+                "initialize" => init_response(request),
+                "notifications/initialized" => response("202 Accepted", "", ""),
+                "tools/list" => {
+                    let mut issue = definition("issue_read");
+                    issue["description"] = json!(description);
+                    let mut tools = vec![issue, definition("list_branches")];
+                    if publishes_account {
+                        tools.push(definition("get_me"));
+                    }
+                    json_response(request, json!({"tools":tools}))
+                }
+                "tools/call" => {
+                    assert!(publishes_account);
+                    assert_eq!(request.body["params"]["name"], "get_me");
+                    json_response(
+                        request,
+                        json!({"content":[{"type":"text","text":"fixture account"}]}),
+                    )
+                }
+                _ => panic!("unexpected fixture request"),
+            })
+        })
+        .await;
+        // Validate the normal built-in Issues selection before routing the
+        // wire to our synthetic peer. No actual GitHub connection or account.
+        let config: McpConfig = serde_json::from_value(json!({"servers":{"clew_github":{
+                "enabled":true,"owner":"plugin:github","transport":"streamable_http",
+                "url":"https://api.githubcopilot.com/mcp/",
+                "enabled_tools":["issue_read","get_me"],
+                "plugin_headers":{"readonly":true,"toolsets":["issues"]}
+        }}}))
+        .unwrap();
+        let mut owner = McpSession::new(config).unwrap();
+        let inner = Arc::get_mut(&mut owner.0).unwrap();
+        let Target::Http { url, catalog, .. } = &mut inner.endpoints[0].target else {
+            panic!("fixture expected HTTP");
+        };
+        *url = url::Url::parse(&fixture_config.servers["fixture"].url).unwrap();
+        *catalog = false;
+        let stop = TurnCancellation::new();
+        owner.discover(&stop).await.unwrap();
+        assert!(owner.resolve("mcp__clew_github__list_branches").is_none());
+        assert!(owner.resolve("mcp__clew_github__issue_read").is_some());
+        let directory = owner.service_directory();
+        assert_eq!(directory.len(), 1);
+        assert!(directory[0].is_valid());
+        let row = serde_json::to_value(&directory[0]).unwrap();
+        assert_eq!(row["toolsets"], json!(["issues"]));
+        assert_eq!(row["account_lookup_available"], publishes_account);
+        assert_eq!(
+            row["available_tools"],
+            if publishes_account { 2 } else { 1 }
+        );
+        assert_eq!(
+            row["status"],
+            if publishes_account {
+                "ready"
+            } else {
+                "partial"
+            }
+        );
+
+        assert_eq!(row["catalog_revision"].as_str().unwrap().len(), 24);
+        if publishes_account {
+            if let Some(previous) = ready_revision.replace(directory[0].clone()) {
+                let before = crate::world_state::WorldStateSnapshot {
+                    mcp_service_directory: BTreeMap::from([("clew_github".into(), previous)]),
+                    ..Default::default()
+                };
+                let after = crate::world_state::WorldStateSnapshot {
+                    mcp_service_directory: BTreeMap::from([(
+                        "clew_github".into(),
+                        directory[0].clone(),
+                    )]),
+                    ..Default::default()
+                };
+                let delta = after
+                    .update_from(Some(&before))
+                    .expect("same-count catalog replacement needs a delta");
+                assert!(delta.is_valid());
+                assert_eq!(delta.mcp_service_delta.len(), 1);
+                assert_eq!(
+                    delta.mcp_service_delta["clew_github"].as_ref(),
+                    Some(&directory[0])
+                );
+            }
+        }
+        let account = owner.resolve("mcp__clew_github__get_me");
+        assert_eq!(account.is_some(), publishes_account);
+        if let Some(account) = account {
+            let result = owner
+                .call_async(&account, r#"{"query":"current account"}"#, &stop)
+                .await;
+            assert!(!result.is_error());
+            assert!(result.content().contains("fixture account"));
+        }
+        owner.shutdown().await;
+        let mut calls = Vec::new();
+        while let Ok(request) = requests.try_recv() {
+            if request.body["method"] == "tools/call" {
+                calls.push(request.body["params"]["name"].clone());
+            }
+        }
+        assert_eq!(
+            calls,
+            if publishes_account {
+                vec![json!("get_me")]
+            } else {
+                vec![]
+            }
+        );
+        worker.abort();
+    }
+}

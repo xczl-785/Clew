@@ -1663,7 +1663,7 @@ where
         (ModelRequest, Option<crate::world_state::WorldStateUpdate>),
         crate::skills::SkillError,
     > {
-        let tools = self.tool_executor.specifications();
+        let tools = self.model_tool_specifications();
         let world_state = self.world_state_update(&history, &tools, pending_tool_prefix)?;
         if let Some(update) = &world_state {
             history.push(HistoryEntry::WorldState(update.clone()));
@@ -1672,7 +1672,22 @@ where
     }
 
     fn model_request_from_history(&self, history: Vec<HistoryEntry>) -> ModelRequest {
-        self.model_request_from_parts(history, self.tool_executor.specifications())
+        self.model_request_from_parts(history, self.model_tool_specifications())
+    }
+
+    pub(super) fn model_tool_specifications(&self) -> Vec<crate::ToolSpec> {
+        let mut tools = self.tool_executor.specifications();
+        // The same actual specification list controls folding and projection.
+        // Executors/routes without the host search tool keep direct exposure.
+        if tools
+            .iter()
+            .any(|tool| tool.name() == crate::tools::MCP_TOOL_SEARCH)
+            && let Some(loaded) = self.tool_executor.mcp_deferred_declarations()
+        {
+            tools.retain(|tool| !tool.name().starts_with("mcp__"));
+            tools.extend(loaded);
+        }
+        tools
     }
 
     fn model_request_from_parts(
@@ -1684,25 +1699,57 @@ where
         let incremental = self.incremental_tool_window(&history, false);
         let preserve_prefix = prefix.is_some();
         let mut request_local = self.tool_executor.request_local_specifications();
+        let deferred = tools
+            .iter()
+            .any(|tool| tool.name() == crate::tools::MCP_TOOL_SEARCH);
+        if deferred {
+            // All production adapters carry request-local host functions. The
+            // search entry is never a second copy of a native catalog function.
+            request_local.extend(
+                tools
+                    .iter()
+                    .filter(|tool| tool.name() == crate::tools::MCP_TOOL_SEARCH)
+                    .cloned(),
+            );
+            if !incremental
+                && prefix.is_some_and(|prefix| {
+                    !prefix
+                        .iter()
+                        .any(|tool| tool.name == crate::tools::MCP_DISPATCH_TOOL)
+                })
+            {
+                request_local.extend(
+                    tools
+                        .iter()
+                        .filter(|tool| tool.name().starts_with("mcp__"))
+                        .cloned(),
+                );
+            }
+        }
         if let Some(prefix) = prefix {
             // An existing conversation must be able to describe 07a calls too.
             // Use the existing wire overlay at the original slot; never rewrite
             // the persisted declaration or promote other schema changes.
             request_local.extend(crate::tools::explicit_target_schema_updates(prefix, &tools));
-            // A frozen top-level table predating 07b has no inspection tool.
-            // Append only the actually installed built-in at the wire boundary.
-            if !prefix
-                .iter()
-                .any(|prior| prior.name == crate::tools::READ_COMMAND_OUTPUT)
-                && let Some(tool) = tools
-                    .iter()
-                    .find(|tool| tool.name() == crate::tools::READ_COMMAND_OUTPUT)
-            {
-                request_local.push(tool.clone());
+            // A frozen top-level table may predate both bounded output readers.
+            // Overlay only an actually installed host reader; never invent a grant.
+            for reader in [
+                crate::tools::READ_COMMAND_OUTPUT,
+                crate::tools::READ_MCP_OUTPUT,
+            ] {
+                if !prefix.iter().any(|prior| prior.name == reader)
+                    && let Some(tool) = tools.iter().find(|tool| tool.name() == reader)
+                {
+                    request_local.push(tool.clone());
+                }
             }
         }
         let tools = prefix.map_or(tools, |prefix| {
-            prefix.iter().map(|tool| tool.specification()).collect()
+            prefix
+                .iter()
+                .filter(|tool| tool.name != crate::tools::MCP_TOOL_SEARCH || deferred)
+                .map(|tool| tool.specification())
+                .collect()
         });
         let project_rules = self.project_rules.messages(
             &history,
@@ -1740,7 +1787,9 @@ where
         &self,
         dispatch_mcp_tools: bool,
     ) -> Vec<crate::world_state::WorldStateToolDeclaration> {
-        let mut tools = self.tool_executor.specifications();
+        let mut tools = self.model_tool_specifications();
+        // Search is a host overlay, not a durable tool-window grant.
+        tools.retain(|tool| tool.name() != crate::tools::MCP_TOOL_SEARCH);
         if dispatch_mcp_tools {
             tools.retain(|tool| !crate::tools::is_mcp_operation(tool.name()));
             tools.push(crate::tools::mcp_dispatch_specification());
@@ -1755,6 +1804,12 @@ where
         &self,
     ) -> Result<crate::world_state::WorldStateSnapshot, crate::skills::SkillError> {
         let mut current = self.tool_executor.world_state();
+        current.mcp_service_directory = self
+            .tool_executor
+            .mcp_service_directory()
+            .into_iter()
+            .map(|entry| (entry.server.clone(), entry))
+            .collect();
         if let Some(session) = self.skills_session() {
             current.sections.insert(
                 crate::world_state::WorldStateSectionId::SkillCatalog,
@@ -1787,13 +1842,22 @@ where
             current.set_tool_catalog(&mcp_tools);
         } else if self.incremental_tool_window(history, pending_tool_prefix.is_some()) {
             current.tool_prefix_replacements_blocked = current.tool_prefix.is_some();
-            current.set_tool_catalog(tools);
+            current.set_tool_catalog(
+                &tools
+                    .iter()
+                    .filter(|tool| tool.name() != crate::tools::MCP_TOOL_SEARCH)
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            );
         } else {
             if let Some(previous) = previous {
                 // Keep an accepted native catalog available when switching back.
                 current.tool_catalog.clone_from(&previous.tool_catalog);
                 if !self.model.capabilities().incremental_tool_declarations
                     && !self.model.capabilities().mcp_tool_dispatch
+                    && !tools
+                        .iter()
+                        .any(|tool| tool.name() == crate::tools::MCP_TOOL_SEARCH)
                 {
                     // This route cannot express replacement declarations in
                     // its input. Refresh the actual top-level MCP specs, not
@@ -1814,7 +1878,11 @@ where
                     })
                     .map(|tool| tool.name())
                     .collect();
-                if !unavailable.is_empty() {
+                if !unavailable.is_empty()
+                    && !tools
+                        .iter()
+                        .any(|tool| tool.name() == crate::tools::MCP_TOOL_SEARCH)
+                {
                     current.sections.insert(
                         crate::world_state::WorldStateSectionId::McpAvailability,
                         format!(
@@ -1830,6 +1898,7 @@ where
             && current.tool_catalog.is_none()
             && current.tool_prefix.is_none()
             && current.project_rules.is_none()
+            && current.mcp_service_directory.is_empty()
             && previous.is_none()
         {
             return Ok(None);

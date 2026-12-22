@@ -28,13 +28,14 @@
 
 探测与运行期复用同一编译规则：仅剔除不兼容的已选工具，其他兼容工具仍可发布；全部已选工具均不兼容时报告 `McpInvalidSchema`，完全没有匹配名称时报告 `McpNoMatchingTools`。插件检查存在部分可用工具时显示 `McpPartialTools` 并列出未接入名称及有界原因/路径。传输、认证、目录完整性和资源预算错误仍按服务边界处理。探测和运行期将超过 2 KiB 的工具说明按 UTF-8 边界截短并加省略号。工具名允许以字母、数字、下划线、点或连字符开头。单服务探测不证明多个服务合并后仍满足会话总目录预算；发布时优先保留现有绑定，再按配置顺序接纳各服务返回的工具。超过 64 项或累计 64 KiB 时跳过放不下的工具，受影响的服务显示 McpCatalogBudget。外部包安装与授权的显式逐项选择不变。检查只做发现、不调用业务工具；参数在审批前和传输前均使用同一份已编译规则验证。
 
-工具结果保留内嵌文本（包括 GitHub 文件正文）。超过 32 KiB 的工具投影以 `truncated: true`、`originalBytes` 和首尾 `preview` 返回。获取完整数据时按工具支持的参数缩小分页或范围。工具明确报错与远端执行结果未知分别提示，均不自动重试。
+工具结果保留内嵌文本（包括 GitHub 文件正文）。已完整接收的成功 `tools/call` 脱敏文字投影超过 32 KiB 时返回不超过 2 KiB 的回执，含 `truncated: true`、`originalBytes`、首尾 `preview` 和可用时的 `path`。用 `read_mcp_output` 按该虚拟路径及 `offset_bytes` 读取，每次最多 2 KiB，按 `nextOffsetBytes` 继续；不引入文件系统授权或额外网络请求。实际会话最多保留 32 份和 8 MiB，先入先出，关闭后清理；原绑定失效或已驱逐时明确不可读。超过传输硬上限、留存不可用或原服务尚有未读取的后续页时，仍须按服务支持的参数缩小分页或范围。工具明确报错与远端执行结果未知分别提示，均不自动重试。
 
 **Schema evidence**: `tests/fixtures/mcp/github-tools.json` 固定 GitHub 官方源码的 23 项快照，新规则 23 项编译通过、默认 12 项经真实本地 HTTP 发现和参数验证；不是 LC hosted 22 项抓包，也不代表真实账号 或模型联机验收。来源和旧门禁路径见同目录 README。
 
 **Evidence**:
 - `src/mcp/mod.rs` — `McpSession`；`src/agent/mod.rs` — `run_turn_steps`。
 - `tests/mcp_http_app_server.rs` — `disabled_server_and_unknown_alias_are_non_executing_with_shell_network_denied`。
+- `src/mcp/output.rs` — 有界临时保留与切片；`tests/mcp_http_app_server.rs` — `default_app_server_retains_large_projected_mcp_page_for_local_sliced_reads`（小页原样、超限页本地读取、传输超限及恢复后旧引用）。
 
 ### MCP-003: 现有审批和持久结果
 
@@ -115,7 +116,15 @@ macOS 和 Windows 可对已保存的公共 HTTPS Streamable HTTP 服务主动选
 
 SIWC 和官方 OpenAI Responses 的 `gpt-6.1-sol`、`gpt-6.2-sol`、`gpt-6.2-astra` 可追加声明。由 `additional_tools` 引入的定义可以同名更新。旧顶层声明若变化，当前窗口撤回其执行资格，新定义在新窗口生效。普通 OpenAI API 的 `gpt-6.1-sol` 实测接受了对原顶层工具的追加请求，但调用仍用了旧参数形状。
 
-Custom Chat Completions 的新模型窗口使用固定 `call_mcp_tool` 声明，各会话经 World State 追加 MCP 目录更新。调用按当前目录复核，审批展示实际 MCP 目标和参数，结果归原模型 Call。缺少追加能力或固定入口的旧窗口需等新模型窗口才能看到新增或更新的声明。执行层拒绝未声明、撤回和与当前定义不符的调用。GUI 和 TUI 的状态指运行时目录。 [当前状态](../STATUS.md)
+Custom Chat Completions 的新模型窗口使用固定 `call_mcp_tool` 声明，各会话经 World State 追加 MCP 目录更新。调用按当前目录复核，审批展示实际 MCP 目标和参数，结果归原模型 Call。未走按需发现时，缺少追加能力或固定入口的旧窗口需等新模型窗口才能看到新增或更新的声明。执行层拒绝未声明、撤回和与当前定义不符的调用。GUI 和 TUI 的状态指运行时目录。 [当前状态](../STATUS.md)
+
+### MCP-010: 大目录的宿主搜索
+
+只有当前请求确实可声明普通函数 `tool_search` 才延迟现有已授权的 MCP 工具。单会话不超过 24 项时沿用已有直接声明或固定分派目录；超过阈值时内建工具不变，搜索匹配最多装入 5 份定义，精确原名、标准名及可调用别名优先于关键词。仅搜索已发现且已授权的目录，不探测额外服务，不是调用，也不提前批准。已装入的固定定义保持会话内可回放，旧定义若与当前来源不一致则执行前拒绝，不自动切换到新定义。根会话与受管子会话各自维护选择。已有发现总预算仍有效，不隐式扩大服务权限。
+
+服务只公开当前启用范围和状态，不发布接入凭据或 URL；全部工具停用后从当前目录撤回，不重复发送未变服务。GitHub 的 `get_me` 在有效工具集下独立于 Issues 分类；未连接或服务器未实际提供时按实况报告，不推定当前账号身份。传统基于顶层声明的 Messages 路由在追加定义时可按既有规则回退历史文本表示，保持 Call→Output 事实，不承诺签名状态或供应商缓存命中不变。
+
+**Evidence**: `src/tools/mcp_search.rs`、`src/mcp/directory.rs`、`tests/mcp_tool_search_app_server.rs`、各协议合成回环和 World State 差量测试。真实供应商和 Windows 原生未验。
 
 ## Impact Surface
 

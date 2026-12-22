@@ -585,3 +585,106 @@ async fn changed_top_level_tools_strip_signatures_without_detaching_historical_r
     assert!(text.contains("Historical tool result toolu_one: inspect_fixture, error"));
     assert!(text.contains("real prior denial"));
 }
+
+#[tokio::test]
+async fn deferred_mcp_host_search_is_an_ordinary_messages_tool() {
+    use crate::{CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput};
+    let name = crate::tools::MCP_TOOL_SEARCH;
+    let loaded_name = "mcp__fixture__get_issue";
+    let search = ToolSpec::new(
+        name,
+        "Find available fixture tools",
+        json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}),
+    );
+    let loaded = ToolSpec::new(
+        loaded_name,
+        "Get the fixture issue",
+        json!({"type":"object","properties":{}}),
+    );
+    let tool = |id, name, input| {
+        wire_reply(
+            &[json!({"type":"tool_use","id":id,"name":name,"input":input})],
+            "tool_use",
+        )
+    };
+    let (base, peer) = mock_sse_sequence(vec![
+        tool("toolu_search", name, json!({"query":"get_issue"})),
+        tool("toolu_read", loaded_name, json!({})),
+        final_reply("fixture finished"),
+    ]);
+    let mut model = AnthropicModel::new(config(&base)).unwrap();
+    let mut history = vec![HistoryEntry::UserMessage("Get the fixture issue.".into())];
+    for (step, (expected, output)) in [(name, "get_issue loaded"), (loaded_name, "fixture result")]
+        .into_iter()
+        .enumerate()
+    {
+        let specs = if step == 0 {
+            vec![search.clone()]
+        } else {
+            vec![search.clone(), loaded.clone()]
+        };
+        let (response, state) = model
+            .sample(
+                ModelRequest::new("rules".into(), history.clone(), vec![])
+                    .with_request_local_tools(specs),
+            )
+            .await
+            .unwrap()
+            .into_assistant_parts();
+        let ModelResponse::ToolCalls(calls) = response else {
+            panic!("expected ordinary tool call")
+        };
+        let [call] = calls.intents() else {
+            panic!("expected one tool call")
+        };
+        assert_eq!(call.tool_name(), expected);
+        let id = CallId::new(step as u64 + 1);
+        history.push(HistoryEntry::FunctionCallBatch(
+            FunctionCallBatch::new(vec![FunctionCall::new(
+                id,
+                call.provider_call_id().clone(),
+                expected,
+                call.arguments(),
+            )])
+            .with_state(state),
+        ));
+        history.push(HistoryEntry::FunctionCallOutput(
+            FunctionCallOutput::success(id, output),
+        ));
+    }
+    assert_eq!(
+        model
+            .sample(
+                ModelRequest::new("rules".into(), history, vec![])
+                    .with_request_local_tools(vec![search, loaded])
+            )
+            .await
+            .unwrap()
+            .into_assistant_parts()
+            .0,
+        ModelResponse::final_text("fixture finished")
+    );
+    let requests = peer.join().unwrap();
+    let names = |body: &Value| {
+        body["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|spec| spec["name"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&requests[0].1), [name]);
+    assert_eq!(names(&requests[1].1), [name, loaded_name]);
+    assert_eq!(requests[1].1["tools"], requests[2].1["tools"]);
+    // Adding a Messages tool changes the frozen native prefix. Historical
+    // search Call/Output is carried as an explicit portable historical pair.
+    let replay = requests[1].1["messages"].to_string();
+    assert!(replay.contains("Historical tool call toolu_search: tool_search"));
+    assert!(replay.contains("Historical tool result toolu_search: tool_search"));
+    assert!(replay.contains("get_issue loaded"));
+    // Once the declarations are stable, native tool_result pairing resumes.
+    let replay = requests[2].1["messages"].to_string();
+    assert!(replay.contains("\"type\":\"tool_result\""));
+    assert!(replay.contains("\"tool_use_id\":\"toolu_read\""));
+    assert!(replay.contains("fixture result"));
+}

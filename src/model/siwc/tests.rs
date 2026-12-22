@@ -1047,3 +1047,139 @@ async fn siwc_http_429_distinguishes_quota_from_temporary_rate_limit() {
         assert!(!format!("{error:?}").contains("PRIVATE"));
     }
 }
+
+#[tokio::test]
+async fn deferred_mcp_host_search_is_an_ordinary_siwc_function() {
+    for incremental in [false, true] {
+        verify_deferred_mcp_siwc(incremental).await;
+    }
+}
+
+async fn verify_deferred_mcp_siwc(incremental: bool) {
+    use crate::{
+        CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, ProviderCallId, ToolSpec,
+    };
+    let case = Case::new();
+    let search = crate::tools::MCP_TOOL_SEARCH;
+    let loaded = "mcp__fixture__get_issue";
+    let schema = |name| {
+        ToolSpec::new(
+            name,
+            "Fixture function",
+            json!({"type":"object","properties":{}}),
+        )
+    };
+    let function = |id, name, arguments| {
+        terminal(
+            json!({"id":format!("reply-{id}"),"status":"completed","output":[
+                {"type":"function_call","id":format!("item-{id}"),"call_id":id,"name":name,"namespace":"functions","arguments":arguments}
+            ]}),
+        )
+    };
+    let (url, peer) = super::super::configured::wire_tests::mock_sse_sequence(vec![
+        function("search-id", search, "{\"query\":\"get_issue\"}"),
+        function("read-id", loaded, "{}"),
+        terminal(final_reply("final", "fixture finished")),
+    ]);
+    let mut config = case.config();
+    config.additional_tools = incremental;
+    let mut model = model(config, url);
+    let mut history = vec![HistoryEntry::UserMessage("Get the fixture issue.".into())];
+    let make = |history, has_loaded| {
+        let mut specs = vec![schema(search)];
+        if has_loaded && !incremental {
+            specs.push(schema(loaded));
+        }
+        ModelRequest::new("rules".into(), history, vec![])
+            .with_request_local_tools(specs)
+            .with_incremental_tool_declarations(incremental)
+    };
+    for (step, (expected, output)) in [(search, "get_issue loaded"), (loaded, "fixture result")]
+        .into_iter()
+        .enumerate()
+    {
+        let (response, state) = model
+            .sample(make(history.clone(), step > 0))
+            .await
+            .unwrap()
+            .into_assistant_parts();
+        let ModelResponse::ToolCalls(calls) = response else {
+            panic!("expected ordinary function call")
+        };
+        let [call] = calls.intents() else {
+            panic!("expected one function call")
+        };
+        assert_eq!(call.tool_name(), expected);
+        let id = CallId::new(step as u64 + 1);
+        let provider_id = ProviderCallId::new(if step == 0 { "search-id" } else { "read-id" });
+        assert_eq!(call.provider_call_id(), &provider_id);
+        history.push(HistoryEntry::FunctionCallBatch(
+            FunctionCallBatch::new(vec![FunctionCall::new(
+                id,
+                provider_id,
+                expected,
+                call.arguments(),
+            )])
+            .with_state(state),
+        ));
+        history.push(HistoryEntry::FunctionCallOutput(
+            FunctionCallOutput::success(id, output),
+        ));
+        if step == 0 && incremental {
+            let mut snapshot = crate::world_state::WorldStateSnapshot::default();
+            snapshot.set_tool_catalog(&[schema(loaded)]);
+            history.push(HistoryEntry::WorldState(snapshot.full_update()));
+        }
+    }
+    assert_eq!(
+        model
+            .sample(make(history, true))
+            .await
+            .unwrap()
+            .into_assistant_parts()
+            .0,
+        ModelResponse::final_text("fixture finished")
+    );
+    let requests = peer.join().unwrap();
+    let names = |body: &Value| {
+        body["tools"][0]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|spec| spec["name"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&requests[0].1), [search]);
+    if incremental {
+        assert_eq!(names(&requests[1].1), [search]);
+        for (_, body) in &requests[1..] {
+            let additions: Vec<_> = body["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["type"] == "additional_tools")
+                .collect();
+            assert_eq!(additions.len(), 1);
+            assert_eq!(names(additions[0]), [loaded]);
+        }
+    } else {
+        assert_eq!(names(&requests[1].1), [search, loaded]);
+    }
+    assert_eq!(requests[1].1["tools"], requests[2].1["tools"]);
+    for (request, name, id, output) in [
+        (&requests[1].1, search, "search-id", "get_issue loaded"),
+        (&requests[2].1, loaded, "read-id", "fixture result"),
+    ] {
+        let input = request["input"].as_array().unwrap();
+        assert!(input.iter().any(|item| item["type"] == "function_call"
+            && item["call_id"] == id
+            && item["name"] == name));
+        assert!(
+            input
+                .iter()
+                .any(|item| item["type"] == "function_call_output"
+                    && item["call_id"] == id
+                    && item["output"] == output)
+        );
+    }
+}

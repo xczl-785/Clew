@@ -228,10 +228,17 @@ mod tests {
                     "parent network allowed".into(),
                 ),
             ]),
-            tool_catalog: None,
-            tool_prefix: None,
-            tool_prefix_replacements_blocked: false,
-            project_rules: None,
+            mcp_service_directory: [(
+                "parent_only".into(),
+                crate::mcp::McpServiceDirectoryEntry::authentication_required(
+                    "parent_only",
+                    1,
+                    None,
+                )
+                .unwrap(),
+            )]
+            .into(),
+            ..Default::default()
         }
         .full_update();
         let entries = vec![
@@ -245,6 +252,7 @@ mod tests {
         let encoded = serde_json::to_string(&origin).unwrap();
         assert!(!encoded.contains("parent workspace"));
         assert!(!encoded.contains("parent network allowed"));
+        assert!(!encoded.contains("parent_only"));
         assert!(encoded.contains("real user request"));
         assert!(encoded.contains("real assistant evidence"));
         assert!(

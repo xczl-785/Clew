@@ -817,7 +817,29 @@ async fn read_response<T: DeserializeOwned>(
 const MAX_IMAGE_ATTEMPTS: usize = 2;
 const PORTABLE_IMAGE_DATA_OMITTED: &str = "MCP image data omitted from portable output.";
 
+#[cfg(test)]
 pub(super) fn project(result: CallToolResult) -> Result<ToolResult, McpError> {
+    project_output(result).map(|projected| projected.finish(None))
+}
+
+pub(super) struct ProjectedOutput {
+    output: String,
+    image_summary: Option<Value>,
+    images: Vec<VerifiedMcpImage>,
+}
+
+impl ProjectedOutput {
+    pub(super) fn spill_content(&self) -> Option<&str> {
+        (self.output.len() > MAX_OUTPUT_BYTES).then_some(self.output.as_str())
+    }
+
+    pub(super) fn finish(self, spilled_path: Option<String>) -> ToolResult {
+        let text = bounded_output(self.output, self.image_summary, spilled_path);
+        ToolResult::success(text).with_mcp_images(self.images)
+    }
+}
+
+pub(super) fn project_output(result: CallToolResult) -> Result<ProjectedOutput, McpError> {
     if result.is_error == Some(true) {
         return Err(McpError::RemoteError);
     }
@@ -874,8 +896,12 @@ pub(super) fn project(result: CallToolResult) -> Result<ToolResult, McpError> {
     if projection.is_empty() {
         return Err(McpError::UnsupportedOutput);
     }
-    let output = bounded_output(projection);
-    Ok(ToolResult::success(output).with_mcp_images(images))
+    let image_summary = projection.get("image_summary").cloned();
+    Ok(ProjectedOutput {
+        output: Value::Object(projection).to_string(),
+        image_summary,
+        images,
+    })
 }
 
 fn push_text(parts: &mut Vec<Value>, body: &str, raw: &HashSet<&str>) {
@@ -887,30 +913,42 @@ fn push_text(parts: &mut Vec<Value>, body: &str, raw: &HashSet<&str>) {
     parts.push(json!({"type":"text", "text":text}));
 }
 
-fn bounded_output(projection: Map<String, Value>) -> String {
-    let full = Value::Object(projection);
-    let output = full.to_string();
+fn bounded_output(
+    output: String,
+    image_summary: Option<Value>,
+    spilled_path: Option<String>,
+) -> String {
     if output.len() <= MAX_OUTPUT_BYTES {
         return output;
     }
-    // Keep both ends, including pagination cursors. JSON escaping counts toward the budget.
-    let mut size = MAX_OUTPUT_BYTES / 2;
+    // Preserve both ends (including common pagination markers); JSON escaping
+    // counts against the explicit byte budget. Never expose actual disk paths.
+    const PREVIEW_BUDGET: usize = 2048;
+    let mut size = PREVIEW_BUDGET / 2;
     loop {
         let end = output.floor_char_boundary(size);
         let start = output.ceil_char_boundary(output.len() - size);
+        let hint = if spilled_path.is_some() {
+            "Complete projected output retained temporarily. Use read_mcp_output with path and offset_bytes; follow nextOffsetBytes until null."
+        } else {
+            "Complete projected output could not be retained. For a read-only query, request a smaller page or narrower range. Do not repeat side effects to recover a result."
+        };
         let mut preview = json!({
             "truncated":true, "originalBytes":output.len(),
             "preview":format!("{}\n… {} bytes omitted …\n{}", &output[..end], start-end, &output[start..]),
-            "hint":"Partial result. Request a smaller page or narrower range for complete data."
+            "hint":hint
         });
-        if let Some(summary) = full.get("image_summary") {
+        if let Some(summary) = &image_summary {
             preview["image_summary"] = summary.clone();
         }
+        if let Some(path) = &spilled_path {
+            preview["path"] = json!(path);
+        }
         let encoded = preview.to_string();
-        if encoded.len() <= MAX_OUTPUT_BYTES {
+        if encoded.len() <= PREVIEW_BUDGET {
             return encoded;
         }
-        size = size * MAX_OUTPUT_BYTES / encoded.len();
+        size = size * PREVIEW_BUDGET / encoded.len();
     }
 }
 

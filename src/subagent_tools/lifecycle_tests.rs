@@ -1205,3 +1205,218 @@ async fn managed_child_mcp_uses_parent_policy_rechecks_revocation_and_closes_con
     );
     assert_eq!(traffic.iter().filter(|r| r.method == "DELETE").count(), 1);
 }
+
+#[tokio::test]
+async fn managed_child_searches_its_own_scope_without_inheriting_parent_loaded_tools() {
+    use clew::approvals::{ApprovalBroker, ApprovalMode, Decision};
+    use mcp_http::{Reply, Server};
+    let names = |side: &str, special: &str| {
+        std::iter::once(special.to_owned())
+            .chain((0..25).map(|i| format!("{side}_other_{i}")))
+            .collect::<Vec<_>>()
+    };
+    let parent_names = names("parent", "parent_only");
+    let child_names = names("child", "child_lookup");
+    let peer = Server::listen({
+        let parent_names = parent_names.clone();
+        let child_names = child_names.clone();
+        move |req| {
+            if req.method == "DELETE" {
+                return Reply::status("204 No Content", "");
+            }
+            if req.method == "GET" {
+                return Reply::status("405 Method Not Allowed", "");
+            }
+            let parent = req.path == "/parent";
+            let names = if parent { &parent_names } else { &child_names };
+            let rpc = |result: Value| Reply::json(json!({"jsonrpc":"2.0","id":req.body["id"],"result":result}));
+            match req.body["method"].as_str().unwrap() {
+                "initialize" => rpc(json!({"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"scoped-fixture","version":"1"}}))
+                    .with_header("Mcp-Session-Id", if parent { "parent-search-session" } else { "child-search-session" }),
+                "notifications/initialized" => Reply::status("202 Accepted", ""),
+                "tools/list" => rpc(json!({"tools":names.iter().map(|name| json!({"name":name,"inputSchema":{"type":"object"}})).collect::<Vec<_>>()})),
+                "tools/call" => {
+                    assert!(!parent, "search must not call any parent MCP tool");
+                    assert_eq!(req.body["params"]["name"], "child_lookup");
+                    rpc(json!({"content":[{"type":"text","text":"child fixture result"}]}))
+                }
+                _ => panic!("unexpected MCP request"),
+            }
+        }
+    })
+    .await;
+    let fixture = Fixture::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (settings, snapshot, repository, catalog, unused, shared) =
+        fixture.setup(listener.local_addr().unwrap(), 1);
+    unused.shutdown().await;
+    let path = fixture.0.join("config.json");
+    let mut config: Value =
+        serde_json::from_str(include_str!("../../config.example.json")).unwrap();
+    config["models"]["services"]["strata"]["base_url"] =
+        json!(format!("http://{}/v1", listener.local_addr().unwrap()));
+    config["subagents"] = json!({"max_agents":1});
+    config["mcp"] = json!({"servers":{"child_fixture":{"enabled":true,"transport":"streamable_http","url":peer.url("/child"),"enabled_tools":child_names}}});
+    std::fs::write(&path, config.to_string()).unwrap();
+    let parent_config = serde_json::from_value(json!({"servers":{"parent_fixture":{"enabled":true,"transport":"streamable_http","url":peer.url("/parent"),"enabled_tools":parent_names}}})).unwrap();
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+    let permissions = settings
+        .permissions()
+        .resolve(repository.root(), &[])
+        .unwrap();
+    let factory = SessionFactory::new(repository.clone(), settings.clone(), shared, false)
+        .with_skill_environment(crate::model_runtime::SkillEnvironment {
+            application: clew::local_data_root::LocalDataRoot::new(fixture.0.join("app")),
+            home: fixture.0.join("home"),
+            discovery_directory: repository.root().to_owned(),
+            config_path: path,
+        })
+        .with_parent_permissions(Some(permissions.clone()))
+        .with_parent_approval_broker(Some(broker.clone()));
+    let session = SubagentSession::new("parent".into(), factory, catalog);
+    let tools = SubagentTools::new(
+        ToolRegistry::new(repository)
+            .with_permissions(permissions)
+            .unwrap()
+            .with_approvals(broker.session("parent", "parent-search"))
+            .with_mcp_config(parent_config)
+            .unwrap(),
+        session.clone(),
+        snapshot,
+        settings,
+        fixture.0.join("accounts"),
+    );
+    let model = support::ScriptedModel::from_responses([
+        ModelResponse::tool_call(ToolCallIntent::new(
+            ProviderCallId::new("parent-search"),
+            "tool_search",
+            json!({"query":"parent_only"}).to_string(),
+        )),
+        ModelResponse::tool_call(ToolCallIntent::new(
+            ProviderCallId::new("parent-spawn"),
+            "spawn_agent",
+            json!({"task_name":"reader","message":"Inspect your tool scope.","fork_turns":"all"})
+                .to_string(),
+        )),
+        ModelResponse::final_text("delegated"),
+    ]);
+    let mut agent = Agent::with_tool_executor(
+        model,
+        tools,
+        AgentLimits::new(2, 1_000_000).unwrap(),
+        SessionIdentity::new("parent", "parent-search").unwrap(),
+    );
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        agent.run_turn("Find a fixture and delegate."),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let (_, tools, history) = agent.into_parts();
+    let outputs: Vec<Value> = history
+        .entries()
+        .iter()
+        .filter_map(|entry| {
+            let HistoryEntry::FunctionCallOutput(output) = entry else {
+                return None;
+            };
+            assert!(!output.is_error(), "{}", output.content());
+            Some(serde_json::from_str(output.content()).unwrap())
+        })
+        .collect();
+    assert_eq!(
+        outputs[0]["matches"][0]["tool"],
+        "mcp__parent_fixture__parent_only"
+    );
+    assert_eq!(outputs[0]["matches"][0]["state"], "loaded");
+    let id = outputs[1]["agent_id"].as_str().unwrap().to_owned();
+    let run = async {
+        for step in 0..3 {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let request = http_request(&mut socket).await;
+            let rendered = request.to_string();
+            assert!(!rendered.contains("parent_fixture"));
+            assert!(!rendered.contains("parent_only"));
+            let messages = request["messages"].as_array().unwrap();
+            let visible = mcp_http::published_mcp_catalog(messages);
+            if step == 0 {
+                assert!(rendered.contains("child_fixture"));
+                assert!(!rendered.contains("child_other_"));
+                assert!(visible.is_empty(), "{visible:?}");
+                http_answer(socket, json!({"tool_calls":[{"index":0,"id":"child-search","type":"function",
+                    "function":{"name":"tool_search","arguments":"{\"query\":\"child_lookup\"}"}}]}), "tool_calls").await;
+            } else if step == 1 {
+                assert!(visible.contains_key("mcp__child_fixture__child_lookup"));
+                assert!(visible.len() <= 5);
+                assert!(
+                    visible
+                        .keys()
+                        .all(|name| name.starts_with("mcp__child_fixture__"))
+                );
+                let result: Value = serde_json::from_str(
+                    messages
+                        .iter()
+                        .rev()
+                        .find(|message| message["role"] == "tool")
+                        .unwrap()["content"]
+                        .as_str()
+                        .unwrap(),
+                )
+                .unwrap();
+                assert_eq!(
+                    result["matches"][0]["tool"],
+                    "mcp__child_fixture__child_lookup"
+                );
+                http_answer(socket, json!({"tool_calls":[{"index":0,"id":"child-read","type":"function",
+                    "function":{"name":"call_mcp_tool","arguments":"{\"tool\":\"mcp__child_fixture__child_lookup\",\"arguments\":{}}"}}]}), "tool_calls").await;
+                let pending = loop {
+                    if let Some(pending) = broker.pending().pop() {
+                        break pending;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                };
+                assert_eq!(pending.identity.thread_id, id);
+                broker
+                    .respond(pending.request_id, Decision::Approved)
+                    .unwrap();
+            } else {
+                assert!(
+                    messages
+                        .last()
+                        .unwrap()
+                        .to_string()
+                        .contains("child fixture result")
+                );
+                http_answer(socket, json!({"content":"done"}), "stop").await;
+            }
+        }
+        session
+            .children
+            .lock()
+            .await
+            .wait_for_turn(&id)
+            .await
+            .unwrap();
+        drop(tools);
+        session.shutdown().await;
+    };
+    tokio::time::timeout(Duration::from_secs(15), run)
+        .await
+        .unwrap();
+    let traffic = peer.requests();
+    assert_eq!(
+        traffic
+            .iter()
+            .filter(|req| req.body["method"] == "tools/call")
+            .count(),
+        1
+    );
+    assert_eq!(
+        traffic
+            .iter()
+            .filter(|req| req.method == "DELETE" && req.path == "/child")
+            .count(),
+        1
+    );
+}

@@ -10,7 +10,8 @@ use clew::{
     RepositoryBinding, TurnCancellation,
     local_data_root::LocalDataRoot,
     mcp::{
-        McpConfig, McpOwner, McpProbeStatus, McpServerConfig, McpTransport,
+        McpConfig, McpOwner, McpProbeStatus, McpServerConfig, McpServiceDirectoryEntry,
+        McpTransport,
         oauth::{OAuthBinding, OAuthConfig},
     },
     plugins::{self, AuthKind, Builtin, PluginInstall, PluginOptions, SettingsKind},
@@ -215,6 +216,37 @@ pub(crate) fn effective_mcp(doc: &ConfigFile, root: Option<&LocalDataRoot>) -> M
     }
     out
 }
+/// GitHub's installed, enabled selection remains visible while it is waiting
+/// for device sign-in. Do not insert it into the operational MCP configuration.
+pub(crate) fn mcp_directory_hints(
+    doc: &ConfigFile,
+    root: &LocalDataRoot,
+) -> Vec<McpServiceDirectoryEntry> {
+    let Some(plugin) = plugins::by_id("github") else {
+        return Vec::new();
+    };
+    let Some(row) = owned_mcp(doc, plugin)
+        .filter(|row| active_bearer(plugin, row).is_none())
+        .and_then(|row| checked_projection(doc, plugin, row))
+        .filter(|_| {
+            doc.plugins
+                .installed
+                .get(plugin.id)
+                .is_some_and(|install| install.enabled)
+                && plugin.mcp_present(root)
+        })
+    else {
+        return Vec::new();
+    };
+    McpServiceDirectoryEntry::authentication_required(
+        plugin.server,
+        row.enabled_tools.len(),
+        row.plugin_headers.as_ref(),
+    )
+    .into_iter()
+    .collect()
+}
+
 fn options_view(plugin: &Builtin, options: &PluginOptions) -> Vec<Value> {
     let mut out = Vec::new();
     if matches!(
@@ -1595,6 +1627,56 @@ mod tests {
                 .unwrap()
                 .get("cleanup_pending")
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn github_issues_scope_is_visible_before_sign_in_but_does_not_admit_calls() {
+        let f = Fixture::new();
+        f.edit_plugin("github", Action::Install, None, None)
+            .unwrap();
+        f.edit_plugin(
+            "github",
+            Action::SetOptions,
+            None,
+            Some(PluginOptions {
+                toolsets: Some(vec![clew::mcp::McpGitHubToolset::Issues]),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        let doc = f.current();
+        assert!(
+            !effective_mcp(&doc, Some(&f.root))
+                .servers
+                .contains_key("clew_github")
+        );
+        let directory = serde_json::to_value(mcp_directory_hints(&doc, &f.root)).unwrap();
+        let row = &directory[0];
+        assert_eq!(row["server"], "clew_github");
+        assert_eq!(row["status"], "authentication_required");
+        assert_eq!(row["toolsets"], json!(["issues"]));
+        assert_eq!(row["available_tools"], 0);
+        assert_eq!(row["account_lookup_available"], false);
+        assert!(!row.to_string().contains("https://"));
+        f.finish_github(&f.version()).unwrap();
+        let doc = f.current();
+        assert!(mcp_directory_hints(&doc, &f.root).is_empty());
+        let live = effective_mcp(&doc, Some(&f.root));
+        assert!(
+            live.servers["clew_github"]
+                .enabled_tools
+                .iter()
+                .any(|tool| tool == "get_me")
+        );
+        f.edit_plugin("github", Action::Disable, None, None)
+            .unwrap();
+        let doc = f.current();
+        assert!(mcp_directory_hints(&doc, &f.root).is_empty());
+        assert!(
+            !effective_mcp(&doc, Some(&f.root))
+                .servers
+                .contains_key("clew_github")
         );
     }
 

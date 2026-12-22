@@ -444,7 +444,7 @@ fn fits_builtin_catalog(rows: &BTreeMap<String, McpServerConfig>) -> bool {
         <= plugins::CATALOG.len()
 }
 
-fn valid_name(value: &str, max: usize) -> bool {
+pub(super) fn valid_name(value: &str, max: usize) -> bool {
     !value.is_empty()
         && value.len() <= max
         && value.as_bytes()[0].is_ascii_alphanumeric()

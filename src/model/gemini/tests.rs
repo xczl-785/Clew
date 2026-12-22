@@ -1287,3 +1287,132 @@ async fn replay_distinguishes_empty_incomplete_tool_failures_and_stream_limits()
         worker.await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn deferred_mcp_host_search_is_an_ordinary_gemini_function() {
+    use crate::{CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, ToolSpec};
+    let search = crate::tools::MCP_TOOL_SEARCH;
+    let loaded = "mcp__fixture__get_issue";
+    let schema = |name| {
+        ToolSpec::new(
+            name,
+            "Fixture function",
+            json!({"type":"object","properties":{}}),
+        )
+    };
+    let function = |id, name, args| {
+        event(
+            json!([{"functionCall":{"id":id,"name":name,"args":args}}]),
+            Some("STOP"),
+        )
+    };
+    let (endpoint, peer) = fixture(vec![
+        (
+            200,
+            String::new(),
+            sse(vec![function(
+                "search-id",
+                search,
+                json!({"query":"get_issue"}),
+            )]),
+        ),
+        (
+            200,
+            String::new(),
+            sse(vec![function("read-id", loaded, json!({}))]),
+        ),
+        (
+            200,
+            String::new(),
+            sse(vec![event(
+                json!([{"text":"fixture finished"}]),
+                Some("STOP"),
+            )]),
+        ),
+    ])
+    .await;
+    let mut model = GeminiModel::developer(config(), "synthetic-key")
+        .unwrap()
+        .with_test_endpoint(endpoint);
+    let mut history = request().history().to_vec();
+    for (step, (expected, output)) in [(search, "get_issue loaded"), (loaded, "fixture result")]
+        .into_iter()
+        .enumerate()
+    {
+        let specs = if step == 0 {
+            vec![schema(search)]
+        } else {
+            vec![schema(search), schema(loaded)]
+        };
+        let (response, state) = model
+            .sample(
+                ModelRequest::new("rules".into(), history.clone(), vec![])
+                    .with_request_local_tools(specs),
+            )
+            .await
+            .unwrap()
+            .into_assistant_parts();
+        let ModelResponse::ToolCalls(calls) = response else {
+            panic!("expected ordinary function call")
+        };
+        let [call] = calls.intents() else {
+            panic!("expected one function call")
+        };
+        assert_eq!(call.tool_name(), expected);
+        let id = CallId::new(step as u64 + 1);
+        history.push(HistoryEntry::FunctionCallBatch(
+            FunctionCallBatch::new(vec![FunctionCall::new(
+                id,
+                call.provider_call_id().clone(),
+                expected,
+                call.arguments(),
+            )])
+            .with_state(state),
+        ));
+        history.push(HistoryEntry::FunctionCallOutput(
+            FunctionCallOutput::success(id, output),
+        ));
+    }
+    assert_eq!(
+        model
+            .sample(
+                ModelRequest::new("rules".into(), history, vec![])
+                    .with_request_local_tools(vec![schema(search), schema(loaded)])
+            )
+            .await
+            .unwrap()
+            .into_assistant_parts()
+            .0,
+        ModelResponse::final_text("fixture finished")
+    );
+    let requests = peer.await.unwrap();
+    let names = |body: &Value| {
+        body["tools"][0]["functionDeclarations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|spec| spec["name"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&requests[0].1), [search]);
+    assert_eq!(names(&requests[1].1), [search, loaded]);
+    assert_eq!(requests[1].1["tools"], requests[2].1["tools"]);
+    for (request, name, id, output) in [
+        (&requests[1].1, search, "search-id", "get_issue loaded"),
+        (&requests[2].1, loaded, "read-id", "fixture result"),
+    ] {
+        let parts: Vec<_> = request["contents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|message| message["parts"].as_array().unwrap())
+            .collect();
+        assert!(
+            parts.iter().any(
+                |part| part["functionCall"]["id"] == id && part["functionCall"]["name"] == name
+            )
+        );
+        assert!(parts.iter().any(|part| part["functionResponse"]
+            == json!({"name":name,"id":id,"response":{"output":output}})));
+    }
+}

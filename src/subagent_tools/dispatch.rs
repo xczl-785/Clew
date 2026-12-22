@@ -184,6 +184,14 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         self.repository_tools.mcp_published_tools_view()
     }
 
+    fn mcp_deferred_declarations(&self) -> Option<Vec<ToolSpec>> {
+        self.repository_tools.mcp_deferred_declarations()
+    }
+
+    fn mcp_service_directory(&self) -> Vec<clew::mcp::McpServiceDirectoryEntry> {
+        self.repository_tools.mcp_service_directory()
+    }
+
     fn mcp_published_tools(&self) -> Vec<String> {
         self.repository_tools.mcp_published_tools()
     }
@@ -773,6 +781,14 @@ impl ToolExecutor for ChildTools {
         &self,
     ) -> Option<std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync>> {
         self.repository_tools.mcp_published_tools_view()
+    }
+
+    fn mcp_deferred_declarations(&self) -> Option<Vec<ToolSpec>> {
+        self.repository_tools.mcp_deferred_declarations()
+    }
+
+    fn mcp_service_directory(&self) -> Vec<clew::mcp::McpServiceDirectoryEntry> {
+        self.repository_tools.mcp_service_directory()
     }
 
     fn mcp_published_tools(&self) -> Vec<String> {

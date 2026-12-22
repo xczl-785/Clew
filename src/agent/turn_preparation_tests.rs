@@ -987,3 +987,67 @@ async fn peer_turn_uses_target_summary_and_preserves_typed_input_through_automat
     let reopened = JsonlThreadStore::open(path).unwrap();
     assert_eq!(reopened.restored_history().entries(), history.entries());
 }
+
+#[test]
+fn deferred_mcp_requires_an_actual_search_declaration() {
+    struct FixtureExecutor {
+        advertise_search: bool,
+    }
+
+    impl crate::tools::ToolExecutor for FixtureExecutor {
+        fn specifications(&self) -> Vec<crate::ToolSpec> {
+            let mut tools: Vec<_> = (0..30)
+                .map(|index| {
+                    crate::ToolSpec::new(
+                        format!("mcp__fixture__tool{index}"),
+                        "",
+                        serde_json::json!({}),
+                    )
+                })
+                .collect();
+            if self.advertise_search {
+                tools.push(crate::ToolSpec::new(
+                    crate::tools::MCP_TOOL_SEARCH,
+                    "",
+                    serde_json::json!({}),
+                ));
+            }
+            tools
+        }
+
+        fn mcp_deferred_declarations(&self) -> Option<Vec<crate::ToolSpec>> {
+            Some(vec![])
+        }
+
+        fn prepare(&mut self, _: &str, _: &str) -> crate::tools::ToolJob {
+            Box::new(|_| crate::tools::ToolResult::failure("not invoked in projection test"))
+        }
+    }
+
+    for advertise_search in [false, true] {
+        let agent = Agent::with_tool_executor(
+            PreparedModel {
+                name: "fixture".to_owned(),
+                calls: Arc::new(Mutex::new(Vec::new())),
+                next_name: Arc::new(Mutex::new(String::new())),
+                call_tool: false,
+            },
+            FixtureExecutor { advertise_search },
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("thread", "session").unwrap(),
+        );
+        let request = agent
+            .model_request(vec![HistoryEntry::UserMessage("inspect".into())])
+            .unwrap();
+        let specs: Vec<_> = request
+            .top_level_tools()
+            .map(crate::ToolSpec::name)
+            .collect();
+        assert_eq!(specs.len(), if advertise_search { 1 } else { 30 });
+        assert_eq!(
+            specs.contains(&crate::tools::MCP_TOOL_SEARCH),
+            advertise_search
+        );
+        assert_eq!(specs.contains(&"mcp__fixture__tool29"), !advertise_search);
+    }
+}

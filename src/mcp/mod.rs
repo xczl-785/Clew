@@ -3,10 +3,12 @@
 
 mod config;
 mod connection;
+mod directory;
 mod guided_cli;
 mod http_route;
 pub(crate) mod image;
 pub mod oauth;
+mod output;
 mod probe;
 mod reload;
 mod resource;
@@ -20,6 +22,8 @@ pub use config::{
     McpConfig, McpGitHubToolset, McpOwner, McpPluginHeaders, McpServerConfig, McpStdioConfig,
     McpTransport,
 };
+#[doc(hidden)]
+pub use directory::{McpDirectoryHintsSource, McpServiceDirectoryEntry};
 pub use guided_cli::{McpGuidedCliProbe, McpGuidedCliReceipt, guided_cli_probe};
 pub use probe::{
     McpProbeCleanup, McpProbeReport, McpProbeStatus, McpProbeTool, McpResourceCapability,
@@ -52,7 +56,8 @@ const MAX_DESCRIPTION_BYTES: usize = 2 * 1024;
 const MAX_CURSOR_BYTES: usize = 1024;
 
 /// Stable, local diagnostic codes. They never contain a URL, request or remote error.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum McpError {
     InvalidConfig,
     InvalidSchema,
@@ -166,6 +171,7 @@ struct ToolDefinition {
     tool_name: String,
     uses_network: bool,
     spec: ToolSpec,
+    descriptor_revision: [u8; 32],
     approval_tag: String,
     requires_approval: bool,
     arguments_schema: schema::ArgumentsSchema,
@@ -247,6 +253,7 @@ struct Inner {
     state: Mutex<State>,
     stopped: TurnCancellation,
     operation: tokio::sync::Mutex<()>,
+    output_store: Mutex<output::Store>,
 }
 
 /// One owner per actual Clew Session. Clone shares the owner; it does not connect.
@@ -311,6 +318,7 @@ impl McpSession {
             state: Mutex::new(State::default()),
             stopped: TurnCancellation::new(),
             operation: tokio::sync::Mutex::new(()),
+            output_store: Mutex::new(output::Store::default()),
         }))
     }
 
@@ -641,7 +649,9 @@ impl McpSession {
         arguments: &str,
         cancellation: &TurnCancellation,
     ) -> ToolResult {
-        self.call_with_saved_binding(tool, arguments, cancellation, None)
+        // Plain embedders have no host read_mcp_output control to resolve
+        // a Session reference. Keep their existing preview-only behavior.
+        self.call_projected(tool, arguments, cancellation, None, false)
             .await
     }
 
@@ -651,6 +661,18 @@ impl McpSession {
         arguments: &str,
         cancellation: &TurnCancellation,
         source: Option<&McpConfigSource>,
+    ) -> ToolResult {
+        self.call_projected(tool, arguments, cancellation, source, true)
+            .await
+    }
+
+    async fn call_projected(
+        &self,
+        tool: &McpToolSnapshot,
+        arguments: &str,
+        cancellation: &TurnCancellation,
+        source: Option<&McpConfigSource>,
+        retain_output: bool,
     ) -> ToolResult {
         let deadline = Instant::now() + CALL_TIMEOUT;
         let args = match tool.0.arguments_schema.arguments(arguments) {
@@ -716,8 +738,27 @@ impl McpSession {
         match result {
             Ok(result) => {
                 flight.complete();
-                match transport::project(result) {
-                    Ok(output) => output,
+                match transport::project_output(result) {
+                    Ok(projected) if retain_output && projected.spill_content().is_some() => {
+                        let owner = self.clone();
+                        let source = tool.clone();
+                        let cancellation = cancellation.clone();
+                        tokio::task::spawn_blocking(move || {
+                            let path = projected.spill_content().and_then(|text| {
+                                output::Store::capture(
+                                    &owner.0.output_store,
+                                    text,
+                                    source,
+                                    &cancellation,
+                                    &owner.0.stopped,
+                                )
+                            });
+                            projected.finish(path)
+                        })
+                        .await
+                        .unwrap_or_else(|_| McpError::OutputTooLarge.tool_failure(true, false))
+                    }
+                    Ok(projected) => projected.finish(None),
                     Err(error) => error.tool_failure(true, false),
                 }
             }
@@ -734,6 +775,33 @@ impl McpSession {
                 error.tool_failure(sent, sent)
             }
         }
+    }
+
+    pub(crate) fn read_retained_output(
+        &self,
+        arguments: &str,
+        source: Option<&McpConfigSource>,
+        cancellation: &TurnCancellation,
+    ) -> ToolResult {
+        let args = match output::parse(arguments) {
+            Ok(args) => args,
+            Err(result) => return result,
+        };
+        let Some(origin) = self.0.output_store.lock().unwrap().source(&args.path) else {
+            return output::unavailable();
+        };
+        // Recheck the original tool binding rather than allowing a guessed
+        // handle (or a saved reference after the source was retired) to read.
+        if cancellation.is_cancelled()
+            || self.bound_connection(&origin).is_none()
+            || source.is_some_and(|source| {
+                self.check_saved_binding(source, origin.server_id(), Some(origin.tool_name()))
+                    .is_err()
+            })
+        {
+            return output::unavailable();
+        }
+        self.0.output_store.lock().unwrap().read(&args)
     }
 
     fn bound_connection(&self, tool: &McpToolSnapshot) -> Option<Arc<Connection>> {
@@ -810,6 +878,7 @@ impl McpSession {
         }
         state.live.close(allow_network);
         self.0.stopped.cancel();
+        self.0.output_store.lock().unwrap().clear();
     }
 }
 
@@ -906,11 +975,13 @@ async fn collect_catalog(
             description.push_str(remote);
         }
         let spec = ToolSpec::new(alias(&endpoint.id, &tool.name), description, schema);
+        let descriptor_revision = directory::descriptor_revision(&spec);
         catalog.push(McpToolSnapshot(Arc::new(ToolDefinition {
             server_id: endpoint.id.clone(),
             tool_name: tool.name.to_string(),
             uses_network: connection.uses_network(),
             spec,
+            descriptor_revision,
             approval_tag: resource::nonce("a_")?,
             requires_approval,
             arguments_schema,

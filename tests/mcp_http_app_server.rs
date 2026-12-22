@@ -34,6 +34,7 @@ const RESUME_ONLY: &str = "W1 resume: see the available tool without invoking it
 enum Behavior {
     Ok,
     BusinessError,
+    Paged,
     Disconnect,
     Unauthorized,
     Hold,
@@ -106,6 +107,19 @@ async fn mcp_with_schema(behavior: Behavior, input_schema: Value) -> Server {
                 assert!(req.body["params"]["arguments"]["query"].is_string());
                 match behavior {
                     Behavior::Ok => rpc(req, json!({"content":[{"type":"text","text":OUTPUT}],"structuredContent":{"receipt":OUTPUT},"isError":false})),
+                    Behavior::Paged if req.body["params"]["arguments"]["query"] == "small-page" => {
+                        rpc(req, json!({"structuredContent":{"items":["first","small-result","last"],"nextCursor":"small-next"}}))
+                    }
+                    Behavior::Paged if req.body["params"]["arguments"]["query"] == "wire-too-large" => {
+                        rpc(req, json!({"structuredContent":{"items":["z".repeat(600_000)]}}))
+                    }
+                    Behavior::Paged => {
+                        let pad = "界".repeat(18000);
+                        rpc(req, json!({
+                            "structuredContent":{"items":["first",format!("{pad}MIDDLE_OF_OVERSIZED_PAGE{pad}"),"last"],"nextCursor":"page-next"},
+                            "content":[{"type":"resource","resource":{"uri":"file:///PRIVATE_OVERFLOW_URI","mimeType":"text/plain","text":"allowed embedded text","_meta":{"credential":"PRIVATE_OVERFLOW_METADATA"}}}]
+                        }))
+                    }
                     Behavior::BusinessError => rpc(req, json!({"content":[{"type":"text","text":"synthetic business rejection"}],"isError":true})),
                     Behavior::Disconnect => Reply::Disconnect,
                     Behavior::Unauthorized => Reply::status("401 Unauthorized", SERVICE_ERROR_CANARY),
@@ -907,4 +921,167 @@ async fn production_http_deadline_returns_a_tool_error_without_replay() {
     verify_held_socket_closed(&peer).await;
     assert_eq!(calls(&peer).len(), 1);
     assert_eq!(starts(&peer), 1);
+}
+
+const READ_MCP_OUTPUT: &str = "read_mcp_output";
+const MID_PAGE: &str = "MIDDLE_OF_OVERSIZED_PAGE";
+
+async fn overflow_model() -> Server {
+    Server::listen(|req| {
+        let messages = req.body["messages"].as_array().unwrap();
+        let last_user = messages.iter().rposition(|row| row["role"] == "user").unwrap();
+        let prompt = messages[last_user]["content"].as_str().unwrap();
+        let tool_results: Vec<Value> = messages[last_user..]
+            .iter()
+            .filter(|row| row["role"] == "tool")
+            .map(|row| serde_json::from_str(row["content"].as_str().unwrap()).unwrap())
+            .collect();
+        let installed = |name| {
+            req.body["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["function"]["name"] == name)
+        };
+        let call = |name: &str, arguments: Value| {
+            (json!({"role":"assistant","tool_calls":[{
+                "index":0,"id":format!("fixture-{prompt}-{}", tool_results.len()),"type":"function",
+                "function":{"name":name,"arguments":arguments.to_string()}
+            }]}), "tool_calls")
+        };
+        let done = || (json!({"role":"assistant","content":DONE}), "stop");
+        let (delta, finish) = match (prompt, tool_results.as_slice()) {
+            ("small-page" | "oversized-page" | "wire-too-large", []) => {
+                if installed(TOOL) {
+                    call(TOOL, json!({"query":prompt}))
+                } else {
+                    assert!(installed(DISPATCH));
+                    call(DISPATCH, json!({"tool":TOOL,"arguments":{"query":prompt}}))
+                }
+            }
+            ("small-page", [result]) => {
+                assert_eq!(result["structuredContent"]["items"][1], "small-result");
+                assert!(result.get("path").is_none() && result.get("truncated").is_none());
+                done()
+            }
+            ("oversized-page", [preview]) => {
+                assert!(installed(READ_MCP_OUTPUT), "the model must receive the host reader");
+                assert_eq!(preview["truncated"], true);
+                assert!(preview["originalBytes"].as_u64().unwrap() > 100_000);
+                assert!(preview.to_string().len() <= 2048);
+                assert!(preview["preview"].as_str().unwrap().contains("page-next"));
+                assert!(!preview["preview"].as_str().unwrap().contains(MID_PAGE));
+                let path = preview["path"].as_str().unwrap();
+                assert!(path.starts_with("mcp-output/"));
+                assert!(!preview.to_string().contains("PRIVATE_OVERFLOW"));
+                call(READ_MCP_OUTPUT, json!({"path":path,"limit_bytes":128}))
+            }
+            ("oversized-page", [preview, first]) => {
+                assert_eq!(first["path"], preview["path"]);
+                assert_eq!(first["offsetBytes"], 0);
+                assert!(first["nextOffsetBytes"].as_u64().unwrap() > 0);
+                assert!(!first["content"].as_str().unwrap().contains("PRIVATE_OVERFLOW"));
+                // Skip to the central region never sent in the head/tail preview.
+                let center = preview["originalBytes"].as_u64().unwrap() / 2;
+                call(READ_MCP_OUTPUT, json!({"path":preview["path"],"offset_bytes":center-256,"limit_bytes":512}))
+            }
+            ("oversized-page", [_, _, middle]) => {
+                assert!(middle["content"].as_str().unwrap().contains(MID_PAGE));
+                assert!(middle["content"].as_str().unwrap().len() <= 512);
+                done()
+            }
+            ("wire-too-large", [error]) => {
+                assert_eq!(error["error"]["code"], "McpResponseTooLarge");
+                assert_eq!(error["result_unconfirmed"], true);
+                assert!(error.get("path").is_none());
+                done()
+            }
+            ("expired-reference", []) => {
+                let path = messages[..last_user]
+                    .iter()
+                    .filter(|entry| entry["role"] == "tool")
+                    .filter_map(|entry| serde_json::from_str::<Value>(entry["content"].as_str()?).ok())
+                    .find_map(|value| value["path"].as_str().map(str::to_owned))
+                    .expect("historical preview retains only the virtual path");
+                assert!(installed(READ_MCP_OUTPUT));
+                call(READ_MCP_OUTPUT, json!({"path":path}))
+            }
+            ("expired-reference", [result]) => {
+                assert_eq!(result["error"], "McpOutputUnavailable");
+                assert!(!result.to_string().contains(MID_PAGE));
+                done()
+            }
+            _ => panic!("unexpected overflow fixture transition {prompt} / {tool_results:?}"),
+        };
+        let chunk = json!({"id":"spill-fixture","object":"chat.completion.chunk","created":1,
+            "model":"fixture","choices":[{"index":0,"delta":delta,"finish_reason":finish}]});
+        Reply::sse(format!("data: {chunk}\n\ndata: [DONE]\n\n"))
+    })
+    .await
+}
+
+#[tokio::test]
+async fn default_app_server_retains_large_projected_mcp_page_for_local_sliced_reads() {
+    let peer = mcp(Behavior::Paged).await;
+    let provider = overflow_model().await;
+    // Ordinary user config, including ask approval and denied shell network;
+    // no temp write permission or enlarged tool-result budget granted.
+    let case = Case::new(&provider, &peer, true, "deny");
+    let mut client = connect(&case, None).await;
+    let mut thread = String::new();
+    for (idx, prompt) in ["small-page", "oversized-page", "wire-too-large"]
+        .iter()
+        .enumerate()
+    {
+        start(&client, prompt).await;
+        let approval = approved_frame(&mut client).await;
+        assert_eq!(calls(&peer).len(), idx, "no MCP traffic before Ask");
+        thread = approval["thread_id"].as_str().unwrap().to_string();
+        decide(&client, &approval, HumanDecision::Once).await;
+        let events = terminal(&mut client, QUICK).await;
+        assert_eq!(events.last().unwrap()["outcome"], "completed");
+        assert_eq!(
+            calls(&peer).len(),
+            idx + 1,
+            "sliced read must not rerun MCP"
+        );
+    }
+    close(client).await;
+
+    let transcript = case.transcript(&thread);
+    let encoded = serde_json::to_string(&transcript).unwrap();
+    assert!(!encoded.contains("PRIVATE_OVERFLOW_METADATA"));
+    assert!(!encoded.contains("PRIVATE_OVERFLOW_URI"));
+    assert!(
+        encoded.contains(MID_PAGE),
+        "only explicitly read bytes join ordinary History"
+    );
+    let tool_output_bytes: usize = transcript
+        .iter()
+        .filter(|row| row["event"] == "function_call_output")
+        .filter_map(|row| row["content"].as_str())
+        .map(str::len)
+        .sum();
+    assert!(
+        tool_output_bytes < 8_192,
+        "whole page must not enter History: {tool_output_bytes} bytes"
+    );
+    assert!(
+        fs::read_dir(case.root.join("temp"))
+            .unwrap()
+            .flatten()
+            .all(|entry| !entry.file_name().to_string_lossy().contains("mcp-output")),
+        "no path-named output files survive owner close"
+    );
+
+    let mut resumed = connect(&case, Some(&thread)).await;
+    start(&resumed, "expired-reference").await;
+    let events = terminal(&mut resumed, QUICK).await;
+    assert_eq!(events.last().unwrap()["outcome"], "completed");
+    assert_eq!(
+        calls(&peer).len(),
+        3,
+        "stale output ref never re-runs old MCP call"
+    );
+    close(resumed).await;
 }
