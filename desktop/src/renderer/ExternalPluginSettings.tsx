@@ -431,6 +431,8 @@ const detailLabels: Record<PluginPortableDetail["field"], string> = {
   toolsets: "工具集",
   wanted_tools: "文件中的工具白名单",
   local_tools: "本机生效的工具白名单",
+  wanted_denied_tools: "文件中的工具排除项",
+  local_denied_tools: "本机生效的工具排除项",
   builtin_tools: "内置工具白名单",
 };
 const prerequisiteLabels: Record<PluginPortablePrerequisite, string> = {

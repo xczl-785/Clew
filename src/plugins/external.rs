@@ -11,8 +11,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const MAX_EXTERNAL_TOOLS: usize = 32;
-
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ExternalOrigin {
@@ -73,6 +71,12 @@ pub struct ExternalInstall {
     /// Only populated by the local probe + explicit approval action.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub granted_tools: BTreeMap<String, Vec<String>>,
+    /// Discover-all intent with named exclusions; it is never a portable execution grant.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub wanted_denied_tools: BTreeMap<String, Vec<String>>,
+    /// Runtime policy locally bound to this materialized package and service credential.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub granted_denied_tools: BTreeMap<String, Vec<String>>,
 }
 impl ExternalInstall {
     pub fn well_formed(&self) -> bool {
@@ -88,9 +92,20 @@ impl ExternalInstall {
         valid_portable_origin
             && valid_digest(&self.digest)
             && (!self.materialized || !matches!(&self.origin, ExternalOrigin::Local { path: None }))
-            && (self.materialized || self.granted_tools.is_empty())
+            && (self.materialized
+                || (self.granted_tools.is_empty() && self.granted_denied_tools.is_empty()))
             && valid_map(&self.wanted_tools)
             && valid_map(&self.granted_tools)
+            && valid_map(&self.wanted_denied_tools)
+            && valid_map(&self.granted_denied_tools)
+            && self
+                .wanted_denied_tools
+                .keys()
+                .all(|key| !self.wanted_tools.contains_key(key))
+            && self
+                .granted_denied_tools
+                .iter()
+                .all(|(key, denied)| self.wanted_denied_tools.get(key) == Some(denied))
             && self.granted_tools.iter().all(|(key, grants)| {
                 self.wanted_tools
                     .get(key)
@@ -135,7 +150,6 @@ impl ExternalCredential {
 fn valid_map(map: &BTreeMap<String, Vec<String>>) -> bool {
     map.iter().all(|(id, tools)| {
         crate::external_plugin_package::valid_server_id(id)
-            && tools.len() <= MAX_EXTERNAL_TOOLS
             && tools.iter().collect::<BTreeSet<_>>().len() == tools.len()
             && tools.iter().all(|name| valid_tool(name))
     })

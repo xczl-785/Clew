@@ -150,7 +150,6 @@ export async function newMcpDesktopFixture() {
               {
                 name: toolName,
                 description: "Return one numbered synthetic receipt.",
-                annotations: { readOnlyHint: true },
                 inputSchema: {
                   type: "object",
                   properties: { label: { type: "string" } },
@@ -179,7 +178,7 @@ export async function newMcpDesktopFixture() {
       const user = messages.findLast((entry) => entry.role === "user")?.content;
       const tool = messages.at(-1)?.role === "tool" ? messages.at(-1) : null;
       const listed = (body.tools || []).find((entry) =>
-        entry.function.name.startsWith("mcp_"),
+        entry.function.name === "call_mcp_tool",
       );
       snapshots.push({
         user,
@@ -219,7 +218,10 @@ export async function newMcpDesktopFixture() {
               type: "function",
               function: {
                 name: listed.function.name,
-                arguments: '{"label":"approved-qa"}',
+                arguments: JSON.stringify({
+                tool: "mcp__desktop-qa__" + toolName,
+                arguments: { label: "approved-qa" },
+              }),
               },
             },
           ],

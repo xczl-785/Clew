@@ -298,21 +298,30 @@ pub(crate) async fn run(
                 let destination = entry
                     .http_origin
                     .unwrap_or_else(|| locale.format(&messages::cli_mcp_local_program()));
-                println!(
-                    "{}",
-                    locale.format(&messages::cli_mcp_list_entry(
+                let resources = if entry.allow_resources {
+                    "allowed"
+                } else {
+                    "denied"
+                };
+                let message = match &entry.denied_tools {
+                    Some(denied) => messages::cli_mcp_list_discovery(
+                        denied.len() as u64,
+                        destination,
+                        entry.id,
+                        resources,
+                        state,
+                        entry.transport,
+                    ),
+                    None => messages::cli_mcp_list_entry(
                         entry.enabled_tools.len() as u64,
                         destination,
                         entry.id,
-                        if entry.allow_resources {
-                            "allowed"
-                        } else {
-                            "denied"
-                        },
+                        resources,
                         state,
                         entry.transport,
-                    ))
-                );
+                    ),
+                };
+                println!("{}", locale.format(&message));
             }
             return Ok(());
         }
@@ -427,6 +436,7 @@ pub(crate) async fn run(
                 id,
                 destination: None,
                 enabled_tools: Some(tools),
+                denied_tools: None,
                 allow_resources: None,
             },
             "set-tools",
@@ -436,6 +446,7 @@ pub(crate) async fn run(
                 id,
                 destination: None,
                 enabled_tools: None,
+                denied_tools: None,
                 allow_resources: Some(allow),
             },
             "set-resources",

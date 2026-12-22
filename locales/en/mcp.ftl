@@ -19,3 +19,5 @@ mcp-panel-state-ready = MCP is connected and the runtime tool catalog has been u
 mcp-panel-state-failed = This session could not refresh its MCP tool catalog.
 mcp-panel-no-probe = This view does not start servers or test connections.
 mcp-panel-help = ↑↓ / PgUp PgDn to scroll · Esc to close
+
+mcp-panel-discovered = Discover eligible tools ({ $count } excluded)

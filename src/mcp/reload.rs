@@ -116,7 +116,7 @@ impl McpSession {
             .ok_or(stale)?
             .endpoint(server)?;
         let still_enabled = match tool {
-            Some(tool) => desired.allowed.contains(tool),
+            Some(tool) => desired.includes_tool(tool),
             None => desired.allow_resources,
         };
         let state = self.0.state.lock().unwrap();
@@ -216,7 +216,7 @@ impl McpSession {
     /// The bound configuration can be used again after eligibility returns.
     pub(crate) fn suspend_reload(&self) {
         let mut state = self.0.state.lock().unwrap();
-        retire_changed(&mut state, &[], false, false);
+        retire_changed(&mut state, &[], false);
         state.live.retire_candidate(false);
         state.live.close(false);
         state.live.revision = None;
@@ -275,7 +275,7 @@ impl McpSession {
                 .live
                 .endpoints
                 .iter()
-                .all(|endpoint| keep_endpoint(&state, endpoint, true))
+                .all(|endpoint| keep_endpoint(&state, endpoint))
             {
                 return;
             }
@@ -293,7 +293,7 @@ impl McpSession {
             state.live.revision = None;
             let network = broker.mode_snapshot().1 == version;
             state.live.retire_candidate(network);
-            retire_changed(&mut state, &desired, network, unchanged);
+            retire_changed(&mut state, &desired, network);
         }
         let _refreshing = Refreshing(&self.0);
         let cleanup_unconfirmed = self.settle_retiring().await;
@@ -466,29 +466,19 @@ impl McpSession {
 }
 
 // A closed connection requires a fresh discovery on the next regular turn.
-// Budget exclusions can only be reconsidered once the configured catalog changes.
-fn keep_endpoint(state: &State, endpoint: &Endpoint, unchanged: bool) -> bool {
-    if state.server_errors.get(&endpoint.id) == Some(&McpError::CatalogBudget) {
-        return unchanged
-            && state
-                .connections
-                .get(&endpoint.id)
-                .is_none_or(|c| c.is_open());
-    }
+fn keep_endpoint(state: &State, endpoint: &Endpoint) -> bool {
     state
         .connections
         .get(&endpoint.id)
         .is_some_and(|c| c.is_open())
 }
 
-fn retire_changed(state: &mut State, desired: &[Endpoint], allow_network: bool, unchanged: bool) {
+fn retire_changed(state: &mut State, desired: &[Endpoint], allow_network: bool) {
     let removals: Vec<_> = state
         .live
         .endpoints
         .iter()
-        .filter(|endpoint| {
-            !desired.contains(endpoint) || !keep_endpoint(state, endpoint, unchanged)
-        })
+        .filter(|endpoint| !desired.contains(endpoint) || !keep_endpoint(state, endpoint))
         .map(|endpoint| (endpoint.id.clone(), endpoint.target.stdio_executable()))
         .collect();
     for (id, target) in removals {

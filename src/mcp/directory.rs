@@ -44,23 +44,26 @@ pub struct McpServiceDirectoryEntry {
 }
 
 impl McpServiceDirectoryEntry {
+    pub(crate) fn is_unspecific(&self) -> bool {
+        matches!(self.status, Status::Pending | Status::Unavailable)
+    }
+
     #[doc(hidden)]
     pub fn authentication_required(
         server: &str,
         selected_tools: usize,
         headers: Option<&McpPluginHeaders>,
     ) -> Option<Self> {
-        (Self::valid_server(server) && (1..=super::config::MAX_ALLOWLIST).contains(&selected_tools))
-            .then(|| {
-                Self::new(
-                    server,
-                    selected_tools,
-                    headers,
-                    None,
-                    Status::AuthenticationRequired,
-                    Some(McpError::AuthRequired),
-                )
-            })
+        (Self::valid_server(server) && (selected_tools > 0 || headers.is_none())).then(|| {
+            Self::new(
+                server,
+                selected_tools,
+                headers,
+                None,
+                Status::AuthenticationRequired,
+                Some(McpError::AuthRequired),
+            )
+        })
     }
 
     pub(crate) fn valid_server(server: &str) -> bool {
@@ -70,7 +73,6 @@ impl McpServiceDirectoryEntry {
     pub(crate) fn is_valid(&self) -> bool {
         let github_scope = !self.toolsets.is_empty();
         Self::valid_server(&self.server)
-            && (1..=super::config::MAX_ALLOWLIST).contains(&self.selected_tools)
             && self.available_tools <= self.selected_tools
             && (self.catalog_revision.is_some() == (self.available_tools > 0))
             && self.catalog_revision.as_deref().is_none_or(|revision| {
@@ -196,8 +198,8 @@ impl McpSession {
         };
         endpoints
             .iter()
-            .filter(|endpoint| !endpoint.allowed.is_empty())
-            .map(|endpoint| {
+            .filter(|endpoint| endpoint.discovers_tools())
+            .filter_map(|endpoint| {
                 let headers = match &endpoint.target {
                     Target::Http { headers, .. } | Target::BearerHttp { headers, .. } => {
                         headers.as_ref()
@@ -223,25 +225,39 @@ impl McpSession {
                     None
                 };
                 let available = active.map_or(0, |p| p.count);
+                // When the explicit exclusions consume the whole advertised
+                // set, leave no tool-directory entry for this service.
+                if endpoint.denied.as_ref().is_some_and(|d| !d.is_empty())
+                    && available == 0
+                    && (error == Some(McpError::NoMatchingTools)
+                        || (open && error.is_none() && state.result.is_some()))
+                {
+                    return None;
+                }
+                let selected = if endpoint.denied.is_some() {
+                    available
+                } else {
+                    endpoint.allowed.len()
+                };
                 let status = match error {
                     Some(McpError::AuthRequired) => Status::AuthenticationRequired,
                     Some(McpError::AuthUnavailable) => Status::AuthenticationUnavailable,
                     Some(McpError::InsufficientScope) => Status::InsufficientScope,
-                    _ if open && error.is_none() && available == endpoint.allowed.len() => {
+                    _ if open && error.is_none() && available > 0 && available == selected => {
                         Status::Ready
                     }
                     _ if open && available != 0 => Status::Partial,
                     _ if error.is_none() && state.result.is_none() => Status::Pending,
                     _ => Status::Unavailable,
                 };
-                McpServiceDirectoryEntry::new(
+                Some(McpServiceDirectoryEntry::new(
                     &endpoint.id,
-                    endpoint.allowed.len(),
+                    selected,
                     headers,
                     active,
                     status,
                     error,
-                )
+                ))
             })
             .collect()
     }

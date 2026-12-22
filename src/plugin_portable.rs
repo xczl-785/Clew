@@ -15,7 +15,6 @@ const FORMAT: &str = "clew-plugin-desired-state";
 const VERSION: u32 = 1;
 // The Desktop query frame also carries the JSON as an escaped string.
 pub(crate) const MAX_PORTABLE_BYTES: usize = 32 * 1024;
-const MAX_TOOLS: usize = 32;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,7 +68,10 @@ pub(crate) enum PortableSource {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PortableToolSelection {
     pub server_id: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub enabled_tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub denied_tools: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -199,21 +201,22 @@ impl PortablePlugin {
                     if !valid_server_id(&selection.server_id)
                         || looks_like_credential(&selection.server_id)
                         || !servers.insert(selection.server_id.to_ascii_lowercase())
-                        || selection.enabled_tools.is_empty()
-                        || selection.enabled_tools.len() > MAX_TOOLS
-                        || selection
-                            .enabled_tools
-                            .iter()
-                            .any(|tool| !valid_tool(tool) || looks_like_credential(tool))
+                        || (selection.enabled_tools.is_empty() == selection.denied_tools.is_none())
                     {
                         return Err("invalid_external_tool_selection");
                     }
-                    selection.enabled_tools.sort_unstable();
-                    if selection
-                        .enabled_tools
-                        .windows(2)
-                        .any(|pair| pair[0] == pair[1])
+                    let names = selection
+                        .denied_tools
+                        .as_mut()
+                        .unwrap_or(&mut selection.enabled_tools);
+                    if names
+                        .iter()
+                        .any(|tool| !valid_tool(tool) || looks_like_credential(tool))
                     {
+                        return Err("invalid_external_tool_selection");
+                    }
+                    names.sort_unstable();
+                    if names.windows(2).any(|pair| pair[0] == pair[1]) {
                         return Err("invalid_external_tool_selection");
                     }
                 }
@@ -341,6 +344,7 @@ mod tests {
             tools: vec![PortableToolSelection {
                 server_id: "demo_service".into(),
                 enabled_tools: vec!["search".into(), "get.doc".into()],
+                denied_tools: None,
             }],
         }
     }
@@ -591,6 +595,7 @@ mod tests {
         tools.push(PortableToolSelection {
             server_id: "DEMO_SERVICE".into(),
             enabled_tools: vec!["find".into()],
+            denied_tools: None,
         });
         let raw = with_one(serde_json::to_value(&entry).unwrap());
         assert_eq!(decode(&raw), Err("invalid_external_tool_selection"));

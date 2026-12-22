@@ -266,7 +266,9 @@ enum Query {
         #[serde(rename = "serverId")]
         server_id: String,
         #[serde(rename = "enabledTools")]
-        enabled_tools: Vec<String>,
+        enabled_tools: Option<Vec<String>>,
+        #[serde(rename = "deniedTools")]
+        denied_tools: Option<Vec<String>>,
     },
     PluginsExternalAuth {
         repo: Option<PathBuf>,
@@ -1214,6 +1216,7 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             plugin_id,
             server_id,
             enabled_tools,
+            denied_tools,
         } => {
             let repo = repo.as_deref().map(exact_binding).transpose()?;
             let store = config_store(root, repo.as_ref().map(RepositoryBinding::root))?;
@@ -1224,6 +1227,7 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                 &plugin_id,
                 &server_id,
                 enabled_tools,
+                denied_tools,
             )
             .await
         }

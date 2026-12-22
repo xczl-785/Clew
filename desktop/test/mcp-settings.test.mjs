@@ -557,3 +557,68 @@ test("OAuth handoff never switches ownership between a plugin and a same-name ma
   f.launch().c.resolve();
   await result;
 });
+
+test("default discovery round-trips an empty deny list and more than 32 exclusions", async () => {
+  const f = fixture();
+  f.settings({
+    version,
+    servers: [{ ...local, enabledTools: [], deniedTools: [] }],
+  });
+  const state = await f.routes.mcpSettings("registered");
+  assert.deepEqual(state.servers[0].deniedTools, []);
+  await f.routes.mcpWrite("registered", version, {
+    action: "setEnabled",
+    id: "local",
+    enabled: true,
+  });
+  assert.deepEqual(
+    f.calls.map(([kind]) => kind),
+    ["mcpSettings", "mcpSettings", "confirm", "mcpWrite"],
+  );
+  const deniedTools = Array.from({ length: 40 }, (_, i) => "excluded_" + i);
+  await f.routes.mcpWrite("registered", version, {
+    action: "update",
+    id: "local",
+    deniedTools,
+  });
+  assert.deepEqual(f.calls.at(-1)[1].edit.deniedTools, deniedTools);
+  assert.throws(
+    () =>
+      checkedMcpEdit({
+        action: "update",
+        id: "local",
+        deniedTools: [],
+        enabledTools: [],
+      }),
+    /invalid_mcp_edit/,
+  );
+  assert.throws(
+    () =>
+      checkedMcpEdit({
+        action: "update",
+        id: "local",
+        deniedTools: ["*", "same", "same"],
+      }),
+    /invalid_mcp_edit/,
+  );
+});
+
+test("legacy empty allowlist does not implicitly opt in to default discovery", async () => {
+  const f = fixture();
+  f.settings({ version, servers: [{ ...local, enabledTools: [] }] });
+  const state = await f.routes.mcpSettings("registered");
+  assert.equal(Object.hasOwn(state.servers[0], "deniedTools"), false);
+  await assert.rejects(
+    () =>
+      f.routes.mcpWrite("registered", version, {
+        action: "setEnabled",
+        id: "local",
+        enabled: true,
+      }),
+    /mcp_tools_required/,
+  );
+  assert.equal(
+    f.calls.some(([kind]) => kind === "confirm"),
+    false,
+  );
+});

@@ -328,8 +328,7 @@ export function visiblePluginSnapshot(raw: unknown): PluginSettings {
         if (
           mcp.transport !== (guided ? "guided_cli" : "streamable_http") ||
           (!guided && item.guided != null) ||
-          !Array.isArray(mcp.enabledTools) ||
-          mcp.enabledTools.length > 32
+          !Array.isArray(mcp.enabledTools)
         )
           throw invalid();
         return {

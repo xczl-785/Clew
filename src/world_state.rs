@@ -527,7 +527,7 @@ mod tests {
             }),
         )
         .unwrap();
-        let other = McpServiceDirectoryEntry::authentication_required("other", 1, None).unwrap();
+        let other = McpServiceDirectoryEntry::authentication_required("other", 0, None).unwrap();
         let mut previous = WorldStateSnapshot::default();
         previous
             .mcp_service_directory
@@ -544,7 +544,7 @@ mod tests {
         let tampered = wire.replace(r#""server":"clew_github""#, r#""server":"unrelated""#);
         let decoded: WorldStateUpdate = serde_json::from_str(&tampered).unwrap();
         assert!(!decoded.is_valid());
-        assert!(McpServiceDirectoryEntry::authentication_required("disabled", 0, None).is_none());
+        assert!(McpServiceDirectoryEntry::authentication_required("invalid id", 0, None).is_none());
 
         let mut current = previous.clone();
         current.mcp_service_directory.remove("clew_github");

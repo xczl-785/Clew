@@ -31,6 +31,8 @@ pub(crate) struct ServerSummary {
     pub transport: &'static str,
     pub enabled: bool,
     pub enabled_tools: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub denied_tools: Option<Vec<String>>,
     pub allow_resources: bool,
     /// Endpoint paths may be opaque or credential-bearing. An editor can keep
     /// the current destination or replace it explicitly; it does not echo it.
@@ -117,6 +119,7 @@ pub(crate) enum Edit {
         id: String,
         destination: Option<Destination>,
         enabled_tools: Option<Vec<String>>,
+        denied_tools: Option<Vec<String>>,
         allow_resources: Option<bool>,
     },
     SetEnabled {
@@ -222,6 +225,7 @@ fn view(base: &ConfigSnapshot, vault: Option<&McpAuthVault>) -> Result<Snapshot,
                 },
                 enabled: entry.enabled,
                 enabled_tools: entry.enabled_tools.clone(),
+                denied_tools: entry.denied_tools.clone(),
                 allow_resources: entry.allow_resources,
                 http_origin,
                 authorization: OAuthBinding::for_server(id, entry)
@@ -332,15 +336,17 @@ pub(crate) fn apply_with_auth(
                 return Err(EditError::AlreadyExists);
             }
             let (transport, url) = destination.into_parts();
+            let enabled = !matches!(transport, McpTransport::Stdio(_));
             servers.insert(
                 id,
                 McpServerConfig {
                     plugin_headers: None,
                     owner: clew::mcp::McpOwner::Manual,
-                    enabled: false,
+                    enabled,
                     transport,
                     url,
                     enabled_tools: Vec::new(),
+                    denied_tools: Some(Vec::new()),
                     allow_resources: false,
                 },
             );
@@ -349,6 +355,7 @@ pub(crate) fn apply_with_auth(
             id,
             destination,
             enabled_tools,
+            denied_tools,
             allow_resources,
         } => {
             let server = servers.get_mut(&id).ok_or(EditError::NotFound)?;
@@ -364,22 +371,39 @@ pub(crate) fn apply_with_auth(
                     server.url = url;
                     server.enabled = false;
                     server.enabled_tools.clear();
+                    server.denied_tools = Some(Vec::new());
                     server.allow_resources = false;
                 }
             }
+            if enabled_tools.is_some() && denied_tools.is_some() {
+                return Err(EditError::InvalidEdit);
+            }
+            if let Some(denied_tools) = denied_tools {
+                server.denied_tools = Some(denied_tools);
+                server.enabled_tools.clear();
+            }
             if let Some(enabled_tools) = enabled_tools {
+                server.denied_tools = None;
                 server.enabled_tools = enabled_tools;
             }
             if let Some(allow) = allow_resources {
                 server.allow_resources = allow;
             }
-            if server.enabled && server.enabled_tools.is_empty() && !server.allow_resources {
+            if server.enabled
+                && server.enabled_tools.is_empty()
+                && server.denied_tools.is_none()
+                && !server.allow_resources
+            {
                 return Err(EditError::StopBeforeRevoking);
             }
         }
         Edit::SetEnabled { id, enabled } => {
             let server = servers.get_mut(&id).ok_or(EditError::NotFound)?;
-            if enabled && server.enabled_tools.is_empty() && !server.allow_resources {
+            if enabled
+                && server.enabled_tools.is_empty()
+                && server.denied_tools.is_none()
+                && !server.allow_resources
+            {
                 return Err(EditError::ToolsRequired);
             }
             server.enabled = enabled;
@@ -738,8 +762,8 @@ mod tests {
         assert_eq!(
             json["servers"],
             serde_json::json!([{
-                "id": "sample", "enabled": false, "transport": "streamable_http",
-                "enabledTools": [], "allowResources":false, "httpOrigin": "https://example.test:8443"
+                "id": "sample", "enabled": true, "transport": "streamable_http",
+                "enabledTools": [], "deniedTools": [], "allowResources":false, "httpOrigin": "https://example.test:8443"
             }]),
         );
         assert!(!json.to_string().contains(SECRET_PATH));
@@ -750,6 +774,7 @@ mod tests {
                 id: "sample".into(),
                 destination: None,
                 enabled_tools: Some(vec!["read-summary".into()]),
+                denied_tools: None,
                 allow_resources: None,
             },
         )
@@ -779,6 +804,7 @@ mod tests {
                         oauth: None,
                     }),
                     enabled_tools: None,
+                    denied_tools: None,
                     allow_resources: None,
                 },
             ),
@@ -792,6 +818,7 @@ mod tests {
                 id: "sample".into(),
                 destination: None,
                 enabled_tools: Some(vec!["read-report".into()]),
+                denied_tools: None,
                 allow_resources: None,
             },
         )
@@ -828,25 +855,36 @@ mod tests {
     }
 
     #[test]
-    fn register_disabled_with_no_tools_and_require_explicit_opt_in_after_selection() {
+    fn manual_registration_enables_discovery_without_selecting_tool_names() {
         let (_root, store) = test_store();
         let initial = apply(&store, "missing", add("sample")).unwrap();
-        assert!(!initial.servers[0].enabled);
-        assert!(initial.servers[0].enabled_tools.is_empty());
-        assert_eq!(
-            apply(
-                &store,
-                &initial.version,
-                Edit::SetEnabled {
-                    id: "sample".into(),
-                    enabled: true
-                }
-            )
-            .unwrap_err()
-            .code(),
-            "mcp_tools_required",
-        );
-        assert_eq!(read(&store).unwrap(), initial);
+        assert!(initial.servers[0].enabled);
+        assert_eq!(initial.servers[0].denied_tools.as_deref(), Some(&[][..]));
+        let enabled = apply(
+            &store,
+            &initial.version,
+            Edit::SetEnabled {
+                id: "sample".into(),
+                enabled: true,
+            },
+        )
+        .unwrap();
+        assert!(enabled.servers[0].enabled);
+        let excluded: Vec<_> = (0..80).map(|i| format!("tool_{i}")).collect();
+        let saved = apply(
+            &store,
+            &enabled.version,
+            Edit::Update {
+                id: "sample".into(),
+                destination: None,
+                enabled_tools: None,
+                denied_tools: Some(excluded.clone()),
+                allow_resources: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(saved.servers[0].denied_tools, Some(excluded));
+        assert_eq!(read(&store).unwrap(), saved);
     }
 
     #[test]
@@ -860,6 +898,7 @@ mod tests {
                 id: "sample".into(),
                 destination: None,
                 enabled_tools: Some(vec!["read-report".into()]),
+                denied_tools: None,
                 allow_resources: None,
             },
         )
@@ -883,6 +922,7 @@ mod tests {
                     oauth: None,
                 }),
                 enabled_tools: None,
+                denied_tools: None,
                 allow_resources: None,
             },
         )
@@ -920,7 +960,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&added).unwrap()["servers"],
             serde_json::json!([{
-                "id": "native", "transport": "stdio", "enabled": false, "enabledTools": [], "allowResources":false
+                "id": "native", "transport": "stdio", "enabled": false, "enabledTools": [], "deniedTools": [], "allowResources":false
             }])
         );
         let doc = store.load_unobserved().unwrap().document.unwrap();

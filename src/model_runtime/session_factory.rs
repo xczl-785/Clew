@@ -636,38 +636,40 @@ impl SessionFactory {
                     &environment.application,
                     &config,
                 ));
-                // Keep display-only first-login hints alongside the same
-                // config read as discovery. No per-sample config or credential
-                // lookup; managed children see only their adopted directory.
-                let observed_hints = store
-                    .subagent_origin()
-                    .is_none()
-                    .then(|| std::sync::Arc::new(std::sync::Mutex::new(Vec::new())));
-                let hints: Option<clew::mcp::McpDirectoryHintsSource> =
-                    observed_hints.as_ref().map(|observed| {
-                        let observed = observed.clone();
-                        std::sync::Arc::new(move || observed.lock().unwrap().clone())
-                            as clew::mcp::McpDirectoryHintsSource
-                    });
+                // Only root-session directory publication reads current
+                // authorization state. Immediate tool-admission checks must
+                // not query the credential store for display-only facts.
                 let application = environment.application.clone();
+                let hints: Option<clew::mcp::McpDirectoryHintsSource> =
+                    store.subagent_origin().is_none().then(|| {
+                        let config = config.clone();
+                        let application = application.clone();
+                        let auth = auth.clone();
+                        std::sync::Arc::new(move || {
+                            config
+                                .ensure_writable()
+                                .ok()
+                                .and_then(|()| config.load_unobserved().ok())
+                                .and_then(|snapshot| snapshot.document.ok())
+                                .map_or_else(Vec::new, |doc| {
+                                    crate::plugin_management::mcp_directory_hints(
+                                        &doc,
+                                        &application,
+                                        &auth,
+                                    )
+                                })
+                        }) as clew::mcp::McpDirectoryHintsSource
+                    });
                 let source = std::sync::Arc::new(move || {
                     use clew::mcp::McpError;
-                    let document = config
+                    config
                         .ensure_writable()
                         .map_err(|_| McpError::InvalidConfig)
                         .and_then(|()| config.load_unobserved().map_err(|_| McpError::Unavailable))
-                        .and_then(|snapshot| {
-                            snapshot.document.map_err(|_| McpError::InvalidConfig)
-                        });
-                    if let Some(observed) = &observed_hints {
-                        let hints = document.as_ref().ok().map_or_else(Vec::new, |doc| {
-                            crate::plugin_management::mcp_directory_hints(doc, &application)
-                        });
-                        *observed.lock().unwrap() = hints;
-                    }
-                    document.map(|doc| {
-                        crate::plugin_management::effective_mcp(&doc, Some(&application))
-                    })
+                        .and_then(|snapshot| snapshot.document.map_err(|_| McpError::InvalidConfig))
+                        .map(|doc| {
+                            crate::plugin_management::effective_mcp(&doc, Some(&application))
+                        })
                 });
                 let mcp = source().unwrap_or(mcp);
                 tools

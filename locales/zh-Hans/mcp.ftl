@@ -19,3 +19,5 @@ mcp-panel-state-ready = 已连接 MCP 服务并更新运行时工具目录。
 mcp-panel-state-failed = 当前会话未能刷新 MCP 工具目录。
 mcp-panel-no-probe = 本页面不启动服务，也不检查连接。
 mcp-panel-help = ↑↓ / PgUp PgDn 滚动 · Esc 关闭
+
+mcp-panel-discovered = 自动发现可用工具（已排除 { $count } 项）

@@ -12,8 +12,6 @@ use std::{
 };
 use url::{Host, Url};
 
-pub(super) const MAX_ALLOWLIST: usize = 32;
-
 /// Only the application configuration owner supplies this value. It does not grant permission.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -107,6 +105,9 @@ pub struct McpServerConfig {
     /// W1 endpoint field. Empty for the STDIO variant; never sent in its YAML.
     pub url: String,
     pub enabled_tools: Vec<String>,
+    /// Some (including empty) chooses all eligible discoveries minus these names.
+    /// None preserves the exact allowlist in enabled_tools.
+    pub denied_tools: Option<Vec<String>>,
     pub plugin_headers: Option<McpPluginHeaders>,
     /// Independent opt-in. A server declaration alone never grants resource access.
     pub allow_resources: bool,
@@ -174,7 +175,8 @@ enum ServerInput {
         #[serde(default)]
         owner: McpOwner,
         #[serde(default)]
-        enabled_tools: Vec<String>,
+        enabled_tools: Option<Vec<String>>,
+        denied_tools: Option<Vec<String>>,
         #[serde(default)]
         allow_resources: bool,
     },
@@ -202,10 +204,24 @@ enum ServerInput {
         #[serde(default)]
         env_vars: Vec<String>,
         #[serde(default)]
-        enabled_tools: Vec<String>,
+        enabled_tools: Option<Vec<String>>,
+        denied_tools: Option<Vec<String>>,
         #[serde(default)]
         allow_resources: bool,
     },
+}
+
+fn discovery_policy<E: serde::de::Error>(
+    owner: &McpOwner,
+    resources: bool,
+    allowed: &Option<Vec<String>>,
+    denied: Option<Vec<String>>,
+) -> Result<Option<Vec<String>>, E> {
+    if allowed.is_some() && denied.is_some() {
+        return Err(E::custom("conflicting MCP tool policies"));
+    }
+    // Legacy resource-only input could omit an empty allowlist.
+    Ok(denied.or_else(|| (owner.is_manual() && !resources && allowed.is_none()).then(Vec::new)))
 }
 
 impl<'de> Deserialize<'de> for McpServerConfig {
@@ -219,9 +235,10 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 plugin_headers,
                 owner,
                 enabled_tools,
+                denied_tools,
                 allow_resources,
             } => Self {
-                owner,
+                owner: owner.clone(),
                 enabled,
                 transport: match (oauth, bearer_ref) {
                     (Some(config), None) => McpTransport::OAuthHttp(config),
@@ -230,7 +247,13 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                     _ => return Err(serde::de::Error::custom("MCP auth methods are exclusive")),
                 },
                 url,
-                enabled_tools,
+                denied_tools: discovery_policy::<D::Error>(
+                    &owner,
+                    allow_resources,
+                    &enabled_tools,
+                    denied_tools,
+                )?,
+                enabled_tools: enabled_tools.unwrap_or_default(),
                 plugin_headers,
                 allow_resources,
             },
@@ -247,6 +270,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 owner,
                 enabled,
                 enabled_tools,
+                denied_tools: None,
                 transport: McpTransport::GuidedLocalCli(McpGuidedCliReceipt {
                     executable,
                     sha256,
@@ -266,9 +290,10 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 cwd,
                 env_vars,
                 enabled_tools,
+                denied_tools,
                 allow_resources,
             } => Self {
-                owner,
+                owner: owner.clone(),
                 enabled,
                 transport: McpTransport::Stdio(McpStdioConfig {
                     command,
@@ -277,7 +302,13 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                     env_vars,
                 }),
                 url: String::new(),
-                enabled_tools,
+                denied_tools: discovery_policy::<D::Error>(
+                    &owner,
+                    allow_resources,
+                    &enabled_tools,
+                    denied_tools,
+                )?,
+                enabled_tools: enabled_tools.unwrap_or_default(),
                 plugin_headers: None,
                 allow_resources,
             },
@@ -343,7 +374,14 @@ impl Serialize for McpServerConfig {
         if let Some(headers) = &self.plugin_headers {
             map.serialize_entry("plugin_headers", headers)?;
         }
-        map.serialize_entry("enabled_tools", &self.enabled_tools)?;
+        if let Some(denied) = &self.denied_tools {
+            if !self.enabled_tools.is_empty() {
+                return Err(serde::ser::Error::custom("conflicting MCP tool policies"));
+            }
+            map.serialize_entry("denied_tools", denied)?;
+        } else {
+            map.serialize_entry("enabled_tools", &self.enabled_tools)?;
+        }
         if self.allow_resources {
             map.serialize_entry("allow_resources", &self.allow_resources)?;
         }
@@ -402,7 +440,20 @@ pub(super) struct Endpoint {
     pub id: String,
     pub target: Target,
     pub allowed: BTreeSet<String>,
+    pub denied: Option<BTreeSet<String>>,
     pub allow_resources: bool,
+}
+
+impl Endpoint {
+    pub fn discovers_tools(&self) -> bool {
+        self.denied.is_some() || !self.allowed.is_empty()
+    }
+
+    pub fn includes_tool(&self, name: &str) -> bool {
+        self.denied
+            .as_ref()
+            .map_or_else(|| self.allowed.contains(name), |d| !d.contains(name))
+    }
 }
 
 fn unique_servers<'de, D: Deserializer<'de>>(
@@ -617,10 +668,16 @@ impl McpStdioConfig {
 impl McpServerConfig {
     pub(super) fn endpoint(&self, id: &str) -> Result<Endpoint, McpError> {
         if !valid_name(id, 32)
-            || self.enabled_tools.len() > MAX_ALLOWLIST
             || (self.enabled
                 && self.enabled_tools.is_empty()
+                && self.denied_tools.is_none()
                 && (!self.allow_resources || self.owner != McpOwner::Manual))
+            || self.denied_tools.as_ref().is_some_and(|denied| {
+                !self.enabled_tools.is_empty()
+                    || matches!(self.owner, McpOwner::Plugin(_))
+                    || denied.iter().any(|name| !valid_tool_name(name))
+                    || denied.iter().collect::<BTreeSet<_>>().len() != denied.len()
+            })
             || self.enabled_tools.iter().any(|name| !valid_tool_name(name))
         {
             return Err(McpError::InvalidConfig);
@@ -738,6 +795,10 @@ impl McpServerConfig {
             id: id.into(),
             target,
             allowed,
+            denied: self
+                .denied_tools
+                .as_ref()
+                .map(|names| names.iter().cloned().collect()),
             allow_resources: self.allow_resources,
         })
     }

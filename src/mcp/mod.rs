@@ -50,8 +50,6 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_CATALOG_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CATALOG_PAGES: usize = 16;
 const MAX_CATALOG_ENTRIES: usize = 256;
-const MAX_EXPOSED_TOOLS: usize = 64;
-const MAX_EXPOSED_BYTES: usize = 64 * 1024;
 const MAX_DESCRIPTION_BYTES: usize = 2 * 1024;
 const MAX_CURSOR_BYTES: usize = 1024;
 
@@ -65,6 +63,7 @@ pub enum McpError {
     InvalidArguments,
     ArgumentsTooLarge,
     Catalog,
+    /// Retained for decoding older directory history; discovery no longer emits it.
     CatalogBudget,
     CatalogChanged,
     Unavailable,
@@ -100,8 +99,8 @@ impl McpError {
             Self::NoMatchingTools => "McpNoMatchingTools",
             Self::InvalidArguments => "McpInvalidArguments",
             Self::ArgumentsTooLarge => "McpArgumentsTooLarge",
-            Self::CatalogBudget => "McpCatalogBudget",
             Self::Catalog => "McpCatalogUnavailable",
+            Self::CatalogBudget => "McpCatalogBudget",
             Self::CatalogChanged => "McpCatalogChanged",
             Self::Unavailable => "McpUnavailable",
             Self::NetworkDns => "McpNetworkDns",
@@ -169,6 +168,7 @@ impl std::error::Error for McpError {}
 struct ToolDefinition {
     server_id: String,
     tool_name: String,
+    original_description: Option<String>,
     uses_network: bool,
     spec: ToolSpec,
     descriptor_revision: [u8; 32],
@@ -201,6 +201,10 @@ impl McpToolSnapshot {
 
     pub fn tool_name(&self) -> &str {
         &self.0.tool_name
+    }
+
+    pub(crate) fn original_description(&self) -> &str {
+        self.0.original_description.as_deref().unwrap_or("")
     }
 
     /// Whether the transport itself addresses a network service. A local
@@ -504,12 +508,12 @@ impl McpSession {
             let catalog = tokio::time::timeout(DISCOVERY_TIMEOUT, async {
                 let negotiated = connection.initialize().await?;
                 let resources = endpoint.allow_resources && negotiated.resources;
-                let tools = if !endpoint.allowed.is_empty() && negotiated.tools {
+                let tools = if endpoint.discovers_tools() && negotiated.tools {
                     collect_catalog(&connection, endpoint, negotiated.bytes, resources).await?
                 } else if resources {
                     Vec::new()
                 } else {
-                    return Err(if endpoint.allowed.is_empty() {
+                    return Err(if !endpoint.discovers_tools() {
                         McpError::Catalog
                     } else {
                         McpError::NoMatchingTools
@@ -527,13 +531,6 @@ impl McpSession {
         let results = futures::future::join_all(self.0.endpoints.iter().map(discover)).await;
         let mut catalogs = Catalogs::default();
         let mut state = self.0.state.lock().unwrap();
-        let mut count = state.live.reserved_tools.len();
-        let mut bytes = state
-            .live
-            .reserved_tools
-            .values()
-            .map(tool_bytes)
-            .sum::<usize>();
         for (endpoint, result) in self.0.endpoints.iter().zip(results) {
             let (connection, tools, resources) = match result {
                 Ok(result) => result,
@@ -551,24 +548,15 @@ impl McpSession {
                     )?,
                 );
             }
-            let before = count;
+            let had_tools = !tools.is_empty();
             for item in tools {
-                let size = tool_bytes(&item);
-                if count >= MAX_EXPOSED_TOOLS || bytes + size > MAX_EXPOSED_BYTES {
-                    state
-                        .server_errors
-                        .insert(endpoint.id.clone(), McpError::CatalogBudget);
-                    continue;
-                }
                 if state.live.reserved_tools.contains_key(item.alias())
                     || catalogs.tools.insert(item.alias().into(), item).is_some()
                 {
                     return Err(McpError::Catalog);
                 }
-                count += 1;
-                bytes += size;
             }
-            if count == before && !resources {
+            if !had_tools && !resources {
                 connection.close(false, true);
             }
         }
@@ -927,11 +915,6 @@ impl Drop for InFlight<'_> {
     }
 }
 
-fn tool_bytes(item: &McpToolSnapshot) -> usize {
-    let spec = item.specification();
-    item.alias().len() + spec.description().len() + spec.parameters().to_string().len()
-}
-
 fn authentication_note(endpoint: &Endpoint, tool: &str) -> Option<&'static str> {
     if tool == "get_me"
         && matches!(&endpoint.target, Target::BearerHttp { catalog: true, .. })
@@ -957,7 +940,7 @@ async fn collect_catalog(
     let mut matched = false;
     for tool in tools
         .into_iter()
-        .filter(|tool| endpoint.allowed.contains(tool.name.as_ref()))
+        .filter(|tool| endpoint.includes_tool(tool.name.as_ref()))
     {
         matched = true;
         let schema = Value::Object((*tool.input_schema).clone());
@@ -979,6 +962,7 @@ async fn collect_catalog(
         catalog.push(McpToolSnapshot(Arc::new(ToolDefinition {
             server_id: endpoint.id.clone(),
             tool_name: tool.name.to_string(),
+            original_description: tool.description.as_deref().map(str::to_owned),
             uses_network: connection.uses_network(),
             spec,
             descriptor_revision,

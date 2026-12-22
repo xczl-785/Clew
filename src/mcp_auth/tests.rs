@@ -455,6 +455,7 @@ pub(super) fn managed_fixture_server(
         ..Default::default()
     };
     let row = McpServerConfig {
+        denied_tools: None,
         owner: McpOwner::Plugin(plugin.id.into()),
         enabled: true,
         transport,
@@ -624,6 +625,7 @@ async fn mcp_oauth_failed_config_cas_keeps_old_grant_but_confirmed_binding_aba_c
                 }),
             }),
             enabled_tools: None,
+            denied_tools: None,
             allow_resources: None,
         },
         Some(&f.vault),
@@ -678,6 +680,7 @@ async fn mcp_resource_grant_edit_keeps_existing_oauth_binding_and_epoch() {
         id: "fixture".into(),
         destination: None,
         enabled_tools: None,
+        denied_tools: None,
         allow_resources: Some(allow),
     };
     let on =
@@ -910,6 +913,7 @@ fn external_oauth_cleanup_checks_plugin_receipt_native_binding_and_current_owner
     let other_endpoint = "https://replacement.example.test/mcp";
     let url = url::Url::parse(endpoint).unwrap();
     let row = McpServerConfig {
+        denied_tools: None,
         owner: McpOwner::ExternalPlugin(owner.into()),
         enabled: false,
         transport: McpTransport::OAuthHttp(Default::default()),
@@ -1038,6 +1042,7 @@ fn external_oauth_fixture(f: &Fixture) -> (LocalDataRoot, McpServerConfig, Strin
         fs::write(directory.join(name), bytes).unwrap();
     }
     let row = McpServerConfig {
+        denied_tools: None,
         owner: McpOwner::ExternalPlugin(OWNER.into()),
         enabled: false,
         transport: McpTransport::OAuthHttp(Default::default()),
@@ -1057,6 +1062,8 @@ fn external_oauth_fixture(f: &Fixture) -> (LocalDataRoot, McpServerConfig, Strin
             materialized: true,
             wanted_tools: Default::default(),
             granted_tools: Default::default(),
+            wanted_denied_tools: Default::default(),
+            granted_denied_tools: Default::default(),
         },
     );
     doc.mcp.servers.insert(ID.into(), row.clone());

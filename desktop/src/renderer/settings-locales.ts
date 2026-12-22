@@ -209,6 +209,27 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "沒有找到工具，請檢查服務連線和登入狀態。",
   ],
   "已取消检查。": ["Check canceled.", "已取消檢查。"],
+  "等待本机确认后使用可用工具。": [
+    "Available tools need confirmation on this device.",
+    "可用工具需在本機確認後啟用。",
+  ],
+  文件中的工具排除项: ["Tools excluded in the file", "檔案中的工具排除項"],
+  本机生效的工具排除项: [
+    "Locally active tool exclusions",
+    "本機生效的工具排除項",
+  ],
+  默认使用可用工具: ["Use available tools by default", "預設使用可用工具"],
+  可用工具: ["Available tools", "可用工具"],
+  "已排除 ": ["Excluded ", "已排除 "],
+  "该服务的工具未启用。": [
+    "Tools for this service are disabled.",
+    "此服務的工具未啟用。",
+  ],
+  "可用工具默认启用；可以按需关闭单项工具。": [
+    "Available tools are enabled by default. Turn off individual tools as needed.",
+    "可用工具預設啟用；可視需要停用個別工具。",
+  ],
+  "工具设置已保存。": ["Tool settings saved.", "工具設定已儲存。"],
   "找到工具了。勾选后保存，即可允许 Agent 使用。": [
     "Tools found. Select and save the ones the agent may use.",
     "已找到工具。勾選並儲存即可讓 Agent 使用。",
@@ -414,7 +435,10 @@ export const settingsCatalog: Record<string, [string, string]> = {
   内容摘要: ["Content digest", "內容摘要"],
   插件版本: ["Plugin version", "外掛程式版本"],
   声明能力: ["Declared capabilities", "宣告的功能"],
-  此启动声明不受支持: ["Unsupported launch configuration", "此啟動宣告不受支援"],
+  此启动声明不受支持: [
+    "Unsupported launch configuration",
+    "此啟動宣告不受支援",
+  ],
   "不支持旧版 SSE": ["Legacy SSE unsupported", "不支援舊版 SSE"],
   "仅支持 HTTPS 端点": ["HTTPS endpoints only", "僅支援 HTTPS 端點"],
   不加载包内自定义请求头: [

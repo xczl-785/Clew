@@ -207,14 +207,30 @@ export function visibleExternalPackage(
             ? {}
             : {
                 desiredTools: unique(
-                  list(svc.desiredTools, 32, toolName),
+                  list(svc.desiredTools, null, toolName),
                   (tool) => tool,
                 ),
               }),
           enabledTools:
             svc.enabledTools == null
               ? []
-              : unique(list(svc.enabledTools, 32, toolName), (tool) => tool),
+              : unique(list(svc.enabledTools, null, toolName), (tool) => tool),
+          ...(svc.deniedTools == null
+            ? {}
+            : {
+                deniedTools: unique(
+                  list(svc.deniedTools, null, toolName),
+                  (tool) => tool,
+                ),
+              }),
+          ...(svc.desiredDeniedTools == null
+            ? {}
+            : {
+                desiredDeniedTools: unique(
+                  list(svc.desiredDeniedTools, null, toolName),
+                  (tool) => tool,
+                ),
+              }),
         };
       }),
       (svc) => svc.id,
@@ -277,12 +293,22 @@ function portableFacts(value: unknown, id: string): PluginPortableFacts {
     tools: unique(
       list(row.tools, null, (value) => {
         const tool = extObject(value);
+        if (tool.enabledTools == null && tool.deniedTools == null)
+          throw invalid();
         return {
           serverId: extId(tool.serverId),
           enabledTools: unique(
-            list(tool.enabledTools, 32, toolName),
+            list(tool.enabledTools ?? [], null, toolName),
             (name) => name,
           ),
+          ...(tool.deniedTools == null
+            ? {}
+            : {
+                deniedTools: unique(
+                  list(tool.deniedTools, null, toolName),
+                  (name) => name,
+                ),
+              }),
         };
       }),
       (service) => service.serverId,
@@ -300,6 +326,8 @@ const detailFields = [
   "toolsets",
   "wanted_tools",
   "local_tools",
+  "wanted_denied_tools",
+  "local_denied_tools",
   "builtin_tools",
 ] as const;
 const prerequisiteKinds = [
@@ -317,6 +345,8 @@ function portableDetail(value: unknown): PluginPortableDetail {
   const isTools =
     field === "wanted_tools" ||
     field === "local_tools" ||
+    field === "wanted_denied_tools" ||
+    field === "local_denied_tools" ||
     field === "builtin_tools";
   if (!isTools && row.serverId != null) throw invalid();
   const read = (input: unknown): PluginPortableDetail["before"] => {
@@ -329,7 +359,7 @@ function portableDetail(value: unknown): PluginPortableDetail {
         String,
       );
     }
-    if (isTools) return unique(list(input, 32, toolName), String);
+    if (isTools) return unique(list(input, null, toolName), String);
     if (typeof input === "boolean") return input;
     throw invalid();
   };
@@ -467,9 +497,9 @@ export function createExternalPluginHandlers(host: Host) {
     version: string,
     pluginId: string,
     serverId: string,
-    tools?: string[],
+    policy?: { enabledTools: string[] } | { deniedTools: string[] },
   ) {
-    if (project === undefined) return undefined;
+    if (project === undefined && !policy) return undefined;
     const raw = extObject(await host.query({ op: "pluginsSettings" }));
     ownerIs(owner);
     const snapshot = host.snapshot(raw);
@@ -482,6 +512,7 @@ export function createExternalPluginHandlers(host: Host) {
     );
     if (!service) throw invalid();
     if (service.transport !== "stdio") return undefined;
+    if (project === undefined) throw Error("mcp_project_required");
     const item = list(raw.items, null, extObject).find(
       (row) => row.id === pluginId,
     );
@@ -499,10 +530,14 @@ export function createExternalPluginHandlers(host: Host) {
       "参数 " + JSON.stringify(launch.args),
       "工作目录（相对项目） " + JSON.stringify(launch.cwd ?? "."),
       "环境变量名 " + JSON.stringify(launch.envVars),
-      tools
-        ? "授权工具 " +
-          tools.join(", ") +
-          "。保存后，其他项目的后续会话也可按权限启动该服务。"
+      policy
+        ? ("deniedTools" in policy
+            ? "默认准入发现并验证通过的工具。" +
+              (policy.deniedTools.length
+                ? "排除：" + policy.deniedTools.join(", ") + "。"
+                : "")
+            : "授权工具 " + policy.enabledTools.join(", ") + "。") +
+          "保存后，其他项目的后续会话也可按权限启动该服务。"
         : "仅检查服务和工具列表。",
     ].join("\n");
     if (!(await host.confirm(owner, "stdio", detail)))
@@ -821,30 +856,54 @@ export function createExternalPluginHandlers(host: Host) {
       ...extra: unknown[]
     ) {
       if (extra.length) throw invalid();
-      const enabledTools = unique(list(rawTools, 32, toolName), (tool) => tool);
+      const policy = (() => {
+        if (Array.isArray(rawTools))
+          return {
+            enabledTools: unique(
+              list(rawTools, null, toolName),
+              (tool) => tool,
+            ),
+          };
+        const raw = extObject(rawTools);
+        if (Object.keys(raw).length !== 1 || !Object.hasOwn(raw, "deniedTools"))
+          throw invalid();
+        return {
+          deniedTools: unique(
+            list(raw.deniedTools, null, toolName),
+            (tool) => tool,
+          ),
+        };
+      })();
       return run(async (owner) => {
         const version = text(revision, 256);
         const pluginId = extId(rawId);
         const serverId = extId(rawServer);
         ownerIs(owner);
-        const repo = enabledTools.length
-          ? await launchScope(
-              owner,
-              project,
-              version,
-              pluginId,
-              serverId,
-              enabledTools,
-            )
-          : undefined;
+        const repo =
+          policy.deniedTools !== undefined || policy.enabledTools.length
+            ? await launchScope(
+                owner,
+                project,
+                version,
+                pluginId,
+                serverId,
+                policy,
+              )
+            : undefined;
         if (
           !repo &&
           !(await host.confirm(
             owner,
             "tools",
-            enabledTools.length
-              ? serverId + ": " + enabledTools.join(", ")
-              : serverId,
+            policy.deniedTools !== undefined
+              ? serverId +
+                  ": " +
+                  (policy.deniedTools.length
+                    ? "排除 " + policy.deniedTools.join(", ")
+                    : "默认使用可用工具")
+              : policy.enabledTools.length
+                ? serverId + ": " + policy.enabledTools.join(", ")
+                : serverId,
           ))
         )
           throw Error("confirmation_cancelled");
@@ -856,7 +915,7 @@ export function createExternalPluginHandlers(host: Host) {
             version,
             pluginId,
             serverId,
-            enabledTools,
+            ...policy,
           }),
         );
         ownerIs(owner);

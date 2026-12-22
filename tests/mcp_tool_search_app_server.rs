@@ -61,15 +61,18 @@ async fn exercise(protocol: &'static str, count: usize) {
     names.extend(["target_z".to_owned(), "ambient_waves".to_owned()]);
     let tools: Vec<_> = names.iter().map(|name| {
         let description = if name == "ambient_waves" {
-            "Inspect a soundwave oscillator"
+            "Inspect a soundwave oscillator".to_owned()
         } else if name == "target_z" {
-            "Search for the expected exact item"
+            "Search for the expected exact item".to_owned()
         } else {
-            "Very relevant description mentioning mcp__fixture__target_z target_z"
+            format!("Very relevant description mentioning mcp__fixture__target_z target_z {}", "neutral ".repeat(90))
         };
         json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":{},
             "additionalProperties":false},"annotations":{"readOnlyHint":true}})
     }).collect();
+    if count > 64 {
+        assert!(serde_json::to_vec(&tools).unwrap().len() > 64 * 1024);
+    }
     let server = Server::listen(move |req| {
         if req.method == "DELETE" {
             return Reply::status("204 No Content", "");
@@ -217,7 +220,7 @@ async fn exercise(protocol: &'static str, count: usize) {
     fs::write(&config, json!({
         "permissions":{"mode":"ask","include_temp":false},
         "mcp":{"servers":{"fixture":{"enabled":true,"transport":"streamable_http",
-            "url":server.url("/mcp"),"enabled_tools":names}}},
+            "url":server.url("/mcp")}}},
         "models":{"default_profile":"fixture",
             "services":{"fixture":{"backend":"custom","base_url":model.url("/v1"),"auth":{"type":"none"}}},
             "profiles":{"fixture":{"service":"fixture","model":"fixture-model","protocol":protocol,
@@ -284,5 +287,6 @@ async fn production_stdio_direct_and_deferred_catalogs() {
     for protocol in ["chat_completions", "responses"] {
         exercise(protocol, 24).await;
         exercise(protocol, 25).await;
+        exercise(protocol, 110).await;
     }
 }

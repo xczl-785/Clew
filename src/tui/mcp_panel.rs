@@ -100,7 +100,12 @@ impl Panel {
                             locale.format(&messages::mcp_panel_resources_allowed())
                         ));
                     }
-                    if !entry.enabled_tools.is_empty() {
+                    if let Some(denied) = &entry.denied_tools {
+                        lines.push(format!(
+                            "    {}",
+                            locale.format(&messages::mcp_panel_discovered(denied.len() as u64))
+                        ));
+                    } else if !entry.enabled_tools.is_empty() {
                         lines.push(format!(
                             "    {}: {}",
                             locale.format(&messages::mcp_panel_allowlist()),
@@ -181,6 +186,7 @@ mod tests {
                 transport: "streamable_http",
                 enabled: true,
                 enabled_tools: vec!["lookup".into()],
+                denied_tools: None,
                 http_origin: Some("https://private-origin.invalid".into()),
                 authorization: None,
                 allow_resources: true,

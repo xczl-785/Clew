@@ -1,5 +1,5 @@
 //! Accepted external packages share the lifecycle/config CAS; package reads only
-//! propose capabilities, and the local allowlist is an independent grant.
+//! propose capabilities, and local runtime grants are independently bound.
 use super::{Action, Reply, bearer, direct_dir, document, lifecycle_lock, load, save, view};
 use crate::{
     app_config::ConfigFile,
@@ -99,12 +99,14 @@ fn projected(
         .get(&service.id)
         .cloned()
         .unwrap_or_default();
+    let denied_tools = wanted.granted_denied_tools.get(&service.id).cloned();
     Some(McpServerConfig {
         owner: McpOwner::ExternalPlugin(id.into()),
-        enabled: wanted.enabled && !tools.is_empty(),
+        enabled: wanted.enabled && (!tools.is_empty() || denied_tools.is_some()),
         url: service.endpoint.clone().unwrap_or_default(),
         transport,
         enabled_tools: tools,
+        denied_tools,
         plugin_headers: None,
         allow_resources: false,
     })
@@ -140,12 +142,15 @@ fn authority_for<'a>(
 pub(super) fn admit(doc: &ConfigFile, root: &LocalDataRoot, into: &mut clew::mcp::McpConfig) {
     for (id, wanted) in doc.plugins.external.iter().filter(|(id, w)| {
         w.enabled
-            && w.granted_tools.keys().any(|key| {
-                doc.mcp
-                    .servers
-                    .get(key)
-                    .is_some_and(|r| r.enabled && owns(id, r))
-            })
+            && w.granted_tools
+                .keys()
+                .chain(w.granted_denied_tools.keys())
+                .any(|key| {
+                    doc.mcp
+                        .servers
+                        .get(key)
+                        .is_some_and(|r| r.enabled && owns(id, r))
+                })
     }) {
         if let Some(package) = wanted.package(root, id) {
             for server in &package.servers {
@@ -491,6 +496,8 @@ pub(crate) async fn install(
                 materialized: false,
                 wanted_tools: BTreeMap::new(),
                 granted_tools: BTreeMap::new(),
+                wanted_denied_tools: BTreeMap::new(),
+                granted_denied_tools: BTreeMap::new(),
             },
         );
         based = settle(
@@ -507,6 +514,7 @@ pub(crate) async fn install(
     let created = materialize(root, &package)?;
     let mut next = document(&based)?.clone();
     let prior = next.plugins.external.get(id);
+    let fresh_install = prior.is_none();
     let mut wanted = ExternalInstall {
         origin: package_source(&package),
         digest: package.digest.clone(),
@@ -514,13 +522,34 @@ pub(crate) async fn install(
         materialized: true,
         wanted_tools: prior.map(|w| w.wanted_tools.clone()).unwrap_or_default(),
         granted_tools: BTreeMap::new(),
+        wanted_denied_tools: prior
+            .map(|w| w.wanted_denied_tools.clone())
+            .unwrap_or_default(),
+        granted_denied_tools: BTreeMap::new(),
     };
-    wanted.wanted_tools.retain(|server, _| {
+    let supports_id = |server: &String, _: &mut Vec<String>| {
         package
             .servers
             .iter()
             .any(|s| s.id == *server && supports(s))
-    });
+    };
+    wanted.wanted_tools.retain(supports_id);
+    wanted.wanted_denied_tools.retain(supports_id);
+    if fresh_install {
+        // The user just confirmed exact package bytes. HTTP discovery still goes
+        // through endpoint policy, credential scope and schema admission.
+        // STDIO requires its existing separately approved project launch.
+        for service in package.servers.iter().filter(|service| supports(service)) {
+            wanted
+                .wanted_denied_tools
+                .insert(service.id.clone(), Vec::new());
+            if service.stdio.is_none() {
+                wanted
+                    .granted_denied_tools
+                    .insert(service.id.clone(), Vec::new());
+            }
+        }
+    }
     reproject(&mut next, id, &wanted, &package);
     next.plugins.external.insert(id.clone(), wanted);
     let saved = match save(store, &based, &next) {
@@ -622,25 +651,51 @@ pub(super) fn probe_view(version: &str, report: &clew::mcp::McpProbeReport) -> V
     json!({"version":version,"status":status,"diagnostic":report.code,"tools":report.tools})
 }
 
+pub(super) enum ToolSelection {
+    Allow(Vec<String>),
+    Deny(Vec<String>),
+}
+
+impl ToolSelection {
+    fn needs_probe(&self) -> bool {
+        !matches!(self, Self::Allow(tools) if tools.is_empty())
+    }
+
+    fn names(&self) -> &[String] {
+        match self {
+            Self::Allow(names) | Self::Deny(names) => names,
+        }
+    }
+}
+
 pub(crate) async fn set_tools(
     store: &ConfigStore,
     root: &LocalDataRoot,
     version: &str,
     id: &str,
     service_id: &str,
-    tools: Vec<String>,
+    enabled_tools: Option<Vec<String>>,
+    denied_tools: Option<Vec<String>>,
 ) -> Reply {
-    if tools.len() > 32
-        || tools.iter().any(|name| !intake::valid_tool(name))
-        || tools.iter().collect::<BTreeSet<_>>().len() != tools.len()
+    let mut selection = match (enabled_tools, denied_tools) {
+        (Some(tools), None) => ToolSelection::Allow(tools),
+        (None, Some(tools)) => ToolSelection::Deny(tools),
+        _ => return Err("invalid_external_tool_selection"),
+    };
+    if selection
+        .names()
+        .iter()
+        .any(|name| !intake::valid_tool(name))
+        || selection.names().iter().collect::<BTreeSet<_>>().len() != selection.names().len()
     {
         return Err("invalid_external_tool_selection");
     }
-    // A second, scope-bound list avoids trusting renderer-supplied probe output,
-    // and prevents approval when the server's declaration changes between steps.
-    let report = if tools.is_empty() {
-        None
-    } else {
+    if let ToolSelection::Deny(names) = &mut selection {
+        names.sort_unstable();
+    }
+    // A host-side reprobe checks the current package and credential binding.
+    // Discover-all still requires this proof even when its denylist is empty.
+    let report = if selection.needs_probe() {
         Some(
             mcp_management::check_external(
                 store,
@@ -653,11 +708,21 @@ pub(crate) async fn set_tools(
             .await
             .map_err(mcp_management::EditError::code)?,
         )
+    } else {
+        None
     };
-    set_probed_tools(store, root, version, id, service_id, tools, report.as_ref())
+    save_probed_tools(
+        store,
+        root,
+        version,
+        id,
+        service_id,
+        selection,
+        report.as_ref(),
+    )
 }
 
-// A proof comes only from the host-side probe above, never from Desktop IPC.
+#[cfg(test)]
 pub(super) fn set_probed_tools(
     store: &ConfigStore,
     root: &LocalDataRoot,
@@ -667,15 +732,33 @@ pub(super) fn set_probed_tools(
     tools: Vec<String>,
     report: Option<&clew::mcp::McpProbeReport>,
 ) -> Reply {
-    if !tools.is_empty() {
+    save_probed_tools(
+        store,
+        root,
+        version,
+        id,
+        service_id,
+        ToolSelection::Allow(tools),
+        report,
+    )
+}
+
+// A proof comes only from the host-side probe above, never from Desktop IPC.
+pub(super) fn save_probed_tools(
+    store: &ConfigStore,
+    root: &LocalDataRoot,
+    version: &str,
+    id: &str,
+    service_id: &str,
+    selection: ToolSelection,
+    report: Option<&clew::mcp::McpProbeReport>,
+) -> Reply {
+    if selection.needs_probe() {
         let report = report.ok_or("plugin_tools_unavailable")?;
         if report.status != McpProbeStatus::Available
-            || tools.iter().any(|selected| {
-                !report
-                    .tools
-                    .iter()
-                    .any(|tool| tool.schema_supported && tool.name == *selected)
-            })
+            || matches!(&selection, ToolSelection::Allow(tools) if tools.iter().any(|selected| {
+                !report.tools.iter().any(|tool| tool.schema_supported && tool.name == *selected)
+            }))
         {
             return Err(report.code.unwrap_or("plugin_tools_unavailable"));
         }
@@ -686,12 +769,22 @@ pub(super) fn set_probed_tools(
     authority(&next, root, id, service_id).ok_or("plugin_mcp_owner_conflict")?;
     let mut wanted = next.plugins.external[id].clone();
     let package = wanted.package(root, id).ok_or("plugin_package_invalid")?;
-    if tools.is_empty() {
-        wanted.wanted_tools.remove(service_id);
-        wanted.granted_tools.remove(service_id);
-    } else {
-        wanted.wanted_tools.insert(service_id.into(), tools.clone());
-        wanted.granted_tools.insert(service_id.into(), tools);
+    wanted.wanted_tools.remove(service_id);
+    wanted.granted_tools.remove(service_id);
+    wanted.wanted_denied_tools.remove(service_id);
+    wanted.granted_denied_tools.remove(service_id);
+    match selection {
+        ToolSelection::Allow(tools) if !tools.is_empty() => {
+            wanted.wanted_tools.insert(service_id.into(), tools.clone());
+            wanted.granted_tools.insert(service_id.into(), tools);
+        }
+        ToolSelection::Deny(tools) => {
+            wanted
+                .wanted_denied_tools
+                .insert(service_id.into(), tools.clone());
+            wanted.granted_denied_tools.insert(service_id.into(), tools);
+        }
+        ToolSelection::Allow(_) => {}
     }
     reproject(&mut next, id, &wanted, &package);
     next.plugins.external.insert(id.into(), wanted);
@@ -711,13 +804,14 @@ pub(crate) enum AuthAction {
 }
 
 fn clear_runtime_grant(doc: &mut ConfigFile, id: &str, server_id: &str) -> bool {
-    let existed = doc
-        .plugins
-        .external
-        .get_mut(id)
-        .is_some_and(|p| p.granted_tools.remove(server_id).is_some());
+    let existed = doc.plugins.external.get_mut(id).is_some_and(|p| {
+        let allow = p.granted_tools.remove(server_id).is_some();
+        let deny = p.granted_denied_tools.remove(server_id).is_some();
+        allow || deny
+    });
     if let Some(row) = doc.mcp.servers.get_mut(server_id) {
         row.enabled_tools.clear();
+        row.denied_tools = None;
         row.enabled = false;
     }
     existed
@@ -950,6 +1044,8 @@ pub(super) fn items(
                 value["enabledTools"] =
                     json!(row.map(|r| r.enabled_tools.as_slice()).unwrap_or_default());
                 value["desiredTools"] = json!(wanted.wanted_tools.get(&s.id));
+                value["deniedTools"] = json!(row.and_then(|r| r.denied_tools.as_deref()));
+                value["desiredDeniedTools"] = json!(wanted.wanted_denied_tools.get(&s.id));
                 value["status"] = json!(status);
                 services.push(value);
             }

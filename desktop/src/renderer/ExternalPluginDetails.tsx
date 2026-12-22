@@ -113,11 +113,13 @@ export function ExternalDetails({
       setProbes((existing) => ({ ...existing, [server.id]: result }));
       setSelections((existing) => ({
         ...existing,
-        [server.id]: server.enabledTools.filter((name) =>
-          result.tools.some(
-            (tool) => tool.name === name && tool.schemaSupported,
+        [server.id]:
+          server.deniedTools ??
+          server.enabledTools.filter((name) =>
+            result.tools.some(
+              (tool) => tool.name === name && tool.schemaSupported,
+            ),
           ),
-        ),
       }));
       if (result.status === "needs_authorization")
         setCredentialService(server.id);
@@ -135,7 +137,9 @@ export function ExternalDetails({
           pluginNetworkFailure(result.diagnostic) ??
             message ??
             (result.tools.some((tool) => tool.schemaSupported)
-              ? "找到工具了。勾选后保存，即可允许 Agent 使用。"
+              ? server.deniedTools !== undefined
+                ? "可用工具默认启用；可以按需关闭单项工具。"
+                : "找到工具了。勾选后保存，即可允许 Agent 使用。"
               : "服务没有返回可用工具。"),
         ),
       );
@@ -150,7 +154,10 @@ export function ExternalDetails({
       setBusyOperation(undefined);
     }
   }
-  async function save(server: PackageInfo["services"][number], clear = false) {
+  async function save(
+    server: PackageInfo["services"][number],
+    action: "save" | "disable" | "enable" = "save",
+  ) {
     if (operating) return;
     setWorking(true);
     onWorking(true);
@@ -164,11 +171,17 @@ export function ExternalDetails({
         version,
         item.id,
         server.id,
-        clear ? [] : (selections[server.id] ?? []),
+        action === "disable"
+          ? []
+          : action === "enable"
+            ? { deniedTools: server.desiredDeniedTools ?? [] }
+            : server.deniedTools !== undefined
+              ? { deniedTools: selections[server.id] ?? server.deniedTools }
+              : (selections[server.id] ?? server.enabledTools),
       );
       // The parent owns the shared Desktop/TUI settings snapshot.
       update(result);
-      setNotice(st("工具白名单已保存。"));
+      setNotice(st("工具设置已保存。"));
       setProbes((before) =>
         Object.fromEntries(
           Object.entries(before).filter(([id]) => id !== server.id),
@@ -370,7 +383,11 @@ export function ExternalDetails({
         .filter((service) => !service.blockedReason)
         .map((service) => {
           const result = probes[service.id];
-          const chosen = selections[service.id] ?? [];
+          const defaultAdmission = service.deniedTools !== undefined;
+          const chosen =
+            selections[service.id] ??
+            service.deniedTools ??
+            service.enabledTools;
           const missing =
             result?.status === "available"
               ? service.enabledTools.filter(
@@ -407,7 +424,15 @@ export function ExternalDetails({
                     )}
                   </p>
                 )}
-                {service.enabledTools.length ? (
+                {defaultAdmission ? (
+                  <p className="cba-settings-row-description">
+                    {service.deniedTools?.length
+                      ? st("已排除 ") +
+                        service.deniedTools.length +
+                        st(" 项工具")
+                      : st("默认使用可用工具")}
+                  </p>
+                ) : service.enabledTools.length ? (
                   <ul className="clew-plugin-tool-tokens">
                     {service.enabledTools.map((name) => (
                       <li key={name}>
@@ -417,10 +442,15 @@ export function ExternalDetails({
                   </ul>
                 ) : (
                   <p className="cba-settings-row-description">
-                    {st("还没有允许使用的工具。先检查，再勾选需要的工具。")}
+                    {st(
+                      service.desiredDeniedTools === undefined
+                        ? "该服务的工具未启用。"
+                        : "等待本机确认后使用可用工具。",
+                    )}
                   </p>
                 )}
-                {!!service.desiredTools?.length &&
+                {!defaultAdmission &&
+                  !!service.desiredTools?.length &&
                   !service.enabledTools.length && (
                     <p className="cba-settings-row-description">
                       {st("上次确认过，当前尚未启用：")}{" "}
@@ -447,25 +477,30 @@ export function ExternalDetails({
                 )}
                 {result?.tools.length ? (
                   <fieldset className="clew-plugin-option" disabled={operating}>
-                    <legend>{st("选择允许的工具")}</legend>
+                    <legend>
+                      {defaultAdmission ? st("可用工具") : st("选择允许的工具")}
+                    </legend>
                     <div className="clew-plugin-external-tools">
                       {result.tools.map((tool) => (
                         <label key={tool.name}>
                           <input
                             type="checkbox"
-                            checked={chosen.includes(tool.name)}
-                            disabled={
-                              !tool.schemaSupported ||
-                              (chosen.length >= 32 &&
-                                !chosen.includes(tool.name))
+                            checked={
+                              tool.schemaSupported &&
+                              (defaultAdmission
+                                ? !chosen.includes(tool.name)
+                                : chosen.includes(tool.name))
                             }
+                            disabled={!tool.schemaSupported}
                             onChange={(event) => {
-                              const next = event.currentTarget.checked
-                                ? [...chosen, tool.name]
-                                : chosen.filter((name) => name !== tool.name);
+                              const enabled = event.currentTarget.checked;
+                              const next = new Set(chosen);
+                              if (enabled === defaultAdmission)
+                                next.delete(tool.name);
+                              else next.add(tool.name);
                               setSelections((items) => ({
                                 ...items,
-                                [service.id]: next,
+                                [service.id]: [...next],
                               }));
                             }}
                           />
@@ -612,14 +647,24 @@ export function ExternalDetails({
                     </div>
                   )}
                 <div className="clew-plugin-actions">
-                  {service.enabledTools.length > 0 && (
+                  {(defaultAdmission || service.enabledTools.length > 0) && (
                     <button
                       type="button"
                       className="cba-settings-secondary"
                       disabled={operating}
-                      onClick={() => void save(service, true)}
+                      onClick={() => void save(service, "disable")}
                     >
                       {st("停用所有工具")}
+                    </button>
+                  )}
+                  {!defaultAdmission && !service.enabledTools.length && (
+                    <button
+                      type="button"
+                      className="cba-settings-secondary"
+                      disabled={!enabled || operating}
+                      onClick={() => void save(service, "enable")}
+                    >
+                      {st("默认使用可用工具")}
                     </button>
                   )}
                   <button
@@ -650,7 +695,9 @@ export function ExternalDetails({
                       {st(
                         busyId === service.id && busyOperation === "save"
                           ? "正在保存…"
-                          : "保存所选工具",
+                          : defaultAdmission
+                            ? "保存工具"
+                            : "保存所选工具",
                       )}
                     </button>
                   ) : null}

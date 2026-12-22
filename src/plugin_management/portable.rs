@@ -51,7 +51,18 @@ fn transferable(doc: &ConfigFile) -> Result<PortableFile, &'static str> {
             .map(|(id, tools)| PortableToolSelection {
                 server_id: id.clone(),
                 enabled_tools: tools.clone(),
+                denied_tools: None,
             })
+            .chain(
+                wanted
+                    .wanted_denied_tools
+                    .iter()
+                    .map(|(id, names)| PortableToolSelection {
+                        server_id: id.clone(),
+                        enabled_tools: Vec::new(),
+                        denied_tools: Some(names.clone()),
+                    }),
+            )
             .collect();
         rows.push(PortablePlugin::External {
             id: id.clone(),
@@ -153,6 +164,8 @@ enum Field {
     Toolsets,
     WantedTools,
     LocalTools,
+    WantedDeniedTools,
+    LocalDeniedTools,
     BuiltinTools,
 }
 
@@ -194,7 +207,11 @@ fn add_detail(
 ) {
     if matches!(
         field,
-        Field::WantedTools | Field::LocalTools | Field::BuiltinTools
+        Field::WantedTools
+            | Field::LocalTools
+            | Field::WantedDeniedTools
+            | Field::LocalDeniedTools
+            | Field::BuiltinTools
     ) {
         for value in [&mut before, &mut after] {
             if let Some(DetailValue::Names(names)) = value {
@@ -437,8 +454,14 @@ fn preview_row(
                 }
                 let servers = old
                     .into_iter()
-                    .flat_map(|p| p.wanted_tools.keys().chain(p.granted_tools.keys()))
+                    .flat_map(|p| {
+                        p.wanted_tools
+                            .keys()
+                            .chain(p.granted_tools.keys())
+                            .chain(p.wanted_denied_tools.keys())
+                    })
                     .chain(next.wanted_tools.keys())
+                    .chain(next.wanted_denied_tools.keys())
                     .collect::<BTreeSet<_>>();
                 let mut requires_confirmation = false;
                 for server in servers {
@@ -447,20 +470,25 @@ fn preview_row(
                         .cloned()
                         .unwrap_or_default();
                     let new_wanted = next.wanted_tools.get(server).cloned().unwrap_or_default();
+                    let old_denied = old.and_then(|p| p.wanted_denied_tools.get(server)).cloned();
+                    let new_denied = next.wanted_denied_tools.get(server).cloned();
                     let local = |doc: &ConfigFile| {
                         doc.mcp
                             .servers
                             .get(server)
                             .filter(|r| r.enabled)
                             .and_then(|_| external::authority(doc, root, id, server))
-                            .map(|r| r.enabled_tools.clone())
+                            .map(|r| (r.enabled_tools.clone(), r.denied_tools.clone()))
                             .unwrap_or_default()
                     };
-                    let old_local = local(original);
-                    let new_local = local(projected);
+                    let (old_local, old_local_denied) = local(original);
+                    let (new_local, new_local_denied) = local(projected);
                     requires_confirmation |=
-                        new_wanted.iter().any(|tool| !new_local.contains(tool));
-                    if !new_local.is_empty() {
+                        new_wanted.iter().any(|tool| !new_local.contains(tool))
+                            || new_denied
+                                .as_ref()
+                                .is_some_and(|wanted| new_local_denied.as_ref() != Some(wanted));
+                    if !new_local.is_empty() || new_local_denied.is_some() {
                         let mcp = &projected.mcp.servers[server];
                         let missing = match &mcp.transport {
                             McpTransport::OAuthHttp(_)
@@ -500,6 +528,20 @@ fn preview_row(
                         Some(DetailValue::Names(old_local)),
                         Some(DetailValue::Names(new_local)),
                     );
+                    add_detail(
+                        &mut details,
+                        Field::WantedDeniedTools,
+                        Some(server),
+                        old_denied.map(DetailValue::Names),
+                        new_denied.map(DetailValue::Names),
+                    );
+                    add_detail(
+                        &mut details,
+                        Field::LocalDeniedTools,
+                        Some(server),
+                        old_local_denied.map(DetailValue::Names),
+                        new_local_denied.map(DetailValue::Names),
+                    );
                 }
                 if *enabled && requires_confirmation {
                     prerequisites.push(Prerequisite::LocalToolConfirmation);
@@ -538,10 +580,15 @@ fn merge_external(
     source: PortableSource,
     tools: Vec<PortableToolSelection>,
 ) {
-    let wanted_tools: BTreeMap<_, _> = tools
-        .into_iter()
-        .map(|row| (row.server_id, row.enabled_tools))
-        .collect();
+    let mut wanted_tools = BTreeMap::new();
+    let mut wanted_denied_tools = BTreeMap::new();
+    for selection in tools {
+        if let Some(denied) = selection.denied_tools {
+            wanted_denied_tools.insert(selection.server_id, denied);
+        } else {
+            wanted_tools.insert(selection.server_id, selection.enabled_tools);
+        }
+    }
     let old = doc.plugins.external.get(&id).cloned();
     let digest = source.digest().to_owned();
     let origin = match source {
@@ -557,6 +604,8 @@ fn merge_external(
         materialized: false,
         wanted_tools,
         granted_tools: BTreeMap::new(),
+        wanted_denied_tools,
+        granted_denied_tools: BTreeMap::new(),
     };
     if let Some(old) = old {
         if old.digest == wanted.digest {
@@ -576,6 +625,13 @@ fn merge_external(
                     if !keep.is_empty() {
                         wanted.granted_tools.insert(server.clone(), keep);
                     }
+                }
+            }
+            for (server, denied) in &wanted.wanted_denied_tools {
+                if old.granted_denied_tools.get(server) == Some(denied) {
+                    wanted
+                        .granted_denied_tools
+                        .insert(server.clone(), denied.clone());
                 }
             }
             if let Some(package) = wanted.package(root, &id) {

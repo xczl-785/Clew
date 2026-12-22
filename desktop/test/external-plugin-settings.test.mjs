@@ -526,16 +526,25 @@ test("local probes and grants require native launch review in the registered pro
   const args = ["abc", "rev1", data.id, "script"];
   await handlers.pluginsExternalProbe(...args);
   await handlers.pluginsExternalSetTools(...args, ["read"]);
+  await assert.rejects(
+    handlers.pluginsExternalSetTools(undefined, "rev1", data.id, "script", {
+      deniedTools: [],
+    }),
+    /mcp_project_required/,
+  );
+  await handlers.pluginsExternalSetTools(...args, { deniedTools: [] });
   assert.deepEqual(
     sent.map((row) => row.repo),
-    [repo, repo],
+    [repo, repo, repo],
   );
   assert.deepEqual(
     prompts.map((row) => row[1]),
-    ["stdio", "stdio"],
+    ["stdio", "stdio", "stdio"],
   );
   assert.match(prompts[0][2], /sample.*--demo.*sub.*DEMO/s);
   assert.match(prompts[1][2], /read/);
+  assert.match(prompts[2][2], /默认准入发现并验证通过的工具/);
+  assert.deepEqual(sent[2].deniedTools, []);
   for (const accept of [false, true]) {
     repo = "/repo";
     const other = fixture({
@@ -554,4 +563,68 @@ test("local probes and grants require native launch review in the registered pro
       accept ? /mcp_project_required/ : /confirmation_cancelled/,
     );
   }
+});
+
+test("default tool policy preserves an explicit empty deny set and accepts over 32 excluded names", async () => {
+  const { handlers, calls, prompts } = fixture();
+  for (const deniedTools of [
+    [],
+    Array.from({ length: 40 }, (_, i) => "excluded_" + i),
+  ]) {
+    await handlers.pluginsExternalSetTools("abc", "rev1", data.id, "weather", {
+      deniedTools,
+    });
+    assert.deepEqual(calls.at(-1).deniedTools, deniedTools);
+    assert.equal(Object.hasOwn(calls.at(-1), "enabledTools"), false);
+  }
+  assert.equal(prompts.length, 2);
+  for (const invalid of [
+    { deniedTools: ["*"] },
+    { deniedTools: ["x", "x"] },
+    { deniedTools: [], enabledTools: [] },
+  ]) {
+    await assert.rejects(async () =>
+      handlers.pluginsExternalSetTools(
+        "abc",
+        "rev1",
+        data.id,
+        "weather",
+        invalid,
+      ),
+    );
+  }
+  await handlers.pluginsExternalSetTools("abc", "rev1", data.id, "weather", []);
+  assert.deepEqual(calls.at(-1).enabledTools, []);
+  assert.equal(Object.hasOwn(calls.at(-1), "deniedTools"), false);
+});
+
+test("external policy snapshot distinguishes inactive, default, and intended-only grants", () => {
+  const item = visibleExternalPackage({
+    ...data,
+    services: [
+      {
+        ...data.services[0],
+        id: "inactive",
+        deniedTools: null,
+        desiredDeniedTools: null,
+      },
+      {
+        ...data.services[0],
+        id: "default",
+        deniedTools: [],
+        desiredDeniedTools: [],
+      },
+      {
+        ...data.services[0],
+        id: "pending",
+        deniedTools: null,
+        desiredDeniedTools: ["private_read"],
+      },
+    ],
+  });
+  assert.equal(Object.hasOwn(item.services[0], "deniedTools"), false);
+  assert.deepEqual(item.services[1].deniedTools, []);
+  assert.equal(Object.hasOwn(item.services[2], "deniedTools"), false);
+  assert.deepEqual(item.services[2].desiredDeniedTools, ["private_read"]);
+  assert.doesNotMatch(JSON.stringify(item), /NATIVE_SECRET_NEVER_VISIBLE/);
 });

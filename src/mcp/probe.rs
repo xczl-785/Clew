@@ -259,6 +259,7 @@ mod external_tests {
     fn fixed_proxy_profile_requires_builtin_owner_identity_and_exact_endpoint() {
         let catalog = crate::plugins::by_id("context7").unwrap();
         let build = |owner, url: &str| McpServerConfig {
+            denied_tools: None,
             owner,
             enabled: true,
             transport: McpTransport::StreamableHttp,
@@ -302,6 +303,7 @@ mod external_tests {
     #[test]
     fn external_destination_is_https_public_by_construction_even_for_a_disabled_probe() {
         let mut row = McpServerConfig {
+            denied_tools: None,
             owner: McpOwner::ExternalPlugin("catalog-reader".into()),
             enabled: false,
             transport: McpTransport::StreamableHttp,

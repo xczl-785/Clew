@@ -40,7 +40,6 @@ type AuthorizationActions = {
 export const stdioProjectRequired =
   "本地 STDIO MCP 服务需要已登记的项目作为工作目录。请在工作台通过「打开文件夹」登记项目后重试。";
 
-const toolLimit = 32;
 const transportName = (t: Server["transport"]) =>
   t === "guided_cli"
     ? st("本机命令行")
@@ -637,16 +636,19 @@ function ServerDetails({
   const [view, setView] = useState<"details" | "remove">("details");
   const resourceHelp = useId();
   const resources = resourceCapability(report);
+  const defaultAdmission = server.deniedTools !== undefined;
+  const configuredNames = server.deniedTools ?? server.enabledTools;
   const lastResourceGrant =
-    server.enabled && server.allowResources && !server.enabledTools.length;
+    server.enabled &&
+    !defaultAdmission &&
+    server.allowResources &&
+    !server.enabledTools.length;
   const authorization = savedAuthorization(server);
   const loginAttempt =
     authorizationActions.attempt?.id === server.id
       ? authorizationActions.attempt
       : undefined;
-  const [selection, setSelection] = useState(
-    () => new Set(server.enabledTools),
-  );
+  const [selection, setSelection] = useState(() => new Set(configuredNames));
   useEffect(() => {
     const eligible = new Set(
       report?.status === "available"
@@ -655,25 +657,26 @@ function ServerDetails({
             .map((tool) => tool.name)
         : [],
     );
-    const saved = new Set(server.enabledTools);
+    const saved = new Set(configuredNames);
     setSelection(
       (before) =>
         new Set(
           [...before].filter((name) => saved.has(name) || eligible.has(name)),
         ),
     );
-  }, [report, server.enabledTools]);
+  }, [report, configuredNames]);
   const tools = report?.status === "available" ? report.tools : [];
   const discovered = new Map(tools.map((tool) => [tool.name, tool]));
   const choices = [
     ...tools.map((tool) => tool.name),
-    ...server.enabledTools.filter((name) => !discovered.has(name)),
+    ...configuredNames.filter((name) => !discovered.has(name)),
   ];
   const changed =
-    selection.size !== server.enabledTools.length ||
-    server.enabledTools.some((name) => !selection.has(name));
+    selection.size !== configuredNames.length ||
+    configuredNames.some((name) => !selection.has(name));
   const clearingLastGrant =
     server.enabled &&
+    !defaultAdmission &&
     !selection.size &&
     !(server.allowResources && resources === "advertised");
 
@@ -799,8 +802,10 @@ function ServerDetails({
               <legend className="cba-settings-sr">{st("允许的工具")}</legend>
               {choices.map((name) => {
                 const tool = discovered.get(name);
-                const selected = selection.has(name);
                 const unavailable = !tool?.schemaSupported;
+                const selected = defaultAdmission
+                  ? !selection.has(name) && !unavailable
+                  : selection.has(name);
                 return (
                   <label className="cba-mcp-tool" key={name}>
                     <span>
@@ -821,16 +826,17 @@ function ServerDetails({
                       data-testid={"mcp-tool-" + name}
                       checked={selected}
                       disabled={
-                        !selected &&
-                        (unavailable || selection.size >= toolLimit)
+                        unavailable && !selected && !selection.has(name)
                       }
-                      onChange={() =>
+                      onChange={(event) => {
+                        const enabled = event.currentTarget.checked;
                         setSelection((before) => {
                           const next = new Set(before);
-                          if (!next.delete(name)) next.add(name);
+                          if (enabled === defaultAdmission) next.delete(name);
+                          else next.add(name);
                           return next;
-                        })
-                      }
+                        });
+                      }}
                     />
                   </label>
                 );
@@ -839,10 +845,8 @@ function ServerDetails({
             <p className="cba-mcp-note">
               {clearingLastGrant
                 ? st("请先停用服务，再清空最后的工具许可。")
-                : st("已选 ") +
+                : (defaultAdmission ? st("已排除 ") : st("已选 ")) +
                   selection.size +
-                  " / " +
-                  toolLimit +
                   st("。调用时按会话权限和工具规则处理。")}
             </p>
           </>
@@ -931,6 +935,18 @@ function ServerDetails({
             >
               {st("移除服务")}
             </button>
+            {!defaultAdmission && !server.enabledTools.length && (
+              <button
+                type="button"
+                className="cba-settings-secondary"
+                disabled={working}
+                onClick={() =>
+                  write({ action: "update", id: server.id, deniedTools: [] })
+                }
+              >
+                {st("默认使用可用工具")}
+              </button>
+            )}
             {choices.length > 0 && (
               <button
                 type="button"
@@ -941,7 +957,9 @@ function ServerDetails({
                   write({
                     action: "update",
                     id: server.id,
-                    enabledTools: [...selection],
+                    ...(defaultAdmission
+                      ? { deniedTools: [...selection] }
+                      : { enabledTools: [...selection] }),
                   })
                 }
               >
@@ -1405,6 +1423,7 @@ export function McpSettingsPane({
                 loginAttempt?.id === server.id ? loginAttempt : undefined;
               const needsSetup =
                 !server.enabled &&
+                server.deniedTools === undefined &&
                 !server.enabledTools.length &&
                 !allowResourceOnly;
               const description = "cba-mcp-status-" + server.id;
@@ -1419,7 +1438,13 @@ export function McpSettingsPane({
                   ),
                 );
               else summaryParts.push(st("已停用"));
-              if (server.enabledTools.length)
+              if (server.deniedTools !== undefined)
+                summaryParts.push(
+                  server.deniedTools.length
+                    ? st("已排除 ") + server.deniedTools.length + st(" 项工具")
+                    : st("默认使用可用工具"),
+                );
+              else if (server.enabledTools.length)
                 summaryParts.push(
                   "" + server.enabledTools.length + st(" 项工具"),
                 );

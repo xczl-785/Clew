@@ -223,8 +223,8 @@ can be used even while the plugin's connector has not been configured.
 For STDIO, use an absolute path to an already installed program, literal
 non-secret arguments, an optional project-relative working directory and
 optional environment names mapped to themselves (for example `"KEY":"${KEY}"`).
-Select a registered project. Test Connection and saving a nonempty tool
-selection both launch the program after native confirmation of the project,
+Select a registered project. Test Connection and saving a tool policy that
+admits discovery both launch the program after native confirmation of the project,
 program, arguments, directory and environment names. Tool grants apply across
 projects under each session's own execution permissions. Installation alone
 never launches the program. Reinstall previously blocked packages from source
@@ -233,19 +233,23 @@ to recover declarations omitted by older installations.
 Remote services require public HTTPS Streamable HTTP. Legacy SSE and
 unsupported custom headers remain blocked. Authentication requirements
 for a supported endpoint are determined during connection. Test Connection only
-negotiates and lists tools. Select and confirm individual tools before any enter
-the runtime; a tool list is never granted by the package itself. The application
-keeps credentials in the protected local path; for endpoints that require it,
-choose the existing OAuth browser flow or provide a token in the protected
-credential input. Neither setup nor a plugin allowlist bypasses per-call tool approval.
+negotiates and lists tools. On a fresh, explicitly confirmed install, supported HTTP
+services admit usable tools from their verified live catalog by default, with
+individual opt-outs. Previously saved named selections keep their exact scope.
+A package replacement, credential change or portable restore does not grant
+tools automatically. Recheck the connection and save a policy to resume access.
+The application keeps credentials in the protected local path; for endpoints
+that require it, choose the existing OAuth browser flow or provide a token in
+the protected credential input. Neither discovery nor tool selection bypasses
+per-call approval.
 HTTP runtime connections do not change the Shell sandbox network policy. Disable or uninstall applies to the
 plugin's own services and Skill mounts, not to matching manual entries.
 
 ## Move desired state between devices
 
 **Export desired state** writes a versioned JSON file with installed plugin
-identities, enabled settings, closed non-sensitive options and named tool
-selections. GitHub packages preserve their repository and pinned commit plus
+identities, enabled settings, closed non-sensitive options and tool browse
+policies. GitHub packages preserve their repository and pinned commit plus
 digest. Local packages preserve only their content digest, not the source
 path. API keys, PATs, OAuth tokens, credential references, file paths and CLI
 check receipts do not travel with it.
@@ -253,14 +257,14 @@ check receipts do not travel with it.
 **Import desired state** uses the same merge plan for preview and confirmation.
 The preview lists additions, updates, unchanged entries and conflicts, with
 before/after values for service selection, read/write controls, toolsets and
-tool allowlists. It distinguishes requested settings from missing local packages,
+tool policies. It distinguishes requested settings from missing local packages,
 credentials, scope evidence and tool approval. Confirm against the same
 configuration revision. Import neither removes absent entries nor overwrites
 a manual MCP service. An external plugin whose package is not on this device
 shows a restore action rather than claiming that no MCP services or Skills
-were declared. Imported external tool selections are a proposed
-allowlist: they do not become locally authorized tools without discovery and
-confirmation. For a local package, select the copied directory with the matching
+were declared. Imported external tool selections are intent only: a list of
+exclusions does not grant discover-all on a receiving machine or widen an
+existing local grant without discovery and confirmation. For a local package, select the copied directory with the matching
 digest; for a GitHub package, restore the locked commit explicitly. Import
 itself never contacts the network. No account, cloud synchronization or
 background updates are required.

@@ -81,6 +81,14 @@ cli-mcp-list-entry =
         [allowed] allowed in configuration
        *[denied] denied in configuration
     }
+cli-mcp-list-discovery =
+    { $id } ({ $transport }) · { $destination } · { $state ->
+        [enabled] enabled
+       *[disabled] disabled
+    } · not checked · eligible tools discovered automatically ({ $count } excluded) · resource access: { $resources ->
+        [allowed] allowed in configuration
+       *[denied] denied in configuration
+    }
 cli-mcp-cancel-handler-unavailable = Could not set up cancellation. The MCP check did not start.
 cli-mcp-check-summary =
     Check: { $status ->

@@ -74,9 +74,9 @@ async fn reload_recovers_only_the_missing_service_and_never_replays_a_call() {
 }
 
 #[tokio::test]
-async fn reload_reserves_live_budget_and_reconsiders_exclusions_only_on_change() {
+async fn reload_indexes_large_default_catalogs_and_respects_explicit_exclusion() {
     let listings = Arc::new(AtomicUsize::new(0));
-    let names = (0..32).map(|i| format!("tool{i}")).collect::<Vec<_>>();
+    let names = (0..80).map(|i| format!("tool{i}")).collect::<Vec<_>>();
     let (config, _, server) = fixture({
         let listings = listings.clone();
         let tools = names
@@ -100,7 +100,8 @@ async fn reload_reserves_live_budget_and_reconsiders_exclusions_only_on_change()
     })
     .await;
     let mut row = config.servers["fixture"].clone();
-    row.enabled_tools = names;
+    row.enabled_tools.clear();
+    row.denied_tools = Some(vec!["tool79".into()]);
     let saved = Arc::new(Mutex::new(McpConfig {
         servers: BTreeMap::from([("a".into(), row.clone()), ("b".into(), row.clone())]),
     }));
@@ -114,17 +115,14 @@ async fn reload_reserves_live_budget_and_reconsiders_exclusions_only_on_change()
     let cancel = TurnCancellation::new();
     let reload = || owner.reload(&source, &broker, version, &cancel);
     reload().await;
-    assert_eq!(owner.specifications().len(), 64);
+    assert_eq!(owner.specifications().len(), 158);
     let old = owner.resolve("mcp__a__tool0").unwrap();
     saved.lock().unwrap().servers.insert("c".into(), row);
     reload().await;
-    assert_eq!(owner.specifications().len(), 64);
-    assert_eq!(
-        owner.runtime_status(&source),
-        McpRuntimeStatus::Partial {
-            server_errors: BTreeMap::from([("c".into(), McpError::CatalogBudget.code())])
-        }
-    );
+    assert_eq!(owner.specifications().len(), 237);
+    assert!(owner.resolve("mcp__c__tool78").is_some());
+    assert!(owner.resolve("mcp__c__tool79").is_none());
+    assert_eq!(owner.runtime_status(&source), McpRuntimeStatus::Ready);
     reload().await;
     assert_eq!(listings.load(Ordering::SeqCst), 3);
     saved.lock().unwrap().servers.remove("b");
@@ -132,7 +130,7 @@ async fn reload_reserves_live_budget_and_reconsiders_exclusions_only_on_change()
     assert!(owner.resolve("mcp__c__tool0").is_some());
     assert!(owner.bound_connection(&old).is_some());
     assert_eq!(owner.runtime_status(&source), McpRuntimeStatus::Ready);
-    assert_eq!(listings.load(Ordering::SeqCst), 4);
+    assert_eq!(listings.load(Ordering::SeqCst), 3);
     owner.shutdown().await;
     server.abort();
 }

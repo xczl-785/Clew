@@ -1498,12 +1498,13 @@ impl ToolExecutor for ToolRegistry {
                     .map(|entry| (entry.server.clone(), entry)),
             );
         }
-        entries.extend(
-            owner
-                .service_directory()
-                .into_iter()
-                .map(|entry| (entry.server.clone(), entry)),
-        );
+        // A checked sign-in hint is more specific than a generic result,
+        // but live tools or a specific discovery status take precedence.
+        for entry in owner.service_directory() {
+            if !entry.is_unspecific() || !entries.contains_key(&entry.server) {
+                entries.insert(entry.server.clone(), entry);
+            }
+        }
         entries.into_values().collect()
     }
 

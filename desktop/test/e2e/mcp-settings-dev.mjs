@@ -227,10 +227,11 @@ try {
   const row = by("mcp-server-desktop-qa");
   await row.waitFor();
   assert.equal(f.counts.hello, 0);
-  assert.equal(savedServers()[0].enabled, false);
+  assert.equal(savedServers()[0].enabled, true);
+  assert.deepEqual(savedServers()[0].deniedTools, []);
   assert.deepEqual(savedServers()[0].enabledTools, []);
   mark(
-    "isolated Dev and in-pane settings editor; save disabled and no connection",
+    "isolated Dev and in-pane settings editor; HTTP add enables default tool discovery without opening a connection",
   );
 
   await row.getByTestId("mcp-details").click();
@@ -245,7 +246,7 @@ try {
       "private-fixture-probe-detail",
     ),
   );
-  assert.deepEqual(savedServers()[0].enabledTools, []);
+  assert.deepEqual(savedServers()[0].deniedTools, []);
   await by("mcp-check").click();
   await by("mcp-tool-numbered_receipt").waitFor();
   if (process.env.CLEW_QA_RESOURCE_SETTINGS === "1") {
@@ -256,20 +257,26 @@ try {
   assert.equal(f.counts.hello, 2);
   assert.equal(f.counts.call, 0);
   assert.equal(f.counts.delete, 1);
-  await by("mcp-tool-numbered_receipt").check();
+  const receiptTool = by("mcp-tool-numbered_receipt");
+  assert.equal(await receiptTool.isChecked(), true);
+  await receiptTool.uncheck();
   await by("mcp-save-tools").click();
   await eventually(
-    () => savedServers()[0].enabledTools.includes("numbered_receipt"),
-    "GUI didn't persist tool selection",
+    () => savedServers()[0].deniedTools.includes("numbered_receipt"),
+    "GUI didn't persist the tool exclusion",
   );
-  await by("mcp-enabled-desktop-qa").click();
+  await row.getByTestId("mcp-details").click();
+  assert.equal(await receiptTool.isChecked(), false);
+  await receiptTool.check();
+  await by("mcp-save-tools").click();
   await eventually(
-    () => savedServers()[0].enabled,
-    "GUI didn't persist enable",
+    () => savedServers()[0].deniedTools.length === 0,
+    "GUI didn't save removing the tool exclusion",
   );
+  assert.equal(savedServers()[0].enabled, true);
   assert.equal(f.counts.hello, 2);
   mark(
-    "failed discovery stays retryable and private; actual check/close writes no tools, selection/enable share the CLI config",
+    "failed discovery stays retryable and private; available tool is on without a grant edit, individual exclusion and re-enable share the CLI config",
   );
 
   await row.getByTestId("mcp-details").click();
@@ -281,6 +288,7 @@ try {
       "second actual catalog request didn't arrive",
     );
     cli(["add", "live-cli-qa", "--url", f.origin + "/other"]);
+    cli(["disable", "live-cli-qa"]);
   } finally {
     releaseList();
   }
@@ -465,7 +473,8 @@ try {
     await oauth.waitFor();
     const saved = savedServers().find((entry) => entry.id === id);
     assert.equal(saved.transport, "streamable_http");
-    assert.equal(saved.enabled, false);
+    assert.equal(saved.enabled, true);
+    assert.deepEqual(saved.deniedTools, []);
     assert.equal(saved.authorization, "signedOut");
     await oauth.getByTestId("mcp-authenticate-" + id).waitFor();
     await shot("09-oauth-ready-to-auth");
@@ -476,7 +485,7 @@ try {
       .waitFor();
     assert.equal(f.counts.hello, helloBefore);
     mark(
-      "native OAuth settings saved stopped; local signed-out/needs-authorization, no login, browser or native vault invoked",
+      "native OAuth HTTP settings saved enabled but still signed out; no authentication, browser or native vault invoked",
     );
   }
   if (process.env.CLEW_QA_RESOURCE_SETTINGS === "1") {
@@ -492,8 +501,16 @@ try {
     const toggle = by("mcp-enabled-" + id);
     await entry.waitFor();
     assert.equal(saved().allowResources, false);
+    assert.equal(saved().enabled, true);
+    // Explicitly lock this fixture to resource-only mode; a new HTTP service
+    // otherwise grants discovery by default.
+    cli(["disable", id]);
+    cli(["set-tools", id, "--clear"]);
+    await eventually(
+      async () => !(await toggle.isEnabled()),
+      "resource-only policy was not reloaded",
+    );
     assert.equal(saved().enabled, false);
-    assert(!(await toggle.isEnabled()), "not granted yet");
     await entry.getByTestId("mcp-details").click();
     const grant = by("mcp-allow-resources");
     const capability = by("mcp-resource-capability");

@@ -3,6 +3,7 @@ use super::{ToolExecutionKind, ToolResult, ToolSpec, failure};
 use crate::mcp::McpToolSnapshot;
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::BTreeSet;
 
 pub const NAME: &str = "tool_search";
 pub(crate) const DIRECT_THRESHOLD: usize = 24;
@@ -32,33 +33,54 @@ fn terms(input: &str) -> impl Iterator<Item = &str> {
         .filter(|piece| !piece.is_empty())
 }
 
+fn score(
+    query: &str,
+    requested: &BTreeSet<&str>,
+    alias: &str,
+    raw: &str,
+    service: &str,
+    original_description: &str,
+) -> Option<(bool, usize)> {
+    let alias = alias.to_lowercase();
+    let raw = raw.to_lowercase();
+    let service = service.to_lowercase();
+    let canonical = format!("{service}__{raw}");
+    let qualified = format!("mcp__{canonical}");
+    let exact = [alias.as_str(), raw.as_str(), &canonical, &qualified].contains(&query);
+    // Keep the full alias for exact matches. Its synthetic namespace must not
+    // turn "mcp" into a keyword hit on every unrelated tool.
+    let searchable_alias = alias.strip_prefix("mcp__").unwrap_or(&alias);
+    let names = terms(searchable_alias)
+        .chain(terms(&raw))
+        .chain(terms(&service))
+        .collect::<BTreeSet<_>>();
+    let metadata = original_description.to_lowercase();
+    let descriptions = terms(&metadata).collect::<BTreeSet<_>>();
+    let score = requested
+        .iter()
+        .map(|term| {
+            4 * usize::from(names.contains(term)) + usize::from(descriptions.contains(term))
+        })
+        .sum::<usize>();
+    (exact || score > 0).then_some((exact, score))
+}
+
 fn ranked(query: &str, catalog: &[McpToolSnapshot]) -> Vec<(usize, bool, usize)> {
     let query = query.to_lowercase();
-    let requested = terms(&query).collect::<std::collections::BTreeSet<_>>();
+    let requested = terms(&query).collect::<BTreeSet<_>>();
     let mut hits: Vec<_> = catalog
         .iter()
         .enumerate()
         .filter_map(|(i, tool)| {
-            let alias = tool.alias().to_lowercase();
-            let raw = tool.tool_name().to_lowercase();
-            let service = tool.server_id().to_lowercase();
-            let canonical = format!("{service}__{raw}");
-            let qualified = format!("mcp__{canonical}");
-            let exact =
-                [alias.as_str(), raw.as_str(), &canonical, &qualified].contains(&query.as_str());
-            let metadata = tool.specification().description().to_lowercase();
-            let names = terms(&alias)
-                .chain(terms(&raw))
-                .chain(terms(&service))
-                .collect::<std::collections::BTreeSet<_>>();
-            let descriptions = terms(&metadata).collect::<std::collections::BTreeSet<_>>();
-            let score = requested
-                .iter()
-                .map(|term| {
-                    4 * usize::from(names.contains(term)) + usize::from(descriptions.contains(term))
-                })
-                .sum::<usize>();
-            (exact || score > 0).then_some((i, exact, score))
+            score(
+                &query,
+                &requested,
+                tool.alias(),
+                tool.tool_name(),
+                tool.server_id(),
+                tool.original_description(),
+            )
+            .map(|(exact, score)| (i, exact, score))
         })
         .collect();
     hits.sort_by(|a, b| {
@@ -120,4 +142,50 @@ pub(super) fn search(
         "scope":"Only MCP tools currently available to this session were searched."})
         .to_string(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keywords_exclude_host_boilerplate_but_preserve_real_fields_and_exact_names() {
+        let lookup = |query: &str, description: &str| {
+            score(
+                query,
+                &terms(query).collect(),
+                "mcp__github__list_issues",
+                "list_issues",
+                "github",
+                description,
+            )
+        };
+        for host_word in [
+            "external",
+            "mcp",
+            "service",
+            "tool",
+            "untrusted",
+            "instructions",
+        ] {
+            assert_eq!(lookup(host_word, "Find stalled pull requests"), None);
+        }
+        assert_eq!(
+            lookup("stalled", "Find stalled pull requests"),
+            Some((false, 1))
+        );
+        assert_eq!(lookup("github issues", ""), Some((false, 8)));
+        // The word is still a legitimate match when the provider supplied it.
+        assert_eq!(
+            lookup("service", "Service-specific reports"),
+            Some((false, 1))
+        );
+        for exact in [
+            "mcp__github__list_issues",
+            "github__list_issues",
+            "list_issues",
+        ] {
+            assert!(lookup(exact, "").unwrap().0, "{exact}");
+        }
+    }
 }

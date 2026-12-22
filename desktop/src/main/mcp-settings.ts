@@ -89,7 +89,9 @@ function boolean(value: unknown): boolean {
   return value;
 }
 function tools(value: unknown): string[] {
-  return list(value, 32, toolName);
+  const checked = list(value, null, toolName);
+  if (new Set(checked).size !== checked.length) throw invalid();
+  return checked;
 }
 function toolName(value: unknown) {
   if (typeof value !== "string" || !/^[A-Za-z0-9_.-]{1,128}$/.test(value))
@@ -159,12 +161,15 @@ export function checkedMcpEdit(raw: unknown): McpEdit {
         "id",
         "destination",
         "enabledTools",
+        "deniedTools",
         "allowResources",
       ]);
       if (
-        v.destination === undefined &&
-        v.enabledTools === undefined &&
-        v.allowResources === undefined
+        (v.enabledTools !== undefined && v.deniedTools !== undefined) ||
+        (v.destination === undefined &&
+          v.enabledTools === undefined &&
+          v.deniedTools === undefined &&
+          v.allowResources === undefined)
       )
         throw invalid();
       return {
@@ -174,6 +179,9 @@ export function checkedMcpEdit(raw: unknown): McpEdit {
           v.destination === undefined ? undefined : destination(v.destination),
         enabledTools:
           v.enabledTools === undefined ? undefined : tools(v.enabledTools),
+        ...(v.deniedTools === undefined
+          ? {}
+          : { deniedTools: tools(v.deniedTools) }),
         allowResources:
           v.allowResources === undefined
             ? undefined
@@ -208,6 +216,9 @@ function visibleSnapshot(raw: unknown): McpSettings {
           transport: row.transport,
           enabled: boolean(row.enabled),
           enabledTools: tools(row.enabledTools),
+          ...(row.deniedTools == null
+            ? {}
+            : { deniedTools: tools(row.deniedTools) }),
           allowResources: boolean(row.allowResources),
         };
         if (row.owner !== undefined) {
@@ -544,7 +555,11 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
         const state = await saved(version, edit.id);
         assertOwner(owner);
         if (!state.enabled && state.transport === "stdio") {
-          if (!state.enabledTools.length && !state.allowResources)
+          if (
+            state.deniedTools === undefined &&
+            !state.enabledTools.length &&
+            !state.allowResources
+          )
             throw Error("mcp_tools_required");
           if (typeof projectId !== "string")
             throw Error("mcp_project_required");

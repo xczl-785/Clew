@@ -191,6 +191,7 @@ mod tests {
         let source = McpToolSnapshot(Arc::new(super::super::ToolDefinition {
             server_id: "fixture".into(),
             tool_name: "lookup".into(),
+            original_description: None,
             uses_network: true,
             spec: ToolSpec::new("mcp__fixture__lookup", "Fixture only", schema.clone()),
             descriptor_revision: [0; 32],

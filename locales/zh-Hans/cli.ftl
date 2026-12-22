@@ -81,6 +81,14 @@ cli-mcp-list-entry =
         [allowed] 配置允许
        *[denied] 配置拒绝
     }
+cli-mcp-list-discovery =
+    { $id }（{ $transport }）· { $destination } · { $state ->
+        [enabled] 已启用
+       *[disabled] 未启用
+    } · 未检查 · 自动发现可用工具（已排除 { $count } 项） · 资源访问: { $resources ->
+        [allowed] 配置允许
+       *[denied] 配置拒绝
+    }
 cli-mcp-cancel-handler-unavailable = 无法准备取消操作，未开始 MCP 检查。
 cli-mcp-check-summary =
     检查：{ $status ->

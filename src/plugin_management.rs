@@ -121,6 +121,7 @@ fn server(plugin: &Builtin, wanted: &PluginInstall, transport: McpTransport) -> 
         transport,
         url: plugin.endpoint.into(),
         enabled_tools,
+        denied_tools: None,
         allow_resources: false,
         plugin_headers: plugin.headers(&wanted.options),
     }
@@ -216,35 +217,79 @@ pub(crate) fn effective_mcp(doc: &ConfigFile, root: Option<&LocalDataRoot>) -> M
     }
     out
 }
-/// GitHub's installed, enabled selection remains visible while it is waiting
-/// for device sign-in. Do not insert it into the operational MCP configuration.
+/// Display-only authorization facts for installed, enabled MCP selections.
 pub(crate) fn mcp_directory_hints(
     doc: &ConfigFile,
     root: &LocalDataRoot,
+    vault: &McpAuthVault,
 ) -> Vec<McpServiceDirectoryEntry> {
-    let Some(plugin) = plugins::by_id("github") else {
-        return Vec::new();
-    };
-    let Some(row) = owned_mcp(doc, plugin)
-        .filter(|row| active_bearer(plugin, row).is_none())
-        .and_then(|row| checked_projection(doc, plugin, row))
-        .filter(|_| {
-            doc.plugins
-                .installed
-                .get(plugin.id)
-                .is_some_and(|install| install.enabled)
-                && plugin.mcp_present(root)
+    directory_hints(doc, root, vault)
+}
+
+fn oauth_requires_sign_in(id: &str, row: &McpServerConfig, vault: &impl PluginCredentials) -> bool {
+    OAuthBinding::for_server(id, row)
+        .ok()
+        .flatten()
+        .is_some_and(|binding| {
+            matches!(
+                vault.status(&binding),
+                AuthorizationStatus::SignedOut | AuthorizationStatus::ReauthorizationRequired
+            )
         })
-    else {
-        return Vec::new();
-    };
-    McpServiceDirectoryEntry::authentication_required(
-        plugin.server,
-        row.enabled_tools.len(),
-        row.plugin_headers.as_ref(),
-    )
-    .into_iter()
-    .collect()
+}
+
+fn directory_hints(
+    doc: &ConfigFile,
+    root: &LocalDataRoot,
+    vault: &impl PluginCredentials,
+) -> Vec<McpServiceDirectoryEntry> {
+    let mut hints: Vec<_> = plugins::CATALOG
+        .iter()
+        .filter_map(|plugin| {
+            let install = doc.plugins.installed.get(plugin.id)?;
+            if !install.enabled || !plugin.mcp_present(root) {
+                return None;
+            }
+            let row = checked_projection(doc, plugin, owned_mcp(doc, plugin)?)?;
+            if row.enabled_tools.is_empty() {
+                return None;
+            }
+            let needs_sign_in = match plugin.auth {
+                AuthKind::GithubDevice => active_bearer(plugin, &row)
+                    .is_none_or(|reference| vault.bearer_rejected(plugin, reference)),
+                AuthKind::Oauth => oauth_requires_sign_in(plugin.server, &row, vault),
+                AuthKind::GuidedCli => {
+                    guided_receipt(&row).is_some_and(|receipt| !receipt.auth_current())
+                }
+                AuthKind::OptionalKey => false,
+            };
+            if !needs_sign_in {
+                return None;
+            }
+            McpServiceDirectoryEntry::authentication_required(
+                plugin.server,
+                row.enabled_tools.len(),
+                row.plugin_headers.as_ref(),
+            )
+        })
+        .collect();
+    hints.extend(doc.mcp.servers.iter().filter_map(|(id, row)| {
+        let McpOwner::ExternalPlugin(plugin) = &row.owner else {
+            return None;
+        };
+        if !row.enabled
+            || (row.enabled_tools.is_empty() && row.denied_tools.is_none())
+            || !matches!(row.transport, McpTransport::OAuthHttp(_))
+        {
+            return None;
+        }
+        let row = external::authority(doc, root, plugin, id)?;
+        if !oauth_requires_sign_in(id, row, vault) {
+            return None;
+        }
+        McpServiceDirectoryEntry::authentication_required(id, row.enabled_tools.len(), None)
+    }));
+    hints
 }
 
 fn options_view(plugin: &Builtin, options: &PluginOptions) -> Vec<Value> {
@@ -1651,7 +1696,7 @@ mod tests {
                 .servers
                 .contains_key("clew_github")
         );
-        let directory = serde_json::to_value(mcp_directory_hints(&doc, &f.root)).unwrap();
+        let directory = serde_json::to_value(directory_hints(&doc, &f.root, &f.vault)).unwrap();
         let row = &directory[0];
         assert_eq!(row["server"], "clew_github");
         assert_eq!(row["status"], "authentication_required");
@@ -1661,7 +1706,7 @@ mod tests {
         assert!(!row.to_string().contains("https://"));
         f.finish_github(&f.version()).unwrap();
         let doc = f.current();
-        assert!(mcp_directory_hints(&doc, &f.root).is_empty());
+        assert!(directory_hints(&doc, &f.root, &f.vault).is_empty());
         let live = effective_mcp(&doc, Some(&f.root));
         assert!(
             live.servers["clew_github"]
@@ -1672,12 +1717,48 @@ mod tests {
         f.edit_plugin("github", Action::Disable, None, None)
             .unwrap();
         let doc = f.current();
-        assert!(mcp_directory_hints(&doc, &f.root).is_empty());
+        assert!(directory_hints(&doc, &f.root, &f.vault).is_empty());
         assert!(
             !effective_mcp(&doc, Some(&f.root))
                 .servers
                 .contains_key("clew_github")
         );
+    }
+
+    #[test]
+    fn oauth_plugin_directory_reports_signed_out_and_reauthorization_only() {
+        let f = Fixture::new();
+        f.edit_plugin("notion", Action::Install, None, None)
+            .unwrap();
+        f.edit_plugin("context7", Action::Install, None, None)
+            .unwrap();
+        let doc = f.current();
+        for status in [
+            AuthorizationStatus::SignedOut,
+            AuthorizationStatus::ReauthorizationRequired,
+        ] {
+            f.vault.oauth_status.set(Some(status));
+            let hints = serde_json::to_value(directory_hints(&doc, &f.root, &f.vault)).unwrap();
+            let rows = hints.as_array().unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0]["server"], "clew_notion");
+            assert_eq!(rows[0]["status"], "authentication_required");
+            assert_eq!(rows[0]["available_tools"], 0);
+            assert!(!rows[0].to_string().contains("https://"));
+        }
+        for status in [
+            AuthorizationStatus::Authorized,
+            AuthorizationStatus::Unavailable,
+        ] {
+            f.vault.oauth_status.set(Some(status));
+            assert!(directory_hints(&doc, &f.root, &f.vault).is_empty());
+        }
+        f.vault
+            .oauth_status
+            .set(Some(AuthorizationStatus::SignedOut));
+        f.edit_plugin("notion", Action::Disable, None, None)
+            .unwrap();
+        assert!(directory_hints(&f.current(), &f.root, &f.vault).is_empty());
     }
 
     #[test]

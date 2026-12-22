@@ -262,6 +262,18 @@
     "context": "MCP CLI one configuration row; no runtime readiness claim",
     "max_columns": null
   },
+  "cli-mcp-list-discovery": {
+    "args": {
+      "id": "text",
+      "transport": "text",
+      "destination": "text",
+      "state": "text",
+      "resources": "text",
+      "count": "number"
+    },
+    "context": "MCP CLI one configuration row; no runtime readiness claim",
+    "max_columns": null
+  },
   "cli-mcp-cancel-handler-unavailable": {
     "args": {},
     "context": "MCP CLI refused to begin a check without cooperative cancellation",

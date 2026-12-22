@@ -83,6 +83,7 @@ impl Fixture {
         doc.mcp.servers.insert(
             id.into(),
             McpServerConfig {
+                denied_tools: None,
                 owner: McpOwner::Manual,
                 transport: McpTransport::StreamableHttp,
                 enabled: false,
@@ -138,7 +139,7 @@ async fn plugin_and_server_counts_survive_install_reload_and_portable_import() {
 }
 
 #[tokio::test]
-async fn exact_preview_confirm_keeps_tools_off_then_revokes_mount_and_owned_row() {
+async fn exact_preview_confirm_admits_discovered_http_tools_then_revokes_mount_and_owned_row() {
     let f = Fixture::new();
     let version = f.version();
     let preview = f.preview(&version).await.unwrap();
@@ -161,13 +162,14 @@ async fn exact_preview_confirm_keeps_tools_off_then_revokes_mount_and_owned_row(
         .unwrap();
     assert_eq!(row["source"], "external");
     assert_eq!(row["services"][0]["enabledTools"], json!([]));
+    assert_eq!(row["services"][0]["deniedTools"], json!([]));
     let config = f.config();
-    assert!(external_mcp_authority(&config, &f.root, "m4-fixture", "m4_reader").is_some());
-    assert!(
-        !effective_mcp(&config, Some(&f.root))
-            .servers
-            .contains_key("m4_reader")
+    assert_eq!(
+        external_mcp_authority(&config, &f.root, "m4-fixture", "m4_reader")
+            .and_then(|row| row.denied_tools.as_deref()),
+        Some([].as_slice())
     );
+    assert!(effective_mcp(&config, Some(&f.root)).servers["m4_reader"].enabled);
     assert_eq!(plugins::external_skill_roots(&f.root).len(), 1);
     assert_eq!(
         external_set_tools(
@@ -176,7 +178,8 @@ async fn exact_preview_confirm_keeps_tools_off_then_revokes_mount_and_owned_row(
             &f.version(),
             "m4-fixture",
             "m4_reader",
-            vec!["*".into()]
+            Some(vec!["*".into()]),
+            None
         )
         .await,
         Err("invalid_external_tool_selection")
@@ -199,6 +202,15 @@ async fn exact_preview_confirm_keeps_tools_off_then_revokes_mount_and_owned_row(
         McpTransport::OAuthHttp(_)
     ));
 
+    assert!(
+        f.config().plugins.external["m4-fixture"]
+            .granted_denied_tools
+            .is_empty()
+    );
+    assert_eq!(
+        f.config().plugins.external["m4-fixture"].wanted_denied_tools["m4_reader"],
+        Vec::<String>::new()
+    );
     let digest = config.plugins.external["m4-fixture"].digest.as_str();
     let path = plugins::external_directory(&f.root, "m4-fixture", digest);
     edit(
@@ -398,10 +410,9 @@ async fn exact_tools_proof_publishes_only_selected_supported_names_and_is_revoca
             Err("plugin_tools_unavailable")
         );
     }
-    assert!(
-        !effective_mcp(&f.config(), Some(&f.root))
-            .servers
-            .contains_key("m4_reader")
+    assert_eq!(
+        effective_mcp(&f.config(), Some(&f.root)).servers["m4_reader"].denied_tools,
+        Some(vec![])
     );
     external::set_probed_tools(
         &f.store,
@@ -480,10 +491,9 @@ async fn external_explicit_public_probe_and_named_grant_live() {
             .iter()
             .any(|tool| tool["name"] == "resolve-library-id")
     );
-    assert!(
-        !effective_mcp(&source.config(), Some(&source.root))
-            .servers
-            .contains_key("m4_reader")
+    assert_eq!(
+        effective_mcp(&source.config(), Some(&source.root)).servers["m4_reader"].denied_tools,
+        Some(vec![])
     );
     external_set_tools(
         &source.store,
@@ -491,7 +501,8 @@ async fn external_explicit_public_probe_and_named_grant_live() {
         &version,
         "m4-fixture",
         "m4_reader",
-        vec!["resolve-library-id".into()],
+        Some(vec!["resolve-library-id".into()]),
+        None,
     )
     .await
     .unwrap();
@@ -731,6 +742,100 @@ async fn external_stdio_requires_project_and_exact_granted_launch() {
     config.args.clear();
     assert!(
         !effective_mcp(&doc, Some(&f.root))
+            .servers
+            .contains_key("m4_reader")
+    );
+}
+
+#[tokio::test]
+async fn denylist_can_exceed_32_and_portable_import_cannot_widen_runtime_authority() {
+    use clew::mcp::{McpProbeCleanup, McpProbeReport, McpProbeStatus};
+    let f = Fixture::new();
+    let preview = f.preview(&f.version()).await.unwrap();
+    f.install(&preview).await.unwrap();
+    let revision = f.version();
+    assert_eq!(
+        external::save_probed_tools(
+            &f.store,
+            &f.root,
+            &revision,
+            "m4-fixture",
+            "m4_reader",
+            external::ToolSelection::Deny(vec![]),
+            None
+        ),
+        Err("plugin_tools_unavailable"),
+    );
+    let proof = McpProbeReport {
+        status: McpProbeStatus::Available,
+        resources: None,
+        code: None,
+        cleanup: McpProbeCleanup::TransportClosed,
+        tools: vec![],
+    };
+    let denied = (0..40)
+        .map(|i| format!("test_tool_{i:02}"))
+        .collect::<Vec<_>>();
+    external::save_probed_tools(
+        &f.store,
+        &f.root,
+        &revision,
+        "m4-fixture",
+        "m4_reader",
+        external::ToolSelection::Deny(denied.clone()),
+        Some(&proof),
+    )
+    .unwrap();
+    let config = f.config();
+    assert_eq!(
+        effective_mcp(&config, Some(&f.root)).servers["m4_reader"].denied_tools,
+        Some(denied.clone())
+    );
+    let exported = portable_export(&f.store, &f.version()).unwrap();
+    let content = exported["content"].as_str().unwrap();
+    let target = Fixture::new();
+    portable_apply(&target.store, &target.root, &target.version(), content).unwrap();
+    let config = target.config();
+    assert_eq!(
+        config.plugins.external["m4-fixture"].wanted_denied_tools["m4_reader"],
+        denied
+    );
+    assert!(
+        config.plugins.external["m4-fixture"]
+            .granted_denied_tools
+            .is_empty()
+    );
+    let rebind = target.preview(&target.version()).await.unwrap();
+    target.install(&rebind).await.unwrap();
+    assert!(
+        !effective_mcp(&target.config(), Some(&target.root))
+            .servers
+            .contains_key("m4_reader")
+    );
+
+    let mut edited: Value = serde_json::from_str(content).unwrap();
+    edited["plugins"][0]["tools"][0]["deniedTools"] = json!([]);
+    let revision = f.version();
+    let changed = portable_preview(&f.store, &f.root, &revision, &edited.to_string()).unwrap();
+    let row = &changed["changes"][0];
+    assert_eq!(row["prerequisites"], json!(["local_tool_confirmation"]));
+    assert!(
+        row["details"].as_array().unwrap().iter().any(|entry| {
+            entry["field"] == "wanted_denied_tools"
+                && entry["before"] == json!(denied)
+                && entry["after"] == json!([])
+        }),
+        "{row}"
+    );
+    portable_apply(&f.store, &f.root, &revision, &edited.to_string()).unwrap();
+    let config = f.config();
+    assert!(
+        config.plugins.external["m4-fixture"]
+            .granted_denied_tools
+            .is_empty()
+    );
+    assert!(
+        !effective_mcp(&config, Some(&f.root))
             .servers
             .contains_key("m4_reader")
     );

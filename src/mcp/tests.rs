@@ -11,6 +11,7 @@ fn validates_only_explicit_anonymous_endpoints() {
     config.servers.insert(
         "fixture".into(),
         McpServerConfig {
+            denied_tools: None,
             plugin_headers: None,
             owner: crate::mcp::McpOwner::Manual,
             enabled: true,
@@ -214,6 +215,7 @@ async fn fixture(
         servers: BTreeMap::from([(
             "fixture".into(),
             McpServerConfig {
+                denied_tools: None,
                 plugin_headers: None,
                 owner: crate::mcp::McpOwner::Manual,
                 enabled: true,
@@ -1270,6 +1272,7 @@ async fn repository_free_probe_cannot_launch_stdio_or_guided_cli() {
         ),
     ] {
         let target = McpServerConfig {
+            denied_tools: None,
             owner,
             enabled: false,
             transport,
@@ -2006,6 +2009,7 @@ async fn protected_http_bearer_uses_the_saved_reference_and_only_exposes_the_all
 
 fn github_header_row(readonly: bool) -> McpServerConfig {
     McpServerConfig {
+        denied_tools: None,
         owner: McpOwner::Plugin("github".into()),
         enabled: true,
         transport: McpTransport::StreamableHttp,
@@ -2672,6 +2676,7 @@ async fn guided_cli_native_fixture_is_fixed_bounded_and_never_launches_on_discov
         servers: BTreeMap::from([(
             "clew_google_workspace".into(),
             McpServerConfig {
+                denied_tools: None,
                 owner: McpOwner::Plugin("google-workspace".into()),
                 enabled: true,
                 transport: McpTransport::GuidedLocalCli(receipt),

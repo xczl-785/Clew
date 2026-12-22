@@ -477,6 +477,8 @@ export type McpEdit =
       id: string;
       destination?: McpDestination;
       enabledTools?: string[];
+      /** Discovery is allowed by default except for these exact names. */
+      deniedTools?: string[];
       allowResources?: boolean;
     }
   | { action: "setEnabled"; id: string; enabled: boolean }
@@ -544,6 +546,9 @@ export type ExternalService = {
   authMode?: "none" | "bearer" | "oauth";
   authorization?: "signedOut" | "authorized" | "expired" | "unavailable";
   enabledTools: string[];
+  /** Presence (including an empty array) identifies default admission. */
+  deniedTools?: string[];
+  desiredDeniedTools?: string[];
   desiredTools?: string[];
 };
 export type ExternalPackage = {
@@ -574,7 +579,11 @@ export type PluginPortableFacts = {
   source?:
     | { kind: "local"; digest: string }
     | { kind: "github"; repository: string; commit: string; digest: string };
-  tools?: { serverId: string; enabledTools: string[] }[];
+  tools?: {
+    serverId: string;
+    enabledTools: string[];
+    deniedTools?: string[];
+  }[];
 };
 export type PluginPortableField =
   | "enabled"
@@ -586,6 +595,8 @@ export type PluginPortableField =
   | "toolsets"
   | "wanted_tools"
   | "local_tools"
+  | "wanted_denied_tools"
+  | "local_denied_tools"
   | "builtin_tools";
 export type PluginPortableDetail = {
   field: PluginPortableField;
@@ -683,6 +694,8 @@ export type McpSettings = {
     transport: McpTransport | "guided_cli";
     enabled: boolean;
     enabledTools: string[];
+    /** Presence (including an empty array) identifies default admission. */
+    deniedTools?: string[];
     allowResources: boolean;
     owner?: string;
     /** An HTTP origin only. Saved full path and local launch data are write-only. */
@@ -1138,7 +1151,7 @@ export interface DesktopAPI {
     version: string,
     pluginId: string,
     serverId: string,
-    enabledTools: string[],
+    policy: string[] | { deniedTools: string[] },
   ): Promise<PluginSettings>;
   pluginsPortableExport(
     projectId: string | undefined,
