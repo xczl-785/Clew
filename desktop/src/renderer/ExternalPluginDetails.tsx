@@ -1,3 +1,4 @@
+import { githubSourcePinned } from "./plugin-ux-surface";
 import { useEffect, useMemo, useState } from "react";
 import {
   ProtectedKeyField,
@@ -338,7 +339,9 @@ export function ExternalDetails({
             <div className="cba-settings-card cba-settings-row">
               <p className="cba-settings-row-description">
                 {st(
-                  "比较 GitHub 默认分支与当前插件的内容。检查不会更改锁定提交。",
+                  githubSourcePinned(item.source)
+                    ? "此插件已固定在指定提交，不会跟踪更新。"
+                    : "比较 GitHub 跟踪版本与当前插件的内容。检查不会更改锁定提交。",
                 )}
               </p>
               <button

@@ -120,6 +120,9 @@ export function PackageFacts({ item }: { item: PackageInfo }) {
               ) : (
                 location && <code>{location}</code>
               )}
+              {source.kind === "github" && source.reference && (
+                <code>{source.reference}</code>
+              )}
             </Labeled>
             <Labeled
               label={st(source.kind === "github" ? "锁定提交" : "内容摘要")}
@@ -240,7 +243,7 @@ export function InstallExternal({
       title={st(updating ? "更新外部插件" : "安装外部插件")}
       intro={st(
         updating
-          ? "默认分支的内容有变化，版本未必更高。更新后请重新检查服务连接和工具授权。"
+          ? "跟踪版本的内容有变化，版本未必更高。更新后请重新检查服务连接和工具授权。"
           : "先核对来源和声明的能力。预览不会安装插件或启用任何工具。",
       )}
       back={back}
@@ -560,6 +563,13 @@ export function TransferPlugins({
                       {row.desired.source.kind === "github"
                         ? row.desired.source.repository
                         : st("本地目录")}
+                      {row.desired.source.kind === "github" &&
+                        row.desired.source.reference && (
+                          <>
+                            {" · "}
+                            <code>{row.desired.source.reference}</code>
+                          </>
+                        )}
                       {" · "}
                       <code
                         title={

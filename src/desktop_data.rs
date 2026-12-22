@@ -249,6 +249,14 @@ enum Query {
         expected_id: String,
         #[serde(rename = "expectedDigest")]
         expected_digest: String,
+        #[serde(rename = "trackedReference", default)]
+        tracked_reference: Option<String>,
+    },
+    PluginsExternalUpdateStatus {
+        repo: Option<PathBuf>,
+        version: String,
+        #[serde(rename = "pluginIds")]
+        plugin_ids: Vec<String>,
     },
     PluginsExternalProbe {
         repo: Option<PathBuf>,
@@ -655,6 +663,12 @@ fn write_reply(result: Reply) -> ExitCode {
                 }
                 "mcp_stop_before_revoking" => {
                     "Stop this MCP service before removing its last configured grant."
+                }
+                "plugin_github_login_required" => {
+                    "Sign in to the built-in GitHub plugin to access this source."
+                }
+                "plugin_github_access_denied" => {
+                    "Verify the repository and ref, and that the GitHub App can read its contents."
                 }
                 "mcp_policy_unavailable" => "The restricted MCP workspace policy is unavailable.",
                 _ => "The requested local data is unavailable or the request is invalid.",
@@ -1178,7 +1192,7 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
         } => {
             let repo = repo.as_deref().map(exact_binding).transpose()?;
             let store = config_store(root, repo.as_ref().map(RepositoryBinding::root))?;
-            crate::plugin_management::external_preview(&store, &version, &source).await
+            crate::plugin_management::external_preview(&store, root, &version, &source).await
         }
         Query::PluginsExternalInstall {
             repo,
@@ -1186,6 +1200,7 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             source,
             expected_id,
             expected_digest,
+            tracked_reference,
         } => {
             let repo = repo.as_deref().map(exact_binding).transpose()?;
             let store = config_store(root, repo.as_ref().map(RepositoryBinding::root))?;
@@ -1196,8 +1211,19 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                 &source,
                 &expected_id,
                 &expected_digest,
+                tracked_reference.as_deref(),
             )
             .await
+        }
+        Query::PluginsExternalUpdateStatus {
+            repo,
+            version,
+            plugin_ids,
+        } => {
+            let repo = repo.as_deref().map(exact_binding).transpose()?;
+            let store = config_store(root, repo.as_ref().map(RepositoryBinding::root))?;
+            crate::plugin_management::external_update_status(&store, root, &version, &plugin_ids)
+                .await
         }
         Query::PluginsExternalProbe {
             repo,

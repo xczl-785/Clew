@@ -1,5 +1,17 @@
-import type { ExternalPackage, PluginSettings } from "../shared";
+import type {
+  ExternalPackage,
+  ExternalSource,
+  PluginSettings,
+} from "../shared";
 type Plugin = PluginSettings["items"][number];
+
+export function githubSourcePinned(source: ExternalSource) {
+  return (
+    source.kind === "github" &&
+    !!source.reference &&
+    /^[a-f0-9]{40}$/i.test(source.reference)
+  );
+}
 
 export function compareGithubUpdate(
   current: ExternalPackage,
@@ -11,7 +23,8 @@ export function compareGithubUpdate(
     !candidate.digest ||
     current.source?.kind !== "github" ||
     candidate.source?.kind !== "github" ||
-    current.source.repository !== candidate.source.repository
+    current.source.repository !== candidate.source.repository ||
+    current.source.reference !== candidate.source.reference
   )
     return "invalid";
   if (current.digest === candidate.digest) return "unchanged";
@@ -53,6 +66,10 @@ export function pluginNetworkFailure(error: unknown) {
     return "未能通过代理连接服务。请检查代理设置和兼容性后重试。";
   if (/\b(?:McpTimeout|oauth_timeout|plugin_fetch_timeout)\b/.test(value))
     return "连接或请求超时。请检查网络后重试。";
+  if (/\bplugin_github_login_required\b/.test(value))
+    return "请先在插件设置中登录 GitHub，再重试。";
+  if (/\bplugin_github_access_denied\b/.test(value))
+    return "GitHub 无法访问此仓库。请核对地址、仓库权限，或重新登录。";
   if (/\bplugin_fetch_connection\b/.test(value))
     return "无法连接到 GitHub。请检查网络或代理后重试。";
   return undefined;

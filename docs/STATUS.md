@@ -13,7 +13,7 @@
 本机插件 M0–M4 已进入主线。
 包含 Context7、GitHub、Notion 和 Google Workspace（Drive/Gmail）本机 CLI；Google 默认只读，可分别开启已授权的服务写入。Windows 原生 OAuth 以及 M4 仍需覆盖 Windows 端到端实测。实际平台能力与配置入口见
 [本机扩展与插件](capabilities/local-plugins.md)。M4 增加外部包预览/安装、逐项工具授权和本机期望状态迁移。[公共 CIMD](https://xczl-785.github.io/Clew/oauth/client-metadata.json) 已上线并接入本地及发行构建。
-已支持 GitHub 来源外部插件的手动更新检查，以及外部插件在已登记项目下的受管 STDIO 启动。内置 GitHub 的任一有效工具类别组合均提供 `get_me`。
+GitHub 来源外部插件保留原始 ref 和锁定提交，支持设备登录可访问的私库、插件页只读提醒与手动确认替换。外部插件可在已登记项目下受管启动 STDIO。内置 GitHub 的任一有效工具类别组合均提供 `get_me`。
 内置 GitHub 仅支持设备登录。切换前的真实会话已验证账号、公开和私有仓库目录、分支、提交、Issue #2 创建至关闭及历史 PR 读取，未辨识该会话凭据来源。Notion 与 GitHub 真实授权验收见 [Deferred](DEFERRED.md#插件体系后续阶段)。
 
 本轮插件列表已按内置固定网格与独立外部分区调整；Windows 裸代理地址、

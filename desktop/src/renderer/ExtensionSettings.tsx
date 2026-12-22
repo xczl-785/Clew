@@ -24,6 +24,7 @@ import { CopyText } from "./rich";
 import {
   isPluginInstalled,
   compareGithubUpdate,
+  githubSourcePinned,
   pluginNetworkFailure,
   pluginGroups,
   pluginOverview,
@@ -1118,6 +1119,10 @@ export function ExtensionSettings({
     undefined,
   );
   const [gh, setGh] = useState<Record<string, PluginGhStatus>>({});
+  const [updateNotices, setUpdateNotices] = useState<{
+    version: string;
+    ids: ReadonlySet<string>;
+  }>();
 
   const busy = useRef(false);
   const writing = useRef(onWriting);
@@ -1157,6 +1162,29 @@ export function ExtensionSettings({
       active = false;
     };
   }, [api, retry]);
+
+  const version = state?.version;
+  useEffect(() => {
+    if (tab !== "plugins" || !version) return;
+    let active = true;
+    void api.pluginsExternalUpdateStatus(version).then(
+      (items) => {
+        if (active)
+          setUpdateNotices({
+            version,
+            ids: new Set(
+              items
+                .filter(({ status }) => status === "available")
+                .map(({ id }) => id),
+            ),
+          });
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [api, tab, version]);
 
   useEffect(() => {
     writing.current(pending || childBusy);
@@ -1342,10 +1370,14 @@ export function ExtensionSettings({
     );
   }
 
-  function checkUpdate() {
-    const current = plugin?.external;
+  function checkUpdate(item = plugin) {
+    const current = item?.external;
     const origin = current?.source;
     if (!state || !current || origin?.kind !== "github") return;
+    if (githubSourcePinned(origin)) {
+      setMessage(st("此插件已固定在指定提交，不会跟踪更新。"));
+      return;
+    }
     void runExternal(
       () =>
         api.pluginsExternalPreview(
@@ -1353,6 +1385,7 @@ export function ExtensionSettings({
           state.version,
           "github",
           origin.repository,
+          origin.reference,
         ),
       (result) => {
         if (result?.kind !== "package") {
@@ -1362,11 +1395,11 @@ export function ExtensionSettings({
         switch (compareGithubUpdate(current, result.package)) {
           case "invalid":
             setError(
-              st("默认分支的插件标识、来源或内容校验不匹配，无法更新。"),
+              st("跟踪版本的插件标识、来源或内容校验不匹配，无法更新。"),
             );
             return;
           case "unchanged":
-            setMessage(st("默认分支与已安装的插件内容相同。"));
+            setMessage(st("跟踪版本与已安装的插件内容相同。"));
             return;
           case "changed":
             setExternalPreview(result);
@@ -1856,9 +1889,15 @@ export function ExtensionSettings({
                               const isInstalled = isPluginInstalled(item);
                               const showStatus =
                                 isInstalled && tone !== "positive";
+                              const showUpdate =
+                                updateNotices?.version === state.version &&
+                                updateNotices.ids.has(item.id);
                               return (
                                 <div
-                                  className="clew-plugin-catalog-card clew-plugin-row"
+                                  className={
+                                    "clew-plugin-catalog-card clew-plugin-row" +
+                                    (showUpdate ? " has-update" : "")
+                                  }
                                   key={item.id}
                                   data-plugin-id={item.id}
                                 >
@@ -1903,6 +1942,23 @@ export function ExtensionSettings({
                                       </span>
                                     </span>
                                   </button>
+                                  {showUpdate && (
+                                    <button
+                                      type="button"
+                                      className="clew-plugin-update-badge"
+                                      data-testid={"plugin-update-" + item.id}
+                                      disabled={pending || childBusy}
+                                      onClick={(event) => {
+                                        openDetail(
+                                          item.id,
+                                          event.currentTarget,
+                                        );
+                                        checkUpdate(item);
+                                      }}
+                                    >
+                                      {st("有更新")}
+                                    </button>
+                                  )}
                                   {isInstalled ? (
                                     <PluginActionMenu
                                       label={st("更多插件操作：") + item.name}
@@ -2106,7 +2162,7 @@ export function ExtensionSettings({
             problem={externalProblem}
             update={setState}
             restore={restorePlugin}
-            checkUpdate={checkUpdate}
+            checkUpdate={() => checkUpdate()}
             action={(kind) => change(plugin, kind)}
             back={closeDetail}
             onWorking={setChildBusy}

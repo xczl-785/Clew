@@ -369,7 +369,8 @@ async fn github_publisher_v1_really_reads_exact_pinned_package() {
         package.origin,
         PackageOrigin::Github {
             repository: "https://github.com/agentplugins/agent-plugins-example".into(),
-            commit: sha.into()
+            commit: sha.into(),
+            reference: Some(sha.into()),
         }
     );
     assert!(valid_digest(&package.digest));
@@ -487,4 +488,228 @@ fn unsupported_stdio_declarations_stay_blocked_and_are_stripped() {
     ] {
         assert!(!stored.contains(literal));
     }
+}
+
+#[tokio::test]
+async fn github_replay_public_and_private_use_same_verified_snapshot_without_leaking_grant() {
+    let client = github_client_with(Client::builder().no_proxy()).unwrap();
+    let manifest =
+        serde_json::to_vec(&json!({"$schema": MANIFEST, "name": "sample-plugin"})).unwrap();
+    let sha = "a".repeat(40);
+    let tree_sha = "b".repeat(40);
+    let blob = git_blob_digest(&manifest);
+    let commit_json = json!({"sha": sha, "commit": {"tree":{"sha":tree_sha}}}).to_string();
+    let tree_json = json!({"sha":tree_sha,"truncated":false,"tree":[
+        {"path":"plugin.json","mode":"100644","type":"blob","sha":blob,"size":manifest.len()}
+    ]})
+    .to_string();
+    let mut digests = std::collections::BTreeSet::new();
+    for (reference, anon_status) in [
+        ("HEAD", StatusCode::OK),
+        ("release/one", StatusCode::NOT_FOUND),
+        ("v2.0", StatusCode::UNAUTHORIZED),
+        (sha.as_str(), StatusCode::OK),
+    ] {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let private = anon_status != StatusCode::OK;
+        let grants = AtomicUsize::new(0);
+        let calls = AtomicUsize::new(0);
+        let repo = github_parts("lab", "example").unwrap();
+        let send = |req: Request| {
+            let call = calls.fetch_add(1, SeqCst);
+            let authorization = req.headers().get(reqwest::header::AUTHORIZATION);
+            let mut status = StatusCode::OK;
+            let body = if call == 0 || (private && call == 1) {
+                assert_eq!(req.url(), &repo.api(&["commits", reference]));
+                if call == 0 {
+                    status = anon_status;
+                }
+                commit_json.as_bytes().to_vec()
+            } else if call == usize::from(private) + 1 {
+                assert_eq!(
+                    req.url().path(),
+                    format!("/repos/lab/example/git/trees/{tree_sha}")
+                );
+                tree_json.as_bytes().to_vec()
+            } else {
+                if private {
+                    assert_eq!(
+                        req.url().path(),
+                        format!("/repos/lab/example/git/blobs/{blob}")
+                    );
+                    assert_eq!(
+                        req.headers().get(reqwest::header::ACCEPT).unwrap(),
+                        GITHUB_RAW
+                    );
+                } else {
+                    assert_eq!(req.url().host_str(), Some("raw.githubusercontent.com"));
+                    assert!(req.url().path().ends_with(&format!("{sha}/plugin.json")));
+                }
+                manifest.clone()
+            };
+            if private && call > 0 {
+                assert_eq!(req.url().host_str(), Some("api.github.com"));
+                let header = authorization.unwrap();
+                assert!(header.is_sensitive());
+                assert_eq!(header, "Bearer synthetic-device-fixture");
+            } else {
+                assert!(authorization.is_none());
+            }
+            std::future::ready(Ok(Response::from(
+                http::Response::builder().status(status).body(body).unwrap(),
+            )))
+        };
+        let package = github_package_with(
+            &client,
+            github_parts("lab", "example").unwrap(),
+            reference,
+            &|| true,
+            || {
+                grants.fetch_add(1, SeqCst);
+                std::future::ready(Some(
+                    OAuthAccess::new("synthetic-device-fixture", 0).unwrap(),
+                ))
+            },
+            &send,
+        )
+        .await
+        .unwrap();
+        assert_eq!(grants.load(SeqCst), usize::from(private));
+        assert_eq!(calls.load(SeqCst), if private { 4 } else { 3 });
+        assert_eq!(
+            package.origin,
+            PackageOrigin::Github {
+                repository: "https://github.com/lab/example".into(),
+                commit: sha.clone(),
+                reference: (reference != "HEAD").then(|| reference.into())
+            }
+        );
+        assert_eq!(package.files["plugin.json"], manifest);
+        assert!(
+            !serde_json::to_string(&package.origin)
+                .unwrap()
+                .contains("synthetic-device-fixture")
+        );
+        digests.insert(package.digest);
+    }
+    assert_eq!(digests.len(), 1);
+}
+
+#[tokio::test]
+async fn github_replay_login_access_failures_and_redirects_do_not_read_external_urls() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let client = github_client_with(Client::builder().no_proxy()).unwrap();
+    for (grant, retry_status, error, expected_calls) in [
+        (false, StatusCode::OK, IntakeError::GithubLoginRequired, 1),
+        (
+            true,
+            StatusCode::UNAUTHORIZED,
+            IntakeError::GithubLoginRequired,
+            2,
+        ),
+        (
+            true,
+            StatusCode::NOT_FOUND,
+            IntakeError::GithubAccessDenied,
+            2,
+        ),
+        (true, StatusCode::FOUND, IntakeError::FetchFailed, 2),
+    ] {
+        let calls = AtomicUsize::new(0);
+        let send = |req: Request| {
+            let n = calls.fetch_add(1, SeqCst);
+            assert_eq!(req.url().host_str(), Some("api.github.com"));
+            assert_eq!(
+                req.headers().contains_key(reqwest::header::AUTHORIZATION),
+                n != 0
+            );
+            let status = if n == 0 {
+                StatusCode::NOT_FOUND
+            } else {
+                retry_status
+            };
+            let response = http::Response::builder()
+                .status(status)
+                .header(http::header::LOCATION, "https://untrusted.example/private")
+                .body("sensitive response never projected")
+                .unwrap();
+            std::future::ready(Ok(Response::from(response)))
+        };
+        let repo = github_parts("lab", "missing").unwrap();
+        let result = github_commit(
+            &client,
+            &repo,
+            "HEAD",
+            &|| true,
+            || {
+                std::future::ready(
+                    grant.then(|| OAuthAccess::new("synthetic-device-fixture", 0).unwrap()),
+                )
+            },
+            &send,
+        )
+        .await;
+        assert_eq!(result.err(), Some(error));
+        assert_eq!(calls.load(SeqCst), expected_calls);
+    }
+    for url in [
+        "https://raw.githubusercontent.com/lab/p/pkg",
+        "https://api.github.com.untrusted.example/path",
+        "https://api.github.com:444/path",
+        "http://api.github.com/path",
+        "https://token@api.github.com/path",
+    ] {
+        assert_eq!(
+            ensure_github_api(&Url::parse(url).unwrap()),
+            Err(IntakeError::InvalidSource)
+        );
+    }
+}
+
+#[tokio::test]
+async fn github_passive_head_only_reads_sha_of_tracked_ref_and_never_downloads() {
+    let client = github_client_with(Client::builder().no_proxy()).unwrap();
+    let repo = github_parts("lab", "example").unwrap();
+    let sha = "a".repeat(40);
+    for reference in ["HEAD", "release/one", "v2"] {
+        let count = std::sync::atomic::AtomicUsize::new(0);
+        let send = |req: Request| {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(req.url(), &repo.api(&["commits", reference]));
+            assert_eq!(req.method(), http::Method::GET);
+            assert_eq!(
+                req.headers().get(reqwest::header::ACCEPT).unwrap(),
+                GITHUB_SHA
+            );
+            assert!(!req.headers().contains_key(reqwest::header::AUTHORIZATION));
+            std::future::ready(Ok(Response::from(http::Response::new(sha.clone()))))
+        };
+        let actual = github_head_with(
+            &client,
+            &repo,
+            reference,
+            &|| true,
+            || async {
+                panic!("public reads must not load a protected grant");
+            },
+            &send,
+        )
+        .await
+        .unwrap();
+        assert_eq!(actual, sha);
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+    assert_eq!(
+        github_head(
+            &repo.canonical(),
+            Some(&sha),
+            || true,
+            || async {
+                panic!("pinned references never use the network");
+            }
+        )
+        .await
+        .unwrap(),
+        sha
+    );
 }

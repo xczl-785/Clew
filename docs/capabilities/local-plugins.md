@@ -199,17 +199,35 @@ directory (including a directory copied from another machine), enter a GitHub
 repository URL optionally pinned to a ref or full commit, or pick an entry from
 a static GitHub registry. The registry is a small JSON file with
 `{"version":1,"plugins":[{"id":"example","repository":"https://github.com/acme/example","reference":"v1"}]}`.
-Public GitHub URLs are read only during an explicit user-level operation,
-without a registered project. The repository root is the package; a GitHub
-`/tree/…` URL names a ref, not a monorepo subdirectory. The preview identifies
-the source, resolved commit/content digest, service declarations, and Skills
-before anything is installed. Confirmation rechecks the exact package identity.
-For an installed GitHub package, **Check for updates** compares the accepted
-content digest against the repository's default branch. The installation stores
-a commit, so the check does not follow an original tag or custom branch. A
-different snapshot may be older. Review the proposed commit before confirming.
-There is no automatic update, clone hook, package installation command, or
-registry-driven trust. Private repositories are not fetched with host tokens.
+GitHub package requests do not require a registered project, git, or SSH. The
+repository root is the package; a GitHub `/tree/…` URL names a ref, not a
+monorepo subdirectory. A bare URL follows the default branch; a branch or
+tag stays attached to that ref. A full 40-character SHA stays pinned. Older
+installs with no recorded ref retain their previous default-branch behavior.
+The preview identifies the tracked ref, resolved commit/content digest,
+service declarations, and Skills. Confirmation reads and rechecks the exact
+reviewed commit, even if the tracked ref moves during review.
+
+Public reads start anonymously. If GitHub responds with 404 or 401, Clew can
+retry with the current protected built-in GitHub device login, provided the
+GitHub App is installed on the target private repository and can read
+Contents. This grant is used only at the fixed GitHub REST authority; private
+snapshots use the verified tree and raw blob API rather than following
+redirects. A missing or expired grant prompts sign-in on manual operation.
+No token goes to the renderer, configuration, export, or diagnostics.
+
+Opening the Desktop Plugins section can check the tracked refs of installed
+GitHub packages, at most once per source and locked commit within 12 hours of
+the running app. It only compares commit identities; it neither downloads
+package content nor changes saved settings. It never starts with application
+launch, configuration reads, or history browsing. Offline, rate-limited, or
+private checks without a ready grant are silent; the passive check does not
+rotate OAuth credentials. An **Update available** badge opens the manual
+review. **Check for updates** resolves the tracked ref and compares digest;
+a new commit alone does not prove different package content. The existing
+manual replacement confirmation, service re-review, and next-session effect
+remain unchanged. There is no automatic package replacement, clone hook,
+dependency installation command, or registry-driven trust.
 
 Clew accepts the supported subset of the
 [Agent Plugins 1.0.0 format](https://github.com/agentplugins/agent-plugins-spec/blob/main/spec/1.0.0.md):
@@ -249,8 +267,8 @@ plugin's own services and Skill mounts, not to matching manual entries.
 
 **Export desired state** writes a versioned JSON file with installed plugin
 identities, enabled settings, closed non-sensitive options and tool browse
-policies. GitHub packages preserve their repository and pinned commit plus
-digest. Local packages preserve only their content digest, not the source
+policies. GitHub packages preserve their repository, locked commit, digest,
+and optional tracked ref. Older exports without the ref can still be imported. Local packages preserve only their content digest, not the source
 path. API keys, PATs, OAuth tokens, credential references, file paths and CLI
 check receipts do not travel with it.
 

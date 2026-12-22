@@ -1,7 +1,9 @@
 //! Inert, bounded Agent Plugins 1.0 snapshots; never grants runtime authority.
-use reqwest::{Client, Url};
+use crate::mcp::oauth::OAuthAccess;
+use reqwest::{Client, Request, Response, StatusCode, Url};
 use ring::digest::{Context, SHA1_FOR_LEGACY_USE_ONLY, SHA256};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::future::Future;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, Metadata},
@@ -33,8 +35,15 @@ pub enum PackageSource {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum PackageOrigin {
-    Local { path: PathBuf },
-    Github { repository: String, commit: String },
+    Local {
+        path: PathBuf,
+    },
+    Github {
+        repository: String,
+        commit: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reference: Option<String>,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -57,6 +66,8 @@ pub enum IntakeError {
     FetchFailed,
     FetchTimeout,
     FetchConnection,
+    GithubLoginRequired,
+    GithubAccessDenied,
     SourceChanged,
     LocalUnavailable,
 }
@@ -72,6 +83,8 @@ impl IntakeError {
             Self::FetchFailed => "plugin_fetch_failed",
             Self::FetchTimeout => "plugin_fetch_timeout",
             Self::FetchConnection => "plugin_fetch_connection",
+            Self::GithubLoginRequired => "plugin_github_login_required",
+            Self::GithubAccessDenied => "plugin_github_access_denied",
             Self::SourceChanged => "plugin_source_changed",
             Self::LocalUnavailable => "plugin_source_unavailable",
         }
@@ -138,6 +151,18 @@ pub async fn inspect_with_network_gate(
     source: &PackageSource,
     network_allowed: impl Fn() -> bool + Send + Sync,
 ) -> Result<Package, IntakeError> {
+    inspect_with_github_access(source, network_allowed, || async { None }).await
+}
+
+pub async fn inspect_with_github_access<A, F>(
+    source: &PackageSource,
+    network_allowed: impl Fn() -> bool + Send + Sync,
+    access: A,
+) -> Result<Package, IntakeError>
+where
+    A: Fn() -> F + Send + Sync,
+    F: Future<Output = Option<OAuthAccess>> + Send,
+{
     match source {
         PackageSource::Local { path } => {
             let path = path.clone();
@@ -160,7 +185,7 @@ pub async fn inspect_with_network_gate(
             let (repository, reference) = github_source(repository, reference.as_deref())?;
             tokio::time::timeout(
                 Duration::from_secs(40),
-                github_package(repository, &reference, &network_allowed),
+                github_package(repository, &reference, &network_allowed, access),
             )
             .await
             .map_err(|_| IntakeError::FetchTimeout)?
@@ -239,8 +264,12 @@ async fn fetch(
     {
         return Err(IntakeError::InvalidSource);
     }
-    let mut response = client.get(url).send().await.map_err(fetch_error)?;
+    let response = client.get(url).send().await.map_err(fetch_error)?;
     accept_fetch_status(response.status())?;
+    bounded_body(response, limit).await
+}
+
+async fn bounded_body(mut response: Response, limit: usize) -> Result<Vec<u8>, IntakeError> {
     if response
         .content_length()
         .is_some_and(|len| len > limit as u64)
@@ -306,11 +335,14 @@ fn github_parts(owner: &str, name: &str) -> Result<GithubRepository, IntakeError
         name: name.to_ascii_lowercase(),
     })
 }
-fn bounded_ref(value: &str) -> bool {
+pub fn valid_reference(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 200
         && !value.starts_with('-')
         && !value.contains("..")
+        && !["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"]
+            .iter()
+            .any(|prefix| value.contains(prefix))
         && value.split('/').all(|part| {
             !part.is_empty()
                 && !part.starts_with('.')
@@ -387,7 +419,7 @@ fn github_source(
         }
         _ => return Err(IntakeError::InvalidSource),
     };
-    if !bounded_ref(&reference) {
+    if !valid_reference(&reference) {
         return Err(IntakeError::InvalidSource);
     }
     Ok((repo, reference))
@@ -409,7 +441,7 @@ fn registry_url(raw: &str) -> Result<Url, IntakeError> {
         _ => return Err(IntakeError::InvalidSource),
     };
     let repo = github_parts(owner, name)?;
-    if !bounded_ref(reference)
+    if !valid_reference(reference)
         || !path.last().is_some_and(|p| p.ends_with(".json"))
         || path.iter().any(|part| !portable_segment(part))
     {
@@ -472,34 +504,227 @@ struct GitEntry {
     size: Option<usize>,
 }
 
-async fn github_package(
-    repo: GithubRepository,
+// These API URLs are all constructed from a validated repository and fixed REST
+// segments. Keep credential replay on api.github.com and never follow redirects.
+// Private blobs use GitHub's raw media response on that same API host rather
+// than sending the login credential to a redirected download URL.
+async fn github_api_request<S, R>(
+    client: &Client,
+    url: Url,
+    access: Option<&OAuthAccess>,
+    accept: &'static str,
+    allowed: &(impl Fn() -> bool + Sync),
+    send: &S,
+) -> Result<Response, IntakeError>
+where
+    S: Fn(Request) -> R + Sync,
+    R: Future<Output = Result<Response, IntakeError>>,
+{
+    network_gate(allowed())?;
+    ensure_github_api(&url)?;
+    let mut request = client.get(url).header(reqwest::header::ACCEPT, accept);
+    if let Some(access) = access {
+        request = request.header(
+            reqwest::header::AUTHORIZATION,
+            access.authorization_header(),
+        );
+    }
+    send(request.build().map_err(fetch_error)?).await
+}
+
+fn ensure_github_api(url: &Url) -> Result<(), IntakeError> {
+    if url.scheme() == "https"
+        && url.host_str() == Some("api.github.com")
+        && url.port_or_known_default() == Some(443)
+        && url.username().is_empty()
+        && url.password().is_none()
+    {
+        Ok(())
+    } else {
+        Err(IntakeError::InvalidSource)
+    }
+}
+
+const GITHUB_JSON: &str = "application/vnd.github+json";
+const GITHUB_RAW: &str = "application/vnd.github.raw+json";
+
+fn auth_retry(status: StatusCode) -> bool {
+    matches!(status, StatusCode::NOT_FOUND | StatusCode::UNAUTHORIZED)
+}
+
+fn authenticated_status(status: StatusCode) -> Result<(), IntakeError> {
+    match status {
+        StatusCode::UNAUTHORIZED => Err(IntakeError::GithubLoginRequired),
+        StatusCode::NOT_FOUND => Err(IntakeError::GithubAccessDenied),
+        _ => accept_fetch_status(status),
+    }
+}
+
+async fn github_ref_response<A, F, S, R>(
+    client: &Client,
+    url: Url,
+    accept: &'static str,
+    allowed: &(impl Fn() -> bool + Sync),
+    access: A,
+    send: &S,
+) -> Result<(Response, Option<OAuthAccess>), IntakeError>
+where
+    A: FnOnce() -> F,
+    F: Future<Output = Option<OAuthAccess>>,
+    S: Fn(Request) -> R + Sync,
+    R: Future<Output = Result<Response, IntakeError>>,
+{
+    let mut response = github_api_request(client, url.clone(), None, accept, allowed, send).await?;
+    let grant = if auth_retry(response.status()) {
+        network_gate(allowed())?;
+        let grant = access().await.ok_or(IntakeError::GithubLoginRequired)?;
+        response = github_api_request(client, url, Some(&grant), accept, allowed, send).await?;
+        authenticated_status(response.status())?;
+        Some(grant)
+    } else {
+        accept_fetch_status(response.status())?;
+        None
+    };
+    Ok((response, grant))
+}
+
+async fn github_commit<A, F, S, R>(
+    client: &Client,
+    repo: &GithubRepository,
     reference: &str,
-    network_allowed: &(impl Fn() -> bool + Sync),
-) -> Result<Package, IntakeError> {
-    let client = github_client()?;
-    let response = fetch(
-        &client,
-        repo.api(&["commits", reference]),
-        RESOURCE,
-        network_allowed,
-    )
-    .await?;
-    let resolved: GitCommit =
-        serde_json::from_slice(&response).map_err(|_| IntakeError::FetchFailed)?;
+    allowed: &(impl Fn() -> bool + Sync),
+    access: A,
+    send: &S,
+) -> Result<(GitCommit, Option<OAuthAccess>), IntakeError>
+where
+    A: FnOnce() -> F,
+    F: Future<Output = Option<OAuthAccess>>,
+    S: Fn(Request) -> R + Sync,
+    R: Future<Output = Result<Response, IntakeError>>,
+{
+    let url = repo.api(&["commits", reference]);
+    let (response, grant) =
+        github_ref_response(client, url, GITHUB_JSON, allowed, access, send).await?;
+    let resolved: GitCommit = serde_json::from_slice(&bounded_body(response, RESOURCE).await?)
+        .map_err(|_| IntakeError::FetchFailed)?;
     if !valid_commit(&resolved.sha)
         || !valid_commit(&resolved.commit.tree.sha)
-        || (reference.len() == 40
-            && reference.bytes().all(|b| b.is_ascii_hexdigit())
-            && !resolved.sha.eq_ignore_ascii_case(reference))
+        || (fixed_reference(reference) && !resolved.sha.eq_ignore_ascii_case(reference))
     {
         return Err(IntakeError::SourceChanged);
     }
+    Ok((resolved, grant))
+}
+
+pub fn fixed_reference(reference: &str) -> bool {
+    reference.len() == 40 && reference.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Only resolve the tracked ref; never download or replace package bytes.
+pub async fn github_head<A, F>(
+    repository: &str,
+    reference: Option<&str>,
+    network_allowed: impl Fn() -> bool + Send + Sync,
+    access: A,
+) -> Result<String, IntakeError>
+where
+    A: FnOnce() -> F + Send,
+    F: Future<Output = Option<OAuthAccess>> + Send,
+{
+    network_gate(network_allowed())?;
+    let (repo, reference) = github_source(repository, reference)?;
+    if fixed_reference(&reference) {
+        return Ok(reference.to_ascii_lowercase());
+    }
+    let client = github_client()?;
+    let send = |request| async { client.execute(request).await.map_err(fetch_error) };
+    github_head_with(&client, &repo, &reference, &network_allowed, access, &send).await
+}
+
+const GITHUB_SHA: &str = "application/vnd.github.sha";
+
+async fn github_head_with<A, F, S, R>(
+    client: &Client,
+    repo: &GithubRepository,
+    reference: &str,
+    allowed: &(impl Fn() -> bool + Sync),
+    access: A,
+    send: &S,
+) -> Result<String, IntakeError>
+where
+    A: FnOnce() -> F,
+    F: Future<Output = Option<OAuthAccess>>,
+    S: Fn(Request) -> R + Sync,
+    R: Future<Output = Result<Response, IntakeError>>,
+{
+    let (response, _) = github_ref_response(
+        client,
+        repo.api(&["commits", reference]),
+        GITHUB_SHA,
+        allowed,
+        access,
+        send,
+    )
+    .await?;
+    let body = bounded_body(response, 64).await?;
+    let sha = std::str::from_utf8(&body)
+        .map_err(|_| IntakeError::FetchFailed)?
+        .trim();
+    if !valid_commit(sha) {
+        return Err(IntakeError::FetchFailed);
+    }
+    Ok(sha.to_owned())
+}
+
+async fn github_package<A, F>(
+    repo: GithubRepository,
+    reference: &str,
+    network_allowed: &(impl Fn() -> bool + Sync),
+    access: A,
+) -> Result<Package, IntakeError>
+where
+    A: FnOnce() -> F,
+    F: Future<Output = Option<OAuthAccess>>,
+{
+    let client = github_client()?;
+    let send = |request| async { client.execute(request).await.map_err(fetch_error) };
+    github_package_with(&client, repo, reference, network_allowed, access, &send).await
+}
+
+async fn github_package_with<A, F, S, R>(
+    client: &Client,
+    repo: GithubRepository,
+    reference: &str,
+    network_allowed: &(impl Fn() -> bool + Sync),
+    access: A,
+    send: &S,
+) -> Result<Package, IntakeError>
+where
+    A: FnOnce() -> F,
+    F: Future<Output = Option<OAuthAccess>>,
+    S: Fn(Request) -> R + Sync,
+    R: Future<Output = Result<Response, IntakeError>>,
+{
+    let (resolved, grant) =
+        github_commit(client, &repo, reference, network_allowed, access, send).await?;
     let mut url = repo.api(&["git", "trees", &resolved.commit.tree.sha]);
     url.query_pairs_mut().append_pair("recursive", "1");
-    let tree: GitTree =
-        serde_json::from_slice(&fetch(&client, url, 2 * 1024 * 1024, network_allowed).await?)
-            .map_err(|_| IntakeError::FetchFailed)?;
+    let response = github_api_request(
+        client,
+        url,
+        grant.as_ref(),
+        GITHUB_JSON,
+        network_allowed,
+        send,
+    )
+    .await?;
+    if grant.is_some() {
+        authenticated_status(response.status())?;
+    } else {
+        accept_fetch_status(response.status())?;
+    }
+    let tree: GitTree = serde_json::from_slice(&bounded_body(response, 2 * 1024 * 1024).await?)
+        .map_err(|_| IntakeError::FetchFailed)?;
     if tree.sha != resolved.commit.tree.sha {
         return Err(IntakeError::SourceChanged);
     }
@@ -507,16 +732,28 @@ async fn github_package(
     let commit = resolved.sha;
     // Requests target immutable blobs from the resolved tree, with no checkout, scripts, or hooks.
     let downloads = futures::stream::iter(entries.into_iter().map(|entry| {
-        let (client, repo, commit) = (&client, &repo, &commit);
+        let (repo, commit, grant) = (&repo, &commit, &grant);
         async move {
             let size = entry.size.ok_or(IntakeError::InvalidPackage)?;
-            let data = fetch(
-                client,
-                repo.raw(commit, entry.path.split('/')),
-                size,
-                network_allowed,
-            )
-            .await?;
+            let data = if let Some(grant) = grant {
+                let response = github_api_request(
+                    client,
+                    repo.api(&["git", "blobs", &entry.sha]),
+                    Some(grant),
+                    GITHUB_RAW,
+                    network_allowed,
+                    send,
+                )
+                .await?;
+                authenticated_status(response.status())?;
+                bounded_body(response, size).await?
+            } else {
+                network_gate(network_allowed())?;
+                let url = repo.raw(commit, entry.path.split('/'));
+                let response = send(client.get(url).build().map_err(fetch_error)?).await?;
+                accept_fetch_status(response.status())?;
+                bounded_body(response, size).await?
+            };
             if data.len() != size || git_blob_digest(&data) != entry.sha {
                 return Err(IntakeError::SourceChanged);
             }
@@ -529,6 +766,7 @@ async fn github_package(
         PackageOrigin::Github {
             repository: repo.canonical(),
             commit,
+            reference: (reference != "HEAD").then(|| reference.to_owned()),
         },
         files,
         false,

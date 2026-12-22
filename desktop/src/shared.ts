@@ -532,8 +532,13 @@ export type GuidedCliSetup = {
 };
 export type ExternalSourceKind = "github" | "registry" | "local";
 export type ExternalSource =
-  | { kind: "github"; repository: string; commit: string }
+  | { kind: "github"; repository: string; commit: string; reference?: string }
   | { kind: "local"; path?: string };
+export type ExternalUpdateStatus = {
+  id: string;
+  commit: string;
+  status: "available" | "current" | "pinned";
+};
 export type ExternalSkill = { name: string; description?: string };
 export type ExternalService = {
   id: string;
@@ -578,7 +583,13 @@ export type PluginPortableFacts = {
   };
   source?:
     | { kind: "local"; digest: string }
-    | { kind: "github"; repository: string; commit: string; digest: string };
+    | {
+        kind: "github";
+        repository: string;
+        commit: string;
+        digest: string;
+        reference?: string;
+      };
   tools?: {
     serverId: string;
     enabledTools: string[];
@@ -1107,7 +1118,9 @@ export interface DesktopAPI {
     version: string,
     kind: ExternalSourceKind,
     url?: string,
+    reference?: string,
   ): Promise<ExternalInstallPreview | null>;
+  pluginsExternalUpdateStatus(version: string): Promise<ExternalUpdateStatus[]>;
   pluginsExternalChoose(
     projectId: string | undefined,
     ticket: string,

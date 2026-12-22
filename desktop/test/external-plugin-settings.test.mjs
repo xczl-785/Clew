@@ -55,14 +55,14 @@ const externalState = {
     },
   ],
 };
-function fixture(overrides = {}) {
+function fixture(overrides = {}, now) {
   const calls = [],
     prompts = [],
     writes = [];
   let owner = 1;
   let allow = true;
   const scope = [];
-  const handlers = createExternalPluginHandlers({
+  const host = {
     owner: () => owner,
     query: async (request) => {
       calls.push({ ...request });
@@ -148,7 +148,8 @@ function fixture(overrides = {}) {
     oauth: async () => {},
     cancelOAuth: async () => {},
     ...overrides,
-  });
+  };
+  const handlers = createExternalPluginHandlers(host, now);
   return {
     handlers,
     calls,
@@ -627,4 +628,121 @@ test("external policy snapshot distinguishes inactive, default, and intended-onl
   assert.equal(Object.hasOwn(item.services[2], "deniedTools"), false);
   assert.deepEqual(item.services[2].desiredDeniedTools, ["private_read"]);
   assert.doesNotMatch(JSON.stringify(item), /NATIVE_SECRET_NEVER_VISIBLE/);
+});
+
+test("background update lookup is read-only, deduplicated and reuses the head for a new installed lock", async () => {
+  let now = 3;
+  let config = externalState;
+  let finish;
+  const inputs = [];
+  const f = fixture(
+    {
+      query: async (request) => {
+        inputs.push(request);
+        if (request.op === "pluginsSettings") return config;
+        assert.equal(request.op, "pluginsExternalUpdateStatus");
+        assert.deepEqual(request.pluginIds, [data.id]);
+        return new Promise((resolve) => {
+          finish = () =>
+            resolve({
+              version: request.version,
+              items: [
+                { id: data.id, commit: "c".repeat(40), status: "available" },
+              ],
+            });
+        });
+      },
+    },
+    () => now,
+  );
+  const first = f.handlers.pluginsExternalUpdateStatus("rev1");
+  const second = f.handlers.pluginsExternalUpdateStatus("rev1");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(inputs.length, 2);
+  assert.ok(finish);
+  finish();
+  assert.deepEqual(await first, await second);
+  now += 11 * 60 * 60 * 1000;
+  assert.equal(
+    (await f.handlers.pluginsExternalUpdateStatus("rev1")).length,
+    1,
+  );
+  assert.equal(inputs.filter((request) => request.pluginIds).length, 1);
+  assert.deepEqual(await f.handlers.pluginsExternalUpdateStatus("old"), []);
+  assert.equal(inputs.filter((request) => request.pluginIds).length, 1);
+
+  config = {
+    ...config,
+    version: "rev2",
+    items: config.items.map((item) => ({
+      ...item,
+      origin: { ...item.origin, commit: "c".repeat(40) },
+    })),
+  };
+  const afterUpdate = await f.handlers.pluginsExternalUpdateStatus("rev2");
+  assert.equal(afterUpdate[0].status, "current");
+  assert.equal(inputs.filter((request) => request.pluginIds).length, 1);
+  now += 12 * 60 * 60 * 1000;
+  const afterExpiry = f.handlers.pluginsExternalUpdateStatus("rev2");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(inputs.filter((request) => request.pluginIds).length, 2);
+  finish();
+  await afterExpiry;
+  assert.deepEqual(f.prompts, []);
+});
+
+test("offline update checks are silent, do not steal review tickets and respect pins", async () => {
+  const requests = [];
+  const f = fixture({
+    query: async (request) => {
+      requests.push(request);
+      switch (request.op) {
+        case "pluginsSettings":
+          return {
+            version: "rev1",
+            items: [
+              ...externalState.items,
+              {
+                ...externalState.items[0],
+                id: "fixed",
+                origin: { ...data.source, reference: sha },
+              },
+            ],
+          };
+        case "pluginsExternalUpdateStatus":
+          assert.deepEqual(request.pluginIds, [data.id]);
+          throw Error("fixture_offline");
+        case "pluginsExternalPreview":
+          assert.equal(request.source.reference, "release/one");
+          return {
+            version: request.version,
+            package: {
+              ...data,
+              source: { ...data.source, reference: "release/one" },
+            },
+          };
+        default:
+          return externalState;
+      }
+    },
+  });
+  const review = await f.handlers.pluginsExternalPreview(
+    undefined,
+    "rev1",
+    "github",
+    data.source.repository,
+    "release/one",
+  );
+  assert.equal(review.package.source.reference, "release/one");
+  assert.deepEqual(await f.handlers.pluginsExternalUpdateStatus("rev1"), []);
+  assert.deepEqual(await f.handlers.pluginsExternalUpdateStatus("rev1"), []);
+  assert.equal(
+    requests.filter((request) => request.op === "pluginsExternalUpdateStatus")
+      .length,
+    1,
+  );
+  await f.handlers.pluginsExternalInstall(undefined, review.ticket);
+  assert.equal(requests.at(-1).trackedReference, "release/one");
+  assert.equal(requests.at(-1).source.reference, sha);
+  assert.equal(f.prompts.length, 1);
 });

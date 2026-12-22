@@ -17,6 +17,8 @@ pub enum ExternalOrigin {
     Github {
         repository: String,
         commit: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reference: Option<String>,
     },
     Local {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -26,9 +28,14 @@ pub enum ExternalOrigin {
 impl ExternalOrigin {
     pub fn from_package(source: &PackageOrigin) -> Self {
         match source {
-            PackageOrigin::Github { repository, commit } => Self::Github {
+            PackageOrigin::Github {
+                repository,
+                commit,
+                reference,
+            } => Self::Github {
                 repository: repository.clone(),
                 commit: commit.clone(),
+                reference: reference.clone(),
             },
             PackageOrigin::Local { path } => Self::Local {
                 path: Some(path.clone()),
@@ -38,14 +45,31 @@ impl ExternalOrigin {
 
     fn package_origin(&self) -> Option<PackageOrigin> {
         Some(match self {
-            Self::Github { repository, commit } => PackageOrigin::Github {
+            Self::Github {
+                repository,
+                commit,
+                reference,
+            } => PackageOrigin::Github {
                 repository: repository.clone(),
                 commit: commit.clone(),
+                reference: reference.clone(),
             },
             Self::Local { path } => PackageOrigin::Local {
                 path: path.clone()?,
             },
         })
+    }
+
+    pub fn valid_github_lock(repository: &str, commit: &str, reference: Option<&str>) -> bool {
+        use crate::external_plugin_package::{
+            fixed_reference, valid_commit, valid_reference, validate_repository,
+        };
+        validate_repository(repository)
+            && valid_commit(commit)
+            && reference.is_none_or(|reference| {
+                valid_reference(reference)
+                    && (!fixed_reference(reference) || reference.eq_ignore_ascii_case(commit))
+            })
     }
 
     pub fn same_publisher(&self, other: &Self) -> bool {
@@ -81,10 +105,11 @@ pub struct ExternalInstall {
 impl ExternalInstall {
     pub fn well_formed(&self) -> bool {
         let valid_portable_origin = match &self.origin {
-            ExternalOrigin::Github { repository, commit } => {
-                crate::external_plugin_package::validate_repository(repository)
-                    && crate::external_plugin_package::valid_commit(commit)
-            }
+            ExternalOrigin::Github {
+                repository,
+                commit,
+                reference,
+            } => ExternalOrigin::valid_github_lock(repository, commit, reference.as_deref()),
             ExternalOrigin::Local { path } => path
                 .as_ref()
                 .is_none_or(|p| p.is_absolute() && p.as_os_str().len() <= 4096),

@@ -37,10 +37,15 @@ fn transferable(doc: &ConfigFile) -> Result<PortableFile, &'static str> {
     for (id, wanted) in &doc.plugins.external {
         let digest = wanted.digest.clone();
         let source = match &wanted.origin {
-            ExternalOrigin::Github { repository, commit } => PortableSource::Github {
+            ExternalOrigin::Github {
+                repository,
+                commit,
+                reference,
+            } => PortableSource::Github {
                 repository: repository.clone(),
                 commit: commit.clone(),
                 digest,
+                reference: reference.clone(),
             },
             ExternalOrigin::Local { .. } => PortableSource::Local { digest },
         };
@@ -593,8 +598,15 @@ fn merge_external(
     let digest = source.digest().to_owned();
     let origin = match source {
         PortableSource::Github {
-            repository, commit, ..
-        } => ExternalOrigin::Github { repository, commit },
+            repository,
+            commit,
+            reference,
+            ..
+        } => ExternalOrigin::Github {
+            repository,
+            commit,
+            reference,
+        },
         PortableSource::Local { .. } => ExternalOrigin::Local { path: None },
     };
     let mut wanted = ExternalInstall {

@@ -234,16 +234,90 @@ pub(crate) async fn registry(store: &ConfigStore, url: &str) -> Reply {
     Ok(json!({"entries":entries}))
 }
 
-pub(crate) async fn preview(store: &ConfigStore, version: &str, source: &PackageSource) -> Reply {
+pub(crate) async fn preview(
+    store: &ConfigStore,
+    root: &LocalDataRoot,
+    version: &str,
+    source: &PackageSource,
+) -> Reply {
     load(store, Some(version))?;
     if !matches!(source, PackageSource::Local { .. }) {
         store.ensure_writable().map_err(|_| "protected_path")?;
     }
-    let package = intake::inspect_with_network_gate(source, || gate_current(store, version))
-        .await
-        .map_err(|err| intake_failure(store, version, err))?;
+    let vault = McpAuthVault::system(root, store);
+    let package = intake::inspect_with_github_access(
+        source,
+        || gate_current(store, version),
+        || vault.github_package_access(true),
+    )
+    .await
+    .map_err(|err| intake_failure(store, version, err))?;
     conflict_for(document(&load(store, Some(version))?)?, &package)?;
     Ok(json!({"version":version,"package":preview_document(&package)}))
+}
+
+// Settings-only read: callers send installed ids, never arbitrary URLs or
+// refs. Expired grants are intentionally not refreshed by passive checks.
+pub(crate) async fn update_status(
+    store: &ConfigStore,
+    root: &LocalDataRoot,
+    version: &str,
+    plugin_ids: &[String],
+) -> Reply {
+    use futures::StreamExt;
+    let snap = load(store, Some(version))?;
+    let doc = document(&snap)?;
+    let vault = McpAuthVault::system(root, store);
+    let jobs = plugin_ids
+        .iter()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|id| {
+            let saved = doc
+                .plugins
+                .external
+                .get(id)
+                .filter(|item| item.materialized)?;
+            let ExternalOrigin::Github {
+                repository,
+                commit,
+                reference,
+            } = &saved.origin
+            else {
+                return None;
+            };
+            Some((id, repository, commit, reference))
+        })
+        .collect::<Vec<_>>();
+    let items =
+        futures::stream::iter(jobs.into_iter().map(|(id, repository, commit, reference)| {
+            let vault = &vault;
+            async move {
+                if reference.as_deref().is_some_and(intake::fixed_reference) {
+                    return Some(json!({"id": id, "commit": commit, "status": "pinned"}));
+                }
+                let remote = intake::github_head(
+                    repository,
+                    reference.as_deref(),
+                    || load(store, Some(version)).is_ok(),
+                    || vault.github_package_access(false),
+                )
+                .await
+                .ok()?;
+                let status = if &remote == commit {
+                    "current"
+                } else {
+                    "available"
+                };
+                Some(json!({"id": id, "commit": remote, "status": status}))
+            }
+        }))
+        .buffer_unordered(3)
+        .filter_map(|entry| async move { entry })
+        .collect::<Vec<_>>()
+        .await;
+    load(store, Some(version))?;
+    Ok(json!({"version": version, "items": items}))
 }
 
 fn create_dir(path: &Path) -> Result<(), &'static str> {
@@ -435,6 +509,10 @@ pub(super) fn reproject(
     }
 }
 
+fn source_commit_matches(source: &PackageSource, pinned: &str) -> bool {
+    matches!(source, PackageSource::Github { reference: Some(commit), .. } if commit.eq_ignore_ascii_case(pinned))
+}
+
 pub(crate) async fn install(
     store: &ConfigStore,
     root: &LocalDataRoot,
@@ -442,22 +520,51 @@ pub(crate) async fn install(
     source: &PackageSource,
     expected_id: &str,
     expected_digest: &str,
+    tracked_reference: Option<&str>,
 ) -> Reply {
     if !intake::valid_plugin_id(expected_id) || !intake::valid_digest(expected_digest) {
         return Err("invalid_plugin_edit");
     }
-    if let PackageSource::Github { reference, .. } = source {
-        if !reference.as_deref().is_some_and(intake::valid_commit) {
+    match source {
+        PackageSource::Github { reference, .. } => {
+            if !reference.as_deref().is_some_and(intake::valid_commit)
+                || tracked_reference.is_some_and(|reference| {
+                    !intake::valid_reference(reference)
+                        || (intake::fixed_reference(reference)
+                            && !source_commit_matches(source, reference))
+                })
+            {
+                return Err("invalid_plugin_source");
+            }
+        }
+        PackageSource::Local { .. } if tracked_reference.is_some() => {
             return Err("invalid_plugin_source");
         }
+        _ => {}
     }
-    load(store, Some(version))?;
+    let preview_base = load(store, Some(version))?;
+    let portable_ref = document(&preview_base)?.plugins.external.get(expected_id)
+        .filter(|item| !item.materialized && item.digest == expected_digest)
+        .and_then(|item| match &item.origin {
+            ExternalOrigin::Github { repository, commit, reference }
+                if matches!(source, PackageSource::Github { repository: requested, reference: Some(wanted) }
+                    if requested == repository && wanted == commit) => Some(reference.clone()),
+            _ => None,
+        });
     if !matches!(source, PackageSource::Local { .. }) {
         store.ensure_writable().map_err(|_| "protected_path")?;
     }
-    let package = intake::inspect_with_network_gate(source, || gate_current(store, version))
-        .await
-        .map_err(|err| intake_failure(store, version, err))?;
+    let vault = McpAuthVault::system(root, store);
+    let mut package = intake::inspect_with_github_access(
+        source,
+        || gate_current(store, version),
+        || vault.github_package_access(true),
+    )
+    .await
+    .map_err(|err| intake_failure(store, version, err))?;
+    if let intake::PackageOrigin::Github { reference, .. } = &mut package.origin {
+        *reference = portable_ref.unwrap_or_else(|| tracked_reference.map(str::to_owned));
+    }
     if package.id != expected_id || package.digest != expected_digest {
         return Err("plugin_source_changed");
     }

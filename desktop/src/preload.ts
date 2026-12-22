@@ -106,6 +106,8 @@ const api: DesktopAPI = {
   setPermission: (...a) => call("setPermission", ...a),
   setReasoning: (...a) => call("setReasoning", ...a),
   pluginsExternalPreview: (...a) => call("pluginsExternalPreview", ...a),
+  pluginsExternalUpdateStatus: (...a) =>
+    call("pluginsExternalUpdateStatus", ...a),
   pluginsExternalChoose: (...a) => call("pluginsExternalChoose", ...a),
   pluginsExternalInstall: (...a) => call("pluginsExternalInstall", ...a),
   pluginsExternalAuth: (...a) => call("pluginsExternalAuth", ...a),

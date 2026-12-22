@@ -462,25 +462,38 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "安裝時不會執行外掛程式指令碼。安裝後須另行確認允許的 MCP 工具。",
   ],
   确认并安装: ["Confirm and install", "確認並安裝"],
+  有更新: ["Update available", "有更新"],
+  "此插件已固定在指定提交，不会跟踪更新。": [
+    "This plugin is pinned to a specific commit and does not track updates.",
+    "此外掛程式已固定在指定提交，不會追蹤更新。",
+  ],
+  "请先在插件设置中登录 GitHub，再重试。": [
+    "Sign in to GitHub in plugin settings, then try again.",
+    "請先在外掛程式設定中登入 GitHub，再試一次。",
+  ],
+  "GitHub 无法访问此仓库。请核对地址、仓库权限，或重新登录。": [
+    "GitHub could not access this repository. Check the address and access, or sign in again.",
+    "GitHub 無法存取此儲存庫。請核對網址、存取權限，或重新登入。",
+  ],
   检查更新: ["Check for updates", "檢查更新"],
   确认并更新: ["Confirm and update", "確認並更新"],
   更新外部插件: ["Update external plugin", "更新外部外掛程式"],
   当前锁定提交: ["Currently pinned commit", "目前鎖定的提交"],
-  "比较 GitHub 默认分支与当前插件的内容。检查不会更改锁定提交。": [
-    "Compare this plugin with the default GitHub branch. Checking keeps your pinned commit.",
-    "比較 GitHub 預設分支與目前外掛程式的內容。檢查不會變更鎖定的提交。",
+  "比较 GitHub 跟踪版本与当前插件的内容。检查不会更改锁定提交。": [
+    "Compare this plugin with the tracked GitHub ref. Checking keeps your pinned commit.",
+    "比較 GitHub 追蹤版本與目前外掛程式的內容。檢查不會變更鎖定的提交。",
   ],
-  "默认分支的插件标识、来源或内容校验不匹配，无法更新。": [
-    "Cannot update. The plugin ID, source or content check failed on the default branch.",
-    "預設分支的外掛程式識別碼、來源或內容驗證不符，無法更新。",
+  "跟踪版本的插件标识、来源或内容校验不匹配，无法更新。": [
+    "Cannot update. The plugin ID, source or content check failed for the tracked ref.",
+    "追蹤版本的外掛程式識別碼、來源或內容驗證不符，無法更新。",
   ],
-  "默认分支与已安装的插件内容相同。": [
-    "Plugin content on the default branch matches the installed copy.",
-    "預設分支與已安裝的外掛程式內容相同。",
+  "跟踪版本与已安装的插件内容相同。": [
+    "Plugin content for the tracked ref matches the installed copy.",
+    "追蹤版本與已安裝的外掛程式內容相同。",
   ],
-  "默认分支的内容有变化，版本未必更高。更新后请重新检查服务连接和工具授权。": [
-    "The default branch has different content, possibly an older version. Check service connections and tool permissions again after updating.",
-    "預設分支的內容有變化，版本未必更高。更新後請重新檢查服務連線和工具授權。",
+  "跟踪版本的内容有变化，版本未必更高。更新后请重新检查服务连接和工具授权。": [
+    "The tracked ref has different content, possibly an older version. Check service connections and tool permissions again after updating.",
+    "追蹤版本的內容有變化，版本未必更高。更新後請重新檢查服務連線和工具授權。",
   ],
   "更新尚未完成，请检查插件状态。": [
     "Update incomplete. Check the plugin status.",

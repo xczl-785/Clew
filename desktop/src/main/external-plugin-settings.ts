@@ -5,6 +5,7 @@ import type {
   ExternalPackage,
   ExternalProbe,
   ExternalSource,
+  ExternalUpdateStatus,
   PluginImportPreview,
   PluginPortableFacts,
   PluginPortableDetail,
@@ -135,6 +136,7 @@ function source(value: unknown): ExternalSource {
     kind: "github",
     repository: repository(row.repository),
     commit: hex(row.commit, [40]),
+    ...(row.reference == null ? {} : { reference: text(row.reference, 256) }),
   };
 }
 
@@ -285,6 +287,9 @@ function portableFacts(value: unknown, id: string): PluginPortableFacts {
               kind: "github",
               repository: repository(origin.repository),
               commit: hex(origin.commit, [40]),
+              ...(origin.reference == null
+                ? {}
+                : { reference: text(origin.reference, 256) }),
               digest,
             }
           : (() => {
@@ -380,6 +385,7 @@ type InstallArgs = {
     | { kind: "github"; repository: string; reference?: string };
   expectedId: string;
   expectedDigest: string;
+  trackedReference?: string;
 };
 type Review =
   | {
@@ -393,7 +399,28 @@ type Review =
   | { kind: "install"; args: InstallArgs; title: string }
   | { kind: "import"; content: string; applicable: number };
 
-export function createExternalPluginHandlers(host: Host) {
+const UPDATE_COOLDOWN_MS = 12 * 60 * 60 * 1000;
+
+export function createExternalPluginHandlers(
+  host: Host,
+  now: () => number = Date.now,
+) {
+  // Local to this app run; checking must not persist plugin configuration.
+  const checks = new Map<
+    string,
+    {
+      key: string;
+      at: number;
+      result?: ExternalUpdateStatus;
+    }
+  >();
+  let updatePoll:
+    | {
+        owner: unknown;
+        version: string;
+        pending: Promise<ExternalUpdateStatus[]>;
+      }
+    | undefined;
   let current:
     | {
         id: string;
@@ -472,6 +499,9 @@ export function createExternalPluginHandlers(host: Host) {
           source: pinned,
           expectedId: pkg.id,
           expectedDigest: pkg.digest,
+          ...(pkg.source.kind === "github" && pkg.source.reference != null
+            ? { trackedReference: pkg.source.reference }
+            : {}),
         },
         title: [
           pkg.name,
@@ -484,6 +514,88 @@ export function createExternalPluginHandlers(host: Host) {
           .join("\n"),
       }),
     };
+  }
+  async function checkExternalUpdates(
+    owner: unknown,
+    version: string,
+  ): Promise<ExternalUpdateStatus[]> {
+    const snapshot = host.snapshot(await host.query({ op: "pluginsSettings" }));
+    ownerIs(owner);
+    if (snapshot.version !== version) return [];
+
+    const installed = snapshot.items.flatMap((item) => {
+      const source = item.external?.source;
+      if (
+        !item.installed ||
+        item.cleanupPending ||
+        item.external?.packageReady === false ||
+        source?.kind !== "github" ||
+        (source.reference && /^[a-f0-9]{40}$/i.test(source.reference))
+      )
+        return [];
+      return [
+        {
+          id: item.id,
+          key: JSON.stringify([source.repository, source.reference]),
+          commit: source.commit,
+        },
+      ];
+    });
+    const alive = new Set(installed.map(({ id }) => id));
+    for (const id of checks.keys()) if (!alive.has(id)) checks.delete(id);
+
+    const time = now();
+    const due = installed.filter(({ id, key }) => {
+      const cached = checks.get(id);
+      return (
+        !cached || cached.key !== key || time - cached.at >= UPDATE_COOLDOWN_MS
+      );
+    });
+    for (const { id, key } of due) checks.set(id, { key, at: time });
+    if (due.length) {
+      try {
+        const raw = await host.query({
+          op: "pluginsExternalUpdateStatus",
+          version,
+          pluginIds: due.map(({ id }) => id),
+        });
+        ownerIs(owner);
+        const results = parsed(() =>
+          unique(
+            list(versioned(raw, version).items, due.length, (value) => {
+              const result = extObject(value);
+              return {
+                id: extId(result.id),
+                commit: hex(result.commit, [40]),
+                status: enumValue(result.status, [
+                  "available",
+                  "current",
+                  "pinned",
+                ]),
+              };
+            }),
+            ({ id }) => id,
+          ),
+        );
+        const dueIds = new Set(due.map(({ id }) => id));
+        if (results.some(({ id }) => !dueIds.has(id))) throw bad();
+        for (const result of results) checks.get(result.id)!.result = result;
+      } catch {
+        // Offline, rate-limited or missing auth: no banner and no retry storm.
+      }
+    }
+    ownerIs(owner);
+    return installed.flatMap(({ id, commit }) => {
+      const result = checks.get(id)?.result;
+      if (!result) return [];
+      const status =
+        result.status === "pinned"
+          ? "pinned"
+          : result.commit === commit
+            ? "current"
+            : "available";
+      return [{ ...result, status }];
+    });
   }
   const credentialScope = (
     version: string,
@@ -576,14 +688,34 @@ export function createExternalPluginHandlers(host: Host) {
       }
     | undefined;
   return {
+    async pluginsExternalUpdateStatus(revision: unknown, ...extra: unknown[]) {
+      if (extra.length) throw invalid();
+      const version = text(revision, 256);
+      const owner = host.owner();
+      while (updatePoll) {
+        if (updatePoll.owner === owner && updatePoll.version === version)
+          return updatePoll.pending;
+        await updatePoll.pending.catch(() => []);
+        ownerIs(owner);
+      }
+      const pending = checkExternalUpdates(owner, version);
+      updatePoll = { owner, version, pending };
+      try {
+        return await pending;
+      } finally {
+        if (updatePoll?.pending === pending) updatePoll = undefined;
+      }
+    },
     pluginsExternalPreview(
       _project: unknown,
       revision: unknown,
       kind: unknown,
       url?: unknown,
+      reference?: unknown,
       ...extra: unknown[]
     ) {
-      if (extra.length) throw invalid();
+      if (extra.length || (kind !== "github" && reference !== undefined))
+        throw invalid();
       return run(async (owner) => {
         current = undefined;
         const version = text(revision, 256);
@@ -600,6 +732,9 @@ export function createExternalPluginHandlers(host: Host) {
           return preview(owner, version, {
             kind,
             repository: repository(url),
+            ...(reference === undefined
+              ? {}
+              : { reference: text(reference, 256) }),
           });
         const index = cleanHttps(url, [
           "github.com",

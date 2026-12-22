@@ -31,6 +31,7 @@ pub(crate) use external::{
     AuthAction as ExternalAuthAction, authority as external_mcp_authority,
     edit_auth as external_edit_auth, install as external_install, preview as external_preview,
     probe as external_probe, registry as external_registry, set_tools as external_set_tools,
+    update_status as external_update_status,
 };
 pub(crate) use portable::{
     apply as portable_apply, export as portable_export, preview as portable_preview,

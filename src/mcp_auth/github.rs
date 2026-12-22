@@ -172,6 +172,65 @@ impl McpAuthVault {
         Ok(Step::Refresh(refresh_token, flight))
     }
 
+    /// Use only the current, exact built-in GitHub device grant. Package intake
+    /// sends it only to the fixed GitHub REST authority, never to a package URL.
+    pub(crate) async fn github_package_access(&self, refresh: bool) -> Option<OAuthAccess> {
+        let plugin = plugins::by_id("github")?;
+        let db = self.clone();
+        let row = blocking(move || db.managed_server(plugin.server, AuthKind::GithubDevice))
+            .await
+            .ok()?;
+        let McpTransport::BearerHttp(reference) = row.transport else {
+            return None;
+        };
+        if !is_github_device(&reference) {
+            return None;
+        }
+        if refresh {
+            return self
+                .device_access(plugin.server, plugin.endpoint, &reference, true)
+                .await
+                .ok()
+                .flatten();
+        }
+        let client = github_device::client_id()?;
+        let device = self
+            .device(plugin.server, plugin.endpoint, &reference)
+            .ok()?;
+        let db = self.clone();
+        blocking(move || db.observe_device_access(&device, client))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    fn observe_device_access(
+        &self,
+        device: &Device,
+        client: &str,
+    ) -> Result<Option<OAuthAccess>, OAuthError> {
+        let RefreshFlight::Idle { _guard } = self.refresh_flight(device.id)? else {
+            return Ok(None);
+        };
+        let state = self.open_lock_file(device.id, "state-lock-v1", false)?;
+        if let Some(lock) = &state
+            && lock.file.try_lock_shared().is_err()
+        {
+            return Ok(None);
+        }
+        self.check_device(device)?;
+        if self.fence(device.id)?.pending.is_some() {
+            return Ok(None);
+        }
+        let Some((saved, tokens)) = self.read_device(device)? else {
+            return Ok(None);
+        };
+        if saved != client || tokens.expires_at.is_some_and(|at| at <= time_now()) {
+            return Ok(None);
+        }
+        OAuthAccess::new(&tokens.access_token, 0).map(Some)
+    }
+
     pub(super) async fn device_access(
         &self,
         id: &str,
@@ -222,6 +281,67 @@ mod tests {
             refresh_token: Some("synthetic-refresh".into()),
             refresh_token_expires_at: Some(time_now() + 2000),
         }
+    }
+
+    #[test]
+    fn passive_package_check_uses_current_grant_without_creating_locks_or_rotating() {
+        let f = super::super::tests::Fixture::new();
+        let db = &f.vault;
+        let reference = "mcp-bearer-github-device-fixture";
+        let id = "clew_github";
+        let (row, _) = super::super::tests::managed_fixture_server(
+            &f,
+            id,
+            McpTransport::BearerHttp(reference.into()),
+        );
+        let device = db.device(id, &row.url, reference).unwrap();
+        assert!(
+            db.observe_device_access(&device, "client")
+                .unwrap()
+                .is_none()
+        );
+        db.store_device(
+            &device,
+            "client",
+            &fixture_tokens("synthetic-expired", time_now()),
+        )
+        .unwrap();
+        assert!(
+            db.observe_device_access(&device, "client")
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            db.read_device(&device).unwrap().unwrap().1.access_token,
+            "synthetic-expired"
+        );
+        db.store_device(
+            &device,
+            "client",
+            &fixture_tokens("synthetic-valid", time_now() + 100),
+        )
+        .unwrap();
+        assert!(
+            db.observe_device_access(&device, "client")
+                .unwrap()
+                .unwrap()
+                .matches_token("synthetic-valid")
+        );
+        assert!(
+            db.observe_device_access(&device, "different-client")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            db.open_lock_file(id, "refresh-lock-v1", false)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            db.open_lock_file(id, "state-lock-v1", false)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

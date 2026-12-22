@@ -64,7 +64,7 @@ impl Fixture {
         document(&self.snap()).unwrap().clone()
     }
     async fn preview(&self, version: &str) -> Result<Value, &'static str> {
-        external_preview(&self.store, version, &self.local()).await
+        external_preview(&self.store, &self.root, version, &self.local()).await
     }
     async fn install(&self, preview: &Value) -> Reply {
         external_install(
@@ -74,6 +74,7 @@ impl Fixture {
             &self.local(),
             preview["package"]["id"].as_str().unwrap(),
             preview["package"]["digest"].as_str().unwrap(),
+            None,
         )
         .await
     }
@@ -136,6 +137,53 @@ async fn plugin_and_server_counts_survive_install_reload_and_portable_import() {
     )
     .unwrap();
     assert_eq!(target.config().plugins.external.len(), 33);
+}
+
+#[test]
+fn portable_github_refs_round_trip_as_intent_not_installation_authority() {
+    let fixture = Fixture::new();
+    let commit = "ab".repeat(20);
+    let digest = "cd".repeat(32);
+    let mut rows = Vec::new();
+    for (id, tracking) in [
+        ("default-repo", None),
+        ("branch-repo", Some("release/two")),
+        ("tag-repo", Some("v2.1.0")),
+        ("pinned-repo", Some(commit.as_str())),
+    ] {
+        let mut source = json!({
+            "kind":"github","repository":"https://github.com/demo/repository",
+            "commit":commit,"digest":digest
+        });
+        if let Some(reference) = tracking {
+            source["reference"] = json!(reference);
+        }
+        rows.push(json!({"kind":"external","id":id,"enabled":true,"source":source,"tools":[]}));
+    }
+    let content = json!({
+        "format":"clew-plugin-desired-state","formatVersion":1,"plugins":rows
+    })
+    .to_string();
+    let version = fixture.version();
+    // Import is intentionally offline; it never materializes a plugin or authorizes tools.
+    let preview = portable_preview(&fixture.store, &fixture.root, &version, &content).unwrap();
+    assert_eq!(preview["changes"].as_array().unwrap().len(), 4);
+    portable_apply(&fixture.store, &fixture.root, &version, &content).unwrap();
+    let doc = fixture.config();
+    for entry in &rows {
+        let row = &doc.plugins.external[entry["id"].as_str().unwrap()];
+        assert!(!row.materialized);
+        assert!(row.granted_tools.is_empty());
+        let stored = serde_json::to_value(&row.origin).unwrap();
+        assert_eq!(stored["commit"], entry["source"]["commit"]);
+        assert_eq!(stored.get("reference"), entry["source"].get("reference"));
+    }
+    assert!(doc.mcp.servers.is_empty());
+    let exported = portable_export(&fixture.store, &fixture.version()).unwrap();
+    let output: Value = serde_json::from_str(exported["content"].as_str().unwrap()).unwrap();
+    for entry in &rows {
+        assert!(output["plugins"].as_array().unwrap().contains(entry));
+    }
 }
 
 #[tokio::test]
@@ -839,4 +887,37 @@ async fn denylist_can_exceed_32_and_portable_import_cannot_widen_runtime_authori
             .servers
             .contains_key("m4_reader")
     );
+}
+
+#[tokio::test]
+async fn github_check_resolves_only_inspected_installed_ids_and_does_not_write_settings() {
+    let f = Fixture::new();
+    let preview = f.preview(&f.version()).await.unwrap();
+    f.install(&preview).await.unwrap();
+    let snap = f.snap();
+    let mut doc = document(&snap).unwrap().clone();
+    let commit = "a".repeat(40);
+    doc.plugins.external.get_mut("m4-fixture").unwrap().origin =
+        clew::plugins::ExternalOrigin::Github {
+            repository: "https://github.com/lab/fixture".into(),
+            commit: commit.clone(),
+            reference: Some(commit.clone()),
+        };
+    save(&f.store, &snap, &doc).unwrap();
+    let version = f.version();
+    let before = std::fs::read(f.store.path()).unwrap();
+    let ids = [
+        "m4-fixture".to_owned(),
+        "uninstalled".to_owned(),
+        "m4-fixture".to_owned(),
+    ];
+    let result = external_update_status(&f.store, &f.root, &version, &ids)
+        .await
+        .unwrap();
+    assert_eq!(
+        result["items"],
+        json!([{"id":"m4-fixture","commit":commit,"status":"pinned"}])
+    );
+    assert_eq!(std::fs::read(f.store.path()).unwrap(), before);
+    assert_eq!(f.version(), version);
 }

@@ -2,11 +2,8 @@
 //! No disk, network, credential store, or installation authority is reachable here.
 
 use clew::{
-    external_plugin_package::{
-        valid_commit, valid_digest, valid_plugin_id, valid_server_id, valid_tool,
-        validate_repository,
-    },
-    plugins::{self, PluginOptions, SettingsKind},
+    external_plugin_package::{valid_digest, valid_plugin_id, valid_server_id, valid_tool},
+    plugins::{self, ExternalOrigin, PluginOptions, SettingsKind},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -58,6 +55,8 @@ pub(crate) enum PortableSource {
         repository: String,
         commit: String,
         digest: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reference: Option<String>,
     },
     Local {
         digest: String,
@@ -135,10 +134,12 @@ impl PortableSource {
         }
         match self {
             Self::Github {
-                repository, commit, ..
+                repository,
+                commit,
+                reference,
+                ..
             } => {
-                validate_repository(repository)
-                    && valid_commit(commit)
+                ExternalOrigin::valid_github_lock(repository, commit, reference.as_deref())
                     && repository
                         .trim_start_matches("https://github.com/")
                         .split('/')
@@ -360,6 +361,7 @@ mod tests {
             repository: "https://github.com/demo/example.repo".into(),
             commit: "fc".repeat(20),
             digest: "33".repeat(32),
+            reference: None,
         }
     }
 
@@ -623,10 +625,44 @@ mod tests {
                         repository: repository.into(),
                         commit: "ba".repeat(20),
                         digest: "af".repeat(32),
+                        reference: None,
                     }
                 )]),
                 Err("invalid_external_plugin_source")
             );
+        }
+    }
+
+    #[test]
+    fn git_tracking_reference_is_bounded_non_secret_and_cannot_redirect_a_pin() {
+        let mut draft = with_one(json!({
+            "kind":"external","id":"demo","enabled":true,"tools":[],
+            "source":{"kind":"github","repository":"https://github.com/org/pkg",
+                "commit":"fc".repeat(20),"digest":"dd".repeat(32)}
+        }));
+        let accepted = decode(&draft).unwrap();
+        assert!(!accepted.to_json().unwrap().contains("reference"));
+        for good in [
+            "release/v2".to_string(),
+            "v1.2.3".to_string(),
+            "fc".repeat(20),
+        ] {
+            draft["plugins"][0]["source"]["reference"] = json!(good);
+            let accepted = decode(&draft).unwrap();
+            let wire: Value = serde_json::from_str(&accepted.to_json().unwrap()).unwrap();
+            assert_eq!(wire["plugins"][0]["source"]["reference"], good);
+        }
+        for bad in [
+            "".to_string(),
+            "release/../main".to_string(),
+            "https://other.example/main".to_string(),
+            "main?token=not-a-ref".to_string(),
+            "release/github_pat_not-a-ref".to_string(),
+            "ad".repeat(20),
+            "x".repeat(201),
+        ] {
+            draft["plugins"][0]["source"]["reference"] = json!(bad);
+            assert_eq!(decode(&draft), Err("invalid_external_plugin_source"));
         }
     }
 

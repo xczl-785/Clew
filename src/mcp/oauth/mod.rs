@@ -169,6 +169,10 @@ impl OAuthAccess {
         })
     }
 
+    pub(crate) fn authorization_header(&self) -> HeaderValue {
+        self.header.clone()
+    }
+
     pub fn grant_epoch(&self) -> u64 {
         self.epoch
     }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   compareGithubUpdate,
+  githubSourcePinned,
   pluginNetworkFailure,
   pluginOverview,
   pluginGroups,
@@ -23,6 +24,7 @@ test("GitHub update checks compare package content and require a consistent sour
     { id: "other" },
     { digest: undefined },
     { source },
+    { source: { ...head.source, reference: "release/other" } },
     { source: { kind: "local" } },
     {
       source: {
@@ -35,6 +37,19 @@ test("GitHub update checks compare package content and require a consistent sour
       compareGithubUpdate(current, { ...changed, ...mismatch }),
       "invalid",
     );
+});
+
+test("only a requested immutable GitHub ref is treated as pinned", () => {
+  const source = { kind: "github", commit: "a".repeat(40) };
+  assert.equal(githubSourcePinned(source), false);
+  assert.equal(
+    githubSourcePinned({ ...source, reference: "release/one" }),
+    false,
+  );
+  assert.equal(
+    githubSourcePinned({ ...source, reference: source.commit }),
+    true,
+  );
 });
 
 const builtin = (id, extra = {}) => ({
@@ -128,6 +143,14 @@ test("network diagnostic copy is categorical, safe and distinct from explicit pr
   assert.match(pluginNetworkFailure("McpTimeout"), /超时/);
   assert.match(pluginNetworkFailure("plugin_fetch_timeout"), /超时/);
   assert.match(pluginNetworkFailure("plugin_fetch_connection"), /GitHub/);
+  assert.match(
+    pluginNetworkFailure("plugin_github_login_required"),
+    /先.*登录 GitHub/,
+  );
+  assert.match(
+    pluginNetworkFailure("plugin_github_access_denied"),
+    /核对.*权限/,
+  );
   assert.equal(pluginNetworkFailure("plugin_network_denied"), undefined);
   assert.match(pluginNetworkFailure("McpUnavailable"), /网络|代理/);
   assert.equal(pluginNetworkFailure("unsupported_McpNetworkProxy"), undefined);
