@@ -747,6 +747,54 @@ test("offline update checks are silent, do not steal review tickets and respect 
   assert.equal(f.prompts.length, 1);
 });
 
+test("hosted catalogs forward public HTTPS query selectors to Rust without expanding other source URL rules", async () => {
+  const requests = [];
+  const { handlers } = fixture({
+    query: async (request) => {
+      requests.push(request);
+      return {
+        version: "rev1",
+        catalogs: [
+          {
+            id: "public",
+            name: "Public catalog",
+            source: { kind: "https", url, authorization: "NOT_VISIBLE" },
+            entries: [],
+          },
+        ],
+      };
+    },
+  });
+  const url = "https://cdn.example.com/marketplace.json?raw=1&v=2026%2B2";
+  const snapshot = await handlers.pluginsCatalogAdd("rev1", "https", url);
+  assert.deepEqual(snapshot, {
+    version: "rev1",
+    catalogs: [{ id: "public", name: "Public catalog", entries: [] }],
+  });
+  assert.deepEqual(requests, [
+    {
+      op: "pluginsCatalogAdd",
+      version: "rev1",
+      source: { kind: "https", url },
+    },
+  ]);
+  for (const rejected of [
+    "http://cdn.example.com/marketplace.json?raw=1",
+    "https://reader:pass@cdn.example.com/marketplace.json?raw=1",
+    "https://@cdn.example.com/marketplace.json?raw=1",
+  ]) {
+    await assert.rejects(handlers.pluginsCatalogAdd("rev1", "https", rejected));
+  }
+  await assert.rejects(
+    handlers.pluginsCatalogAdd(
+      "rev1",
+      "github",
+      "https://github.com/forge/catalog?raw=1",
+    ),
+  );
+  assert.equal(requests.length, 1);
+});
+
 test("catalog add uses the chosen local folder; selecting a GitHub subdirectory preserves the reviewed origin and digest", async () => {
   const requests = [];
   const confirms = [];
@@ -881,4 +929,69 @@ test("bundled STDIO detects missing runners or changed launch before starting an
         /\/opt\/bin\/node.*\/managed\/plugin\/stdout\.cjs/s,
       );
   }
+});
+
+test("external preview exposes only declared non-secret STDIO environment constants", () => {
+  const view = visibleExternalPackage({
+    ...data,
+    services: [
+      {
+        id: "script",
+        auth: "not_applicable",
+        transport: "stdio",
+        launch: {
+          command: "node",
+          args: ["private-file-path"],
+          envVars: ["LOCAL_TOKEN"],
+          envLiterals: { LOG_LEVEL: "info", PYTHONUNBUFFERED: "1" },
+        },
+      },
+    ],
+  });
+  const [service] = view.services;
+  assert.deepEqual(service.envLiterals, {
+    LOG_LEVEL: "info",
+    PYTHONUNBUFFERED: "1",
+  });
+  assert.equal(service.blockedReason, undefined);
+  assert.doesNotMatch(JSON.stringify(service), /LOCAL_TOKEN|private-file-path/);
+});
+
+test("native STDIO review shows package constants but not inherited values", async () => {
+  const source = { ...externalState.items[0] };
+  source.services = [
+    {
+      id: "script",
+      auth: "not_applicable",
+      transport: "stdio",
+      launch: {
+        command: "/native/node",
+        args: ["/native/plugin.mjs"],
+        cwd: null,
+        envVars: ["LOCAL_TOKEN"],
+        envLiterals: { LOG_LEVEL: "info" },
+      },
+    },
+  ];
+  let probes = 0;
+  const { handlers, prompts } = fixture({
+    checkRepo: async () => "/native/repo",
+    query: async (request) => {
+      if (request.op === "pluginsExternalProbe") {
+        probes += 1;
+        return { version: "rev1", status: "available", tools: [] };
+      }
+      return { version: "rev1", items: [source] };
+    },
+  });
+  await handlers.pluginsExternalProbe(
+    "project",
+    "rev1",
+    "weather-notes",
+    "script",
+  );
+  assert.equal(probes, 1);
+  assert.equal(prompts[0][1], "stdio");
+  assert.match(prompts[0][2], /"LOG_LEVEL":"info"/);
+  assert.match(prompts[0][2], /"LOCAL_TOKEN"/);
 });

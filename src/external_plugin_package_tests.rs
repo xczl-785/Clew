@@ -484,7 +484,16 @@ fn unsupported_stdio_declarations_stay_blocked_and_are_stripped() {
     for server in data.servers {
         assert_eq!(
             server.blocked_reason,
-            Some(BlockedReason::LocalCommand),
+            Some(
+                if matches!(
+                    server.id.as_str(),
+                    "plain" | "different" | "reserved" | "path"
+                ) {
+                    BlockedReason::Environment
+                } else {
+                    BlockedReason::LocalCommand
+                }
+            ),
             "{}",
             server.id
         );
@@ -746,12 +755,12 @@ fn managed_script_intake_is_inert_and_digest_bound() {
         "nested/package.json",
         r#"{"scripts":{"install":"false"}}"#,
     );
-    write(p, "nested/unused.py", "# not a declared asset");
+    write(p, "nested/unused.py", "# sibling module candidate");
     let first = parse_package(origin(p), read_local_files(p).unwrap(), false).unwrap();
     assert!(first.servers[0].stdio.is_some());
     assert!(first.files.contains_key("nested/server.js"));
-    assert!(!first.files.contains_key("nested/unused.py"));
-    assert!(!first.files.contains_key("nested/package.json"));
+    assert!(first.files.contains_key("nested/unused.py"));
+    assert!(first.files.contains_key("nested/package.json"));
     write(p, "nested/server.js", "// changed bytes");
     let second = parse_package(origin(p), read_local_files(p).unwrap(), false).unwrap();
     assert_ne!(first.digest, second.digest);

@@ -76,6 +76,7 @@ const authLabel = (auth: string) =>
 const blockedLabel = (reason: string) =>
   ({
     localCommand: "此启动声明不受支持",
+    environment: "环境变量声明不受支持",
     legacyTransport: "不支持旧版 SSE",
     insecureEndpoint: "仅支持 HTTPS 端点",
     customHeaders: "不加载包内自定义请求头",
@@ -164,6 +165,17 @@ export function PackageFacts({ item }: { item: PackageInfo }) {
                         {" "}
                         · <code>{service.endpoint}</code>
                       </>
+                    )}
+                    {Object.entries(service.envLiterals ?? {}).map(
+                      ([key, value]) => (
+                        <span key={key}>
+                          {" "}
+                          ·{" "}
+                          <code>
+                            {key}={value}
+                          </code>
+                        </span>
+                      ),
                     )}
                   </p>
                 </div>

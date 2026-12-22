@@ -239,6 +239,55 @@ fn windows_proxy_settings() -> Option<WindowsProxy> {
     Some(WindowsProxy::new(routes, bypass, no_proxy))
 }
 
+// Children which only understand proxy environment variables can use the
+// registry fallback when its bypass policy is representable. Do not silently
+// lose WinINET-specific wildcard or <local> rules and proxy internal names.
+#[cfg(windows)]
+pub(crate) fn stdio_system_proxy_env() -> Vec<(String, String)> {
+    let Some(settings) = windows_proxy_settings() else {
+        return Vec::new();
+    };
+    let bypass = settings
+        .bypass
+        .split(';')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let part = part
+                .strip_prefix("*.")
+                .map(|domain| format!(".{domain}"))
+                .unwrap_or_else(|| part.to_owned());
+            (!part.contains(['*', '?', '<', '>', ',', ' '])).then_some(part)
+        })
+        .collect::<Option<Vec<_>>>();
+    let Some(bypass) = bypass else {
+        return Vec::new();
+    };
+    let mut variables = Vec::new();
+    for (name, url, origin) in [
+        (
+            "HTTP_PROXY",
+            settings.routes.http,
+            settings.routes.http_origin,
+        ),
+        (
+            "HTTPS_PROXY",
+            settings.routes.https,
+            settings.routes.https_origin,
+        ),
+    ] {
+        if matches!(origin, RouteOrigin::System)
+            && let Some(url) = url
+        {
+            variables.push((name.to_owned(), url));
+        }
+    }
+    if !variables.is_empty() && !bypass.is_empty() {
+        variables.push(("NO_PROXY".to_owned(), bypass.join(",")));
+    }
+    variables
+}
+
 #[cfg(any(windows, test))]
 pub(crate) struct WindowsProxy {
     routes: ProxyRoutes,

@@ -2,9 +2,10 @@
 //! ToolSpec, grant launch/call permission, or mutate the user's configuration.
 
 use super::{
-    DISCOVERY_TIMEOUT, McpError, McpServerConfig, McpSession, collect_listing,
+    McpError, McpServerConfig, McpSession, collect_listing,
     config::Target,
     connection::Connection,
+    discovery_timeout,
     oauth::{self, OAuthAuthContext},
     schema,
     transport::{self, CLOSE_TIMEOUT},
@@ -175,7 +176,7 @@ impl McpSession {
         } else {
             None
         };
-        let deadline = tokio::time::Instant::now() + DISCOVERY_TIMEOUT;
+        let deadline = tokio::time::Instant::now() + discovery_timeout(&endpoint.target);
         let mut connection = match Connection::open(
             &endpoint.target,
             permissions,

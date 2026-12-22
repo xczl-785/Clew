@@ -48,6 +48,23 @@ use tokio::{runtime::Handle, time::Instant};
 use transport::MAX_WIRE_BYTES;
 
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(12);
+const PACKAGE_BOOTSTRAP_TIMEOUT: Duration = Duration::from_secs(75);
+
+fn discovery_timeout(target: &Target) -> Duration {
+    match target {
+        // An approved package runner may still need to fetch/build on the
+        // first start. Tool calls and ordinary service discovery are unchanged.
+        Target::Stdio(config)
+            if matches!(
+                config.managed.as_ref().and_then(|binding| binding.runtime),
+                Some(PackageRuntime::Npm | PackageRuntime::Uv)
+            ) =>
+        {
+            PACKAGE_BOOTSTRAP_TIMEOUT
+        }
+        _ => DISCOVERY_TIMEOUT,
+    }
+}
 const CALL_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_CATALOG_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CATALOG_PAGES: usize = 16;
@@ -509,7 +526,7 @@ impl McpSession {
                     return Err(McpError::Stopped);
                 }
             }
-            let catalog = tokio::time::timeout(DISCOVERY_TIMEOUT, async {
+            let catalog = tokio::time::timeout(discovery_timeout(&endpoint.target), async {
                 let negotiated = connection.initialize().await?;
                 let resources = endpoint.allow_resources && negotiated.resources;
                 let tools = if endpoint.discovers_tools() && negotiated.tools {

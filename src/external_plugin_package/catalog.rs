@@ -565,6 +565,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn hosted_catalog_keeps_public_query_selectors_and_rejects_credentials() {
+        for url in [
+            "https://example.net/index.json?raw=1",
+            "https://cdn.example.net/marketplace.json?format=json&v=v2&cdn-cache=a%2Bb&lang=zh&lang=en",
+        ] {
+            let source = Source::Https { url: url.into() };
+            assert_eq!(source.normalized(), Ok(source));
+        }
+        for url in [
+            "http://example.net/index.json?raw=1",
+            "https://reader@example.net/index.json?raw=1",
+            "https://reader:password@example.net/index.json?raw=1",
+            "https://example.net/index.json?raw=1&%61ccess%5ftoken=fixture",
+            "https://example.net/index.json?api-key=fixture",
+            "https://example.net/index.json?X-Amz-Credential=fixture",
+            "https://example.net/index.json?X-Goog-Signature=fixture",
+            "https://example.net/index.json?sig=fixture",
+            "https://example.net/index.json?v=Bearer%20fixture",
+            "https://example.net/index.json?v=ghp_fixture",
+            "https://example.net/index.json?v=hello%0A",
+            "https://example.net/index.json?raw=1#fragment",
+        ] {
+            assert_eq!(
+                Source::Https { url: url.into() }.normalized(),
+                Err(IntakeError::InvalidSource),
+                "{url}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn local_index_is_read_only_and_link_cannot_escape_catalog_root() {
         let fixture = tempfile::tempdir().unwrap();

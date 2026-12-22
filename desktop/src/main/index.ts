@@ -1319,7 +1319,18 @@ function routes() {
       if (!readyWorkbenchWindow(owner)) throw Error("confirmation_cancelled");
       return workbenchDocument;
     },
-    query: (request) => query(bin, request),
+    query: (request) =>
+      query(
+        bin,
+        request,
+        // Only an already-confirmed external STDIO project reaches these
+        // requests with repo; allow the host's bounded cold runner bootstrap.
+        typeof request.repo === "string" &&
+          (request.op === "pluginsExternalProbe" ||
+            request.op === "pluginsExternalSetTools")
+          ? { timeoutMs: 85_000 }
+          : undefined,
+      ),
     snapshot: visiblePluginSnapshot,
     protectedInput: () =>
       (protectedKeyInput ??= new ProtectedKeyInput(modelSettingsWindow())),

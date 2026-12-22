@@ -562,6 +562,7 @@ export type ExternalService = {
   endpoint?: string;
   auth: "discover_at_connection" | "not_applicable";
   blockedReason?: string;
+  envLiterals?: Record<string, string>;
   status?: string;
   hasCredential?: boolean;
   authMode?: "none" | "bearer" | "oauth";

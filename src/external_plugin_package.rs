@@ -19,6 +19,7 @@ const MANIFEST: &str = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.js
 const MCP: &str = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
 const FILE: usize = 64 * 1024;
 const RESOURCE: usize = 256 * 1024;
+const SCRIPT_RESOURCE: usize = 1024 * 1024;
 const BUNDLE: usize = 4 * 1024 * 1024;
 const ENTRIES: usize = 128;
 
@@ -121,6 +122,7 @@ pub enum DeclaredTransport {
 #[serde(rename_all = "camelCase")]
 pub enum BlockedReason {
     LocalCommand,
+    Environment,
     LegacyTransport,
     InsecureEndpoint,
     CustomHeaders,
@@ -837,43 +839,14 @@ where
             .buffer_unordered(6)
             .try_collect()
             .await?;
-    let paths = referenced_scripts(files.get("mcp.json").map(Vec::as_slice))?;
-    if !paths.is_empty() {
-        let mut total = files.values().map(Vec::len).sum();
-        let mut selected = Vec::new();
-        for path in &paths {
-            let same: Vec<_> = tree
-                .tree
-                .iter()
-                .filter(|entry| entry.path.eq_ignore_ascii_case(path))
-                .collect();
-            match same.as_slice() {
-                [entry]
-                    if entry.path == *path
-                        && matches!(entry.mode.as_str(), "100644" | "100755")
-                        && entry.kind == "blob"
-                        && valid_commit(&entry.sha) =>
-                {
-                    check_size(
-                        path,
-                        entry.size.ok_or(IntakeError::InvalidPackage)?,
-                        &mut total,
-                    )?;
-                    selected.push((*entry).clone());
-                }
-                _ => return Err(IntakeError::UnsafePath),
-            }
-        }
-        if selected.len() + files.len() > ENTRIES {
-            return Err(IntakeError::PackageTooLarge);
-        }
-        let scripts: BTreeMap<String, Vec<u8>> =
-            futures::stream::iter(selected.into_iter().map(download))
-                .buffer_unordered(6)
-                .try_collect()
-                .await?;
-        files.extend(scripts);
-    }
+    let scope = script_scope(files.get("mcp.json").map(Vec::as_slice))?;
+    let selected = git_script_entries(&tree, &scope, &files)?;
+    let scripts: BTreeMap<String, Vec<u8>> =
+        futures::stream::iter(selected.into_iter().map(download))
+            .buffer_unordered(6)
+            .try_collect()
+            .await?;
+    files.extend(scripts);
     parse_package(
         PackageOrigin::Github {
             repository: repo.canonical(),
@@ -959,6 +932,53 @@ fn selected_git_entries(tree: GitTree) -> Result<Vec<GitEntry>, IntakeError> {
     }
     Ok(selected)
 }
+fn git_script_entries(
+    tree: &GitTree,
+    scope: &ScriptScope,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<Vec<GitEntry>, IntakeError> {
+    let mut seen = BTreeSet::new();
+    for name in files.keys() {
+        count_path(&mut seen, name)?;
+    }
+    let mut total = files.values().map(Vec::len).sum();
+    let mut selected = Vec::new();
+    for entry in &tree.tree {
+        let path = &entry.path;
+        if files.contains_key(path) || snapshot_metadata(path) {
+            continue;
+        }
+        let selectable = scope.file(path);
+        if !selectable && !scope.directory(path) {
+            continue;
+        }
+        if !valid_managed_path(path) {
+            return Err(IntakeError::UnsafePath);
+        }
+        if entry.mode == "040000" && entry.kind == "tree" {
+            count_path(&mut seen, path)?;
+            continue;
+        }
+        if !matches!(entry.mode.as_str(), "100644" | "100755")
+            || entry.kind != "blob"
+            || !valid_commit(&entry.sha)
+        {
+            return Err(IntakeError::UnsafePath);
+        }
+        if !selectable {
+            continue;
+        }
+        count_path(&mut seen, path)?;
+        check_size(
+            path,
+            entry.size.ok_or(IntakeError::InvalidPackage)?,
+            &mut total,
+        )?;
+        selected.push(entry.clone());
+    }
+    Ok(selected)
+}
+
 fn format_digest(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -1094,6 +1114,8 @@ fn retain_file(path: &str) -> Result<bool, IntakeError> {
 fn check_size(path: &str, size: usize, total: &mut usize) -> Result<(), IntakeError> {
     let limit = if matches!(path, "plugin.json" | "mcp.json") || path.ends_with("/SKILL.md") {
         FILE
+    } else if !snapshot_metadata(path) {
+        SCRIPT_RESOURCE
     } else {
         RESOURCE
     };
@@ -1191,31 +1213,77 @@ fn read_local_files_under(
             found.insert(relative, bytes);
         }
     }
-    let paths = referenced_scripts(found.get("mcp.json").map(Vec::as_slice))?;
-    for relative in paths {
-        count_path(&mut seen, &relative)?;
-        let file = open(&relative)?;
-        let metadata = file.metadata().map_err(|_| IntakeError::LocalUnavailable)?;
-        if !metadata.is_file() || is_link(&metadata) {
+    let scope = script_scope(found.get("mcp.json").map(Vec::as_slice))?;
+    let mut dirs = if scope.roots.is_empty() {
+        Vec::new()
+    } else {
+        vec![String::new()]
+    };
+    while let Some(folder) = dirs.pop() {
+        let dir = root.join(&folder);
+        if !crate::plugins::is_direct(&dir) {
             return Err(IntakeError::UnsafePath);
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if metadata.nlink() != 1 {
+        for item in fs::read_dir(dir).map_err(|_| IntakeError::LocalUnavailable)? {
+            scanned += 1;
+            if scanned > 8192 {
+                return Err(IntakeError::PackageTooLarge);
+            }
+            let item = item.map_err(|_| IntakeError::LocalUnavailable)?;
+            let name = item
+                .file_name()
+                .into_string()
+                .map_err(|_| IntakeError::UnsafePath)?;
+            let relative = if folder.is_empty() {
+                name
+            } else {
+                format!("{folder}/{name}")
+            };
+            if snapshot_metadata(&relative) {
+                continue;
+            }
+            let selectable = scope.file(&relative);
+            let descend = scope.directory(&relative);
+            if !selectable && !descend {
+                continue;
+            }
+            let meta =
+                fs::symlink_metadata(item.path()).map_err(|_| IntakeError::LocalUnavailable)?;
+            if is_link(&meta) || !valid_managed_path(&relative) {
                 return Err(IntakeError::UnsafePath);
             }
+            if meta.is_dir() && descend {
+                count_path(&mut seen, &relative)?;
+                dirs.push(relative);
+                continue;
+            }
+            if !selectable {
+                continue;
+            }
+            count_path(&mut seen, &relative)?;
+            let file = open(&relative)?;
+            let actual = file.metadata().map_err(|_| IntakeError::LocalUnavailable)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if actual.nlink() != 1 || actual.dev() != meta.dev() || actual.ino() != meta.ino() {
+                    return Err(IntakeError::UnsafePath);
+                }
+            }
+            if !actual.is_file() || is_link(&actual) || actual.len() != meta.len() {
+                return Err(IntakeError::SourceChanged);
+            }
+            let size = usize::try_from(actual.len()).map_err(|_| IntakeError::PackageTooLarge)?;
+            check_size(&relative, size, &mut total)?;
+            let mut bytes = Vec::new();
+            file.take(actual.len() + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| IntakeError::LocalUnavailable)?;
+            if bytes.len() != size {
+                return Err(IntakeError::SourceChanged);
+            }
+            found.insert(relative, bytes);
         }
-        let size = usize::try_from(metadata.len()).map_err(|_| IntakeError::PackageTooLarge)?;
-        check_size(&relative, size, &mut total)?;
-        let mut bytes = Vec::new();
-        file.take(metadata.len() + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| IntakeError::LocalUnavailable)?;
-        if bytes.len() != size {
-            return Err(IntakeError::SourceChanged);
-        }
-        found.insert(relative, bytes);
     }
     Ok(found)
 }
@@ -1417,11 +1485,18 @@ fn declared_server(id: String, server: Server) -> Result<DeclaredServer, IntakeE
             env,
             cwd,
         } => {
+            let diagnostic = if command == "clew-blocked-external-environment"
+                || !stdio_environment(&env).valid_environment(true)
+            {
+                BlockedReason::Environment
+            } else {
+                BlockedReason::LocalCommand
+            };
             stdio = declared_stdio(command, args, env, cwd)?;
             (
                 DeclaredTransport::Stdio,
                 None,
-                stdio.is_none().then_some(BlockedReason::LocalCommand),
+                stdio.is_none().then_some(diagnostic),
             )
         }
         Server::StreamableHttp { url, headers } => {
@@ -1442,34 +1517,156 @@ fn declared_server(id: String, server: Server) -> Result<DeclaredServer, IntakeE
         },
     })
 }
-fn referenced_scripts(mcp: Option<&[u8]>) -> Result<BTreeSet<String>, IntakeError> {
-    let Some(data) = mcp else {
-        return Ok(BTreeSet::new());
-    };
-    let mcp: Mcp = strict_json(data, IntakeError::InvalidPackage)?;
-    let mut out = BTreeSet::new();
-    for server in mcp.servers.into_values() {
-        if let Server::Stdio {
-            command,
-            args,
-            env,
-            cwd,
-        } = server
-            && let Some(config) = declared_stdio(command, args, env, cwd)?
+fn snapshot_metadata(path: &str) -> bool {
+    relevant(path) && !script_file(path)
+}
+
+#[derive(Default)]
+struct ScriptScope {
+    roots: BTreeSet<String>,
+    required: BTreeSet<String>,
+}
+
+fn within(path: &str, root: &str) -> bool {
+    if root.is_empty() {
+        return true;
+    }
+    let key = |input: &str| input.nfc().flat_map(char::to_lowercase).collect::<String>();
+    let path = key(path);
+    let root = key(root);
+    path == root
+        || path
+            .strip_prefix(&root)
+            .is_some_and(|tail| tail.starts_with('/'))
+}
+
+fn excluded_resource(path: &str) -> bool {
+    path.split('/').any(|part| {
+        part.starts_with('.')
+            || matches!(
+                part.to_ascii_lowercase().as_str(),
+                "node_modules" | "__pycache__" | "coverage" | "target" | "vendor"
+            )
+    })
+}
+
+fn script_resource(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, ext)| {
+        matches!(
+            ext,
+            "js" | "mjs"
+                | "cjs"
+                | "py"
+                | "json"
+                | "toml"
+                | "lock"
+                | "txt"
+                | "md"
+                | "yml"
+                | "yaml"
+                | "ini"
+                | "cfg"
+                | "csv"
+                | "sql"
+                | "html"
+                | "css"
+                | "wasm"
+        )
+    })
+}
+
+impl ScriptScope {
+    fn add(&mut self, path: &str) -> Result<(), IntakeError> {
+        if excluded_resource(path) {
+            return Err(IntakeError::UnsafePath);
+        }
+        if script_resource(path) {
+            self.required.insert(path.to_owned());
+            self.roots
+                .insert(path.split_once('/').map_or("", |(dir, _)| dir).to_owned());
+        } else {
+            self.roots.insert(path.to_owned());
+        }
+        Ok(())
+    }
+
+    fn file(&self, path: &str) -> bool {
+        let (parent, leaf) = path.rsplit_once('/').unwrap_or(("", path));
+        !excluded_resource(path)
+            && (self.required.contains(path)
+                || script_resource(path)
+                    && self.roots.iter().any(|root| {
+                        within(path, root)
+                            || within(root, parent)
+                                && matches!(
+                                    leaf.to_ascii_lowercase().as_str(),
+                                    "package.json"
+                                        | "tsconfig.json"
+                                        | "pyproject.toml"
+                                        | "uv.toml"
+                                        | "uv.lock"
+                                        | "requirements.txt"
+                                        | "package-lock.json"
+                                )
+                    }))
+    }
+
+    fn directory(&self, path: &str) -> bool {
+        !excluded_resource(path)
+            && self
+                .roots
+                .iter()
+                .any(|root| within(path, root) || within(root, path))
+    }
+}
+
+fn stdio_scope<'a>(
+    configs: impl Iterator<Item = &'a crate::mcp::McpStdioConfig>,
+) -> Result<ScriptScope, IntakeError> {
+    let mut scope = ScriptScope::default();
+    for config in configs {
+        for (_, path) in config
+            .args
+            .iter()
+            .chain(config.cwd.iter())
+            .filter_map(|arg| crate::mcp::plugin_runner::root_argument(arg))
         {
-            out.extend(
-                config
-                    .args
-                    .iter()
-                    .filter_map(|arg| {
-                        crate::mcp::plugin_runner::root_argument(arg).map(|(_, path)| path)
-                    })
-                    .filter(|path| script_file(path))
-                    .map(str::to_owned),
-            );
+            scope.add(path)?;
         }
     }
-    Ok(out)
+    Ok(scope)
+}
+
+fn script_scope(mcp: Option<&[u8]>) -> Result<ScriptScope, IntakeError> {
+    let Some(data) = mcp else {
+        return Ok(ScriptScope::default());
+    };
+    let mcp: Mcp = strict_json(data, IntakeError::InvalidPackage)?;
+    let servers = mcp
+        .servers
+        .into_iter()
+        .map(|(id, server)| declared_server(id, server))
+        .collect::<Result<Vec<_>, _>>()?;
+    stdio_scope(servers.iter().filter_map(|server| server.stdio.as_ref()))
+}
+
+fn stdio_environment(env: &BTreeMap<String, String>) -> crate::mcp::McpStdioConfig {
+    let (mut env_vars, mut env_literals) = (Vec::new(), BTreeMap::new());
+    for (name, value) in env {
+        if value == &format!("${{{name}}}") {
+            env_vars.push(name.clone());
+        } else {
+            env_literals.insert(name.clone(), value.clone());
+        }
+    }
+    crate::mcp::McpStdioConfig {
+        command: String::new(),
+        args: Vec::new(),
+        cwd: None,
+        managed: None,
+        env_vars,
+        env_literals,
+    }
 }
 
 fn declared_stdio(
@@ -1487,13 +1684,6 @@ fn declared_stdio(
     } && root_argument(arg).is_none()) {
         return Err(IntakeError::UnsafePath);
     }
-    if env.iter().any(|(name, value)| {
-        name.eq_ignore_ascii_case("PLUGIN_ROOT")
-            || name.eq_ignore_ascii_case("PLUGIN_DATA")
-            || value != &format!("${{{name}}}")
-    }) {
-        return Ok(None);
-    }
     let cwd = match cwd.as_deref() {
         Some("." | "./") => None,
         Some(dir) => Some(dir.strip_prefix("./").unwrap_or(dir).to_owned()),
@@ -1503,8 +1693,7 @@ fn declared_stdio(
         command,
         args,
         cwd,
-        env_vars: env.into_keys().collect(),
-        managed: None,
+        ..stdio_environment(&env)
     };
     Ok(config
         .validate_external_declaration()
@@ -1644,21 +1833,15 @@ fn parse_package(
             }
         }
     }
-    let script_paths: BTreeSet<&str> = servers
-        .iter()
-        .filter_map(|server| server.stdio.as_ref())
-        .flat_map(|stdio| stdio.args.iter())
-        .filter_map(|arg| crate::mcp::plugin_runner::root_argument(arg).map(|(_, path)| path))
-        .filter(|path| script_file(path))
-        .collect();
-    if script_paths.iter().any(|path| !files.contains_key(*path)) {
+    let scope = stdio_scope(servers.iter().filter_map(|server| server.stdio.as_ref()))?;
+    if scope.required.iter().any(|path| !files.contains_key(path)) {
         return Err(IntakeError::InvalidPackage);
     }
-    files.retain(|p, _| {
-        if script_file(p) {
-            return script_paths.contains(p.as_str());
+    files.retain(|path, _| {
+        if !snapshot_metadata(path) {
+            return scope.file(path);
         }
-        p.strip_prefix("skills/")
+        path.strip_prefix("skills/")
             .is_none_or(|rest| rest.split('/').next().is_some_and(|n| names.contains(n)))
     });
     let digest = bundle_digest(&files);
@@ -1684,11 +1867,8 @@ fn inert_mcp_file(servers: &[DeclaredServer]) -> Result<Vec<u8>, IntakeError> {
             let config = match server.transport {
                 DeclaredTransport::Stdio => match &server.stdio {
                     Some(config) => {
-                        let env: BTreeMap<_, _> = config
-                            .env_vars
-                            .iter()
-                            .map(|name| (name, format!("${{{name}}}")))
-                            .collect();
+                        let mut env = config.env_literals.clone();
+                        env.extend(config.env_vars.iter().map(|name| (name.clone(), format!("${{{name}}}"))));
                         let mut value = json!({"type":"stdio", "command":config.command,
                             "args":config.args, "env":env});
                         if let Some(cwd) = &config.cwd {
@@ -1697,7 +1877,9 @@ fn inert_mcp_file(servers: &[DeclaredServer]) -> Result<Vec<u8>, IntakeError> {
                         value
                     }
                     None => json!({
-                        "type": "stdio", "command": "clew-blocked-external-command"
+                        "type": "stdio", "command": if server.blocked_reason == Some(BlockedReason::Environment) {
+                            "clew-blocked-external-environment"
+                        } else { "clew-blocked-external-command" }
                     }),
                 },
                 transport => {
@@ -1971,5 +2153,127 @@ mod proxy_tests {
                 .await
                 .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod bundled_script_snapshot_tests {
+    use super::*;
+
+    fn fixture() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("scripts/lib")).unwrap();
+        fs::create_dir_all(dir.path().join("scripts/node_modules/cache")).unwrap();
+        fs::create_dir_all(dir.path().join("scripts/.git/refs")).unwrap();
+        fs::write(
+            dir.path().join("plugin.json"),
+            format!(r#"{{"$schema":"{MANIFEST}","name":"fixture"}}"#),
+        )
+        .unwrap();
+        fs::write(dir.path().join("mcp.json"), serde_json::json!({
+            "$schema": MCP,
+            "mcpServers": {
+                "script": {"type":"stdio","command":"node","args":["${CLEW_PLUGIN_ROOT}/scripts/main.js"]}
+            }
+        }).to_string()).unwrap();
+        fs::write(dir.path().join("package.json"), r#"{"type":"module"}"#).unwrap();
+        fs::write(
+            dir.path().join("scripts/main.js"),
+            format!("//{}\nimport './lib/helper.js';", "a".repeat(128 * 1024)),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("scripts/lib/helper.js"),
+            "export const fixture = 42;",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("scripts/node_modules/cache/ignored.js"),
+            "ignored",
+        )
+        .unwrap();
+        fs::write(dir.path().join("scripts/.git/refs/ignored.js"), "ignored").unwrap();
+        dir
+    }
+
+    #[test]
+    fn local_script_snapshot_keeps_modules_and_package_metadata_under_size_budget() {
+        let fixture = fixture();
+        let root = local_root(fixture.path()).unwrap();
+        let files = read_local_files(&root).unwrap();
+        assert!(files["scripts/main.js"].len() > FILE);
+        assert!(files.contains_key("scripts/lib/helper.js"));
+        assert!(files.contains_key("package.json"));
+        assert_eq!(files.len(), 5);
+        let package =
+            parse_package(PackageOrigin::Local { path: root.clone() }, files, false).unwrap();
+        assert!(package.files.contains_key("scripts/lib/helper.js"));
+        assert!(package.files.contains_key("package.json"));
+        fs::write(
+            root.join("scripts/main.js"),
+            vec![b'x'; SCRIPT_RESOURCE + 1],
+        )
+        .unwrap();
+        assert!(matches!(
+            read_local_files(&root),
+            Err(IntakeError::PackageTooLarge)
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_script_snapshot_rejects_symlinked_dependencies() {
+        let fixture = fixture();
+        let root = local_root(fixture.path()).unwrap();
+        std::os::unix::fs::symlink(
+            root.join("scripts/lib/helper.js"),
+            root.join("scripts/escaped.js"),
+        )
+        .unwrap();
+        assert!(matches!(
+            read_local_files(&root),
+            Err(IntakeError::UnsafePath)
+        ));
+    }
+
+    #[test]
+    fn git_script_snapshot_has_same_selection_and_rejects_symlinks() {
+        let fixture = fixture();
+        let mcp = fs::read(fixture.path().join("mcp.json")).unwrap();
+        let scope = script_scope(Some(&mcp)).unwrap();
+        let mock = |path: &str, mode: &str| GitEntry {
+            path: path.into(),
+            mode: mode.into(),
+            kind: if mode == "040000" { "tree" } else { "blob" }.into(),
+            sha: "b".repeat(40),
+            size: (mode != "040000").then_some(1024),
+        };
+        let mut tree = GitTree {
+            sha: "a".repeat(40),
+            truncated: false,
+            tree: vec![
+                mock("package.json", "100644"),
+                mock("scripts", "040000"),
+                mock("scripts/main.js", "100644"),
+                mock("scripts/lib", "040000"),
+                mock("scripts/lib/helper.js", "100644"),
+                mock("scripts/.git/ignored.js", "120000"),
+                mock("scripts/node_modules/ignored.js", "120000"),
+                mock("scripts/not-a-resource.bin", "100644"),
+            ],
+        };
+        let selected = git_script_entries(&tree, &scope, &BTreeMap::new()).unwrap();
+        assert_eq!(
+            selected
+                .iter()
+                .map(|entry| entry.path.as_str())
+                .collect::<Vec<_>>(),
+            ["package.json", "scripts/main.js", "scripts/lib/helper.js"]
+        );
+        tree.tree.push(mock("scripts/link.js", "120000"));
+        assert!(matches!(
+            git_script_entries(&tree, &scope, &BTreeMap::new()),
+            Err(IntakeError::UnsafePath)
+        ));
     }
 }

@@ -1258,6 +1258,7 @@ async fn repository_free_probe_cannot_launch_stdio_or_guided_cli() {
                 args: Vec::new(),
                 cwd: None,
                 env_vars: Vec::new(),
+                env_literals: Default::default(),
             }),
         ),
         (

@@ -435,6 +435,10 @@ export const settingsCatalog: Record<string, [string, string]> = {
   内容摘要: ["Content digest", "內容摘要"],
   插件版本: ["Plugin version", "外掛程式版本"],
   声明能力: ["Declared capabilities", "宣告的功能"],
+  环境变量声明不受支持: [
+    "Unsupported environment declaration",
+    "環境變數宣告不受支援",
+  ],
   此启动声明不受支持: [
     "Unsupported launch configuration",
     "此啟動宣告不受支援",

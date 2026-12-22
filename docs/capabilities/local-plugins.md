@@ -246,7 +246,9 @@ A listing is not support for additional Claude plugin components or hooks.
 
 GitHub catalog reads use the same public-first protected device login and
 fixed host as package reads. Opening the catalog shows the locally saved
-snapshot. Add and Refresh are explicit reads; an unavailable origin leaves
+snapshot. Hosted HTTPS indexes accept ordinary query selectors such as
+`?raw=1`; userinfo and signed or authenticated query links are not supported.
+Add and Refresh are explicit reads; an unavailable origin leaves
 the previous snapshot intact. Search and Remove are local; removing a
 marketplace does not uninstall its plugins. Selecting an entry opens the
 normal package review and native confirmation and does not establish tool
@@ -257,45 +259,48 @@ Clew accepts the supported subset of the
 [Agent Plugins 1.0.0 format](https://github.com/agentplugins/agent-plugins-spec/blob/main/spec/1.0.0.md):
 a manifest, optional `mcp.json`, and optional Skill directories. External
 Skills are chosen explicitly by the user (such as with `$`), and do not gain
-implicit activation or tool approval from package metadata. Only the accepted
-text snapshot is mounted: an accepted single-file script may be included in
-that snapshot; no symlink escapes or access to resources outside the accepted
-package. Scripts are inert until an approved STDIO launch. The Skill
-can be used even while the plugin's connector has not been configured.
+implicit activation or tool approval from package metadata. A validated script
+entry or bundled working directory selects its bounded source directory and
+adjacent modules, with applicable parent manifests (for example `package.json`
+or `pyproject.toml`). Script resources are limited to 1 MiB per file and the
+snapshot to 4 MiB overall. Hidden, dependency and cache trees (such as
+`.git` and `node_modules`) are not mounted; links, junctions and path escapes
+are rejected in the accepted snapshot. Scripts remain inert until an approved
+STDIO launch. A Skill does not require its connector to be configured.
 
-For STDIO, use an absolute path to an already installed program or a supported
-runner (`npx`, `uvx`, `uv tool run`, `uv run`, `node`, `python` or `python3`). Shell
-wrappers and inline interpreter commands are not accepted. Use separate,
-literal non-secret arguments and optional environment names mapped to
-themselves (for example `"KEY":"${KEY}"`). To reference an installed script
-or directory, use `${CLEW_PLUGIN_ROOT}/relative/path` (or
-`${CLAUDE_PLUGIN_ROOT}`) in an argument or working directory. Paths cannot
-escape the current package. An ordinary relative working directory remains
-project-relative. `uvx` and `uv tool run` accept `--from` and `--with`
-with package requirements or credential-free HTTPS sources. Sources must
-work without building from source. `uv run` starts an installed plugin's
-explicit `${CLEW_PLUGIN_ROOT}/...py` script and accepts `--with` and a
-project-relative or package-contained `--directory`; this selects the
-working directory, not a project environment. Clew does not load project
-configuration or synchronize a project virtual environment for that launch.
-On Windows Clew first tries Node with the installed npm JavaScript CLI,
-including layouts near a PATH shim, then a native `npx.exe`. A batch shim
-without a discoverable JavaScript CLI is not executed. A missing runner is
-reported before launch.
+STDIO accepts an absolute installed program or a supported runner (`npx`,
+`uvx`, `uv tool run`, `uv run`, `node`, `python` or `python3`). Common
+package/source, version, refresh, verbosity and package-selection options
+are accepted, including `npx -p` and `uvx --python`. Declared shell wrappers
+and inline interpreter commands are not accepted. Arguments and working
+directories can reference the snapshot via `${CLEW_PLUGIN_ROOT}` or
+`${CLAUDE_PLUGIN_ROOT}`. Relative project directories stay within the
+registered project. An approved `uv run` in a writable registered project
+can use its own environment and lockfile; installed plugin snapshots remain
+read-only. On Windows Clew first tries Node with npm's JavaScript CLI,
+including layouts near PATH shims, then a native `npx.exe`; batch shims are
+looked up but not executed.
 
-Select a registered project. Test Connection and saving a tool policy that
-admits discovery launch only after the native confirmation of the project,
-resolved program, argument list, working directory and environment names.
-Tool grants apply across projects under each session's own execution
-permissions. Installation and preview never run a program, download runner
-dependencies, or run hooks. Supported package-runner execution starts only
-after approval; lifecycle scripts and build-from-source hooks are suppressed.
-npm and uv reuse an app-managed cache under `runner-cache/`, isolated per
-installed plugin revision from global caches. The application does not purge
-these caches on connection close. Package resolution can still require
-network access; a warm cache is not an offline guarantee.
-The app does not manage dependency environments. Reinstall previously blocked
-packages from source to recover declarations omitted by older installations.
+Preview and launch confirmation show declared constant environment values
+(such as `LOG_LEVEL`); references such as `"KEY":"${KEY}"` show only the
+name, not the host value. Protected launch controls or invalid declarations
+are shown as blocked. Approved processes receive the user's absolute PATH
+entries, proxy settings and relevant personal configuration/certificate
+locations; Clew's protected credentials and unrelated host environment are
+not inherited. Windows registry proxies are exposed to children when their
+bypass setting can be expressed safely as proxy environment variables.
+
+Installation, preview and catalog refresh never run a program, install
+dependencies, or execute hooks. Only after the existing registered-project
+STDIO launch confirmation may npm or uv read the user's own configuration,
+resolve packages, build, manage Python or execute their normal lifecycle
+steps. This is performed by the user's runner, not a dependency installer
+owned by Clew. Each installed plugin revision reuses its owned cache under
+`runner-cache/`; a warm cache does not guarantee offline operation. Startup
+discovery gives approved npm/uv runners up to 75 seconds to bootstrap;
+ordinary service discovery and tool-call limits are unchanged. Tool
+call approvals remain separate. Reinstall older snapshots when declaration
+or resource data was previously omitted.
 
 Remote services require public HTTPS Streamable HTTP. Legacy SSE and
 unsupported custom headers remain blocked. Authentication requirements

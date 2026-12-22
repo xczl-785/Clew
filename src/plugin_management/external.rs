@@ -63,7 +63,7 @@ fn service_document(service: &DeclaredServer) -> Value {
     json!({
         "id":service.id,"endpoint":service.endpoint,"transport":transport,
         "auth":if supports(service) && service.stdio.is_none() { "discover_at_connection" } else { "not_applicable" },
-        "launch":service.stdio.as_ref().map(|c|json!({"command":c.command,"args":c.args,"cwd":c.cwd,"envVars":c.env_vars})),
+        "launch":service.stdio.as_ref().map(|c|json!({"command":c.command,"args":c.args,"cwd":c.cwd,"envVars":c.env_vars,"envLiterals":c.env_literals})),
         "blockedReason":service.blocked_reason
     })
 }
@@ -1159,7 +1159,7 @@ pub(super) fn items(
                         &external_directory(root, id, &wanted.digest),
                     ) {
                         Ok(config) => {
-                            value["launch"] = json!({"command":config.command,"args":config.args,"cwd":config.cwd,"envVars":config.env_vars});
+                            value["launch"] = json!({"command":config.command,"args":config.args,"cwd":config.cwd,"envVars":config.env_vars,"envLiterals":config.env_literals});
                         }
                         Err(error) => {
                             value["launch"] = Value::Null;

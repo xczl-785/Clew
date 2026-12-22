@@ -160,6 +160,7 @@ pub struct McpStdioConfig {
     pub args: Vec<String>,
     pub cwd: Option<String>,
     pub env_vars: Vec<String>,
+    pub env_literals: BTreeMap<String, String>,
     pub managed: Option<super::ManagedPluginLaunch>,
 }
 
@@ -204,6 +205,8 @@ enum ServerInput {
         cwd: Option<String>,
         #[serde(default)]
         env_vars: Vec<String>,
+        #[serde(default)]
+        env_literals: BTreeMap<String, String>,
         managed_plugin_launch: Option<super::ManagedPluginLaunch>,
         #[serde(default)]
         enabled_tools: Option<Vec<String>>,
@@ -291,6 +294,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 args,
                 cwd,
                 env_vars,
+                env_literals,
                 managed_plugin_launch,
                 enabled_tools,
                 denied_tools,
@@ -303,6 +307,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                     args,
                     cwd,
                     env_vars,
+                    env_literals,
                     managed: managed_plugin_launch,
                 }),
                 url: String::new(),
@@ -372,6 +377,9 @@ impl Serialize for McpServerConfig {
                 }
                 if !config.env_vars.is_empty() {
                     map.serialize_entry("env_vars", &config.env_vars)?;
+                }
+                if !config.env_literals.is_empty() {
+                    map.serialize_entry("env_literals", &config.env_literals)?;
                 }
                 if let Some(managed) = &config.managed {
                     map.serialize_entry("managed_plugin_launch", managed)?;
@@ -600,9 +608,7 @@ pub(super) fn is_shell_launcher(path: &Path) -> bool {
 }
 
 fn valid_env_name(name: &str) -> bool {
-    #[cfg(windows)]
     let folded = name.to_ascii_uppercase();
-    #[cfg(windows)]
     let name = folded.as_str();
     !name.is_empty()
         && name.len() <= 128
@@ -628,6 +634,15 @@ fn valid_env_name(name: &str) -> bool {
                 | "PYTHONHOME"
                 | "RUBYOPT"
                 | "PERL5OPT"
+                | "HTTP_PROXY"
+                | "HTTPS_PROXY"
+                | "ALL_PROXY"
+                | "NO_PROXY"
+                | "USERPROFILE"
+                | "APPDATA"
+                | "XDG_CONFIG_HOME"
+                | "XDG_CACHE_HOME"
+                | "XDG_DATA_HOME"
         )
 }
 
@@ -680,18 +695,42 @@ impl McpStdioConfig {
         self.validate_fields(false, true)
     }
 
-    fn validate_fields(&self, allow_runner: bool, external: bool) -> Result<(), McpError> {
-        let env_names: BTreeSet<_> = self
+    pub(crate) fn valid_environment(&self, external: bool) -> bool {
+        let names = self
             .env_vars
             .iter()
-            .map(|name| {
-                if cfg!(windows) {
-                    name.to_ascii_uppercase()
-                } else {
-                    name.clone()
-                }
+            .chain(self.env_literals.keys())
+            .collect::<Vec<_>>();
+        names.len() <= 32
+            && names
+                .iter()
+                .map(|name| name.to_ascii_uppercase())
+                .collect::<BTreeSet<_>>()
+                .len()
+                == names.len()
+            && names.iter().all(|name| {
+                valid_env_name(name)
+                    && !(external && super::plugin_runner::reserved_runner_env(name))
             })
-            .collect();
+            && self.env_literals.iter().all(|(name, value)| {
+                let upper = name.to_ascii_uppercase();
+                ![
+                    "TOKEN",
+                    "PASSWORD",
+                    "SECRET",
+                    "API_KEY",
+                    "AUTHORIZATION",
+                    "PRIVATE_KEY",
+                ]
+                .iter()
+                .any(|protected| upper.contains(protected))
+                    && value.len() <= 4096
+                    && !value.chars().any(char::is_control)
+                    && !value.contains("${")
+            })
+    }
+
+    fn validate_fields(&self, allow_runner: bool, external: bool) -> Result<(), McpError> {
         if (!allow_runner && !literal_path(&self.command, true))
             || is_shell_launcher(Path::new(&self.command))
             || self.args.len() > 64
@@ -703,12 +742,8 @@ impl McpStdioConfig {
             || self.cwd.as_deref().is_some_and(|cwd| {
                 !literal_path(cwd, false) && !(external && literal_path(cwd, true))
             })
-            || self.env_vars.len() > 32
-            || env_names.len() != self.env_vars.len()
-            || self.env_vars.iter().any(|name| {
-                !valid_env_name(name)
-                    || (external && super::plugin_runner::reserved_runner_env(name))
-            })
+            || (!external && !self.env_literals.is_empty())
+            || !self.valid_environment(external)
         {
             return Err(McpError::InvalidConfig);
         }

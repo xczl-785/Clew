@@ -315,49 +315,46 @@ pub(super) fn prepare_start(
     }
     if config.managed.as_ref().and_then(|managed| managed.runtime)
         == Some(super::PackageRuntime::Uv)
-        && let Some(python) = config
-            .args
-            .iter()
-            .take_while(|arg| *arg != "--")
-            .skip_while(|arg| *arg != "--python")
-            .nth(1)
-            .map(Path::new)
-        && (!crate::plugins::is_direct(python)
-            || same_tree(python, workspace)
-            || config
-                .managed
-                .as_ref()
-                .is_some_and(|managed| same_tree(python, &managed.root))
-            || !permissions.can_read(python)
-            || permissions.can_write_declared(python))
     {
-        return Err(McpError::LaunchDenied);
+        let mut args = config.args.iter().take_while(|arg| *arg != "--");
+        while let Some(arg) = args.next() {
+            let python = if arg == "--python" || arg == "-p" {
+                args.next().map(String::as_str)
+            } else {
+                arg.strip_prefix("--python=")
+            };
+            if let Some(python) = python.filter(|python| python.contains(['/', '\\'])) {
+                let python = Path::new(python);
+                if !python.is_absolute()
+                    || !crate::plugins::is_direct(python)
+                    || same_tree(python, workspace)
+                    || config
+                        .managed
+                        .as_ref()
+                        .is_some_and(|managed| same_tree(python, &managed.root))
+                    || !permissions.can_read(python)
+                    || permissions.can_write_declared(python)
+                {
+                    return Err(McpError::LaunchDenied);
+                }
+            }
+        }
     }
     let mut argv = vec![path_text(&canonical)?];
     argv.extend(config.args.iter().cloned());
-    // Purposefully not a full environment inheritance. The fixed system PATH
-    // is for children of the already-resolved executable, not launch selection.
-    #[cfg(target_os = "macos")]
-    let mut environment = vec!["PATH=/usr/bin:/bin:/usr/sbin:/sbin".to_owned()];
-    #[cfg(windows)]
-    let mut environment = {
-        let windows = crate::windows_powershell::windows_directory()
-            .map_err(|_| McpError::EnvironmentUnavailable)?;
-        let root = path_text(&windows).map_err(|_| McpError::EnvironmentUnavailable)?;
-        let system =
-            path_text(&windows.join("System32")).map_err(|_| McpError::EnvironmentUnavailable)?;
-        vec![
-            format!("SystemRoot={root}"),
-            format!("windir={root}"),
-            format!("PATH={system};{root}"),
-        ]
-    };
+    let mut environment = stdio_environment(
+        config.managed.as_ref().and_then(|managed| managed.runtime),
+        |key| std::env::var(key).ok(),
+    )?;
     for name in &config.env_vars {
         let value = std::env::var(name).map_err(|_| McpError::EnvironmentUnavailable)?;
         if value.len() > MAX_ENV_VALUE || value.contains('\0') {
             return Err(McpError::EnvironmentUnavailable);
         }
-        environment.push(format!("{name}={value}"));
+        set_process_env(&mut environment, name, &value);
+    }
+    for (name, value) in &config.env_literals {
+        set_process_env(&mut environment, name, value);
     }
     Ok(ExecutionRequest {
         argv,
@@ -384,6 +381,125 @@ pub(super) fn prepare_start(
         },
         network,
     })
+}
+
+fn set_process_env(environment: &mut Vec<String>, key: &str, value: &str) {
+    environment.retain(|entry| {
+        entry.split_once('=').is_none_or(|(name, _)| {
+            if cfg!(windows) {
+                !name.eq_ignore_ascii_case(key)
+            } else {
+                name != key
+            }
+        })
+    });
+    environment.push(format!("{key}={value}"));
+}
+
+fn stdio_environment(
+    runtime: Option<super::PackageRuntime>,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Result<Vec<String>, McpError> {
+    #[cfg(target_os = "macos")]
+    let (system_paths, mut environment) = (
+        vec![
+            PathBuf::from("/usr/bin"),
+            PathBuf::from("/bin"),
+            PathBuf::from("/usr/sbin"),
+            PathBuf::from("/sbin"),
+        ],
+        vec![],
+    );
+    #[cfg(windows)]
+    let (system_paths, mut environment) = {
+        let windows = crate::windows_powershell::windows_directory()
+            .map_err(|_| McpError::EnvironmentUnavailable)?;
+        let root = path_text(&windows)?;
+        (
+            vec![windows.join("System32"), windows],
+            vec![format!("SystemRoot={root}"), format!("windir={root}")],
+        )
+    };
+    let valid = |key| lookup(key).filter(|v| v.len() <= MAX_ENV_VALUE && !v.contains('\0'));
+    let mut paths = std::collections::BTreeSet::new();
+    let host_path = valid("PATH").unwrap_or_default();
+    let path = std::env::join_paths(
+        std::env::split_paths(&host_path)
+            .chain(system_paths)
+            .filter(|path| path.is_absolute() && paths.insert(path.clone())),
+    )
+    .map_err(|_| McpError::EnvironmentUnavailable)?;
+    set_process_env(
+        &mut environment,
+        "PATH",
+        path.to_str().ok_or(McpError::EnvironmentUnavailable)?,
+    );
+    for name in [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "no_proxy",
+    ] {
+        // User-configured proxy values go to the process, never the preview or logs.
+        if let Some(value) = valid(name) {
+            set_process_env(&mut environment, name, &value);
+        }
+    }
+    #[cfg(windows)]
+    for (name, value) in crate::http_client::stdio_system_proxy_env() {
+        if !environment.iter().any(|entry| {
+            entry
+                .split_once('=')
+                .is_some_and(|(key, _)| key.eq_ignore_ascii_case(&name))
+        }) {
+            set_process_env(&mut environment, &name, &value);
+        }
+    }
+    for name in [
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "XDG_CONFIG_HOME",
+        "NODE_EXTRA_CA_CERTS",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+    ] {
+        if let Some(value) = valid(name) {
+            set_process_env(&mut environment, name, &value);
+        }
+    }
+    // Config selectors are runner-specific; arbitrary credentials and
+    // unrelated runtime environments are not inherited.
+    let selectors: &[&str] = match runtime {
+        Some(super::PackageRuntime::Npm) => &[
+            "npm_config_userconfig",
+            "NPM_CONFIG_USERCONFIG",
+            "npm_config_globalconfig",
+            "NPM_CONFIG_GLOBALCONFIG",
+            "npm_config_registry",
+            "NPM_CONFIG_REGISTRY",
+        ],
+        Some(super::PackageRuntime::Uv) => &[
+            "UV_INDEX",
+            "UV_DEFAULT_INDEX",
+            "UV_INDEX_URL",
+            "UV_EXTRA_INDEX_URL",
+            "UV_CONFIG_FILE",
+            "UV_NATIVE_TLS",
+        ],
+        _ => &[],
+    };
+    for &name in selectors {
+        if let Some(value) = valid(name) {
+            set_process_env(&mut environment, name, &value);
+        }
+    }
+    Ok(environment)
 }
 
 // Keep each accepted package revision's writable cache separate. The
@@ -481,14 +597,6 @@ fn runner_scratch(
     match runtime {
         super::PackageRuntime::Npm => {
             environment.push(format!("npm_config_cache={cache}"));
-            environment.push("npm_config_prefer_offline=true".into());
-            let config = scratch.path().join("npmrc");
-            std::fs::File::create(&config).map_err(|_| McpError::EnvironmentUnavailable)?;
-            environment.push(format!("npm_config_userconfig={}", path_text(&config)?));
-            let global = scratch.path().join("global-npmrc");
-            std::fs::File::create(&global).map_err(|_| McpError::EnvironmentUnavailable)?;
-            environment.push(format!("npm_config_globalconfig={}", path_text(&global)?));
-            environment.push("npm_config_ignore_scripts=true".into());
             let program_dir = Path::new(&request.argv[0])
                 .parent()
                 .ok_or(McpError::EnvironmentUnavailable)?;
@@ -505,10 +613,10 @@ fn runner_scratch(
         }
         super::PackageRuntime::Uv => {
             environment.push(format!("UV_CACHE_DIR={cache}"));
-            environment.push("UV_NO_BUILD=1".into());
-            environment.push("UV_NO_CONFIG=1".into());
-            environment.push("UV_PYTHON_DOWNLOADS=never".into());
-            environment.push("UV_NO_ENV_FILE=1".into());
+            environment.push(format!(
+                "UV_PYTHON_INSTALL_DIR={}",
+                path_text(&persistent.join("python"))?
+            ));
             environment.push(format!(
                 "UV_TOOL_DIR={}",
                 path_text(&persistent.join("tools"))?
@@ -763,6 +871,37 @@ mod runner_cache_tests {
     use crate::permissions::PermissionSettings;
 
     #[test]
+    fn approved_stdio_inherits_paths_and_proxy_without_host_credentials() {
+        let root = super::super::plugin_runner::canonical_path(std::env::temp_dir()).unwrap();
+        let absolute = root.join("installed-cli");
+        let path = std::env::join_paths([absolute.as_path(), Path::new("relative")]).unwrap();
+        let environment =
+            stdio_environment(Some(super::super::PackageRuntime::Npm), |name| match name {
+                "PATH" => path.to_str().map(str::to_owned),
+                "HTTPS_PROXY" => Some("http://127.0.0.1:7890".into()),
+                "NO_PROXY" => Some("localhost,example.test".into()),
+                "NPM_CONFIG_USERCONFIG" => Some("fixture-npmrc".into()),
+                "CLEW_TOKEN" | "OPENAI_API_KEY" | "NODE_OPTIONS" => Some("fixture-secret".into()),
+                _ => None,
+            })
+            .unwrap();
+        let path = environment
+            .iter()
+            .find_map(|entry| entry.strip_prefix("PATH="))
+            .unwrap();
+        assert_eq!(std::env::split_paths(path).next(), Some(absolute));
+        assert!(!std::env::split_paths(path).any(|path| path == Path::new("relative")));
+        assert!(environment.contains(&"HTTPS_PROXY=http://127.0.0.1:7890".to_owned()));
+        assert!(environment.contains(&"NO_PROXY=localhost,example.test".to_owned()));
+        assert!(environment.contains(&"NPM_CONFIG_USERCONFIG=fixture-npmrc".to_owned()));
+        assert!(
+            !environment
+                .iter()
+                .any(|entry| entry.contains("fixture-secret"))
+        );
+    }
+
+    #[test]
     fn managed_package_cache_survives_connections_with_only_exact_child_write_grant() {
         let temp = tempfile::tempdir().unwrap();
         let fixture = super::super::plugin_runner::canonical_path(temp.path()).unwrap();
@@ -782,6 +921,7 @@ mod runner_cache_tests {
                 command: "fixture".into(),
                 args: vec![],
                 env_vars: vec![],
+                env_literals: Default::default(),
                 cwd: None,
                 managed: Some(super::super::ManagedPluginLaunch {
                     root: installed.clone(),

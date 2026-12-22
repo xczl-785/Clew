@@ -99,14 +99,16 @@ function toolName(value: unknown) {
   if (!/^[A-Za-z0-9_.-]+$/.test(name)) throw invalid();
   return name;
 }
-function cleanHttps(value: unknown, hosts?: string[]) {
+function cleanHttps(value: unknown, hosts?: string[], allowQuery = false) {
   try {
-    const u = new URL(text(value, 2048));
+    const raw = text(value, 2048);
+    const u = new URL(raw);
+    const authority = raw.split("://", 2)[1]?.split(/[/?#]/, 1)[0];
     if (
       u.protocol !== "https:" ||
       u.username ||
       u.password ||
-      u.search ||
+      (allowQuery ? authority?.includes("@") : u.search) ||
       u.hash ||
       (hosts && (u.port || !hosts.includes(u.hostname)))
     )
@@ -148,6 +150,21 @@ function source(value: unknown): ExternalSource {
   };
 }
 
+function visibleEnvLiterals(input: unknown): Record<string, string> {
+  if (input == null) return {};
+  return Object.fromEntries(
+    Object.entries(extObject(input)).map(([name, value]) => {
+      if (
+        !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name) ||
+        typeof value !== "string" ||
+        value.length > 4096
+      )
+        throw invalid();
+      return [name, value];
+    }),
+  );
+}
+
 export function visibleExternalPackage(
   value: unknown,
   envelope = false,
@@ -183,6 +200,10 @@ export function visibleExternalPackage(
               !(transport === "stdio" && (svc.launch || svc.launchUnavailable))
             ? "unsupported_transport"
             : undefined;
+        const envLiterals =
+          transport === "stdio" && svc.launch && !blockedReason
+            ? visibleEnvLiterals(extObject(svc.launch).envLiterals)
+            : {};
         return {
           id: extId(svc.id),
           transport: supported ? "streamable_http" : transport,
@@ -195,6 +216,7 @@ export function visibleExternalPackage(
             "not_applicable",
           ]),
           ...(blockedReason ? { blockedReason } : {}),
+          ...(Object.keys(envLiterals).length ? { envLiterals } : {}),
           ...(svc.status ? { status: text(svc.status, 64) } : {}),
           ...(typeof svc.hasCredential === "boolean"
             ? { hasCredential: svc.hasCredential }
@@ -678,6 +700,9 @@ export function createExternalPluginHandlers(
       "参数 " + JSON.stringify(launch.args),
       "工作目录 " + JSON.stringify(launch.cwd ?? repo),
       "环境变量名 " + JSON.stringify(launch.envVars),
+      ...(Object.keys(visibleEnvLiterals(launch.envLiterals)).length
+        ? ["环境常量 " + JSON.stringify(visibleEnvLiterals(launch.envLiterals))]
+        : []),
       policy
         ? ("deniedTools" in policy
             ? "默认准入发现并验证通过的工具。" +
@@ -789,7 +814,7 @@ export function createExternalPluginHandlers(
           input =
             kind === "github"
               ? { kind, repository: repository(url) }
-              : { kind, url: cleanHttps(url) };
+              : { kind, url: cleanHttps(url, undefined, true) };
         }
         ownerIs(owner);
         return catalogRequest(owner, {

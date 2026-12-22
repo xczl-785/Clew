@@ -97,6 +97,7 @@ impl Destination {
                     args,
                     cwd,
                     env_vars,
+                    env_literals: Default::default(),
                 }),
                 String::new(),
             ),

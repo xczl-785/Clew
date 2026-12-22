@@ -79,6 +79,7 @@ fn uv_entry(s: &str, tool: bool) -> bool {
                 | "py"
                 | "ruby"
                 | "perl"
+                | "awk"
                 | "rundll32"
                 | "mshta"
                 | "wsl"
@@ -99,10 +100,115 @@ fn uv_entry(s: &str, tool: bool) -> bool {
 }
 
 struct UvArgs<'a> {
-    controls_at: usize,
-    entry_at: usize,
     directory: Option<(std::ops::Range<usize>, &'a str)>,
-    project_run: bool,
+}
+
+fn option(flag: &str) -> (&str, Option<&str>) {
+    flag.split_once('=')
+        .map_or((flag, None), |(k, v)| (k, Some(v)))
+}
+
+fn value<'a>(inline: Option<&'a str>, args: &'a [String], i: &mut usize) -> Option<&'a str> {
+    match inline {
+        Some(value) if !value.is_empty() => Some(value),
+        Some(_) => None,
+        None => {
+            let value: &str = args.get(*i)?;
+            if value.starts_with('-') || value.is_empty() {
+                return None;
+            }
+            *i += 1;
+            Some(value)
+        }
+    }
+}
+
+fn npm_args(args: &[String]) -> bool {
+    let mut index = 0;
+    let mut explicit_package = false;
+    while let Some(arg) = args.get(index) {
+        if arg == "--" {
+            index += 1;
+            break;
+        }
+        if !arg.starts_with('-') {
+            break;
+        }
+        let (flag, inline) = option(arg);
+        index += 1;
+        match flag {
+            // These select a different shell or deliberately run arbitrary
+            // command strings instead of an inspectable argv tuple.
+            "-c" | "--call" | "--script-shell" | "--shell" => return false,
+            "-p" | "--package" => {
+                if !value(inline, args, &mut index).is_some_and(npm_package) {
+                    return false;
+                }
+                explicit_package = true;
+            }
+            "-y"
+            | "--yes"
+            | "--no"
+            | "--quiet"
+            | "-q"
+            | "--silent"
+            | "--offline"
+            | "--prefer-offline"
+            | "--prefer-online"
+            | "--ignore-scripts"
+            | "--foreground-scripts"
+            | "--color" => {}
+            "--loglevel" | "--registry" => {
+                let Some(value) = value(inline, args, &mut index) else {
+                    return false;
+                };
+                if flag == "--registry" && !plain_url(value) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    let Some(entry) = args.get(index) else {
+        return false;
+    };
+    // Package binaries are names, never a system shell or inline interpreter.
+    // A bare package spec is also the default bin selector in npx.
+    let name = entry.split('@').find(|s| !s.is_empty()).unwrap_or_default();
+    let name = name.rsplit('/').next().unwrap_or_default();
+    if !uv_entry(name, false) {
+        return false;
+    }
+    if explicit_package {
+        uv_entry(entry, false)
+    } else {
+        npm_package(entry)
+    }
+}
+
+fn plain_url(value: &str) -> bool {
+    url::Url::parse(value).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.host_str().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+    })
+}
+
+fn managed_python_script(entry: &str) -> bool {
+    root_argument(entry).is_some_and(|(prefix, path)| prefix.is_empty() && path.ends_with(".py"))
+}
+
+fn python_request(value: &str) -> bool {
+    // Versions/identifiers are resolved by uv. An absolute executable may
+    // be supplied explicitly; the spawn boundary checks its canonical scope.
+    Path::new(value).is_absolute()
+        || !value.is_empty()
+            && value.len() < 128
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".-_@+".contains(&b))
 }
 
 fn uv_args<'a>(command: &str, args: &'a [String]) -> Option<UvArgs<'a>> {
@@ -136,11 +242,28 @@ fn uv_args<'a>(command: &str, args: &'a [String]) -> Option<UvArgs<'a>> {
         args.get(i)
             .is_some_and(|s: &String| s == "--directory" || s.starts_with("--directory="))
     };
-    if command == "uv" && is_directory(i) {
-        take_directory(&mut i)?;
-    }
     let mut project_run = false;
     if command == "uv" {
+        loop {
+            if is_directory(i) {
+                take_directory(&mut i)?;
+                continue;
+            }
+            let (flag, inline) = option(args.get(i)?);
+            match flag {
+                "--color" => {
+                    i += 1;
+                    value(inline, args, &mut i)?;
+                }
+                "--quiet" | "-q" | "--verbose" | "-v" | "-vv" | "--offline" | "--no-cache"
+                | "--no-progress" | "--no-config" | "--refresh"
+                    if inline.is_none() =>
+                {
+                    i += 1
+                }
+                _ => break,
+            }
+        }
         match args.get(i)?.as_str() {
             "run" => {
                 project_run = true;
@@ -150,65 +273,103 @@ fn uv_args<'a>(command: &str, args: &'a [String]) -> Option<UvArgs<'a>> {
             _ => return None,
         }
     }
-    let controls_at = i;
     let mut from = false;
+    let mut script = false;
     loop {
         let flag = args.get(i)?;
-        if flag == "--" {
-            // Normalize the boundary when preparing the approved launch.
+        if flag == "--" || !flag.starts_with('-') {
             break;
         }
         if command == "uv" && is_directory(i) {
             take_directory(&mut i)?;
             continue;
         }
-        if !flag.starts_with('-') {
-            break;
-        }
-        let (name, inline) = flag
-            .split_once('=')
-            .map_or((flag.as_str(), None), |(k, v)| (k, Some(v)));
-        match name {
-            "--with" | "-w" => {}
-            "--from" if !project_run && !from => from = true,
-            _ => return None,
-        }
+        let (name, inline) = option(flag);
         i += 1;
-        let source = match inline {
-            Some(value) => value,
-            None => {
-                let value = args.get(i)?;
-                i += 1;
-                value
+        match name {
+            "--with" | "-w" => {
+                if !value(inline, args, &mut i).is_some_and(python_source) {
+                    return None;
+                }
             }
-        };
-        if !python_source(source) {
-            return None;
+            "--from" if !project_run && !from => {
+                if !value(inline, args, &mut i).is_some_and(python_source) {
+                    return None;
+                }
+                from = true;
+            }
+            "--python" | "-p" => {
+                if !value(inline, args, &mut i).is_some_and(python_request) {
+                    return None;
+                }
+            }
+            "--index" | "--default-index" | "--index-url" | "--extra-index-url" => {
+                if !value(inline, args, &mut i).is_some_and(plain_url) {
+                    return None;
+                }
+            }
+            "--color" | "--index-strategy" | "--resolution" | "--prerelease"
+            | "--refresh-package" | "--upgrade-package" | "--link-mode" | "--group"
+            | "--no-group" | "--only-group" | "--extra" | "--package" => {
+                value(inline, args, &mut i)?;
+            }
+            "--script" | "-s" if project_run && inline.is_none() => script = true,
+            "--quiet"
+            | "-q"
+            | "--verbose"
+            | "-v"
+            | "-vv"
+            | "--refresh"
+            | "--offline"
+            | "--no-cache"
+            | "--no-progress"
+            | "--no-config"
+            | "--no-build"
+            | "--no-sync"
+            | "--frozen"
+            | "--locked"
+            | "--no-project"
+            | "--isolated"
+            | "--no-dev"
+            | "--dev"
+            | "--all-groups"
+            | "--no-default-groups"
+            | "--all-extras"
+            | "--no-editable"
+            | "--no-install-project"
+            | "--upgrade"
+            | "-U"
+            | "--managed-python"
+            | "--no-managed-python"
+            | "--no-python-downloads"
+            | "--no-sources"
+            | "--no-index"
+            | "--no-env-file"
+            | "--exact"
+                if inline.is_none() => {}
+            _ => return None,
         }
     }
     let entry_at = i + usize::from(args.get(i)?.as_str() == "--");
     let entry = args.get(entry_at)?;
     let valid_entry = if project_run {
-        root_argument(entry)
-            .is_some_and(|(prefix, path)| prefix.is_empty() && path.ends_with(".py"))
+        if script {
+            managed_python_script(entry)
+        } else if matches!(entry.as_str(), "python" | "python3") {
+            args.get(entry_at + 1)
+                .is_some_and(|arg| managed_python_script(arg))
+        } else {
+            managed_python_script(entry) || uv_entry(entry, false)
+        }
     } else {
         uv_entry(entry, !from)
     };
-    valid_entry.then_some(UvArgs {
-        controls_at,
-        entry_at,
-        directory,
-        project_run,
-    })
+    valid_entry.then_some(UvArgs { directory })
 }
 
 pub(crate) fn valid_runner_args(command: &str, args: &[String]) -> bool {
     match command {
-        "npx" => args
-            .iter()
-            .skip_while(|s| matches!(s.as_str(), "--yes" | "-y" | "--"))
-            .next()
-            .is_some_and(|s| npm_package(s)),
+        "npx" => npm_args(args),
         "uvx" | "uv" => uv_args(command, args).is_some(),
         "node" | "python" | "python3" => args.first().is_some_and(|s| {
             root_argument(s).is_some_and(|(prefix, path)| {
@@ -435,49 +596,17 @@ fn resolve_with_path(
                 }
                 (node.ok_or(McpError::RunnerUnavailable)?, Some(cli))
             };
-            let start = actual
-                .args
-                .iter()
-                .take_while(|arg| matches!(arg.as_str(), "--yes" | "-y" | "--"))
-                .count();
-            let mut controls = Vec::new();
             if let Some(cli) = cli {
-                controls.push(cli.to_str().ok_or(McpError::RunnerUnavailable)?.to_owned());
+                actual.args.insert(
+                    0,
+                    cli.to_str().ok_or(McpError::RunnerUnavailable)?.to_owned(),
+                );
             }
-            controls.extend(
-                ["--yes", "--ignore-scripts", "--location=global", "--"].map(str::to_owned),
-            );
-            actual.args.splice(..start, controls);
             runtime = Some(PackageRuntime::Npm);
             program
         } else {
             runtime = Some(if matches!(name, "uvx" | "uv") {
                 let layout = uv_args(name, &launch.args).ok_or(McpError::LaunchDenied)?;
-                let mut controls = vec!["--no-build".to_owned(), "--no-config".to_owned()];
-                if layout.project_run {
-                    // Run an explicit entry point without materializing a project
-                    // .venv, executing project builds or changing the lockfile.
-                    controls.push("--no-project".into());
-                    controls.push("--no-env-file".into());
-                    controls.push("--script".into());
-                }
-                if let Some(python) =
-                    resolve_from_path("python3", path).or_else(|| resolve_from_path("python", path))
-                {
-                    controls.push("--python".to_owned());
-                    controls.push(
-                        python
-                            .to_str()
-                            .ok_or(McpError::RunnerUnavailable)?
-                            .to_owned(),
-                    );
-                }
-                let mut n = layout.controls_at;
-                let mut entry = layout.entry_at;
-                if entry > 0 && actual.args[entry - 1] == "--" {
-                    actual.args.remove(entry - 1);
-                    entry -= 1;
-                }
                 if let Some((range, directory)) = layout.directory {
                     if actual.cwd.is_some() {
                         return Err(McpError::LaunchDenied);
@@ -488,14 +617,8 @@ fn resolve_with_path(
                             directory.strip_prefix("./").unwrap_or(directory),
                         )?);
                     }
-                    if range.start < n {
-                        n -= range.len();
-                    }
-                    entry -= range.len();
                     actual.args.drain(range);
                 }
-                actual.args.insert(entry, "--".to_owned());
-                actual.args.splice(n..n, controls);
                 PackageRuntime::Uv
             } else {
                 PackageRuntime::Interpreter
@@ -520,16 +643,28 @@ fn resolve_with_path(
 }
 
 pub(crate) fn reserved_runner_env(name: &str) -> bool {
-    let upper = name.to_ascii_uppercase();
-    upper.starts_with("NPM_CONFIG_")
-        || upper.starts_with("UV_")
-        || upper.starts_with("PIP_")
-        || upper.starts_with("PYTHON")
-        || upper.starts_with("NODE_")
-        || matches!(
-            upper.as_str(),
-            "XDG_CACHE_HOME" | "XDG_CONFIG_HOME" | "XDG_DATA_HOME" | "VIRTUAL_ENV" | "TMP" | "TEMP"
-        )
+    matches!(
+        name.to_ascii_uppercase().as_str(),
+        "PLUGIN_ROOT"
+            | "PLUGIN_DATA"
+            | "VIRTUAL_ENV"
+            | "TMP"
+            | "TEMP"
+            | "NPM_CONFIG_CACHE"
+            | "UV_CACHE_DIR"
+            | "UV_TOOL_DIR"
+            | "UV_PYTHON_INSTALL_DIR"
+            | "NPM_CONFIG_SCRIPT_SHELL"
+            | "NPM_CONFIG_NODE_OPTIONS"
+            | "NPM_CONFIG_USERCONFIG"
+            | "NPM_CONFIG_GLOBALCONFIG"
+            | "UV_CONFIG_FILE"
+            | "UV_ENV_FILE"
+            | "GIT_SSH_COMMAND"
+            | "BASH_ENV"
+            | "COMSPEC"
+            | "PATHEXT"
+    )
 }
 
 #[cfg(test)]
@@ -542,6 +677,7 @@ mod tests {
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
             cwd: cwd.map(str::to_owned),
             env_vars: vec![],
+            env_literals: Default::default(),
             managed: None,
         }
     }
@@ -550,7 +686,27 @@ mod tests {
     fn runner_commands_are_bounded_and_inline_interpreters_stay_inert() {
         for (command, args) in [
             ("npx", vec!["-y", "@example/service@1.2.3"]),
+            ("npx", vec!["-y", "-p", "@example/service@1.2.3", "service"]),
+            (
+                "npx",
+                vec![
+                    "--package=@example/service@1.2.3",
+                    "--",
+                    "service",
+                    "--help",
+                ],
+            ),
+            ("npx", vec!["--ignore-scripts=false", "some-package"]),
             ("uvx", vec!["sample-tool==1.2.3"]),
+            (
+                "uvx",
+                vec!["--python", "3.12", "--refresh", "--quiet", "sample-tool"],
+            ),
+            ("uv", vec!["--quiet", "run", "--offline", "sample-service"]),
+            (
+                "uv",
+                vec!["run", "python", "${CLEW_PLUGIN_ROOT}/src/serve.py"],
+            ),
             (
                 "uvx",
                 vec!["--with", "helper>=1.0", "--from", "example-tool", "example"],
@@ -595,7 +751,9 @@ mod tests {
         }
         for (command, args) in [
             ("npx", vec!["-c", "node args"]),
-            ("npx", vec!["--ignore-scripts=false", "some-package"]),
+            ("npx", vec!["--package=example", "--call", "sh -c x"]),
+            ("npx", vec!["--package=example", "sh", "-c", "x"]),
+            ("npx", vec!["--package=example"]),
             ("uvx", vec!["--allow-insecure-host", "example.test", "pkg"]),
             ("uv", vec!["run", "sh", "-c", "arg"]),
             ("uv", vec!["run", "python3.13", "-c", "arg"]),
@@ -675,22 +833,12 @@ mod tests {
         std::fs::write(&native, b"fixture (resolution only)").unwrap();
         let resolved = resolve_with_path(&requested, &root, &path).unwrap();
         assert_eq!(Path::new(&resolved.command), native);
-        assert_eq!(
-            resolved.args,
-            [
-                "--yes",
-                "--ignore-scripts",
-                "--location=global",
-                "--",
-                "example",
-                "a & b"
-            ]
-        );
+        assert_eq!(resolved.args, ["-y", "example", "a & b"]);
     }
 
     #[cfg(unix)]
     #[test]
-    fn uv_resolution_applies_guard_flags_and_lowers_directory_into_reviewed_cwd() {
+    fn uv_resolution_preserves_options_and_lowers_directory_into_reviewed_cwd() {
         use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let root = canonical_path(temp.path()).unwrap();
@@ -725,11 +873,6 @@ mod tests {
             resolved.args,
             [
                 "run",
-                "--no-build",
-                "--no-config",
-                "--no-project",
-                "--no-env-file",
-                "--script",
                 "--with=helper",
                 "--",
                 script.to_str().unwrap(),
@@ -748,16 +891,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             resolved.args,
-            [
-                "--no-build",
-                "--no-config",
-                "--from",
-                "example",
-                "--with=helper",
-                "--",
-                "entry",
-                "--arg"
-            ]
+            ["--from", "example", "--with=helper", "entry", "--arg"]
         );
     }
 
