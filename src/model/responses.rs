@@ -41,13 +41,15 @@ fn request_body_from_input(
             .remove("thinking")
             .is_some_and(|thinking| thinking["type"].as_str() != Some("disabled"))
     {
-        return Err(invalid("Responses currently requires thinking disabled"));
+        return Err(unsupported_reasoning(
+            "Responses currently requires thinking disabled",
+        ));
     }
     if let Some(reasoning) = extra.remove("reasoning")
         && (reasoning["effort"].as_str() != Some("none")
             || reasoning.as_object().is_none_or(|object| object.len() != 1))
     {
-        return Err(invalid(
+        return Err(unsupported_reasoning(
             "Responses currently supports only reasoning.effort=none",
         ));
     }
@@ -307,7 +309,19 @@ pub(super) async fn read_stream_with_scope(
     turn.finish().map_err(protocol_error).inspect_err(|error| {
         diagnostics::failure("stream_finish", &error.diagnostic, None, sequence)
     })?;
-    Err(invalid("Responses stream returned no accepted reply"))
+    Err(ModelError::with_reason(
+        ModelErrorKind::InvalidResponse,
+        ModelErrorReason::EmptyResponse,
+        "Responses stream returned no accepted reply",
+    ))
+}
+
+fn unsupported_reasoning(diagnostic: &'static str) -> ModelError {
+    ModelError::with_reason(
+        ModelErrorKind::InvalidResponse,
+        ModelErrorReason::UnsupportedReasoningEffort,
+        diagnostic,
+    )
 }
 
 fn invalid(diagnostic: impl Into<String>) -> ModelError {
@@ -326,6 +340,16 @@ fn protocol_error(error: responses_protocol::Error) -> ModelError {
             "Responses stream ended without response.completed",
         ),
         responses_protocol::Error::Invalid(message) => invalid(message),
+        responses_protocol::Error::IncompleteToolIdentity(message) => ModelError::with_reason(
+            ModelErrorKind::InvalidResponse,
+            ModelErrorReason::IncompleteToolIdentity,
+            message,
+        ),
+        responses_protocol::Error::MalformedToolArguments(message) => ModelError::with_reason(
+            ModelErrorKind::InvalidResponse,
+            ModelErrorReason::MalformedToolArguments,
+            message,
+        ),
         responses_protocol::Error::ServiceFailure(failure) => {
             use responses_protocol::ServiceFailure;
             match failure {
@@ -414,7 +438,13 @@ fn project_response(response: &Value) -> Result<ModelSample, ModelError> {
                 fn_arguments: Value::String(
                     item["arguments"]
                         .as_str()
-                        .ok_or_else(|| invalid("complete tool arguments are not text"))?
+                        .ok_or_else(|| {
+                            ModelError::with_reason(
+                                ModelErrorKind::InvalidResponse,
+                                ModelErrorReason::MalformedToolArguments,
+                                "complete tool arguments are not text",
+                            )
+                        })?
                         .to_owned(),
                 ),
                 thought_signatures: None,

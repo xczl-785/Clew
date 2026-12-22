@@ -511,6 +511,10 @@ async fn actual_http_spend_cap_is_not_retryable_and_provider_detail_is_not_expos
         .unwrap_err();
     assert!(!error.is_retryable());
     assert_eq!(error.kind(), ModelErrorKind::RequestRejected);
+    assert_eq!(
+        error.reason(),
+        Some(crate::ModelErrorReason::ProviderQuotaExhausted)
+    );
     assert!(matches!(
         error.facts(),
         Some(crate::ModelFailureFacts::HttpStatus(429))

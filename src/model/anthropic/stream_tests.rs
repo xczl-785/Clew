@@ -201,3 +201,43 @@ fn retry_classification_is_bounded_and_discards_provider_text() {
         assert!(!format!("{err:?}").contains("PRIVATE_FIXTURE"));
     }
 }
+
+#[test]
+fn replay_keeps_stream_rate_limit_distinct_from_quota_and_unknown() {
+    for (failure, expected, retry) in [
+        (
+            json!({"type":"rate_limit_error","message":"PRIVATE_FIXTURE_DATA"}),
+            ModelErrorReason::ResponsesStreamRateLimit,
+            true,
+        ),
+        (
+            json!({"type":"rate_limit_error","details":{"error_code":"enforced_spend_limit_reached"},"message":"PRIVATE_FIXTURE_DATA"}),
+            ModelErrorReason::ProviderQuotaExhausted,
+            false,
+        ),
+        (
+            json!({"type":"PRIVATE_FIXTURE_DATA","message":"PRIVATE_FIXTURE_DATA"}),
+            ModelErrorReason::ResponsesServiceFailure,
+            false,
+        ),
+        (
+            json!({"message":"PRIVATE_FIXTURE_DATA"}),
+            ModelErrorReason::ProviderResponseParse,
+            false,
+        ),
+    ] {
+        let mut turn = Turn::default();
+        let error = feed(
+            &mut turn,
+            [start(), json!({"type":"error","error":failure})],
+        )
+        .unwrap_err();
+        assert_eq!(error.reason(), Some(expected));
+        assert_eq!(error.is_retryable(), retry);
+        assert!(!format!("{error:?}").contains("PRIVATE_FIXTURE_DATA"));
+        assert!(
+            error.facts().is_none(),
+            "stream errors have no HTTP error status"
+        );
+    }
+}

@@ -185,7 +185,8 @@ impl OpenBlock {
             (AnthropicBlock::ToolUse { input, .. }, Some("input_json_delta"))
                 if input.is_empty() =>
             {
-                self.tool_json.push_str(string(&delta["partial_json"])?);
+                self.tool_json
+                    .push_str(delta["partial_json"].as_str().ok_or_else(tool_arguments)?);
                 Ok(false)
             }
             _ => Err(invalid("Unexpected Anthropic content delta")),
@@ -240,10 +241,7 @@ impl Turn {
             "error" => {
                 let failure = &event["error"];
                 if spend_cap(failure) {
-                    return Err(ModelError::new(
-                        ModelErrorKind::RequestRejected,
-                        "Anthropic usage cap reached",
-                    ));
+                    return Err(usage_cap());
                 }
                 return Err(service_failure(failure["type"].as_str()));
             }
@@ -355,6 +353,11 @@ impl Turn {
             }
             Some(StopReason::EndTurn | StopReason::StopSequence) => Ok(()),
             Some(StopReason::Tools) if !self.calls.is_empty() => Ok(()),
+            Some(StopReason::Tools) if self.text.trim().is_empty() => Err(ModelError::with_reason(
+                ModelErrorKind::InvalidResponse,
+                ModelErrorReason::EmptyResponse,
+                "Anthropic tool termination included no text or calls",
+            )),
             Some(StopReason::Tools) => Err(invalid("Anthropic tool termination included no calls")),
             Some(StopReason::Refusal) => Err(ModelError::new(
                 ModelErrorKind::RequestRejected,
@@ -420,6 +423,14 @@ fn spend_cap(error: &Value) -> bool {
         && error["details"]["error_code"] == "enforced_spend_limit_reached"
 }
 
+fn usage_cap() -> ModelError {
+    ModelError::with_reason(
+        ModelErrorKind::RequestRejected,
+        ModelErrorReason::ProviderQuotaExhausted,
+        "Anthropic usage cap reached",
+    )
+}
+
 async fn read_http_failure(response: &mut reqwest::Response) -> ModelError {
     let status = response.status().as_u16();
     let no_retry = response
@@ -444,11 +455,7 @@ async fn read_http_failure(response: &mut reqwest::Response) -> ModelError {
             .is_some_and(|value| spend_cap(&value["error"]));
     }
     if capped {
-        return ModelError::new(
-            ModelErrorKind::RequestRejected,
-            "Anthropic usage cap reached",
-        )
-        .with_facts(ModelFailureFacts::HttpStatus(status));
+        return usage_cap().with_facts(ModelFailureFacts::HttpStatus(status));
     }
     let error = http_failure(status);
     if no_retry && error.is_retryable() {
@@ -482,7 +489,11 @@ fn service_failure(kind: Option<&str>) -> ModelError {
     match kind {
         // Same retry classes as the corresponding HTTP errors, but an SSE
         // failure after HTTP 200 must not invent a non-200 transport status.
-        Some("rate_limit_error") => ModelError::new(RateLimited, "Anthropic rate limit exceeded"),
+        Some("rate_limit_error") => ModelError::with_reason(
+            RateLimited,
+            ModelErrorReason::ResponsesStreamRateLimit,
+            "Anthropic stream rate limit exceeded",
+        ),
         Some("overloaded_error") => {
             ModelError::transient(Unavailable, "Anthropic service is overloaded")
         }
@@ -501,8 +512,9 @@ fn service_failure(kind: Option<&str>) -> ModelError {
         Some("invalid_request_error" | "not_found_error" | "request_too_large") => {
             ModelError::new(RequestRejected, "Anthropic rejected the streamed request")
         }
-        Some(_) => ModelError::new(
+        Some(_) => ModelError::with_reason(
             Unavailable,
+            ModelErrorReason::ResponsesServiceFailure,
             "Anthropic reported an unrecognized service error",
         ),
         None => invalid("Invalid Anthropic SSE error frame"),

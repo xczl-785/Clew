@@ -1,5 +1,6 @@
 //! Thin bridge from the independent protocol session to application History facts.
 use super::{ModelError, ModelErrorKind, ModelErrorReason, ModelSample, ResponsesReplayScope};
+use responses_protocol::ServiceFailure;
 use serde_json::Value;
 
 pub(super) struct Stream {
@@ -24,7 +25,17 @@ impl Stream {
                 Some("response.failed" | "response.incomplete" | "error")
             )
         {
-            let structured = super::structured_failure(&event);
+            let structured = super::structured_failure(&event).map(|error| {
+                if error.kind() == ModelErrorKind::RateLimited {
+                    ModelError::with_reason(
+                        ModelErrorKind::RateLimited,
+                        ModelErrorReason::ResponsesStreamRateLimit,
+                        "SIWC stream was rate limited",
+                    )
+                } else {
+                    error
+                }
+            });
             let service_error = event
                 .get("error")
                 .filter(|error| error.is_object())
@@ -39,14 +50,21 @@ impl Stream {
                 return Err(error);
             }
             if matches!(event["type"].as_str(), Some("error" | "response.failed"))
-                && service_error.is_some()
+                && let Some(service_error) = service_error
             {
+                let error = ServiceFailure::from_error_object(service_error)
+                    .and_then(|failure| {
+                        classify_stream_reason(failure, ModelErrorKind::Unavailable)
+                    })
+                    .unwrap_or_else(|| {
+                        ModelError::new(
+                            ModelErrorKind::Unavailable,
+                            "SIWC model service returned an unclassified error",
+                        )
+                        .with_facts(super::super::ModelFailureFacts::SiwcServiceError)
+                    });
                 super::diagnostics::service_failure(&event, self.sequence);
-                return Err(ModelError::new(
-                    ModelErrorKind::Unavailable,
-                    "SIWC model service returned an unclassified error",
-                )
-                .with_facts(super::super::ModelFailureFacts::SiwcServiceError));
+                return Err(error);
             }
         }
         let Some(response) = self.session.push(data).map_err(|error| {
@@ -112,14 +130,40 @@ fn protocol_error(error: responses_protocol::Error) -> ModelError {
         responses_protocol::Error::Invalid(message) => {
             (ModelErrorReason::ProviderResponseParse, message)
         }
-        // SIWC has its own provider service mapping above. Do not expand its
-        // retry classifications as a consequence of changing the shared parser.
-        responses_protocol::Error::ServiceFailure(_) => (
-            ModelErrorReason::ProviderResponseParse,
-            "SIWC stream returned an unsupported service failure".to_owned(),
-        ),
+        responses_protocol::Error::IncompleteToolIdentity(message) => {
+            (ModelErrorReason::IncompleteToolIdentity, message.to_owned())
+        }
+        responses_protocol::Error::MalformedToolArguments(message) => {
+            (ModelErrorReason::MalformedToolArguments, message.to_owned())
+        }
+        responses_protocol::Error::ServiceFailure(failure) => {
+            if let Some(error) = classify_stream_reason(failure, ModelErrorKind::InvalidResponse) {
+                return error;
+            }
+            (
+                ModelErrorReason::ProviderResponseParse,
+                "SIWC stream returned an unsupported service failure".to_owned(),
+            )
+        }
     };
     ModelError::with_reason(ModelErrorKind::InvalidResponse, reason, diagnostic)
+}
+
+// This is a presentation refinement only. SIWC-specific service codes
+// above continue to own retry policy; the shared protocol parser does not.
+fn classify_stream_reason(failure: ServiceFailure, kind: ModelErrorKind) -> Option<ModelError> {
+    let (reason, diagnostic) = match failure {
+        ServiceFailure::QuotaExhausted => (
+            ModelErrorReason::ProviderQuotaExhausted,
+            "SIWC model service quota is exhausted",
+        ),
+        ServiceFailure::RateLimited => (
+            ModelErrorReason::ResponsesStreamRateLimit,
+            "SIWC stream was rate limited",
+        ),
+        ServiceFailure::Authentication | ServiceFailure::Unknown => return None,
+    };
+    Some(ModelError::with_reason(kind, reason, diagnostic))
 }
 
 #[cfg(test)]

@@ -3466,3 +3466,135 @@ mod explicit_tool_target {
         );
     }
 }
+
+#[path = "fixtures/mcp/http.rs"]
+mod model_failure_http;
+
+#[tokio::test]
+async fn stdio_replays_model_failure_pairs_without_provider_payload() {
+    use model_failure_http::{Reply, Server};
+    let sse = |events: Vec<Value>| {
+        events
+            .into_iter()
+            .map(|event| format!("data: {event}\n\n"))
+            .collect::<String>()
+    };
+    let chunk = |delta: Value, finish: &str| {
+        json!({"id":"fixture-chat","object":"chat.completion.chunk","created":1,"model":"fixture-model",
+            "choices":[{"index":0,"delta":delta,"finish_reason":finish}]})
+    };
+    let chat_empty = format!(
+        "{}data: [DONE]\n\n",
+        sse(vec![chunk(json!({"role":"assistant"}), "stop")])
+    );
+    let chat_bad = sse(vec![chunk(
+        json!({"role":"assistant","tool_calls":[{
+            "index":0,"id":"fixture-tool","type":"function",
+            "function":{"name":"read_file","arguments":"PRIVATE_WIRE_PAYLOAD"}
+        }]}),
+        "tool_calls",
+    )]) + "data: [DONE]\n\n";
+    let response = |call: Value| {
+        sse(vec![json!({"type":"response.completed","response":{
+            "id":"fixture-response","status":"completed","model":"fixture-model","output":[call]
+        }})])
+    };
+    let anthropic = |details| {
+        sse(vec![
+            json!({"type":"error","error":{"type":"rate_limit_error",
+             "message":"PRIVATE_WIRE_PAYLOAD","details":details}}),
+        ])
+    };
+    for (protocol, path, body, expected) in [
+        (
+            "chat_completions",
+            "/v1/chat/completions",
+            chat_empty,
+            "model_empty_response",
+        ),
+        (
+            "chat_completions",
+            "/v1/chat/completions",
+            chat_bad,
+            "model_malformed_tool_arguments",
+        ),
+        (
+            "responses",
+            "/v1/responses",
+            response(json!({"type":"function_call",
+            "id":"fixture-item","name":"read_file","arguments":"{\"private\":\"PRIVATE_WIRE_PAYLOAD\"}"})),
+            "model_incomplete_tool_identity",
+        ),
+        (
+            "responses",
+            "/v1/responses",
+            response(json!({"type":"function_call",
+            "id":"fixture-item","call_id":"fixture-tool","name":"read_file","arguments":"PRIVATE_WIRE_PAYLOAD"})),
+            "model_malformed_tool_arguments",
+        ),
+        (
+            "anthropic_messages",
+            "/v1/messages",
+            anthropic(Value::Null),
+            "model_stream_rate_limited",
+        ),
+        (
+            "anthropic_messages",
+            "/v1/messages",
+            anthropic(json!({"error_code":"enforced_spend_limit_reached"})),
+            "model_quota_exhausted",
+        ),
+    ] {
+        let f = Fixture::new();
+        let provider = Server::listen(move |request| {
+            assert_eq!(request.path, path);
+            Reply::sse(body.clone())
+        })
+        .await;
+        // A Custom Messages route without discovered capabilities uses the
+        // provider's default, not an assertion that it supports explicit Off.
+        let reasoning = if protocol == "anthropic_messages" {
+            "service_default"
+        } else {
+            "off"
+        };
+        fs::write(f.0.join("config.json"), json!({
+            "permissions":{"mode":"ask","include_temp":false},
+            "models":{"default_profile":"fixture","services":{"fixture":{
+                "backend":"custom","base_url":provider.url("/v1"),"auth":{"type":"none"}}},
+            "profiles":{"fixture":{"service":"fixture","model":"fixture-model","protocol":protocol,
+                "reasoning":{"mode":reasoning},
+                "context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,
+                "compact_threshold_tokens":40960,"connect_timeout_seconds":2,"wait_notice_seconds":1,
+                "read_timeout_seconds":8,"request_deadline_seconds":12}}}
+        }).to_string()).unwrap();
+        let mut client = Client::spawn(f.process(), 256).unwrap();
+        bounded(client.request(Command::Hello { version: VERSION }))
+            .await
+            .unwrap();
+        bounded(client.request(Command::Start {
+            desktop_user: false,
+            skills: vec![],
+            input_id: "model-failure-replay".into(),
+            text: "Produce a fixture response.".into(),
+        }))
+        .await
+        .unwrap_or_else(|error| panic!("{protocol} for {expected}: {error}"));
+        let result = bounded(async {
+            loop {
+                let event = client.next_event().await.expect("stdio event");
+                if let Frame::Event { event, .. } = event {
+                    assert!(!event.to_string().contains("PRIVATE_WIRE_PAYLOAD"));
+                    if event["type"] == "turn_result" {
+                        break event;
+                    }
+                }
+            }
+        })
+        .await;
+        assert!(!provider.requests().is_empty(), "{protocol}: {result}");
+        assert_eq!(result["outcome"], "failed", "{protocol}: {result}");
+        assert_eq!(result["failure_kind"], expected, "{protocol}: {result}");
+        bounded(client.close()).await.unwrap();
+    }
+}

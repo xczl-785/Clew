@@ -3,8 +3,8 @@ use crate::mode::check_header;
 use crate::{Error, Mode, ServiceFailure};
 use serde_json::Value;
 use std::collections::BTreeMap;
-fn invalid(message: impl Into<String>) -> String {
-    message.into()
+fn invalid(message: impl Into<String>) -> Error {
+    Error::Invalid(message.into())
 }
 #[derive(Default)]
 struct PartialItem {
@@ -98,24 +98,23 @@ impl Session {
     }
     pub fn push(&mut self, data: &str) -> Result<Option<Value>, Error> {
         if self.completed {
-            return Err(Error::Invalid(invalid(
-                "Responses event after completed response",
-            )));
+            return Err(invalid("Responses event after completed response"));
         }
-        let event: Value = serde_json::from_str(data)
-            .map_err(|_| Error::Invalid(invalid("invalid Responses event JSON")))?;
+        let event: Value =
+            serde_json::from_str(data).map_err(|_| invalid("invalid Responses event JSON"))?;
         if let Some(failure) = ServiceFailure::from_stream_event(&event) {
             if event["type"] == "response.failed"
                 && let Some(id) = event["response"].get("id")
             {
-                let id = id.as_str().filter(|id| !id.is_empty()).ok_or_else(|| {
-                    Error::Invalid(invalid("invalid Responses failed response identity"))
-                })?;
-                self.check_response_id(id).map_err(Error::Invalid)?;
+                let id = id
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .ok_or_else(|| invalid("invalid Responses failed response identity"))?;
+                self.check_response_id(id)?;
             }
             return Err(Error::ServiceFailure(failure));
         }
-        let mut response = self.push_event(&event).map_err(Error::Invalid)?;
+        let mut response = self.push_event(&event)?;
         // Off providers may omit phase in their terminal snapshot. Preserve an
         // explicit earlier commentary tag so adapters cannot promote it to final.
         if self.mode == Mode::ResponsesOff
@@ -229,7 +228,7 @@ impl Session {
             Err(Error::MissingTerminal)
         }
     }
-    fn push_event(&mut self, event: &Value) -> Result<Option<Value>, String> {
+    fn push_event(&mut self, event: &Value) -> Result<Option<Value>, Error> {
         let kind = event["type"]
             .as_str()
             .ok_or_else(|| invalid("Responses event lacks type"))?;
@@ -265,7 +264,17 @@ impl Session {
                 .or_else(|| event.get("item").and_then(|v| v.get("id")))
                 .and_then(Value::as_str)
                 .filter(|v| !v.is_empty())
-                .ok_or_else(|| invalid("native Responses event lacks output item identity"))?;
+                .ok_or_else(|| {
+                    if kind.starts_with("response.function_call_arguments.")
+                        || event["item"]["type"] == "function_call"
+                    {
+                        Error::IncompleteToolIdentity(
+                            "native Responses event lacks tool item identity",
+                        )
+                    } else {
+                        invalid("native Responses event lacks output item identity")
+                    }
+                })?;
             if target
                 .item_id
                 .as_deref()
@@ -288,7 +297,7 @@ impl Session {
             "response.output_item.added" => {
                 let index = index(event, "output_index")?;
                 let item = &event["item"];
-                self.mode.check_item(item)?;
+                self.mode.check_item(item).map_err(Error::Invalid)?;
                 let target = self.items.entry(index).or_default();
                 if self.mode == Mode::Native && target.done.is_some() {
                     return Err(invalid(
@@ -301,7 +310,9 @@ impl Session {
                 target.item = Some(item.clone());
             }
             "response.output_item.done" => {
-                self.mode.check_item(&event["item"])?;
+                self.mode
+                    .check_item(&event["item"])
+                    .map_err(Error::Invalid)?;
                 let target = self.items.entry(index(event, "output_index")?).or_default();
                 if target.done.is_some() {
                     return Err(invalid("duplicate output_item.done index"));
@@ -310,11 +321,11 @@ impl Session {
             }
             "response.function_call_arguments.delta" => {
                 let target = self.items.entry(index(event, "output_index")?).or_default();
-                target.arguments.push_str(
-                    event["delta"]
-                        .as_str()
-                        .ok_or_else(|| invalid("function arguments delta is not text"))?,
-                );
+                target
+                    .arguments
+                    .push_str(event["delta"].as_str().ok_or_else(|| {
+                        Error::MalformedToolArguments("function arguments delta is not text")
+                    })?);
             }
             "response.output_text.delta" => {
                 let target = self.items.entry(index(event, "output_index")?).or_default();
@@ -336,7 +347,9 @@ impl Session {
                 target.done_arguments = Some(
                     event["arguments"]
                         .as_str()
-                        .ok_or_else(|| invalid("completed arguments are not text"))?
+                        .ok_or_else(|| {
+                            Error::MalformedToolArguments("completed arguments are not text")
+                        })?
                         .to_owned(),
                 );
             }
@@ -412,7 +425,7 @@ impl Session {
             }
             "response.completed" => {
                 let response = &event["response"];
-                let id = check_header(response)?;
+                let id = check_header(response).map_err(Error::Invalid)?;
                 self.check_response_id(id)?;
                 return self.complete(response).map(Some);
             }
@@ -451,7 +464,7 @@ impl Session {
         Ok(None)
     }
 
-    fn check_response_id(&mut self, id: &str) -> Result<(), String> {
+    fn check_response_id(&mut self, id: &str) -> Result<(), Error> {
         if self
             .response_id
             .as_deref()
@@ -463,7 +476,7 @@ impl Session {
         Ok(())
     }
 
-    fn complete(&self, response: &Value) -> Result<Value, String> {
+    fn complete(&self, response: &Value) -> Result<Value, Error> {
         let mut response = response.clone();
         let output = response["output"]
             .as_array()
@@ -485,7 +498,7 @@ impl Session {
         let output = response["output"]
             .as_array_mut()
             .ok_or_else(|| invalid("completed response lacks complete output array"))?;
-        self.mode.check_output(output)?;
+        self.mode.check_output(output).map_err(Error::Invalid)?;
         for (index, partial) in &self.items {
             let item = usize::try_from(*index)
                 .ok()
@@ -499,10 +512,12 @@ impl Session {
                 return Err(invalid("completed native Responses item changed identity"));
             }
             if let Some(added) = &partial.item {
-                self.mode.check_added(added, item)?;
+                self.mode.check_added(added, item).map_err(Error::Invalid)?;
             }
             if let Some(done) = &partial.done {
-                self.mode.reconcile_done(done, item)?;
+                self.mode
+                    .reconcile_done(done, item)
+                    .map_err(Error::Invalid)?;
             }
             if partial
                 .done_arguments
@@ -595,7 +610,7 @@ impl Session {
         Ok(response)
     }
 }
-fn index(event: &Value, key: &str) -> Result<u64, String> {
+fn index(event: &Value, key: &str) -> Result<u64, Error> {
     event[key]
         .as_u64()
         .ok_or_else(|| invalid(format!("Responses event lacks {key}")))

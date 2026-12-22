@@ -33,57 +33,94 @@ impl std::fmt::Debug for GeminiReplyState {
     }
 }
 
+// Keep wire failure semantics typed until the adapter maps them to public codes.
+pub(crate) enum GeminiReplyStateError {
+    Structural(&'static str),
+    Empty,
+    ToolIdentity,
+    ToolArguments,
+    DuplicateToolIdentity,
+}
+
+impl GeminiReplyStateError {
+    pub(crate) fn diagnostic(&self) -> &'static str {
+        match self {
+            Self::Structural(text) => text,
+            Self::Empty => "empty Gemini reply",
+            Self::ToolIdentity => "invalid Gemini function call identity",
+            Self::ToolArguments => "invalid Gemini function call arguments",
+            Self::DuplicateToolIdentity => "duplicate Gemini function call identity",
+        }
+    }
+}
+
 impl GeminiReplyState {
     pub fn new(scope: String, parts: Vec<Value>) -> Result<Self, &'static str> {
+        Self::from_wire(scope, parts).map_err(|error| error.diagnostic())
+    }
+
+    pub(crate) fn from_wire(
+        scope: String,
+        parts: Vec<Value>,
+    ) -> Result<Self, GeminiReplyStateError> {
+        use GeminiReplyStateError::*;
         if scope.len() != 64 || !scope.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err("invalid Gemini replay scope");
+            return Err(Structural("invalid Gemini replay scope"));
         }
         if parts.is_empty() {
-            return Err("empty Gemini reply");
+            return Err(Empty);
         }
         let mut provider_ids = HashSet::new();
         for part in &parts {
-            let object = part.as_object().ok_or("Gemini Part must be an object")?;
+            let object = part
+                .as_object()
+                .ok_or(Structural("Gemini Part must be an object"))?;
             if object.keys().any(|key| {
                 !matches!(
                     key.as_str(),
                     "text" | "thought" | "thoughtSignature" | "functionCall"
                 )
             }) {
-                return Err("unsupported Gemini Part field");
+                return Err(Structural("unsupported Gemini Part field"));
             }
             if part.get("thought").is_some_and(|value| !value.is_boolean())
                 || part
                     .get("thoughtSignature")
                     .is_some_and(|value| value.as_str().is_none_or(str::is_empty))
             {
-                return Err("invalid Gemini thought marker or signature");
+                return Err(Structural("invalid Gemini thought marker or signature"));
             }
             match (part.get("text"), part.get("functionCall")) {
                 (Some(text), None) if text.is_string() => {}
                 (None, Some(call)) if part["thought"] != true => {
-                    let fields = call.as_object().ok_or("invalid Gemini function call")?;
+                    let fields = call
+                        .as_object()
+                        .ok_or(Structural("invalid Gemini function call"))?;
                     if fields
                         .keys()
                         .any(|key| !matches!(key.as_str(), "id" | "name" | "args"))
-                        || call["name"].as_str().is_none_or(|name| {
-                            name.trim().is_empty() || name.chars().any(char::is_control)
-                        })
-                        || call.get("args").is_some_and(|args| !args.is_object())
                     {
-                        return Err("incomplete Gemini function call");
+                        return Err(Structural("unsupported Gemini function call field"));
+                    }
+                    if call["name"].as_str().is_none_or(|name| {
+                        name.trim().is_empty() || name.chars().any(char::is_control)
+                    }) {
+                        return Err(ToolIdentity);
+                    }
+                    if call.get("args").is_some_and(|args| !args.is_object()) {
+                        return Err(ToolArguments);
                     }
                     if let Some(id) = call.get("id") {
                         let id = id
                             .as_str()
                             .filter(|id| !id.trim().is_empty() && !id.chars().any(char::is_control))
-                            .ok_or("invalid Gemini function call identity")?;
+                            .ok_or(ToolIdentity)?;
                         if !provider_ids.insert(id) {
-                            return Err("duplicate Gemini function call identity");
+                            return Err(DuplicateToolIdentity);
                         }
                     }
                 }
-                _ => return Err("unsupported Gemini Part content"),
+                _ => return Err(Structural("unsupported Gemini Part content")),
             }
         }
         Ok(Self { scope, parts })

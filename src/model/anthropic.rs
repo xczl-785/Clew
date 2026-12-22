@@ -409,10 +409,13 @@ impl Model for AnthropicModel {
             state.validate_final(&text).map_err(invalid)?;
             ModelResponse::FinalText(text)
         } else {
-            ModelResponse::ToolCalls(
-                ToolCallBatch::new(calls)
-                    .map_err(|_| invalid("duplicate Anthropic Call identity"))?,
-            )
+            ModelResponse::ToolCalls(ToolCallBatch::new(calls).map_err(|_| {
+                ModelError::with_reason(
+                    ModelErrorKind::InvalidResponse,
+                    super::ModelErrorReason::DuplicateToolCallId,
+                    "duplicate Anthropic Call identity",
+                )
+            })?)
         };
         Ok(ModelSample::new(
             response.with_state(AssistantState {

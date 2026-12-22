@@ -315,6 +315,9 @@ mod tests {
                 Some(DuplicateToolCallId),
                 Some(ProviderResponseParse),
                 Some(HistoryProjectionInvalid),
+                Some(ResponsesStreamRateLimit),
+                Some(ProviderQuotaExhausted),
+                Some(ResponsesServiceFailure),
             ] {
                 let message = failure_message_with_reason(
                     ModelErrorKind::InvalidResponse,

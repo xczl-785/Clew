@@ -471,7 +471,7 @@ fn project_history(
             Entry::Assistant(parts) => {
                 let saved = states
                     .pop_front()
-                    .ok_or_else(|| invalid("Gemini history association failed"))?;
+                    .ok_or_else(|| history_error("Gemini history association failed"))?;
                 if let Some(saved) = saved.filter(|s| s.scope() == scope) {
                     let wire_calls = saved.parts().iter().filter_map(|p| p.get("functionCall"));
                     let ids = parts.iter().filter_map(|p| {
@@ -514,9 +514,9 @@ fn project_history(
                     let (_, call, result) = pending
                         .iter_mut()
                         .find(|(original, _, _)| original == &id)
-                        .ok_or_else(|| invalid("Gemini tool result identity mismatch"))?;
+                        .ok_or_else(|| history_error("Gemini tool result identity mismatch"))?;
                     if result.is_some() {
-                        return Err(invalid("duplicate Gemini tool result"));
+                        return Err(history_error("duplicate Gemini tool result"));
                     }
                     let response = if successful_call_id.is_some() {
                         json!({"output":content})
@@ -596,12 +596,14 @@ fn project_history(
                 }
             }
             Entry::Native(_) => {
-                return Err(invalid("unexpected foreign native history projection"));
+                return Err(history_error(
+                    "unexpected foreign native history projection",
+                ));
             }
         }
     }
     if !states.is_empty() || !pending.is_empty() {
-        return Err(invalid("unclosed Gemini history"));
+        return Err(history_error("unclosed Gemini history"));
     }
     Ok((contents, tool_images))
 }
@@ -626,13 +628,42 @@ impl StreamReply {
             return Err(invalid("Gemini stream event is not an object"));
         }
         if let Some(error) = event.get("error") {
-            return Err(service_error(
-                error
-                    .get("code")
-                    .and_then(Value::as_u64)
-                    .and_then(|n| u16::try_from(n).ok()),
-                error,
-            ));
+            if !error.is_object() {
+                return Err(invalid("invalid Gemini stream error frame"));
+            }
+            let code = error
+                .get("code")
+                .and_then(Value::as_u64)
+                .and_then(|n| u16::try_from(n).ok());
+            let mut failure = service_error(code, error);
+            if failure.kind() == ModelErrorKind::RateLimited
+                && matches!(
+                    failure.facts(),
+                    Some(super::ModelFailureFacts::Gemini {
+                        reason: GeminiFailureReason::RateLimited,
+                        ..
+                    })
+                )
+            {
+                // A numeric embedded code is not the HTTP status of the SSE
+                // connection. Preserve the retry kind without claiming HTTP 429.
+                return Err(ModelError::with_reason(
+                    failure.kind(),
+                    ModelErrorReason::ResponsesStreamRateLimit,
+                    "Gemini reported a rate limit in the response stream",
+                ));
+            }
+            if matches!(
+                failure.facts(),
+                Some(super::ModelFailureFacts::Gemini {
+                    reason: GeminiFailureReason::Unknown,
+                    ..
+                })
+            ) {
+                failure.reason = Some(ModelErrorReason::ResponsesServiceFailure);
+                failure.facts = None;
+            }
+            return Err(failure);
         }
         if let Some(reason) = event
             .pointer("/promptFeedback/blockReason")
@@ -737,6 +768,8 @@ impl StreamReply {
                         "Gemini response is incomplete",
                     ));
                 }
+                // A generic malformed-function finish reason does not say
+                // whether the bad field was the function name, ID or arguments.
                 _ => return Err(invalid("Gemini response did not finish successfully")),
             }
         }
@@ -762,7 +795,17 @@ impl StreamReply {
                 "Gemini stream ended before successful completion",
             ));
         }
-        let saved = GeminiReplyState::new(scope.to_owned(), self.parts).map_err(invalid)?;
+        let saved = GeminiReplyState::from_wire(scope.to_owned(), self.parts).map_err(|error| {
+            use crate::history::GeminiReplyStateError::*;
+            let reason = match error {
+                Empty => ModelErrorReason::EmptyResponse,
+                ToolIdentity => ModelErrorReason::IncompleteToolIdentity,
+                ToolArguments => ModelErrorReason::MalformedToolArguments,
+                DuplicateToolIdentity => ModelErrorReason::DuplicateToolCallId,
+                Structural(_) => ModelErrorReason::ProviderResponseParse,
+            };
+            classified(reason, error.diagnostic())
+        })?;
         let calls = saved
             .parts()
             .iter()
@@ -782,10 +825,21 @@ impl StreamReply {
             .collect::<Vec<_>>();
         let reply = if calls.is_empty() {
             let text = saved.text();
+            if text.trim().is_empty() {
+                return Err(classified(
+                    ModelErrorReason::EmptyResponse,
+                    "Gemini returned no visible assistant text or calls",
+                ));
+            }
             saved.validate_final(&text).map_err(invalid)?;
             ModelResponse::FinalText(text)
         } else {
-            ModelResponse::tool_calls(calls).map_err(|_| invalid("invalid Gemini tool batch"))?
+            ModelResponse::tool_calls(calls).map_err(|_| {
+                classified(
+                    ModelErrorReason::DuplicateToolCallId,
+                    "duplicate Gemini tool call",
+                )
+            })?
         };
         Ok(ModelSample::new(
             reply.with_state(crate::history::AssistantState {
@@ -855,19 +909,27 @@ async fn read_stream(
             });
         }
     }
-    if !decoder.is_complete() {
-        return Err(invalid("truncated Gemini SSE frame"));
+    if !decoder.is_complete() && reply.terminal {
+        return Err(invalid("truncated Gemini SSE frame after completion"));
     }
     reply.finish(scope)
 }
 
 fn invalid(message: &'static str) -> ModelError {
+    classified(ModelErrorReason::ProviderResponseParse, message)
+}
+
+fn classified(reason: ModelErrorReason, message: &'static str) -> ModelError {
+    ModelError::with_reason(ModelErrorKind::InvalidResponse, reason, message)
+}
+fn history_error(message: &'static str) -> ModelError {
     ModelError::with_reason(
         ModelErrorKind::InvalidResponse,
-        ModelErrorReason::ProviderResponseParse,
+        ModelErrorReason::HistoryProjectionInvalid,
         message,
     )
 }
+
 fn rejected(message: &'static str) -> ModelError {
     ModelError::new(ModelErrorKind::RequestRejected, message)
 }

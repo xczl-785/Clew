@@ -1218,3 +1218,72 @@ fn vertex_catalog_uses_the_configured_google_host_without_project_or_key_in_url(
     }
     assert!(vertex_publisher_catalog_endpoint("fixture-project", "foreign.example").is_none());
 }
+
+#[tokio::test]
+async fn replay_distinguishes_empty_incomplete_tool_failures_and_stream_limits() {
+    use ModelErrorReason::*;
+    let error = |code, reason| {
+        json!({"error":{"code": code, "message":"PRIVATE_FIXTURE_DATA", "details":[
+            {"@type":"type.googleapis.com/google.rpc.ErrorInfo", "reason":reason}
+        ]}})
+    };
+    for (frames, expected) in [
+        (vec![event(json!([]), Some("STOP"))], EmptyResponse),
+        (
+            vec![event(json!([{"text":"partial"}]), None)],
+            MissingTerminalEvent,
+        ),
+        (
+            vec![event(
+                json!([{"functionCall":{"id":"PRIVATE_FIXTURE_DATA","args":{}}}]),
+                Some("STOP"),
+            )],
+            IncompleteToolIdentity,
+        ),
+        (
+            vec![event(
+                json!([{"functionCall":{"name":"read","args":"PRIVATE_FIXTURE_DATA"}}]),
+                Some("STOP"),
+            )],
+            MalformedToolArguments,
+        ),
+        (
+            vec![event(
+                json!([
+                    {"functionCall":{"name":"read","id":"PRIVATE_FIXTURE_DATA","args":{}}},
+                    {"functionCall":{"name":"read","id":"PRIVATE_FIXTURE_DATA","args":{}}}
+                ]),
+                Some("STOP"),
+            )],
+            DuplicateToolCallId,
+        ),
+        (
+            vec![event(
+                json!([{"unexpected":"PRIVATE_FIXTURE_DATA"}]),
+                Some("STOP"),
+            )],
+            ProviderResponseParse,
+        ),
+        (
+            vec![error(429, "RATE_LIMIT_EXCEEDED")],
+            ResponsesStreamRateLimit,
+        ),
+        (
+            vec![error(503, "PRIVATE_FIXTURE_DATA")],
+            ResponsesServiceFailure,
+        ),
+        (
+            vec![json!({"error":"PRIVATE_FIXTURE_DATA"})],
+            ProviderResponseParse,
+        ),
+    ] {
+        let (endpoint, worker) = fixture(vec![(200, String::new(), sse(frames))]).await;
+        let mut model = GeminiModel::developer(config(), "synthetic-key")
+            .unwrap()
+            .with_test_endpoint(endpoint);
+        let failure = model.sample(request()).await.unwrap_err();
+        assert_eq!(failure.reason(), Some(expected), "{failure:?}");
+        assert!(!format!("{failure:?}").contains("PRIVATE_FIXTURE_DATA"));
+        worker.await.unwrap();
+    }
+}

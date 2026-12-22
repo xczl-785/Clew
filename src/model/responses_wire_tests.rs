@@ -871,3 +871,63 @@ async fn permanent_or_malformed_sse_stops_after_the_first_model_attempt() {
         );
     }
 }
+
+#[tokio::test]
+async fn responses_off_failure_replay_preserves_the_precise_redacted_reason() {
+    use crate::ModelErrorReason::*;
+    let tool = json!({"type":"function_call","id":"item-1","call_id":"PRIVATE_ID","name":"read_file","arguments":"{}"});
+    let mut missing_name = tool.clone();
+    missing_name["name"] = Value::Null;
+    let mut malformed = tool.clone();
+    malformed["arguments"] = json!("{PRIVATE_ARGUMENT");
+    let mut non_text = tool.clone();
+    non_text["arguments"] = json!({"PRIVATE_ARGUMENT":"raw"});
+    for (body, reason) in [
+        (completed(json!([])), EmptyResponse),
+        (completed(json!([missing_name])), IncompleteToolIdentity),
+        (completed(json!([malformed])), MalformedToolArguments),
+        (completed(json!([non_text])), MalformedToolArguments),
+        (completed(json!([tool, tool])), DuplicateToolCallId),
+        (
+            sse(
+                json!({"type":"response.function_call_arguments.delta","output_index":0,"delta":{"PRIVATE_ARGUMENT":"raw"}}),
+            ),
+            MalformedToolArguments,
+        ),
+        (
+            sse(
+                json!({"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"PRIVATE_TEXT"}),
+            ),
+            MissingTerminalEvent,
+        ),
+        (
+            "data: {PRIVATE_INVALID}\n\n".to_owned(),
+            ProviderResponseParse,
+        ),
+    ] {
+        let (url, worker) = mock(body, 200);
+        let error = model(url, ModelAuth::None)
+            .sample(request())
+            .await
+            .unwrap_err();
+        worker.join().unwrap();
+        assert_eq!(error.reason(), Some(reason), "{error:?}");
+        assert!(!format!("{error:?}").contains("PRIVATE"));
+    }
+}
+
+#[test]
+fn incompatible_reasoning_extension_is_not_a_response_parse_failure() {
+    for extra in [
+        json!({"reasoning_effort":"high"}),
+        json!({"thinking":{"type":"enabled"}}),
+        json!({"reasoning":{"effort":"high"}}),
+    ] {
+        let error = super::responses::request_body(&request(), "fixture", 512, &extra).unwrap_err();
+        assert_eq!(
+            error.reason(),
+            Some(crate::ModelErrorReason::UnsupportedReasoningEffort)
+        );
+        assert!(!error.is_retryable());
+    }
+}

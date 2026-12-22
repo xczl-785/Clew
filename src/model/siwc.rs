@@ -395,10 +395,23 @@ async fn send_native(
             }
             bytes.extend_from_slice(&chunk);
         }
-        if let Ok(body) = serde_json::from_slice::<Value>(&bytes)
-            && let Some(error) = structured_failure(&body)
-        {
-            return Err(error);
+        if let Ok(body) = serde_json::from_slice::<Value>(&bytes) {
+            if let Some(error) = structured_failure(&body) {
+                return Err(error);
+            }
+            if status == 429
+                && body
+                    .get("error")
+                    .and_then(responses_protocol::ServiceFailure::from_error_object)
+                    == Some(responses_protocol::ServiceFailure::QuotaExhausted)
+            {
+                return Err(ModelError::with_reason(
+                    ModelErrorKind::RateLimited,
+                    ModelErrorReason::ProviderQuotaExhausted,
+                    "SIWC model service quota is exhausted",
+                )
+                .with_facts(super::ModelFailureFacts::HttpStatus(status)));
+            }
         }
         let kind = match status {
             401 | 403 => ModelErrorKind::Authentication,

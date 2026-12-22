@@ -916,3 +916,134 @@ async fn siwc_sol_sends_only_current_user_image_and_keeps_unknown_model_closed()
         json!({"type":"input_image","image_url":image_url,"detail":"high"})
     );
 }
+
+#[tokio::test]
+async fn siwc_native_failure_replay_preserves_the_precise_redacted_reason() {
+    use super::super::configured::wire_tests::mock;
+    use crate::ModelErrorReason::*;
+    let call = json!({"type":"function_call","id":"item-1","call_id":"PRIVATE_ID","name":"read_file","arguments":"{}"});
+    let mut missing_name = call.clone();
+    missing_name["name"] = Value::Null;
+    let mut malformed = call.clone();
+    malformed["arguments"] = json!("{PRIVATE_ARGUMENT");
+    let mut duplicate = call.clone();
+    duplicate["id"] = json!("item-2");
+    let complete =
+        |output: Value| terminal(json!({"id":"reply","status":"completed","output":output}));
+    for (body, reason, retryable) in [
+        (complete(json!([])), EmptyResponse, false),
+        (
+            complete(json!([{"type":"reasoning","id":"reason","summary":[]}])),
+            EmptyResponse,
+            false,
+        ),
+        (
+            complete(json!([missing_name])),
+            IncompleteToolIdentity,
+            false,
+        ),
+        (complete(json!([malformed])), MalformedToolArguments, false),
+        (
+            complete(json!([call, duplicate])),
+            DuplicateToolCallId,
+            false,
+        ),
+        (complete(json!([call, call])), DuplicateToolCallId, false),
+        (
+            sse(
+                json!({"type":"response.function_call_arguments.delta","output_index":0,"delta":"PRIVATE_TEXT"}),
+            ),
+            IncompleteToolIdentity,
+            false,
+        ),
+        (
+            sse(
+                json!({"type":"response.function_call_arguments.done","output_index":0,"item_id":"item-1","arguments":{"PRIVATE_KEY":"private"}}),
+            ),
+            MalformedToolArguments,
+            false,
+        ),
+        (
+            sse(json!({"type":"response.created","response":{"id":"PRIVATE_ID"}})),
+            MissingTerminalEvent,
+            false,
+        ),
+        (
+            sse(
+                json!({"type":"error","error":{"code":"insufficient_quota","type":"rate_limit_error","message":"PRIVATE_MESSAGE"}}),
+            ),
+            ProviderQuotaExhausted,
+            false,
+        ),
+        (
+            sse(json!({"type":"error","code":"slow_down","message":"PRIVATE_MESSAGE"})),
+            ResponsesStreamRateLimit,
+            false,
+        ),
+        (
+            sse(
+                json!({"type":"error","error":{"type":"rate_limit_error","message":"PRIVATE_MESSAGE"}}),
+            ),
+            ResponsesStreamRateLimit,
+            false,
+        ),
+        (
+            sse(
+                json!({"type":"error","error":{"code":"rate_limit_exceeded","message":"PRIVATE_MESSAGE"}}),
+            ),
+            ResponsesStreamRateLimit,
+            true,
+        ),
+        (
+            "data: {PRIVATE_INVALID}\n\n".to_owned(),
+            ProviderResponseParse,
+            false,
+        ),
+    ] {
+        let case = Case::new();
+        let (url, worker) = mock(body, 200);
+        let error = model(case.config(), url)
+            .sample(ModelRequest::new(
+                String::new(),
+                vec![HistoryEntry::UserMessage("question".into())],
+                vec![],
+            ))
+            .await
+            .unwrap_err();
+        worker.join().unwrap();
+        assert_eq!(error.reason(), Some(reason), "{error:?}");
+        assert_eq!(error.is_retryable(), retryable);
+        assert!(!format!("{error:?}").contains("PRIVATE"));
+    }
+}
+
+#[tokio::test]
+async fn siwc_http_429_distinguishes_quota_from_temporary_rate_limit() {
+    use super::super::configured::wire_tests::mock_json;
+    use crate::ModelErrorReason::ProviderQuotaExhausted;
+    for (failure_type, reason) in [
+        ("insufficient_quota", Some(ProviderQuotaExhausted)),
+        ("rate_limit_error", None),
+    ] {
+        let case = Case::new();
+        let (url, worker) = mock_json(
+            json!({"error":{"type":failure_type,"message":"PRIVATE_MESSAGE"}}).to_string(),
+            429,
+        );
+        let error = model(case.config(), url)
+            .sample(ModelRequest::new(String::new(), vec![], vec![]))
+            .await
+            .unwrap_err();
+        worker.join().unwrap();
+        assert_eq!(error.reason(), reason);
+        assert!(
+            error.is_retryable(),
+            "this presentation change must not change HTTP 429 handling"
+        );
+        assert_eq!(
+            error.facts(),
+            Some(super::super::ModelFailureFacts::HttpStatus(429))
+        );
+        assert!(!format!("{error:?}").contains("PRIVATE"));
+    }
+}

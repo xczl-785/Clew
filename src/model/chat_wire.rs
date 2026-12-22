@@ -53,10 +53,10 @@ pub(super) fn request_body_with_images(
                 ContentPart::ToolResponse(result) => output = Some(result),
                 ContentPart::ReasoningContent(content) => reasoning_content = Some(content),
                 ContentPart::Binary(binary) if role == "user" => {
-                    let genai::chat::BinarySource::Url(url) = binary.source else { return Err(invalid("unsupported image source")); };
+                    let genai::chat::BinarySource::Url(url) = binary.source else { return Err(history_projection_invalid("unsupported image source")); };
                     images.push(json!({"type":"image_url","image_url":{"url":url}}));
                 },
-                _ => return Err(invalid("unsupported history content")),
+                _ => return Err(history_projection_invalid("unsupported history content")),
             }
         }
         let mut output_message = json!({"role":role,"content":text});
@@ -203,11 +203,48 @@ pub(super) fn transport_error(error: reqwest::Error) -> ModelError {
 }
 
 fn invalid(diagnostic: impl Into<String>) -> ModelError {
+    invalid_response(ModelErrorReason::ProviderResponseParse, diagnostic)
+}
+
+fn invalid_response(reason: ModelErrorReason, diagnostic: impl Into<String>) -> ModelError {
+    ModelError::with_reason(ModelErrorKind::InvalidResponse, reason, diagnostic)
+}
+
+fn history_projection_invalid(diagnostic: &'static str) -> ModelError {
     ModelError::with_reason(
-        ModelErrorKind::InvalidResponse,
-        ModelErrorReason::ProviderResponseParse,
+        ModelErrorKind::RequestRejected,
+        ModelErrorReason::HistoryProjectionInvalid,
         diagnostic,
     )
+}
+
+fn stream_error(error: &Value) -> ModelError {
+    use responses_protocol::ServiceFailure;
+    // Chat-compatible and Responses endpoints use the same structured error
+    // envelope. Never infer a class from a provider message or interpolate it.
+    match ServiceFailure::from_error_object(error) {
+        Some(ServiceFailure::QuotaExhausted) => ModelError::with_reason(
+            ModelErrorKind::RequestRejected,
+            ModelErrorReason::ProviderQuotaExhausted,
+            "Chat service rejected the request because quota is exhausted",
+        ),
+        // Keep Chat's existing stop-on-stream-error behavior. Unlike an
+        // HTTP 429 this may follow already-observed content.
+        Some(ServiceFailure::RateLimited) => invalid_response(
+            ModelErrorReason::ResponsesStreamRateLimit,
+            "Chat service rate limited this stream",
+        ),
+        Some(ServiceFailure::Authentication) => ModelError::new(
+            ModelErrorKind::Authentication,
+            "Chat service rejected authentication",
+        ),
+        Some(ServiceFailure::Unknown) => ModelError::with_reason(
+            ModelErrorKind::Unavailable,
+            ModelErrorReason::ResponsesServiceFailure,
+            "Chat service ended this stream with an unclassified failure",
+        ),
+        None => invalid("Chat service returned a malformed in-stream error frame"),
+    }
 }
 
 #[derive(Default)]
@@ -276,8 +313,8 @@ impl StreamTurn {
                 invalid(format!("invalid SSE JSON: {error}"))
             }
         })?;
-        if value.get("error").is_some() {
-            return Err(invalid("model service returned an in-stream error"));
+        if let Some(error) = value.get("error") {
+            return Err(stream_error(error));
         }
         if self.contract == StreamContract::SdkStrict {
             if let Some(raw) = value.get("usage").filter(|v| !v.is_null()) {
@@ -371,7 +408,7 @@ impl StreamTurn {
                 return Err(if self.contract == StreamContract::SdkStrict {
                     invalid("SDK response has unsupported terminal reason")
                 } else {
-                    invalid(format!("model response ended with {reason}"))
+                    invalid("model response has unsupported terminal reason")
                 });
             }
             self.finished = true;
@@ -458,9 +495,12 @@ impl StreamTurn {
                     thought_signatures: None,
                 });
                 if let Some(id) = call.get("id").filter(|value| !value.is_null()) {
-                    let id = id
-                        .as_str()
-                        .ok_or_else(|| invalid("tool call id is not text"))?;
+                    let id = id.as_str().ok_or_else(|| {
+                        invalid_response(
+                            ModelErrorReason::IncompleteToolIdentity,
+                            "tool call id is not text",
+                        )
+                    })?;
                     if !target.call_id.is_empty() && target.call_id != id {
                         return Err(invalid("tool call stream index changed identity"));
                     }
@@ -471,9 +511,12 @@ impl StreamTurn {
                         return Err(invalid("tool function delta is not an object"));
                     }
                     if let Some(name) = function.get("name").filter(|value| !value.is_null()) {
-                        let name = name
-                            .as_str()
-                            .ok_or_else(|| invalid("tool name is not text"))?;
+                        let name = name.as_str().ok_or_else(|| {
+                            invalid_response(
+                                ModelErrorReason::IncompleteToolIdentity,
+                                "tool name is not text",
+                            )
+                        })?;
                         if !target.fn_name.is_empty() && target.fn_name != name {
                             return Err(invalid("tool stream index changed function"));
                         }
@@ -482,9 +525,12 @@ impl StreamTurn {
                     if let Some(arguments) =
                         function.get("arguments").filter(|value| !value.is_null())
                     {
-                        let arguments = arguments
-                            .as_str()
-                            .ok_or_else(|| invalid("tool arguments delta is not text"))?;
+                        let arguments = arguments.as_str().ok_or_else(|| {
+                            invalid_response(
+                                ModelErrorReason::MalformedToolArguments,
+                                "tool arguments delta is not text",
+                            )
+                        })?;
                         let Value::String(accumulated) = &mut target.fn_arguments else {
                             unreachable!()
                         };
@@ -567,9 +613,17 @@ pub(super) fn complete_turn(
 ) -> Result<ProviderTurn, ModelError> {
     let choices = body["choices"]
         .as_array()
-        .filter(|choices| choices.len() == 1)
-        .ok_or_else(|| invalid("SDK requires exactly one complete choice"))?;
-    let choice = &choices[0];
+        .ok_or_else(|| invalid("SDK requires a complete choices array"))?;
+    let choice = match choices.as_slice() {
+        [choice] => choice,
+        [] => {
+            return Err(invalid_response(
+                ModelErrorReason::EmptyResponse,
+                "SDK response contained no choices",
+            ));
+        }
+        _ => return Err(invalid("SDK requires exactly one complete choice")),
+    };
     if !matches!(
         choice["finish_reason"].as_str(),
         Some("stop" | "tool_calls")
@@ -617,15 +671,24 @@ pub(super) fn complete_turn(
             if call["type"] != "function" {
                 return Err(invalid("SDK unknown tool type"));
             }
-            let id = call["id"]
-                .as_str()
-                .ok_or_else(|| invalid("SDK tool lacks identity"))?;
-            let name = call["function"]["name"]
-                .as_str()
-                .ok_or_else(|| invalid("SDK tool lacks function name"))?;
-            let arguments = call["function"]["arguments"]
-                .as_str()
-                .ok_or_else(|| invalid("SDK tool arguments are not encoded JSON"))?;
+            let id = call["id"].as_str().ok_or_else(|| {
+                invalid_response(
+                    ModelErrorReason::IncompleteToolIdentity,
+                    "SDK tool lacks identity",
+                )
+            })?;
+            let name = call["function"]["name"].as_str().ok_or_else(|| {
+                invalid_response(
+                    ModelErrorReason::IncompleteToolIdentity,
+                    "SDK tool lacks function name",
+                )
+            })?;
+            let arguments = call["function"]["arguments"].as_str().ok_or_else(|| {
+                invalid_response(
+                    ModelErrorReason::MalformedToolArguments,
+                    "SDK tool arguments are not encoded JSON",
+                )
+            })?;
             tool_calls.push(ToolCall {
                 call_id: id.to_owned(),
                 fn_name: name.to_owned(),
@@ -694,6 +757,129 @@ mod tests {
             },
             true,
         )
+    }
+
+    #[tokio::test]
+    async fn both_chat_stream_contracts_distinguish_known_failures_from_unknown_frames() {
+        use super::{ModelErrorKind as Kind, ModelErrorReason as Reason, StreamContract};
+        use serde_json::{Value, json};
+
+        let terminal = |delta: Value, reason: &str| json!({"choices":[{"index":0,"delta":delta,"finish_reason":reason}]});
+        let tool = |index, id: Value, name: Value, arguments: Value| {
+            json!({"index":index,"type":"function","id":id,
+                "function":{"name":name,"arguments":arguments}})
+        };
+        const SECRET: &str = "PRIVATE_DO_NOT_DISCLOSE";
+        let cases = [
+            (
+                json!({"error":{"code":"rate_limit_exceeded","message":SECRET}}),
+                false,
+                Kind::InvalidResponse,
+                Reason::ResponsesStreamRateLimit,
+            ),
+            (
+                json!({"error":{"type":"rate_limit_error","code":"insufficient_quota","message":SECRET}}),
+                false,
+                Kind::RequestRejected,
+                Reason::ProviderQuotaExhausted,
+            ),
+            (
+                json!({"error":{"code":SECRET,"message":"insufficient_quota"}}),
+                false,
+                Kind::Unavailable,
+                Reason::ResponsesServiceFailure,
+            ),
+            (
+                json!({"error":SECRET}),
+                false,
+                Kind::InvalidResponse,
+                Reason::ProviderResponseParse,
+            ),
+            (
+                terminal(json!({"role":"assistant"}), "stop"),
+                true,
+                Kind::InvalidResponse,
+                Reason::EmptyResponse,
+            ),
+            (
+                terminal(json!({"role":"assistant","content":SECRET}), "stop"),
+                false,
+                Kind::InvalidResponse,
+                Reason::MissingTerminalEvent,
+            ),
+            (
+                terminal(
+                    json!({"role":"assistant","tool_calls":[tool(0,json!(17),json!("inspect"),json!("{}"))]}),
+                    "tool_calls",
+                ),
+                true,
+                Kind::InvalidResponse,
+                Reason::IncompleteToolIdentity,
+            ),
+            (
+                terminal(
+                    json!({"role":"assistant","tool_calls":[tool(0,json!(SECRET),json!(17),json!("{}"))]}),
+                    "tool_calls",
+                ),
+                true,
+                Kind::InvalidResponse,
+                Reason::IncompleteToolIdentity,
+            ),
+            (
+                terminal(
+                    json!({"role":"assistant","tool_calls":[tool(0,json!("id"),json!("inspect"),json!({"path":SECRET}))]}),
+                    "tool_calls",
+                ),
+                true,
+                Kind::InvalidResponse,
+                Reason::MalformedToolArguments,
+            ),
+            (
+                terminal(
+                    json!({"role":"assistant","tool_calls":[
+                        tool(0,json!(SECRET),json!("inspect"),json!("{}")),
+                        tool(1,json!(SECRET),json!("inspect"),json!("{}")),
+                    ]}),
+                    "tool_calls",
+                ),
+                true,
+                Kind::InvalidResponse,
+                Reason::DuplicateToolCallId,
+            ),
+        ];
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let options = super::super::ReasoningOptions {
+            dialect: Some(crate::ReasoningDialect::Mimo),
+            ..Default::default()
+        };
+        for contract in [StreamContract::Custom, StreamContract::SdkStrict] {
+            for (frame, done, kind, reason) in &cases {
+                let mut stream = format!("data: {frame}\n\n");
+                if *done {
+                    stream.push_str("data: [DONE]\n\n");
+                }
+                let (url, worker) = super::super::configured::wire_tests::mock(stream, 200);
+                let response = client.post(url).json(&json!({})).send().await.unwrap();
+                let error = super::read_stream(
+                    response,
+                    &options,
+                    true,
+                    contract,
+                    &mut super::super::IgnoreModelContent,
+                )
+                .await
+                .unwrap_err();
+                assert!(!error.is_retryable(), "{frame}");
+                let (actual_kind, actual_reason, diagnostic) = error.into_parts();
+                assert_eq!(
+                    (actual_kind, actual_reason),
+                    (*kind, Some(*reason)),
+                    "{frame}"
+                );
+                assert!(!diagnostic.contains(SECRET), "{diagnostic}");
+                worker.join().unwrap();
+            }
+        }
     }
 
     #[test]

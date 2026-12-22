@@ -1,4 +1,5 @@
 //! Strict native response admission and read-only target request projection.
+use crate::history::ReplyAdmissionError;
 use crate::{
     AssistantState, HistoryEntry, ModelError, ModelErrorKind, ModelErrorReason, ModelResponse,
     ProviderCallId, ResponsesReplayScope, ResponsesReplyState, ToolCallBatch, ToolCallIntent,
@@ -17,18 +18,33 @@ pub fn accept_responses_reply(
     {
         return Err(invalid("Responses reply did not complete"));
     }
-    let state = ResponsesReplyState::new(
-        scope,
-        response["id"]
-            .as_str()
-            .ok_or_else(|| invalid("missing Responses reply identity"))?
-            .to_owned(),
-        response["output"]
-            .as_array()
-            .ok_or_else(|| invalid("missing Responses output"))?
-            .clone(),
-    )
-    .map_err(invalid)?;
+    let response_id = response["id"]
+        .as_str()
+        .filter(|id| !id.trim().is_empty())
+        .ok_or_else(|| invalid("missing Responses reply identity"))?;
+    let output = response["output"]
+        .as_array()
+        .ok_or_else(|| invalid("missing Responses output"))?;
+    if output.is_empty() {
+        return Err(empty_response());
+    }
+    let state = ResponsesReplyState::admit(scope, response_id.to_owned(), output.clone()).map_err(
+        |error| {
+            let reason = match error {
+                ReplyAdmissionError::Invalid(_) => ModelErrorReason::ProviderResponseParse,
+                ReplyAdmissionError::IncompleteToolIdentity => {
+                    ModelErrorReason::IncompleteToolIdentity
+                }
+                ReplyAdmissionError::MalformedToolArguments(_) => {
+                    ModelErrorReason::MalformedToolArguments
+                }
+                ReplyAdmissionError::DuplicateToolCallId(_) => {
+                    ModelErrorReason::DuplicateToolCallId
+                }
+            };
+            ModelError::with_reason(ModelErrorKind::InvalidResponse, reason, error.diagnostic())
+        },
+    )?;
     let calls: Vec<_> = state
         .calls()
         .map(|item| {
@@ -41,12 +57,19 @@ pub fn accept_responses_reply(
         .collect();
     let reply = if calls.is_empty() {
         let text = state.text();
+        if text.trim().is_empty() {
+            return Err(empty_response());
+        }
         state.validate_final(&text).map_err(invalid)?;
         ModelResponse::FinalText(text)
     } else {
-        ModelResponse::ToolCalls(
-            ToolCallBatch::new(calls).map_err(|_| invalid("duplicate Responses call identity"))?,
-        )
+        ModelResponse::ToolCalls(ToolCallBatch::new(calls).map_err(|_| {
+            ModelError::with_reason(
+                ModelErrorKind::InvalidResponse,
+                ModelErrorReason::DuplicateToolCallId,
+                "duplicate Responses call identity",
+            )
+        })?)
     };
     Ok(reply.with_state(AssistantState {
         responses: Some(state),
@@ -95,6 +118,13 @@ pub fn replay_responses_history(
     history: &[HistoryEntry],
 ) -> Result<Vec<Value>, ModelError> {
     super::history_projection::responses_input(history, Some(scope))
+}
+fn empty_response() -> ModelError {
+    ModelError::with_reason(
+        ModelErrorKind::InvalidResponse,
+        ModelErrorReason::EmptyResponse,
+        "Responses reply contained neither final text nor tools",
+    )
 }
 fn invalid(message: &'static str) -> ModelError {
     ModelError::with_reason(

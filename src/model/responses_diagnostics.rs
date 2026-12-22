@@ -38,6 +38,9 @@ pub(super) fn code(value: &str) -> &'static str {
         "Responses item is not completed" => "Responses item is not completed",
         "Responses item must be an object" => "Responses item must be an object",
         "Responses reply did not complete" => "Responses reply did not complete",
+        "Responses reply contained neither final text nor tools" => {
+            "Responses reply contained neither final text nor tools"
+        }
         "Responses reply identity is missing" => "Responses reply identity is missing",
         "Responses state and Call batch differ" => "Responses state and Call batch differ",
         "Responses state and Call identity or arguments differ" => {
@@ -55,6 +58,7 @@ pub(super) fn code(value: &str) -> &'static str {
             "SIWC stream ended without response.completed"
         }
         "completed arguments are not text" => "completed arguments are not text",
+        "complete tool arguments are not text" => "complete tool arguments are not text",
         "completed native Responses item changed identity" => {
             "completed native Responses item changed identity"
         }
@@ -131,6 +135,9 @@ pub(super) fn code(value: &str) -> &'static str {
         "model service returned response.failed" => "model service returned response.failed",
         "model service returned response.incomplete" => {
             "model service returned response.incomplete"
+        }
+        "native Responses event lacks tool item identity" => {
+            "native Responses event lacks tool item identity"
         }
         "native Responses event lacks output item identity" => {
             "native Responses event lacks output item identity"

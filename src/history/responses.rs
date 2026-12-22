@@ -47,12 +47,44 @@ impl std::fmt::Debug for ResponsesReplyState {
     }
 }
 
+pub(crate) enum ReplyAdmissionError {
+    Invalid(&'static str),
+    IncompleteToolIdentity,
+    MalformedToolArguments(&'static str),
+    DuplicateToolCallId(&'static str),
+}
+
+impl From<&'static str> for ReplyAdmissionError {
+    fn from(message: &'static str) -> Self {
+        Self::Invalid(message)
+    }
+}
+
+impl ReplyAdmissionError {
+    pub(crate) fn diagnostic(&self) -> &'static str {
+        match self {
+            Self::Invalid(message)
+            | Self::MalformedToolArguments(message)
+            | Self::DuplicateToolCallId(message) => message,
+            Self::IncompleteToolIdentity => "Responses identity is missing",
+        }
+    }
+}
+
 impl ResponsesReplyState {
     pub fn new(
         scope: ResponsesReplayScope,
         response_id: String,
         output: Vec<Value>,
     ) -> Result<Self, &'static str> {
+        Self::admit(scope, response_id, output).map_err(|error| error.diagnostic())
+    }
+
+    pub(crate) fn admit(
+        scope: ResponsesReplayScope,
+        response_id: String,
+        output: Vec<Value>,
+    ) -> Result<Self, ReplyAdmissionError> {
         if [
             &scope.connection,
             &scope.endpoint,
@@ -63,15 +95,29 @@ impl ResponsesReplyState {
         .any(|s| s.trim().is_empty())
             || output.is_empty()
         {
-            return Err("Responses reply identity is missing");
+            return Err("Responses reply identity is missing".into());
         }
         let mut ids = HashSet::new();
         let mut calls = HashSet::new();
         for item in &output {
             let object = item.as_object().ok_or("Responses item must be an object")?;
-            let id = required_string(item, "id")?;
+            let id = required_string(item, "id").map_err(|message| {
+                if item["type"] == "function_call" {
+                    ReplyAdmissionError::IncompleteToolIdentity
+                } else {
+                    ReplyAdmissionError::Invalid(message)
+                }
+            })?;
             if !ids.insert(id) {
-                return Err("duplicate Responses item identity");
+                let message = "duplicate Responses item identity";
+                if item["type"] == "function_call"
+                    && item["call_id"]
+                        .as_str()
+                        .is_some_and(|id| calls.contains(id))
+                {
+                    return Err(ReplyAdmissionError::DuplicateToolCallId(message));
+                }
+                return Err(message.into());
             }
             let kind = required_string(item, "type")?;
             let allowed: &[&str] = match kind {
@@ -93,22 +139,22 @@ impl ResponsesReplyState {
                     "arguments",
                     "namespace",
                 ],
-                _ => return Err("unsupported Responses output item"),
+                _ => return Err("unsupported Responses output item".into()),
             };
             if object.keys().any(|key| !allowed.contains(&key.as_str())) {
-                return Err("unsupported Responses output field");
+                return Err("unsupported Responses output field".into());
             }
             if let Some(status) = item.get("status")
                 && status != "completed"
             {
-                return Err("Responses item is not completed");
+                return Err("Responses item is not completed".into());
             }
             match kind {
                 "reasoning" => {
                     if let Some(summary) = item.get("summary") {
                         text_parts(summary, "summary_text", false)?;
                     } else if item.get("content").is_none() {
-                        return Err("missing reasoning summary or content");
+                        return Err("missing reasoning summary or content".into());
                     }
                     if let Some(content) = item.get("content") {
                         text_parts(content, "reasoning_text", false)?;
@@ -117,40 +163,51 @@ impl ResponsesReplyState {
                         .get("encrypted_content")
                         .is_some_and(|v| !v.is_string() && !v.is_null())
                     {
-                        return Err("invalid encrypted reasoning state");
+                        return Err("invalid encrypted reasoning state".into());
                     }
                 }
                 "message" => {
                     if item["role"] != "assistant" {
-                        return Err("invalid Responses message role");
+                        return Err("invalid Responses message role".into());
                     }
                     if item.get("phase").is_some_and(|v| {
                         !v.is_null() && !matches!(v.as_str(), Some("commentary" | "final_answer"))
                     }) {
-                        return Err("unsupported Responses message phase");
+                        return Err("unsupported Responses message phase".into());
                     }
                     text_parts(&item["content"], "output_text", true)?;
                 }
                 "function_call" => {
-                    let call_id = required_string(item, "call_id")?;
+                    let call_id = required_string(item, "call_id")
+                        .map_err(|_| ReplyAdmissionError::IncompleteToolIdentity)?;
                     if !calls.insert(call_id) {
-                        return Err("duplicate Responses call identity");
+                        return Err(ReplyAdmissionError::DuplicateToolCallId(
+                            "duplicate Responses call identity",
+                        ));
                     }
-                    required_string(item, "name")?;
+                    required_string(item, "name")
+                        .map_err(|_| ReplyAdmissionError::IncompleteToolIdentity)?;
                     // S0a has only the existing local function-tool identity. No foreign namespace aliasing.
                     if let Some(namespace) = item.get("namespace")
                         && !namespace.is_null()
                         && namespace != "functions"
                     {
-                        return Err("unsupported Responses tool namespace");
+                        return Err("unsupported Responses tool namespace".into());
                     }
-                    let arguments = item["arguments"]
-                        .as_str()
-                        .ok_or("missing Responses call arguments")?;
-                    let parsed: Value = serde_json::from_str(arguments)
-                        .map_err(|_| "malformed Responses call arguments")?;
+                    let arguments = item["arguments"].as_str().ok_or(
+                        ReplyAdmissionError::MalformedToolArguments(
+                            "missing Responses call arguments",
+                        ),
+                    )?;
+                    let parsed: Value = serde_json::from_str(arguments).map_err(|_| {
+                        ReplyAdmissionError::MalformedToolArguments(
+                            "malformed Responses call arguments",
+                        )
+                    })?;
                     if !parsed.is_object() {
-                        return Err("Responses call arguments must be an object");
+                        return Err(ReplyAdmissionError::MalformedToolArguments(
+                            "Responses call arguments must be an object",
+                        ));
                     }
                 }
                 _ => unreachable!(),

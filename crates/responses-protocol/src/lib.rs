@@ -16,6 +16,8 @@ pub use session::{ContentPreview, ProcessPreview, Session};
 #[derive(Debug)]
 pub enum Error {
     Invalid(String),
+    IncompleteToolIdentity(&'static str),
+    MalformedToolArguments(&'static str),
     MissingTerminal,
     ServiceFailure(ServiceFailure),
 }

@@ -7,6 +7,8 @@ pub use anthropic::AnthropicReplyState;
 mod gemini;
 mod responses;
 pub use gemini::GeminiReplyState;
+pub(crate) use gemini::GeminiReplyStateError;
+pub(crate) use responses::ReplyAdmissionError;
 pub use responses::{ResponsesReplayScope, ResponsesReplyState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
