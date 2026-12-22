@@ -19,9 +19,10 @@ const MANIFEST: &str = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.js
 const MCP: &str = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
 const FILE: usize = 64 * 1024;
 const RESOURCE: usize = 256 * 1024;
-const SCRIPT_RESOURCE: usize = 1024 * 1024;
-const BUNDLE: usize = 4 * 1024 * 1024;
-const ENTRIES: usize = 128;
+const SCRIPT_RESOURCE: usize = 16 * 1024 * 1024;
+const BUNDLE: usize = 64 * 1024 * 1024;
+const ENTRIES: usize = 1000;
+const PATH_ENTRIES: usize = 8192;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -65,12 +66,49 @@ pub struct RegistryEntry {
     pub description: Option<String>,
 }
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum PackageLimitKind {
+    FileBytes,
+    BundleBytes,
+    Entries,
+    ScanEntries,
+    ResponseBytes,
+    Skills,
+}
+impl PackageLimitKind {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::FileBytes => "file_bytes",
+            Self::BundleBytes => "bundle_bytes",
+            Self::Entries => "entries",
+            Self::ScanEntries => "scan_entries",
+            Self::ResponseBytes => "response_bytes",
+            Self::Skills => "skills",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::FileBytes => "Single file size in bytes",
+            Self::BundleBytes => "Total package size in bytes",
+            Self::Entries => "Package file count",
+            Self::ScanEntries => "Scanned directory entry count",
+            Self::ResponseBytes => "Remote response size in bytes",
+            Self::Skills => "Package skill count",
+        }
+    }
+}
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum IntakeError {
     InvalidSource,
     InvalidRegistry,
     InvalidPackage,
     UnsafePath,
     PackageTooLarge,
+    LimitExceeded {
+        kind: PackageLimitKind,
+        actual: u64,
+        limit: u64,
+    },
     NetworkDenied,
     FetchFailed,
     FetchTimeout,
@@ -87,7 +125,7 @@ impl IntakeError {
             Self::InvalidRegistry => "invalid_plugin_registry",
             Self::InvalidPackage => "invalid_plugin_package",
             Self::UnsafePath => "unsafe_plugin_path",
-            Self::PackageTooLarge => "plugin_package_too_large",
+            Self::PackageTooLarge | Self::LimitExceeded { .. } => "plugin_package_too_large",
             Self::NetworkDenied => "mcp_access_denied",
             Self::FetchFailed => "plugin_fetch_failed",
             Self::FetchTimeout => "plugin_fetch_timeout",
@@ -311,21 +349,29 @@ async fn fetch(
 }
 
 async fn bounded_body(mut response: Response, limit: usize) -> Result<Vec<u8>, IntakeError> {
-    if response
-        .content_length()
-        .is_some_and(|len| len > limit as u64)
-    {
-        return Err(IntakeError::PackageTooLarge);
+    if let Some(len) = response.content_length().filter(|len| *len > limit as u64) {
+        return Err(IntakeError::LimitExceeded {
+            kind: PackageLimitKind::ResponseBytes,
+            actual: len,
+            limit: limit as u64,
+        });
     }
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(fetch_error)? {
         if chunk.len() > limit - body.len() {
-            return Err(IntakeError::PackageTooLarge);
+            // The observed count is already over budget. Do not consume the rest
+            // merely to calculate the full content length.
+            return Err(limit_exceeded(
+                PackageLimitKind::ResponseBytes,
+                body.len().saturating_add(chunk.len()),
+                limit,
+            ));
         }
         body.extend_from_slice(&chunk);
     }
     Ok(body)
 }
+
 #[derive(Debug)]
 struct GithubRepository {
     owner: String,
@@ -900,7 +946,7 @@ fn selected_git_entries(tree: GitTree) -> Result<Vec<GitEntry>, IntakeError> {
     let mut total = 0;
     let mut selected = Vec::new();
     for entry in tree.tree {
-        if !relevant(&entry.path) || script_file(&entry.path) {
+        if !snapshot_metadata(&entry.path) {
             continue;
         }
         validate_relative(&entry.path)?;
@@ -927,6 +973,7 @@ fn selected_git_entries(tree: GitTree) -> Result<Vec<GitEntry>, IntakeError> {
         if entry.mode != "100644" {
             return Err(IntakeError::UnsafePath);
         }
+        check_entry_count(selected.len() + 1)?;
         check_size(&entry.path, size, &mut total)?;
         selected.push(entry);
     }
@@ -938,8 +985,12 @@ fn git_script_entries(
     files: &BTreeMap<String, Vec<u8>>,
 ) -> Result<Vec<GitEntry>, IntakeError> {
     let mut seen = BTreeSet::new();
-    for name in files.keys() {
-        count_path(&mut seen, name)?;
+    // Keep the metadata paths (including its directories) in the same
+    // aggregate entry budget used by the local scan.
+    for entry in &tree.tree {
+        if snapshot_metadata(&entry.path) {
+            count_path(&mut seen, &entry.path)?;
+        }
     }
     let mut total = files.values().map(Vec::len).sum();
     let mut selected = Vec::new();
@@ -969,6 +1020,7 @@ fn git_script_entries(
             continue;
         }
         count_path(&mut seen, path)?;
+        check_entry_count(files.len() + selected.len() + 1)?;
         check_size(
             path,
             entry.size.ok_or(IntakeError::InvalidPackage)?,
@@ -1081,13 +1133,34 @@ fn validate_relative(path: &str) -> Result<(), IntakeError> {
         Ok(())
     }
 }
+fn limit_exceeded(kind: PackageLimitKind, actual: usize, limit: usize) -> IntakeError {
+    IntakeError::LimitExceeded {
+        kind,
+        actual: actual as u64,
+        limit: limit as u64,
+    }
+}
+
 fn count_path(seen: &mut BTreeSet<String>, path: &str) -> Result<(), IntakeError> {
     let key: String = path.nfc().flat_map(char::to_lowercase).collect();
     if !seen.insert(key) {
         return Err(IntakeError::UnsafePath);
     }
-    if seen.len() > ENTRIES {
-        return Err(IntakeError::PackageTooLarge);
+    // Preserve a separate topology budget for directories and rejected nodes.
+    // Only selected ordinary files consume the user-visible file-entry limit.
+    if seen.len() > PATH_ENTRIES {
+        return Err(limit_exceeded(
+            PackageLimitKind::ScanEntries,
+            seen.len(),
+            PATH_ENTRIES,
+        ));
+    }
+    Ok(())
+}
+
+fn check_entry_count(count: usize) -> Result<(), IntakeError> {
+    if count > ENTRIES {
+        return Err(limit_exceeded(PackageLimitKind::Entries, count, ENTRIES));
     }
     Ok(())
 }
@@ -1119,10 +1192,14 @@ fn check_size(path: &str, size: usize, total: &mut usize) -> Result<(), IntakeEr
     } else {
         RESOURCE
     };
-    if size > limit || size > BUNDLE - *total {
-        return Err(IntakeError::PackageTooLarge);
+    if size > limit {
+        return Err(limit_exceeded(PackageLimitKind::FileBytes, size, limit));
     }
-    *total += size;
+    let next = total.saturating_add(size);
+    if next > BUNDLE {
+        return Err(limit_exceeded(PackageLimitKind::BundleBytes, next, BUNDLE));
+    }
+    *total = next;
     Ok(())
 }
 fn read_local_files(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, IntakeError> {
@@ -1154,7 +1231,7 @@ fn read_local_files_under(
         for item in fs::read_dir(&path).map_err(|_| IntakeError::LocalUnavailable)? {
             scanned += 1;
             if scanned > 4096 {
-                return Err(IntakeError::PackageTooLarge);
+                return Err(limit_exceeded(PackageLimitKind::ScanEntries, scanned, 4096));
             }
             let item = item.map_err(|_| IntakeError::LocalUnavailable)?;
             let name = item
@@ -1166,7 +1243,7 @@ fn read_local_files_under(
             } else {
                 format!("{folder}/{name}")
             };
-            if !relevant(&relative) || script_file(&relative) {
+            if !snapshot_metadata(&relative) {
                 continue;
             }
             validate_relative(&relative)?;
@@ -1201,6 +1278,7 @@ fn read_local_files_under(
             if !actual.is_file() || is_link(&actual) || actual.len() != meta.len() {
                 return Err(IntakeError::SourceChanged);
             }
+            check_entry_count(found.len() + 1)?;
             let len = usize::try_from(actual.len()).map_err(|_| IntakeError::PackageTooLarge)?;
             check_size(&relative, len, &mut total)?;
             let mut bytes = Vec::new();
@@ -1227,7 +1305,7 @@ fn read_local_files_under(
         for item in fs::read_dir(dir).map_err(|_| IntakeError::LocalUnavailable)? {
             scanned += 1;
             if scanned > 8192 {
-                return Err(IntakeError::PackageTooLarge);
+                return Err(limit_exceeded(PackageLimitKind::ScanEntries, scanned, 8192));
             }
             let item = item.map_err(|_| IntakeError::LocalUnavailable)?;
             let name = item
@@ -1273,6 +1351,7 @@ fn read_local_files_under(
             if !actual.is_file() || is_link(&actual) || actual.len() != meta.len() {
                 return Err(IntakeError::SourceChanged);
             }
+            check_entry_count(found.len() + 1)?;
             let size = usize::try_from(actual.len()).map_err(|_| IntakeError::PackageTooLarge)?;
             check_size(&relative, size, &mut total)?;
             let mut bytes = Vec::new();
@@ -1518,7 +1597,7 @@ fn declared_server(id: String, server: Server) -> Result<DeclaredServer, IntakeE
     })
 }
 fn snapshot_metadata(path: &str) -> bool {
-    relevant(path) && !script_file(path)
+    relevant(path) && !script_file(path) && !excluded_resource(path)
 }
 
 #[derive(Default)]
@@ -1541,6 +1620,11 @@ fn within(path: &str, root: &str) -> bool {
 }
 
 fn excluded_resource(path: &str) -> bool {
+    // Preserve the fail-closed traversal diagnostic instead of treating dot
+    // components as ordinary hidden assets to silently skip.
+    if path.split('/').any(|part| matches!(part, "." | "..")) {
+        return false;
+    }
     path.split('/').any(|part| {
         part.starts_with('.')
             || matches!(
@@ -1823,8 +1907,15 @@ fn parse_package(
                 .and_then(|p| p.strip_suffix("/SKILL.md"))
             {
                 let description = parse_skill(text, name)?;
-                if skills.len() >= 24 || !names.insert(name.to_owned()) {
-                    return Err(IntakeError::PackageTooLarge);
+                if skills.len() >= 24 {
+                    return Err(limit_exceeded(
+                        PackageLimitKind::Skills,
+                        skills.len() + 1,
+                        24,
+                    ));
+                }
+                if !names.insert(name.to_owned()) {
+                    return Err(IntakeError::InvalidPackage);
                 }
                 skills.push(DeclaredSkill {
                     name: name.into(),
@@ -1844,6 +1935,12 @@ fn parse_package(
         path.strip_prefix("skills/")
             .is_none_or(|rest| rest.split('/').next().is_some_and(|n| names.contains(n)))
     });
+    // Normalizing mcp.json can change its encoded size. Preview must
+    // enforce the same limits as the later installed-snapshot re-read.
+    let mut normalized_total = 0;
+    for (path, bytes) in &files {
+        check_size(path, bytes.len(), &mut normalized_total)?;
+    }
     let digest = bundle_digest(&files);
     Ok(Package {
         id: manifest.name,
@@ -2179,7 +2276,10 @@ mod bundled_script_snapshot_tests {
         fs::write(dir.path().join("package.json"), r#"{"type":"module"}"#).unwrap();
         fs::write(
             dir.path().join("scripts/main.js"),
-            format!("//{}\nimport './lib/helper.js';", "a".repeat(128 * 1024)),
+            format!(
+                "//{}\nimport './lib/helper.js';",
+                "a".repeat(2 * 1024 * 1024)
+            ),
         )
         .unwrap();
         fs::write(
@@ -2200,11 +2300,14 @@ mod bundled_script_snapshot_tests {
     fn local_script_snapshot_keeps_modules_and_package_metadata_under_size_budget() {
         let fixture = fixture();
         let root = local_root(fixture.path()).unwrap();
+        for n in 0..160 {
+            fs::write(root.join("scripts").join(format!("module-{n}.js")), "").unwrap();
+        }
         let files = read_local_files(&root).unwrap();
-        assert!(files["scripts/main.js"].len() > FILE);
+        assert!(files["scripts/main.js"].len() > 1024 * 1024);
         assert!(files.contains_key("scripts/lib/helper.js"));
         assert!(files.contains_key("package.json"));
-        assert_eq!(files.len(), 5);
+        assert_eq!(files.len(), 165);
         let package =
             parse_package(PackageOrigin::Local { path: root.clone() }, files, false).unwrap();
         assert!(package.files.contains_key("scripts/lib/helper.js"));
@@ -2216,7 +2319,65 @@ mod bundled_script_snapshot_tests {
         .unwrap();
         assert!(matches!(
             read_local_files(&root),
-            Err(IntakeError::PackageTooLarge)
+            Err(IntakeError::LimitExceeded {
+                kind: PackageLimitKind::FileBytes,
+                actual,
+                limit,
+            }) if actual == SCRIPT_RESOURCE as u64 + 1 && limit == SCRIPT_RESOURCE as u64
+        ));
+    }
+
+    #[test]
+    fn package_limits_report_entry_and_combined_byte_thresholds() {
+        assert_eq!(check_entry_count(ENTRIES), Ok(()));
+        assert_eq!(
+            check_entry_count(ENTRIES + 1),
+            Err(limit_exceeded(
+                PackageLimitKind::Entries,
+                ENTRIES + 1,
+                ENTRIES
+            ))
+        );
+
+        let mut bytes = 0;
+        for _ in 0..4 {
+            check_size("scripts/module.js", SCRIPT_RESOURCE, &mut bytes).unwrap();
+        }
+        assert_eq!(bytes, BUNDLE);
+        assert_eq!(
+            check_size("scripts/additional.js", 1, &mut bytes),
+            Err(limit_exceeded(
+                PackageLimitKind::BundleBytes,
+                BUNDLE + 1,
+                BUNDLE
+            ))
+        );
+        assert_eq!(
+            check_size("mcp.json", FILE + 1, &mut 0),
+            Err(limit_exceeded(PackageLimitKind::FileBytes, FILE + 1, FILE))
+        );
+    }
+
+    #[test]
+    fn local_snapshot_allows_one_thousand_files_plus_directories() {
+        let fixture = fixture();
+        let root = local_root(fixture.path()).unwrap();
+        for index in 0..(ENTRIES - 5) {
+            fs::write(
+                root.join("scripts/lib").join(format!("file-{index}.js")),
+                "",
+            )
+            .unwrap();
+        }
+        assert_eq!(read_local_files(&root).unwrap().len(), ENTRIES);
+        fs::write(root.join("scripts/lib/excess.js"), "").unwrap();
+        assert!(matches!(
+            read_local_files(&root),
+            Err(IntakeError::LimitExceeded {
+                kind: PackageLimitKind::Entries,
+                actual: 1001,
+                limit: 1000
+            })
         ));
     }
 

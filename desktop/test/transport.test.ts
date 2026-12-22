@@ -1033,6 +1033,36 @@ test(
   },
 );
 
+test(
+  "desktop-data forwards only bounded plugin limit facts from a failing sidecar",
+  { skip: process.platform === "win32" },
+  async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "clew-plugin-limit-"));
+    try {
+      const file = path.join(dir, "synthetic-sidecar");
+      await writeFile(
+        file,
+        [
+          "#!/usr/bin/env node",
+          'const request = JSON.parse(require("node:fs").readFileSync(0, "utf8"));',
+          'console.log(JSON.stringify({error:{code:"plugin_package_too_large",message:"private raw diagnostic",limitExceeded:{kind:request.kind,actual:"16777217",limit:"16777216"}}}));',
+          "process.exitCode = 1;",
+          "",
+        ].join("\n"),
+        { mode: 0o700 },
+      );
+      await assert.rejects(query(file, { kind: "file_bytes" }), {
+        message: "plugin_package_too_large:file_bytes:16777217:16777216",
+      });
+      await assert.rejects(query(file, { kind: "private raw diagnostic" }), {
+        message: "plugin_package_too_large",
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
 test("desktop keyboard preferences preserve composition, newline, and native modifiers", () => {
   const key = (patch: Partial<KeyboardEvent> = {}) => ({
     key: "Enter",

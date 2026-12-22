@@ -10,7 +10,7 @@ const INDEX_BYTES: usize = 256 * 1024;
 const INDEX_ENTRIES: usize = 512;
 pub const CATALOG_LIMIT: usize = 16;
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Source {
     Github {
@@ -24,6 +24,33 @@ pub enum Source {
     Local {
         path: PathBuf,
     },
+}
+
+impl std::fmt::Debug for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Github {
+                repository,
+                reference,
+            } => f
+                .debug_struct("Github")
+                .field("repository", repository)
+                .field("reference", reference)
+                .finish(),
+            // The exact source, including its query, is used for requests and
+            // persisted settings only. Signed URLs do not belong in diagnostics.
+            Self::Https { url } => f
+                .debug_struct("Https")
+                .field(
+                    "host",
+                    &Url::parse(url)
+                        .ok()
+                        .and_then(|url| url.host_str().map(str::to_owned)),
+                )
+                .finish(),
+            Self::Local { path } => f.debug_struct("Local").field("path", path).finish(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -59,12 +86,8 @@ impl Source {
                 })
             }
             Self::Https { url } => {
-                let url = crate::mcp::oauth::public_metadata_url(url)
-                    .filter(|url| url.path().ends_with(".json"))
-                    .ok_or(IntakeError::InvalidSource)?;
-                Ok(Self::Https {
-                    url: url.to_string(),
-                })
+                crate::mcp::oauth::public_metadata_url(url).ok_or(IntakeError::InvalidSource)?;
+                Ok(self.clone())
             }
             Self::Local { path }
                 if path.is_absolute()
@@ -555,7 +578,6 @@ mod tests {
             "https://localhost/index.json",
             "https://127.0.0.1/index.json",
             "https://name@example.net/index.json",
-            "https://example.net/index.json?secret=hidden",
         ] {
             assert_eq!(
                 Source::Https { url: bad.into() }.normalized(),
@@ -566,27 +588,42 @@ mod tests {
     }
 
     #[test]
-    fn hosted_catalog_keeps_public_query_selectors_and_rejects_credentials() {
-        for url in [
-            "https://example.net/index.json?raw=1",
-            "https://cdn.example.net/marketplace.json?format=json&v=v2&cdn-cache=a%2Bb&lang=zh&lang=en",
+    fn hosted_catalog_preserves_query_and_only_redacts_diagnostics() {
+        for query in [
+            "raw=1",
+            "key=stable&code=zh",
+            "X-Amz-Signature=abc&sig=xyz",
+            "format=json&v=v2&cdn-cache=a%2Bb&lang=zh&lang=en",
         ] {
-            let source = Source::Https { url: url.into() };
-            assert_eq!(source.normalized(), Ok(source));
+            let url = format!("https://cdn.example.net/marketplace.json?{query}");
+            let source = Source::Https { url: url.clone() };
+            let normalized = source.normalized().unwrap();
+            assert_eq!(normalized, source);
+            let wire = serde_json::to_value(&normalized).unwrap();
+            assert_eq!(wire["url"], url);
+            assert_eq!(
+                crate::mcp::oauth::public_metadata_url(&url)
+                    .unwrap()
+                    .query(),
+                Some(query)
+            );
+            let diagnostics = format!("{normalized:?}");
+            assert!(diagnostics.contains("cdn.example.net"));
+            assert!(!diagnostics.contains(query));
         }
+        // Cloud functions need not end in .json and fragments are client-only.
+        let raw = "https://cdn.example.net/catalog?signature=fixture#feed";
+        assert_eq!(
+            Source::Https { url: raw.into() }.normalized(),
+            Ok(Source::Https { url: raw.into() })
+        );
         for url in [
             "http://example.net/index.json?raw=1",
+            "https://@example.net/index.json?raw=1",
             "https://reader@example.net/index.json?raw=1",
             "https://reader:password@example.net/index.json?raw=1",
-            "https://example.net/index.json?raw=1&%61ccess%5ftoken=fixture",
-            "https://example.net/index.json?api-key=fixture",
-            "https://example.net/index.json?X-Amz-Credential=fixture",
-            "https://example.net/index.json?X-Goog-Signature=fixture",
-            "https://example.net/index.json?sig=fixture",
-            "https://example.net/index.json?v=Bearer%20fixture",
-            "https://example.net/index.json?v=ghp_fixture",
-            "https://example.net/index.json?v=hello%0A",
-            "https://example.net/index.json?raw=1#fragment",
+            "https://127.0.0.1/index.json?raw=1",
+            "https://[invalid/index.json?raw=1",
         ] {
             assert_eq!(
                 Source::Https { url: url.into() }.normalized(),

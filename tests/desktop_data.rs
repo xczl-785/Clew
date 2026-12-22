@@ -3690,3 +3690,69 @@ async fn configured_socks5_routes_builtin_catalog_by_name_without_a_project() {
         .unwrap();
     assert_eq!(item["diagnostic"], "McpNetworkProxy");
 }
+
+#[test]
+fn plugin_preview_reports_the_observed_package_limit_without_truncation() {
+    let c = Case::new();
+    let source = c.other.join("multi-file-plugin");
+    fs::create_dir_all(source.join("scripts")).unwrap();
+    fs::write(
+        source.join("plugin.json"),
+        r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"fixture-limit"}"#,
+    )
+    .unwrap();
+    fs::write(
+        source.join("mcp.json"),
+        r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"fixture_limit":{"type":"stdio","command":"node","args":["${CLEW_PLUGIN_ROOT}/scripts/boot.js"]}}}"#,
+    )
+    .unwrap();
+    let script = fs::File::create(source.join("scripts/boot.js")).unwrap();
+    let limit = 16 * 1024 * 1024;
+    script.set_len(limit + 1).unwrap();
+    let version = c.call(json!({"op":"pluginsSettings"}), true)["version"].clone();
+    let preview = json!({"op":"pluginsExternalPreview","version":version,
+        "source":{"kind":"local","path":source}});
+    let rejected = c.call(preview.clone(), false);
+    let detail = &rejected["error"];
+    assert_eq!(detail["code"], "plugin_package_too_large");
+    assert_eq!(
+        detail["limitExceeded"],
+        json!({
+            "kind":"file_bytes", "actual":(limit + 1).to_string(), "limit":limit.to_string()
+        })
+    );
+    assert!(
+        detail["message"]
+            .as_str()
+            .unwrap()
+            .contains("Single file size")
+    );
+    assert_eq!(
+        c.call(json!({"op":"pluginsSettings"}), true)["version"],
+        version
+    );
+    script.set_len(2 * 1024 * 1024).unwrap();
+    assert_eq!(
+        c.call(preview.clone(), true)["package"]["id"],
+        "fixture-limit"
+    );
+
+    // 3 existing files + 997 modules; the scripts directory does not count.
+    for index in 0..997 {
+        fs::write(
+            source.join("scripts").join(format!("module-{index}.js")),
+            "",
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        c.call(preview.clone(), true)["package"]["id"],
+        "fixture-limit"
+    );
+    fs::write(source.join("scripts/excess.js"), "").unwrap();
+    let rejected = c.call(preview, false);
+    assert_eq!(
+        rejected["error"]["limitExceeded"],
+        json!({"kind":"entries","actual":"1001","limit":"1000"})
+    );
+}

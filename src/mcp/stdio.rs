@@ -250,13 +250,17 @@ pub(super) fn prepare_start(
     let cwd = permissions
         .resolve_cwd(config.cwd.as_deref().map(Path::new))
         .map_err(|_| McpError::LaunchDenied)?;
-    let installed_cwd = config.managed.as_ref().is_some_and(|managed| {
-        same_tree(&cwd, &managed.root)
-            && crate::plugins::is_direct(&managed.root)
-            && !permissions.can_write_declared(&managed.root)
-            && !permissions.can_write_declared(&cwd)
-    });
-    if !(same_tree(&cwd, workspace) || installed_cwd) || !permissions.can_read(&cwd) {
+    let within_launch_scope = |path: &Path| {
+        permissions.can_read(path)
+            && (same_tree(path, workspace)
+                || config.managed.as_ref().is_some_and(|managed| {
+                    same_tree(path, &managed.root)
+                        && crate::plugins::is_direct(&managed.root)
+                        && !permissions.can_write_declared(&managed.root)
+                        && !permissions.can_write_declared(path)
+                }))
+    };
+    if !within_launch_scope(&cwd) {
         return Err(McpError::LaunchDenied);
     }
     let program = Path::new(&config.command);
@@ -316,29 +320,17 @@ pub(super) fn prepare_start(
     }
     if config.managed.as_ref().and_then(|managed| managed.runtime)
         == Some(super::PackageRuntime::Uv)
+        && let Some(directory) = super::plugin_runner::uv_directory(&config.args)?
     {
-        let mut args = config.args.iter().take_while(|arg| *arg != "--");
-        while let Some(arg) = args.next() {
-            let python = if arg == "--python" || arg == "-p" {
-                args.next().map(String::as_str)
-            } else {
-                arg.strip_prefix("--python=")
-            };
-            if let Some(python) = python.filter(|python| python.contains(['/', '\\'])) {
-                let python = Path::new(python);
-                if !python.is_absolute()
-                    || !crate::plugins::is_direct(python)
-                    || same_tree(python, workspace)
-                    || config
-                        .managed
-                        .as_ref()
-                        .is_some_and(|managed| same_tree(python, &managed.root))
-                    || !permissions.can_read(python)
-                    || permissions.can_write_declared(python)
-                {
-                    return Err(McpError::LaunchDenied);
-                }
-            }
+        let requested = cwd.join(directory);
+        if !permissions.can_read(&requested) {
+            return Err(McpError::LaunchDenied);
+        }
+        let target = permissions
+            .resolve_cwd(Some(&requested))
+            .map_err(|_| McpError::LaunchDenied)?;
+        if !within_launch_scope(&target) {
+            return Err(McpError::LaunchDenied);
         }
     }
     let mut argv = vec![path_text(&canonical)?];

@@ -43,6 +43,22 @@ pub(super) fn intake_failure(
     error.code()
 }
 
+fn package_limit_error(error: intake::IntakeError) -> Option<Value> {
+    let intake::IntakeError::LimitExceeded {
+        kind,
+        actual,
+        limit,
+    } = error
+    else {
+        return None;
+    };
+    Some(json!({"error": {
+        "code": error.code(),
+        "message": format!("{} exceeds its limit: observed {actual}, limit {limit}.", kind.label()),
+        "limitExceeded": {"kind": kind.code(), "actual": actual.to_string(), "limit": limit.to_string()},
+    }}))
+}
+
 fn supports(server: &DeclaredServer) -> bool {
     server.blocked_reason.is_none()
         && (server.stdio.is_some()
@@ -270,13 +286,18 @@ pub(crate) async fn preview(
         store.ensure_writable().map_err(|_| "protected_path")?;
     }
     let vault = McpAuthVault::system(root, store);
-    let package = intake::inspect_with_github_access(
+    let package = match intake::inspect_with_github_access(
         source,
         || gate_current(store, version),
         || vault.github_package_access(true),
     )
     .await
-    .map_err(|err| intake_failure(store, version, err))?;
+    {
+        Ok(package) => package,
+        Err(error) => {
+            return package_limit_error(error).ok_or_else(|| intake_failure(store, version, error));
+        }
+    };
     conflict_for(document(&load(store, Some(version))?)?, &package)?;
     Ok(json!({"version":version,"package":preview_document(&package)}))
 }
@@ -582,13 +603,18 @@ pub(crate) async fn install(
         store.ensure_writable().map_err(|_| "protected_path")?;
     }
     let vault = McpAuthVault::system(root, store);
-    let mut package = intake::inspect_with_github_access(
+    let mut package = match intake::inspect_with_github_access(
         source,
         || gate_current(store, version),
         || vault.github_package_access(true),
     )
     .await
-    .map_err(|err| intake_failure(store, version, err))?;
+    {
+        Ok(package) => package,
+        Err(error) => {
+            return package_limit_error(error).ok_or_else(|| intake_failure(store, version, error));
+        }
+    };
     if let intake::PackageOrigin::Github { reference, .. } = &mut package.origin {
         *reference = portable_ref.unwrap_or_else(|| tracked_reference.map(str::to_owned));
     }

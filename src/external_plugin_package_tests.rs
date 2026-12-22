@@ -263,7 +263,8 @@ fn github_tree_checks_modes_collision_and_inventory_limits_before_blob_reads() {
     ));
     assert!(matches!(
         selected_git_entries(tree(vec![entry("plugin.json", "100644", FILE + 1)], false)),
-        Err(IntakeError::PackageTooLarge)
+        Err(IntakeError::LimitExceeded { kind: PackageLimitKind::FileBytes, actual, limit })
+            if actual == (FILE + 1) as u64 && limit == FILE as u64
     ));
     assert!(matches!(
         selected_git_entries(tree(Vec::new(), true)),

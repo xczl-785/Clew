@@ -616,6 +616,26 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "The file already exists. Choose a different name.",
     "檔案已存在。請選擇其他名稱。",
   ],
+  "{item}超限：已发现 {actual}，上限 {limit}。": [
+    "{item} exceeds the limit: observed {actual}, limit {limit}.",
+    "{item}超限：已發現 {actual}，上限 {limit}。",
+  ],
+  "单文件大小（字节）": ["Single file size (bytes)", "單檔案大小（位元組）"],
+  "插件包总大小（字节）": [
+    "Total plugin package size (bytes)",
+    "外掛程式包總大小（位元組）",
+  ],
+  插件包文件数: ["Plugin package file count", "外掛程式包檔案數"],
+  已扫描目录条目数: ["Scanned directory entry count", "已掃描目錄項目數"],
+  "已读取远端数据大小（字节）": [
+    "Observed remote data size (bytes)",
+    "已讀取遠端資料大小（位元組）",
+  ],
+  插件技能数量: ["Plugin skill count", "外掛程式技能數量"],
+  "插件包超过来源或大小限制。": [
+    "The plugin package exceeds a source or size limit.",
+    "外掛程式包超過來源或大小限制。",
+  ],
   "JSON 文件超过允许大小。": [
     "The JSON file exceeds the size limit.",
     "JSON 檔案超過大小限制。",

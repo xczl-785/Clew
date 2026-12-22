@@ -101,7 +101,7 @@ function toolName(value: unknown) {
 }
 function cleanHttps(value: unknown, hosts?: string[], allowQuery = false) {
   try {
-    const raw = text(value, 2048);
+    const raw = text(value, allowQuery ? 4096 : 2048);
     const u = new URL(raw);
     const authority = raw.split("://", 2)[1]?.split(/[/?#]/, 1)[0];
     if (
@@ -109,11 +109,11 @@ function cleanHttps(value: unknown, hosts?: string[], allowQuery = false) {
       u.username ||
       u.password ||
       (allowQuery ? authority?.includes("@") : u.search) ||
-      u.hash ||
+      (!allowQuery && u.hash) ||
       (hosts && (u.port || !hosts.includes(u.hostname)))
     )
       throw invalid();
-    return u.href;
+    return allowQuery ? raw : u.href;
   } catch {
     throw invalid();
   }

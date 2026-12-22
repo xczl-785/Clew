@@ -1343,6 +1343,27 @@ export function ExtensionSettings({
       setError(messageFor(problem, false));
       return;
     }
+    const size =
+      /plugin_package_too_large:(file_bytes|bundle_bytes|entries|scan_entries|response_bytes|skills):(\d{1,20}):(\d{1,20})\b/.exec(
+        code,
+      );
+    if (size) {
+      const labels: Record<string, string> = {
+        file_bytes: "单文件大小（字节）",
+        bundle_bytes: "插件包总大小（字节）",
+        entries: "插件包文件数",
+        scan_entries: "已扫描目录条目数",
+        response_bytes: "已读取远端数据大小（字节）",
+        skills: "插件技能数量",
+      };
+      setError(
+        st("{item}超限：已发现 {actual}，上限 {limit}。")
+          .replace("{item}", st(labels[size[1]]))
+          .replace("{actual}", size[2])
+          .replace("{limit}", size[3]),
+      );
+      return;
+    }
     const connectionFailure = pluginNetworkFailure(code);
     if (connectionFailure) {
       setError(st(connectionFailure));
@@ -1365,6 +1386,7 @@ export function ExtensionSettings({
       [/plugin_unsafe_path/, "插件脚本或工作目录不在安全的安装目录内。"],
       [/plugin_export_exists/, "文件已存在。请另选一个文件名。"],
       [/plugin_import_too_large/, "JSON 文件超过允许大小。"],
+      [/plugin_package_too_large/, "插件包超过来源或大小限制。"],
       [/\bmcp_project_required\b/, stdioProjectRequired],
       [
         /owner_conflict|collision|mcp_server_exists/,

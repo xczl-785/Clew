@@ -354,10 +354,25 @@ function dataReply(parts: Buffer[], status: number | null): Obj {
     throw Error("invalid_data_reply");
   }
   if (!object(obj)) throw Error("invalid_data_reply");
-  if (status !== 0 || obj.error)
-    throw Error(
-      code(object(obj.error) ? obj.error.code : null, "data_query_failed"),
-    );
+  if (status !== 0 || obj.error) {
+    const reply = object(obj.error) ? obj.error : undefined;
+    const failure = code(reply?.code, "data_query_failed");
+    const limit = reply?.limitExceeded;
+    if (
+      failure === "plugin_package_too_large" &&
+      object(limit) &&
+      typeof limit.kind === "string" &&
+      /^(file_bytes|bundle_bytes|entries|scan_entries|response_bytes|skills)$/.test(
+        limit.kind,
+      ) &&
+      typeof limit.actual === "string" &&
+      /^\d{1,20}$/.test(limit.actual) &&
+      typeof limit.limit === "string" &&
+      /^\d{1,20}$/.test(limit.limit)
+    )
+      throw Error(`${failure}:${limit.kind}:${limit.actual}:${limit.limit}`);
+    throw Error(failure);
+  }
   return obj;
 }
 

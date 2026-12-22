@@ -747,7 +747,7 @@ test("offline update checks are silent, do not steal review tickets and respect 
   assert.equal(f.prompts.length, 1);
 });
 
-test("hosted catalogs forward public HTTPS query selectors to Rust without expanding other source URL rules", async () => {
+test("hosted catalogs forward exact ordinary or signed HTTPS queries only to the host", async () => {
   const requests = [];
   const { handlers } = fixture({
     query: async (request) => {
@@ -757,30 +757,35 @@ test("hosted catalogs forward public HTTPS query selectors to Rust without expan
         catalogs: [
           {
             id: "public",
-            name: "Public catalog",
-            source: { kind: "https", url, authorization: "NOT_VISIBLE" },
+            name: "Hosted catalog",
+            source: { kind: "https", url: request.source.url },
             entries: [],
           },
         ],
       };
     },
   });
-  const url = "https://cdn.example.com/marketplace.json?raw=1&v=2026%2B2";
-  const snapshot = await handlers.pluginsCatalogAdd("rev1", "https", url);
-  assert.deepEqual(snapshot, {
-    version: "rev1",
-    catalogs: [{ id: "public", name: "Public catalog", entries: [] }],
-  });
-  assert.deepEqual(requests, [
-    {
+  for (const query of [
+    "raw=1&v=2026%2B2",
+    "key=stable&code=zh",
+    "X-Amz-Signature=abc&sig=xyz",
+    "X-Amz-Signature=abc&X-Amz-Security-Token=" + "a".repeat(2500),
+  ]) {
+    const url = "https://cdn.example.com/marketplace?" + query;
+    const snapshot = await handlers.pluginsCatalogAdd("rev1", "https", url);
+    assert.deepEqual(snapshot, {
+      version: "rev1",
+      catalogs: [{ id: "public", name: "Hosted catalog", entries: [] }],
+    });
+    assert.deepEqual(requests.at(-1), {
       op: "pluginsCatalogAdd",
       version: "rev1",
       source: { kind: "https", url },
-    },
-  ]);
+    });
+  }
   for (const rejected of [
     "http://cdn.example.com/marketplace.json?raw=1",
-    "https://reader:pass@cdn.example.com/marketplace.json?raw=1",
+    "https://user:pass@example.com/catalog.json",
     "https://@cdn.example.com/marketplace.json?raw=1",
   ]) {
     await assert.rejects(handlers.pluginsCatalogAdd("rev1", "https", rejected));
@@ -792,7 +797,7 @@ test("hosted catalogs forward public HTTPS query selectors to Rust without expan
       "https://github.com/forge/catalog?raw=1",
     ),
   );
-  assert.equal(requests.length, 1);
+  assert.equal(requests.length, 4);
 });
 
 test("catalog add uses the chosen local folder; selecting a GitHub subdirectory preserves the reviewed origin and digest", async () => {

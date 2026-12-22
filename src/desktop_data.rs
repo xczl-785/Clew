@@ -629,7 +629,13 @@ fn write_reply(result: Reply) -> ExitCode {
     match result {
         Ok(response) => {
             println!("{response}");
-            ExitCode::SUCCESS
+            if response.pointer("/error/code").and_then(Value::as_str)
+                == Some("plugin_package_too_large")
+            {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            }
         }
         Err(code) => {
             let msg = match code {
@@ -692,6 +698,7 @@ fn write_reply(result: Reply) -> ExitCode {
                 "mcp_stop_before_revoking" => {
                     "Stop this MCP service before removing its last configured grant."
                 }
+                "plugin_package_too_large" => "The plugin package exceeds a source or size limit.",
                 "plugin_github_login_required" => {
                     "Sign in to the built-in GitHub plugin to access this source."
                 }

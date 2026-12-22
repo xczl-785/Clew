@@ -1068,7 +1068,13 @@ for line in sys.stdin:
         .find(|item| item["id"] == "m4-fixture")
         .unwrap();
     let launch = &service["services"][0]["launch"];
-    let cwd = launch["cwd"].as_str().unwrap();
+    let cwd = if uv {
+        assert!(launch["cwd"].is_null());
+        assert_eq!(launch["args"][0], "--directory");
+        launch["args"][1].as_str().unwrap()
+    } else {
+        launch["cwd"].as_str().unwrap()
+    };
     let report = external_probe(&f.store, &f.root, &f.version(), "m4-fixture", "m4_reader")
         .await
         .unwrap();
@@ -1213,7 +1219,7 @@ for line in sys.stdin:
     let mut spec: Value = serde_json::from_slice(&std::fs::read(&source).unwrap()).unwrap();
     spec["mcpServers"]["m4_reader"] = serde_json::json!({
         "type":"stdio", "command":"uv",
-        "args":["--quiet","run","--offline","python","${CLEW_PLUGIN_ROOT}/server.py",marker],
+        "args":["--quiet","run","--offline","--prerelease=allow","--exclude-newer=2026-12-01","--no-cache","python","${CLEW_PLUGIN_ROOT}/server.py",marker],
     });
     std::fs::write(source, spec.to_string()).unwrap();
     let preview = f.preview(&f.version()).await.unwrap();

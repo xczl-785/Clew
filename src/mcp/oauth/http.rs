@@ -36,80 +36,17 @@ pub(in crate::mcp) fn build_resource_client() -> Result<WireClient, OAuthError> 
     WireClient::public(direct).map_err(http_failure)
 }
 
-/// Receive public user-selected HTTPS catalog metadata through the guarded
-/// route without OAuth headers or redirects. Harmless catalog query selectors
-/// are not OAuth endpoint authority and do not change issuer validation.
+/// Catalog URLs keep the caller's query through the guarded HTTPS route,
+/// without an OAuth header or redirect. Issuer validation is unchanged.
 pub(crate) fn public_metadata_url(raw: &str) -> Option<Url> {
-    strict_endpoint(raw).ok().filter(|url| {
-        url.query_pairs()
-            .all(|(name, value)| !catalog_credential_parameter(&name, &value))
-    })
-}
-
-fn catalog_credential_parameter(name: &str, value: &str) -> bool {
-    // Signed and authenticated links do not belong in durable catalog settings.
-    // Match decoded names, including conventional separators and vendor forms.
-    if name.contains('%') || name.chars().chain(value.chars()).any(char::is_control) {
-        return true;
-    }
-    let name = name.to_ascii_lowercase();
-    let compact = name
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .collect::<String>();
-    if [
-        "token",
-        "secret",
-        "password",
-        "passwd",
-        "credential",
-        "signature",
-    ]
-    .iter()
-    .any(|marker| compact.contains(marker))
-        || matches!(
-            compact.as_str(),
-            "auth"
-                | "authorization"
-                | "apikey"
-                | "key"
-                | "accesskey"
-                | "accesskeyid"
-                | "awsaccesskeyid"
-                | "googleaccessid"
-                | "keypairid"
-                | "sig"
-                | "code"
-        )
-    {
-        return true;
-    }
-
-    // Catch recognizable bearer formats even if mislabeled as a selector.
-    // This is an additional guard, not a general scanner for secrets.
-    let value = value.trim();
-    let lower = value.to_ascii_lowercase();
-    [
-        "bearer ",
-        "basic ",
-        "ghp_",
-        "gho_",
-        "ghu_",
-        "ghs_",
-        "ghr_",
-        "github_pat_",
-        "sk-",
-        "xoxb-",
-        "xoxp-",
-        "ya29.",
-    ]
-    .iter()
-    .any(|prefix| lower.starts_with(prefix))
-        || value.starts_with("eyJ") && value.bytes().filter(|&b| b == b'.').count() == 2
+    public_https_endpoint(parse_endpoint_with_fragment(raw).ok()?).ok()
 }
 
 pub(crate) async fn fetch_public_metadata(raw: &str) -> Result<Response, OAuthError> {
-    let url = public_metadata_url(raw).ok_or(OAuthError::PolicyDenied)?;
+    let mut url = public_metadata_url(raw).ok_or(OAuthError::PolicyDenied)?;
+    // Fragments are client-only and never part of an HTTP request/signature.
+    // The configured source retains its original spelling.
+    url.set_fragment(None);
     Http::new()?
         .send(Method::GET, &url, Default::default(), Vec::new())
         .await
@@ -250,6 +187,14 @@ pub(super) async fn bytes(response: Response) -> Result<Vec<u8>, OAuthError> {
 }
 
 fn parse_endpoint(raw: &str) -> Result<Url, OAuthError> {
+    let url = parse_endpoint_with_fragment(raw)?;
+    if url.fragment().is_some() {
+        return Err(OAuthError::PolicyDenied);
+    }
+    Ok(url)
+}
+
+fn parse_endpoint_with_fragment(raw: &str) -> Result<Url, OAuthError> {
     if raw.len() > MAX_URL
         || raw
             .bytes()
@@ -265,7 +210,6 @@ fn parse_endpoint(raw: &str) -> Result<Url, OAuthError> {
         || url.host().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
-        || url.fragment().is_some()
         || url.port() == Some(0)
     {
         return Err(OAuthError::PolicyDenied);
@@ -274,7 +218,10 @@ fn parse_endpoint(raw: &str) -> Result<Url, OAuthError> {
 }
 
 pub(in crate::mcp) fn strict_endpoint(raw: &str) -> Result<Url, OAuthError> {
-    let url = parse_endpoint(raw)?;
+    public_https_endpoint(parse_endpoint(raw)?)
+}
+
+fn public_https_endpoint(url: Url) -> Result<Url, OAuthError> {
     if url.scheme() != "https" {
         return Err(OAuthError::PolicyDenied);
     }

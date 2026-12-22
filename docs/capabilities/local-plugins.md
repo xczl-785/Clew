@@ -247,7 +247,9 @@ A listing is not support for additional Claude plugin components or hooks.
 GitHub catalog reads use the same public-first protected device login and
 fixed host as package reads. Opening the catalog shows the locally saved
 snapshot. Hosted HTTPS indexes accept ordinary query selectors such as
-`?raw=1`; userinfo and signed or authenticated query links are not supported.
+`?raw=1` and read-only presigned links. The configured URL and HTTP request
+retain the full query; logs and failures do not expose it. URL userinfo is
+not supported; existing public HTTPS/SSRF checks still apply.
 Add and Refresh are explicit reads; an unavailable origin leaves
 the previous snapshot intact. Search and Remove are local; removing a
 marketplace does not uninstall its plugins. Selecting an entry opens the
@@ -262,17 +264,19 @@ Skills are chosen explicitly by the user (such as with `$`), and do not gain
 implicit activation or tool approval from package metadata. A validated script
 entry or bundled working directory selects its bounded source directory and
 adjacent modules, with applicable parent manifests (for example `package.json`
-or `pyproject.toml`). Script resources are limited to 1 MiB per file and the
-snapshot to 4 MiB overall. Hidden, dependency and cache trees (such as
+or `pyproject.toml`). Script resources are limited to 16 MiB per file;
+snapshots are limited to 64 MiB and 1,000 files. A limit violation reports the
+triggering measurement and limit instead of dropping files. Hidden, dependency and cache trees (such as
 `.git` and `node_modules`) are not mounted; links, junctions and path escapes
 are rejected in the accepted snapshot. Scripts remain inert until an approved
 STDIO launch. A Skill does not require its connector to be configured.
 
 STDIO accepts an absolute installed program or a supported runner (`npx`,
-`uvx`, `uv tool run`, `uv run`, `node`, `python` or `python3`). Common
-package/source, version, refresh, verbosity and package-selection options
-are accepted, including `npx -p` and `uvx --python`. Declared shell wrappers
-and inline interpreter commands are not accepted. Arguments and working
+`uvx`, `uv tool run`, `uv run`, `node`, `python` or `python3`). The
+host passes runner arguments directly as argv and does not maintain an
+allowlist of upstream flags. It rejects shell wrappers, inline code,
+arguments that explicitly disable transport verification, and empty or
+NUL-bearing arguments. Arguments and working
 directories can reference the snapshot via `${CLEW_PLUGIN_ROOT}` or
 `${CLAUDE_PLUGIN_ROOT}`. Relative project directories stay within the
 registered project. An approved `uv run` in a writable registered project
