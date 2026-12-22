@@ -92,6 +92,7 @@ impl Destination {
                 env_vars,
             } => (
                 McpTransport::Stdio(McpStdioConfig {
+                    managed: None,
                     command,
                     args,
                     cwd,
@@ -146,6 +147,7 @@ pub(crate) enum EditError {
     ToolsRequired,
     StopBeforeRevoking,
     PolicyUnavailable,
+    RunnerUnavailable,
     ProjectRequired,
     Authorization(OAuthError),
     AuthorizationUnsupported,
@@ -168,6 +170,7 @@ impl EditError {
             Self::ToolsRequired => "mcp_tools_required",
             Self::StopBeforeRevoking => "mcp_stop_before_revoking",
             Self::PolicyUnavailable => "mcp_policy_unavailable",
+            Self::RunnerUnavailable => "mcp_runner_unavailable",
             Self::ProjectRequired => "mcp_project_required",
             Self::AuthorizationUnsupported => "oauth_unsupported",
             Self::AlreadyAuthorized => "oauth_already_authorized",
@@ -520,6 +523,19 @@ pub(crate) async fn check_external(
     root: &LocalDataRoot,
     cancellation: &TurnCancellation,
 ) -> Result<McpProbeReport, EditError> {
+    check_external_binding(store, expected, plugin_id, id, root, cancellation)
+        .await
+        .map(|(report, _)| report)
+}
+
+pub(crate) async fn check_external_binding(
+    store: &ConfigStore,
+    expected: &str,
+    plugin_id: &str,
+    id: &str,
+    root: &LocalDataRoot,
+    cancellation: &TurnCancellation,
+) -> Result<(McpProbeReport, Option<McpStdioConfig>), EditError> {
     let base = load_expected(store, expected)?;
     let doc = document(&base)?;
     let saved = crate::plugin_management::external_mcp_authority(doc, root, plugin_id, id)
@@ -537,8 +553,22 @@ pub(crate) async fn check_external(
     } else {
         None
     };
+    let mut launch = saved.clone();
+    if let McpTransport::Stdio(config) = &saved.transport {
+        if config.managed.is_none() {
+            let wanted = &doc.plugins.external[plugin_id];
+            let package_root = clew::plugins::external_directory(root, plugin_id, &wanted.digest);
+            let config = clew::mcp::resolve_managed_stdio(config, &package_root).map_err(
+                |error| match error {
+                    clew::mcp::McpError::RunnerUnavailable => EditError::RunnerUnavailable,
+                    _ => EditError::PolicyUnavailable,
+                },
+            )?;
+            launch.transport = McpTransport::Stdio(config);
+        }
+    }
     let report =
-        McpSession::probe_saved_with_auth(id, saved, permissions.as_ref(), vault, cancellation)
+        McpSession::probe_saved_with_auth(id, &launch, permissions.as_ref(), vault, cancellation)
             .await;
 
     let current = load_expected(store, expected)?;
@@ -547,7 +577,11 @@ pub(crate) async fn check_external(
     {
         return Err(EditError::VersionConflict);
     }
-    Ok(report)
+    let binding = match launch.transport {
+        McpTransport::Stdio(config) => Some(config),
+        _ => None,
+    };
+    Ok((report, binding))
 }
 
 pub(crate) fn check_external_oauth_claim(

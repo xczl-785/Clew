@@ -52,6 +52,7 @@ impl Fixture {
     fn local(&self) -> PackageSource {
         PackageSource::Local {
             path: self.source.clone(),
+            subdirectory: None,
         }
     }
     fn snap(&self) -> ConfigSnapshot {
@@ -902,6 +903,7 @@ async fn github_check_resolves_only_inspected_installed_ids_and_does_not_write_s
             repository: "https://github.com/lab/fixture".into(),
             commit: commit.clone(),
             reference: Some(commit.clone()),
+            subdirectory: None,
         };
     save(&f.store, &snap, &doc).unwrap();
     let version = f.version();
@@ -920,4 +922,197 @@ async fn github_check_resolves_only_inspected_installed_ids_and_does_not_write_s
     );
     assert_eq!(std::fs::read(f.store.path()).unwrap(), before);
     assert_eq!(f.version(), version);
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+#[ignore = "requires optional native Node runtime on PATH"]
+async fn bundled_node_stdio_starts_only_on_project_probe() {
+    let f = Fixture::new();
+    let marker = f.store.repository().unwrap().join("started.txt");
+    std::fs::create_dir(f.source.join("scripts")).unwrap();
+    std::fs::write(f.source.join("scripts/server.js"), r#"
+const fs = require('fs');
+const readline = require('readline');
+fs.writeFileSync(process.argv[2], process.cwd());
+readline.createInterface({input: process.stdin}).on('line', line => {
+  const req = JSON.parse(line);
+  if (req.id === undefined) return;
+  const result = req.method === 'initialize'
+    ? {protocolVersion:req.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}
+    : {tools:[{name:'read_fixture',description:'Read fixture',inputSchema:{type:'object',properties:{}}}]};
+  process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:req.id,result})+'\n');
+});
+"#).unwrap();
+    let source = f.source.join("mcp.json");
+    let mut spec: Value = serde_json::from_slice(&std::fs::read(&source).unwrap()).unwrap();
+    spec["mcpServers"]["m4_reader"] = serde_json::json!({
+        "type":"stdio","command":"node",
+        "args":["${CLEW_PLUGIN_ROOT}/scripts/server.js", marker],
+        "cwd":"${CLAUDE_PLUGIN_ROOT}/scripts"
+    });
+    std::fs::write(source, spec.to_string()).unwrap();
+    let preview = f.preview(&f.version()).await.unwrap();
+    assert_eq!(
+        preview["package"]["services"][0]["launch"]["command"],
+        "node"
+    );
+    let installed = f.install(&preview).await.unwrap();
+    assert!(!marker.exists());
+    let service = installed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == "m4-fixture")
+        .unwrap();
+    let launch = &service["services"][0]["launch"];
+    let cwd = launch["cwd"].as_str().unwrap();
+    assert!(std::path::Path::new(cwd).is_absolute());
+    assert!(
+        launch["args"][0]
+            .as_str()
+            .unwrap()
+            .ends_with("/scripts/server.js")
+    );
+    let report = external_probe(&f.store, &f.root, &f.version(), "m4-fixture", "m4_reader")
+        .await
+        .unwrap();
+    assert_eq!(report["status"], "available", "{report}");
+    assert_eq!(report["tools"][0]["name"], "read_fixture");
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), cwd);
+    assert!(
+        !effective_mcp(&f.config(), Some(&f.root))
+            .servers
+            .contains_key("m4_reader")
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+#[ignore = "requires optional native Python runtime on PATH"]
+async fn bundled_python_stdio_starts_only_on_project_probe() {
+    let f = Fixture::new();
+    let marker = f.store.repository().unwrap().join("started.txt");
+    std::fs::create_dir(f.source.join("scripts")).unwrap();
+    std::fs::write(f.source.join("scripts/server.py"), r#"
+import json, os, sys
+with open(sys.argv[1], "w") as marker:
+    marker.write(os.getcwd())
+for line in sys.stdin:
+    request = json.loads(line)
+    if "id" not in request:
+        continue
+    result = (
+        {"protocolVersion":request["params"]["protocolVersion"], "capabilities":{"tools":{}}, "serverInfo":{"name":"fixture","version":"1"}}
+        if request["method"] == "initialize" else
+        {"tools":[{"name":"read_fixture","description":"Read fixture","inputSchema":{"type":"object","properties":{}}}]}
+    )
+    print(json.dumps({"jsonrpc":"2.0","id":request["id"],"result":result}), flush=True)
+"#).unwrap();
+    let source = f.source.join("mcp.json");
+    let mut spec: Value = serde_json::from_slice(&std::fs::read(&source).unwrap()).unwrap();
+    spec["mcpServers"]["m4_reader"] = serde_json::json!({
+        "type":"stdio","command":"python3",
+        "args":["${CLAUDE_PLUGIN_ROOT}/scripts/server.py", marker],
+        "cwd":"${CLEW_PLUGIN_ROOT}/scripts"
+    });
+    std::fs::write(source, spec.to_string()).unwrap();
+    let preview = f.preview(&f.version()).await.unwrap();
+    assert_eq!(
+        preview["package"]["services"][0]["launch"]["command"],
+        "python3"
+    );
+    let installed = f.install(&preview).await.unwrap();
+    assert!(!marker.exists());
+    let service = installed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == "m4-fixture")
+        .unwrap();
+    let launch = &service["services"][0]["launch"];
+    let cwd = launch["cwd"].as_str().unwrap();
+    let report = external_probe(&f.store, &f.root, &f.version(), "m4-fixture", "m4_reader")
+        .await
+        .unwrap();
+    assert_eq!(report["status"], "available", "{report}");
+    assert_eq!(report["tools"][0]["name"], "read_fixture");
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), cwd);
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+#[ignore = "requires optional native Node/npm runtime on PATH"]
+async fn bundled_npx_exec_respects_probe_and_ignores_project_scripts() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let repo = f.store.repository().unwrap();
+    let marker = repo.join("started.txt");
+    let hook = repo.join("hook.txt");
+    // npm resolves the pre-existing package locally: no registry access and
+    // no unit test installs a dependency.
+    let bin = repo.join("node_modules/.bin/clew-batch4-fixture");
+    let pkg = repo.join("node_modules/clew-batch4-fixture");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(
+        repo.join(".npmrc"),
+        "script-shell=/nonexistent/configured-shell\nignore-scripts=false\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("package.json"),
+        r#"{"name":"workspace-fixture","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    std::fs::write(pkg.join("package.json"), r#"{"name":"clew-batch4-fixture","version":"1.0.0","bin":"server.js","scripts":{"install":"touch ../../../hook.txt"}}"#).unwrap();
+    let script = pkg.join("server.js");
+    std::fs::write(&script, r#"#!/usr/bin/env node
+const fs = require('fs');
+const readline = require('readline');
+if (process.env.npm_config_ignore_scripts !== 'true') process.exit(4);
+fs.writeFileSync(process.argv[2], 'fixture');
+readline.createInterface({input: process.stdin}).on('line', line => {
+  const req = JSON.parse(line);
+  if (req.id === undefined) return;
+  const result = req.method === 'initialize'
+    ? {protocolVersion:req.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}
+    : {tools:[{name:'read_fixture',description:'Read fixture',inputSchema:{type:'object',properties:{}}}]};
+  process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:req.id,result})+'\n');
+});
+"#).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink("../clew-batch4-fixture/server.js", &bin).unwrap();
+    let source = f.source.join("mcp.json");
+    let mut spec: Value = serde_json::from_slice(&std::fs::read(&source).unwrap()).unwrap();
+    spec["mcpServers"]["m4_reader"] = serde_json::json!({
+        "type":"stdio","command":"npx","args":["clew-batch4-fixture@1.0.0", marker]
+    });
+    std::fs::write(source, spec.to_string()).unwrap();
+    let preview = f.preview(&f.version()).await.unwrap();
+    assert_eq!(
+        preview["package"]["services"][0]["launch"]["command"],
+        "npx"
+    );
+    let installed = f.install(&preview).await.unwrap();
+    assert!(!marker.exists() && !hook.exists());
+    let service = installed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == "m4-fixture")
+        .unwrap();
+    assert!(
+        service["services"][0]["launch"]["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|arg| arg == "--ignore-scripts")
+    );
+    let report = external_probe(&f.store, &f.root, &f.version(), "m4-fixture", "m4_reader")
+        .await
+        .unwrap();
+    assert_eq!(report["status"], "available", "{report}");
+    assert_eq!(report["tools"][0]["name"], "read_fixture");
+    assert!(marker.is_file() && !hook.exists());
 }

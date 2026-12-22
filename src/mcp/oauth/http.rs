@@ -36,6 +36,21 @@ pub(in crate::mcp) fn build_resource_client() -> Result<WireClient, OAuthError> 
     WireClient::public(direct).map_err(http_failure)
 }
 
+/// Receive public user-selected HTTPS catalog metadata through the guarded
+/// route without OAuth headers, redirects, or user-info/query credential fields.
+pub(crate) fn public_metadata_url(raw: &str) -> Option<Url> {
+    strict_endpoint(raw)
+        .ok()
+        .filter(|url| url.query().is_none())
+}
+
+pub(crate) async fn fetch_public_metadata(raw: &str) -> Result<Response, OAuthError> {
+    let url = public_metadata_url(raw).ok_or(OAuthError::PolicyDenied)?;
+    Http::new()?
+        .send(Method::GET, &url, Default::default(), Vec::new())
+        .await
+}
+
 impl Http {
     pub(super) fn new() -> Result<Self, OAuthError> {
         Ok(Self {

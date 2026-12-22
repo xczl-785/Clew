@@ -24,7 +24,8 @@ export function compareGithubUpdate(
     current.source?.kind !== "github" ||
     candidate.source?.kind !== "github" ||
     current.source.repository !== candidate.source.repository ||
-    current.source.reference !== candidate.source.reference
+    current.source.reference !== candidate.source.reference ||
+    current.source.subdirectory !== candidate.source.subdirectory
   )
     return "invalid";
   if (current.digest === candidate.digest) return "unchanged";

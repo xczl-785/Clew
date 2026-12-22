@@ -41,11 +41,13 @@ fn transferable(doc: &ConfigFile) -> Result<PortableFile, &'static str> {
                 repository,
                 commit,
                 reference,
+                subdirectory,
             } => PortableSource::Github {
                 repository: repository.clone(),
                 commit: commit.clone(),
                 digest,
                 reference: reference.clone(),
+                subdirectory: subdirectory.clone(),
             },
             ExternalOrigin::Local { .. } => PortableSource::Local { digest },
         };
@@ -82,11 +84,17 @@ fn transferable(doc: &ConfigFile) -> Result<PortableFile, &'static str> {
 fn compatible(old: &ExternalInstall, incoming: &PortableSource) -> bool {
     match (&old.origin, incoming) {
         (
-            ExternalOrigin::Github { repository, .. },
-            PortableSource::Github {
-                repository: other, ..
+            ExternalOrigin::Github {
+                repository,
+                subdirectory,
+                ..
             },
-        ) => repository == other,
+            PortableSource::Github {
+                repository: other,
+                subdirectory: other_path,
+                ..
+            },
+        ) => repository == other && subdirectory == other_path,
         (ExternalOrigin::Local { .. }, PortableSource::Local { digest }) => &old.digest == digest,
         _ => false,
     }
@@ -601,11 +609,13 @@ fn merge_external(
             repository,
             commit,
             reference,
+            subdirectory,
             ..
         } => ExternalOrigin::Github {
             repository,
             commit,
             reference,
+            subdirectory,
         },
         PortableSource::Local { .. } => ExternalOrigin::Local { path: None },
     };
@@ -647,7 +657,7 @@ fn merge_external(
                 }
             }
             if let Some(package) = wanted.package(root, &id) {
-                external::reproject(doc, &id, &wanted, &package);
+                external::reproject(doc, root, &id, &wanted, &package);
             } else {
                 for row in
                     doc.mcp.servers.values_mut().filter(

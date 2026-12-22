@@ -60,7 +60,10 @@ async fn local_reader_independent_skills_and_reviewable_server_capabilities() {
         "policy: {allow_implicit_invocation: true}",
     );
     write(p, "skills/read-data/references/use.md", "Read only");
-    let source = PackageSource::Local { path: p.into() };
+    let source = PackageSource::Local {
+        path: p.into(),
+        subdirectory: None,
+    };
     let data = inspect(&source, false).await.unwrap();
     assert_eq!(data.id, "example.viewer");
     assert_eq!(data.skills[0].name, "read-data");
@@ -175,9 +178,15 @@ async fn authority_secrets_not_admitted_and_relative_stdio_paths_checked() {
         p,
         json!({"reader":{ "type":"streamable-http", "url":"https://example.com/mcp", "headers":{"x-public":"do not display"} }}),
     );
-    let package = inspect(&PackageSource::Local { path: p.into() }, false)
-        .await
-        .unwrap();
+    let package = inspect(
+        &PackageSource::Local {
+            path: p.into(),
+            subdirectory: None,
+        },
+        false,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         package.servers[0].blocked_reason,
         Some(BlockedReason::CustomHeaders)
@@ -282,7 +291,8 @@ async fn restricted_network_never_constructs_a_github_or_registry_fetch() {
         inspect(
             &PackageSource::Github {
                 repository: "https://github.com/demo/inspect".into(),
-                reference: None
+                reference: None,
+                subdirectory: None,
             },
             false
         )
@@ -305,6 +315,7 @@ async fn revocation_between_validation_and_dispatch_prevents_network() {
     let source = PackageSource::Github {
         repository: "https://github.com/demo/inspect".into(),
         reference: None,
+        subdirectory: None,
     };
     assert_eq!(
         inspect_with_network_gate(&source, || checked.fetch_add(1, Ordering::SeqCst) == 0).await,
@@ -361,6 +372,7 @@ async fn github_publisher_v1_really_reads_exact_pinned_package() {
     let source = PackageSource::Github {
         repository: "https://github.com/agentplugins/agent-plugins-example".into(),
         reference: Some(sha.into()),
+        subdirectory: None,
     };
     let package = inspect(&source, true).await.unwrap();
     assert_eq!(package.id, "agent-plugins-example");
@@ -371,6 +383,7 @@ async fn github_publisher_v1_really_reads_exact_pinned_package() {
             repository: "https://github.com/agentplugins/agent-plugins-example".into(),
             commit: sha.into(),
             reference: Some(sha.into()),
+            subdirectory: None,
         }
     );
     assert!(valid_digest(&package.digest));
@@ -563,6 +576,7 @@ async fn github_replay_public_and_private_use_same_verified_snapshot_without_lea
             &client,
             github_parts("lab", "example").unwrap(),
             reference,
+            None,
             &|| true,
             || {
                 grants.fetch_add(1, SeqCst);
@@ -581,7 +595,8 @@ async fn github_replay_public_and_private_use_same_verified_snapshot_without_lea
             PackageOrigin::Github {
                 repository: "https://github.com/lab/example".into(),
                 commit: sha.clone(),
-                reference: (reference != "HEAD").then(|| reference.into())
+                reference: (reference != "HEAD").then(|| reference.into()),
+                subdirectory: None,
             }
         );
         assert_eq!(package.files["plugin.json"], manifest);
@@ -712,4 +727,38 @@ async fn github_passive_head_only_reads_sha_of_tracked_ref_and_never_downloads()
         .unwrap(),
         sha
     );
+}
+
+#[test]
+fn managed_script_intake_is_inert_and_digest_bound() {
+    let root = fixture();
+    let p = root.path();
+    let launch = json!({"fixture":{"type":"stdio","command":"node",
+        "args":["${CLEW_PLUGIN_ROOT}/nested/server.js"],"cwd":"${CLAUDE_PLUGIN_ROOT}/nested"}});
+    mcp(p, launch);
+    write(
+        p,
+        "nested/server.js",
+        "throw new Error('never executed in intake');",
+    );
+    write(
+        p,
+        "nested/package.json",
+        r#"{"scripts":{"install":"false"}}"#,
+    );
+    write(p, "nested/unused.py", "# not a declared asset");
+    let first = parse_package(origin(p), read_local_files(p).unwrap(), false).unwrap();
+    assert!(first.servers[0].stdio.is_some());
+    assert!(first.files.contains_key("nested/server.js"));
+    assert!(!first.files.contains_key("nested/unused.py"));
+    assert!(!first.files.contains_key("nested/package.json"));
+    write(p, "nested/server.js", "// changed bytes");
+    let second = parse_package(origin(p), read_local_files(p).unwrap(), false).unwrap();
+    assert_ne!(first.digest, second.digest);
+    mcp(
+        p,
+        json!({"fixture":{"type":"stdio","command":"node",
+        "args":["${CLEW_PLUGIN_ROOT}/nested/../else.js"]}}),
+    );
+    assert!(matches!(read_local_files(p), Err(IntakeError::UnsafePath)));
 }

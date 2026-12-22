@@ -28,11 +28,15 @@ use std::{
 
 // Authorization of this host operation is independent of command networking.
 // Revoke the current request if the saved configuration changes during intake.
-fn gate_current(store: &ConfigStore, version: &str) -> bool {
+pub(super) fn gate_current(store: &ConfigStore, version: &str) -> bool {
     load(store, Some(version)).is_ok() && store.ensure_writable().is_ok()
 }
 
-fn intake_failure(store: &ConfigStore, version: &str, error: intake::IntakeError) -> &'static str {
+pub(super) fn intake_failure(
+    store: &ConfigStore,
+    version: &str,
+    error: intake::IntakeError,
+) -> &'static str {
     if error == intake::IntakeError::NetworkDenied {
         return load(store, Some(version)).err().unwrap_or("protected_path");
     }
@@ -76,6 +80,7 @@ fn owns(id: &str, row: &McpServerConfig) -> bool {
 }
 
 fn projected(
+    root: &LocalDataRoot,
     id: &str,
     wanted: &ExternalInstall,
     service: &DeclaredServer,
@@ -84,8 +89,19 @@ fn projected(
     if !supports(service) {
         return None;
     }
+    let approved = wanted
+        .granted_tools
+        .get(&service.id)
+        .is_some_and(|names| !names.is_empty())
+        || wanted.granted_denied_tools.contains_key(&service.id);
     let transport = if let Some(config) = &service.stdio {
-        McpTransport::Stdio(config.clone())
+        let config = if approved {
+            clew::mcp::resolve_managed_stdio(config, &external_directory(root, id, &wanted.digest))
+                .ok()?
+        } else {
+            config.clone()
+        };
+        McpTransport::Stdio(config)
     } else if matches!(
         transport,
         McpTransport::StreamableHttp | McpTransport::BearerHttp(_) | McpTransport::OAuthHttp(_)
@@ -120,11 +136,12 @@ pub(crate) fn authority<'a>(
 ) -> Option<&'a McpServerConfig> {
     let wanted = doc.plugins.external.get(id).filter(|w| w.enabled)?;
     let package = wanted.package(root, id)?;
-    authority_for(doc, wanted, &package, server_id)
+    authority_for(doc, root, wanted, &package, server_id)
 }
 
 fn authority_for<'a>(
     doc: &'a ConfigFile,
+    root: &LocalDataRoot,
     wanted: &ExternalInstall,
     package: &Package,
     server_id: &str,
@@ -135,8 +152,16 @@ fn authority_for<'a>(
         .get(server_id)
         .filter(|r| owns(&package.id, r))?;
     let declaration = package.servers.iter().find(|s| s.id == server_id)?;
-    (projected(&package.id, wanted, declaration, row.transport.clone()).as_ref() == Some(row))
-        .then_some(row)
+    (projected(
+        root,
+        &package.id,
+        wanted,
+        declaration,
+        row.transport.clone(),
+    )
+    .as_ref()
+        == Some(row))
+    .then_some(row)
 }
 
 pub(super) fn admit(doc: &ConfigFile, root: &LocalDataRoot, into: &mut clew::mcp::McpConfig) {
@@ -155,7 +180,7 @@ pub(super) fn admit(doc: &ConfigFile, root: &LocalDataRoot, into: &mut clew::mcp
         if let Some(package) = wanted.package(root, id) {
             for server in &package.servers {
                 if let Some(row) =
-                    authority_for(doc, wanted, &package, &server.id).filter(|r| r.enabled)
+                    authority_for(doc, root, wanted, &package, &server.id).filter(|r| r.enabled)
                 {
                     into.servers.insert(server.id.clone(), row.clone());
                 }
@@ -282,6 +307,7 @@ pub(crate) async fn update_status(
                 repository,
                 commit,
                 reference,
+                ..
             } = &saved.origin
             else {
                 return None;
@@ -491,6 +517,7 @@ pub(super) fn settle(
 
 pub(super) fn reproject(
     doc: &mut ConfigFile,
+    root: &LocalDataRoot,
     id: &str,
     wanted: &ExternalInstall,
     package: &Package,
@@ -503,7 +530,7 @@ pub(super) fn reproject(
         let transport = existing
             .filter(|r| service.endpoint.as_deref() == Some(&r.url))
             .map_or(McpTransport::StreamableHttp, |r| r.transport.clone());
-        if let Some(row) = projected(id, wanted, service, transport) {
+        if let Some(row) = projected(root, id, wanted, service, transport) {
             doc.mcp.servers.insert(service.id.clone(), row);
         }
     }
@@ -546,9 +573,9 @@ pub(crate) async fn install(
     let portable_ref = document(&preview_base)?.plugins.external.get(expected_id)
         .filter(|item| !item.materialized && item.digest == expected_digest)
         .and_then(|item| match &item.origin {
-            ExternalOrigin::Github { repository, commit, reference }
-                if matches!(source, PackageSource::Github { repository: requested, reference: Some(wanted) }
-                    if requested == repository && wanted == commit) => Some(reference.clone()),
+            ExternalOrigin::Github { repository, commit, reference, subdirectory }
+                if matches!(source, PackageSource::Github { repository: requested, reference: Some(wanted), subdirectory: requested_path }
+                    if requested == repository && wanted == commit && requested_path == subdirectory) => Some(reference.clone()),
             _ => None,
         });
     if !matches!(source, PackageSource::Local { .. }) {
@@ -657,7 +684,7 @@ pub(crate) async fn install(
             }
         }
     }
-    reproject(&mut next, id, &wanted, &package);
+    reproject(&mut next, root, id, &wanted, &package);
     next.plugins.external.insert(id.clone(), wanted);
     let saved = match save(store, &based, &next) {
         Ok(doc) => doc,
@@ -697,7 +724,7 @@ pub(super) fn edit(
                 .ok_or("plugin_not_installed")?;
             wanted.enabled = matches!(action, Action::Enable);
             if let Some(package) = wanted.package(root, id) {
-                reproject(&mut next, id, &wanted, &package);
+                reproject(&mut next, root, id, &wanted, &package);
             } else {
                 // Broken/missing package does not let any stale saved row stay enabled.
                 for row in next.mcp.servers.values_mut().filter(|r| owns(id, r)) {
@@ -804,7 +831,7 @@ pub(crate) async fn set_tools(
     // Discover-all still requires this proof even when its denylist is empty.
     let report = if selection.needs_probe() {
         Some(
-            mcp_management::check_external(
+            mcp_management::check_external_binding(
                 store,
                 version,
                 id,
@@ -818,14 +845,15 @@ pub(crate) async fn set_tools(
     } else {
         None
     };
-    save_probed_tools(
+    save_probed_tools_with_launch(
         store,
         root,
         version,
         id,
         service_id,
         selection,
-        report.as_ref(),
+        report.as_ref().map(|(report, _)| report),
+        report.as_ref().and_then(|(_, launch)| launch.as_ref()),
     )
 }
 
@@ -851,6 +879,7 @@ pub(super) fn set_probed_tools(
 }
 
 // A proof comes only from the host-side probe above, never from Desktop IPC.
+#[cfg(test)]
 pub(super) fn save_probed_tools(
     store: &ConfigStore,
     root: &LocalDataRoot,
@@ -859,6 +888,21 @@ pub(super) fn save_probed_tools(
     service_id: &str,
     selection: ToolSelection,
     report: Option<&clew::mcp::McpProbeReport>,
+) -> Reply {
+    save_probed_tools_with_launch(
+        store, root, version, id, service_id, selection, report, None,
+    )
+}
+
+fn save_probed_tools_with_launch(
+    store: &ConfigStore,
+    root: &LocalDataRoot,
+    version: &str,
+    id: &str,
+    service_id: &str,
+    selection: ToolSelection,
+    report: Option<&clew::mcp::McpProbeReport>,
+    launch: Option<&clew::mcp::McpStdioConfig>,
 ) -> Reply {
     if selection.needs_probe() {
         let report = report.ok_or("plugin_tools_unavailable")?;
@@ -893,7 +937,13 @@ pub(super) fn save_probed_tools(
         }
         ToolSelection::Allow(_) => {}
     }
-    reproject(&mut next, id, &wanted, &package);
+    reproject(&mut next, root, id, &wanted, &package);
+    if let Some(launch) = launch
+        && !matches!(next.mcp.servers.get(service_id).map(|row| &row.transport),
+            Some(McpTransport::Stdio(candidate)) if candidate == launch)
+    {
+        return Err("version_conflict");
+    }
     next.plugins.external.insert(id.into(), wanted);
     let vault = McpAuthVault::system(root, store);
     view(&save(store, &base, &next)?, root, None, &vault)
@@ -1103,7 +1153,24 @@ pub(super) fn items(
         if let Some(p) = &package {
             for s in &p.servers {
                 let mut value = service_document(s);
-                let row = authority_for(doc, wanted, p, &s.id);
+                if let Some(config) = &s.stdio {
+                    match clew::mcp::resolve_managed_stdio(
+                        config,
+                        &external_directory(root, id, &wanted.digest),
+                    ) {
+                        Ok(config) => {
+                            value["launch"] = json!({"command":config.command,"args":config.args,"cwd":config.cwd,"envVars":config.env_vars});
+                        }
+                        Err(error) => {
+                            value["launch"] = Value::Null;
+                            value["launchUnavailable"] = json!(match error {
+                                clew::mcp::McpError::RunnerUnavailable => "mcp_runner_unavailable",
+                                _ => "plugin_unsafe_path",
+                            });
+                        }
+                    }
+                }
+                let row = authority_for(doc, root, wanted, p, &s.id);
                 let auth_mode = match row.map(|r| &r.transport) {
                     Some(McpTransport::OAuthHttp(_)) => "oauth",
                     Some(McpTransport::BearerHttp(_)) => "bearer",

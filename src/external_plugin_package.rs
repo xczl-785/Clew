@@ -13,6 +13,8 @@ use std::{
 };
 use unicode_normalization::UnicodeNormalization;
 
+pub mod catalog;
+
 const MANIFEST: &str = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
 const MCP: &str = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
 const FILE: usize = 64 * 1024;
@@ -25,11 +27,15 @@ const ENTRIES: usize = 128;
 pub enum PackageSource {
     Local {
         path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subdirectory: Option<String>,
     },
     Github {
         repository: String,
         #[serde(default)]
         reference: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subdirectory: Option<String>,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -43,6 +49,8 @@ pub enum PackageOrigin {
         commit: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reference: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subdirectory: Option<String>,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -164,13 +172,31 @@ where
     F: Future<Output = Option<OAuthAccess>> + Send,
 {
     match source {
-        PackageSource::Local { path } => {
+        PackageSource::Local { path, subdirectory } => {
             let path = path.clone();
+            let subdirectory = subdirectory.clone();
             tokio::task::spawn_blocking(move || {
-                let root = local_root(&path)?;
+                let anchor = local_root(&path)?;
+                let mut root = anchor.clone();
+                if let Some(relative) = subdirectory.as_deref() {
+                    if !valid_subdirectory(&relative) {
+                        return Err(IntakeError::UnsafePath);
+                    }
+                    for part in relative.split('/') {
+                        root.push(part);
+                        let meta = fs::symlink_metadata(&root)
+                            .map_err(|_| IntakeError::LocalUnavailable)?;
+                        if !meta.is_dir() || is_link(&meta) {
+                            return Err(IntakeError::UnsafePath);
+                        }
+                    }
+                    if !crate::plugins::is_direct(&root) {
+                        return Err(IntakeError::UnsafePath);
+                    }
+                }
                 parse_package(
                     PackageOrigin::Local { path: root.clone() },
-                    read_local_files(&root)?,
+                    read_local_files_under(&root, &anchor, subdirectory.as_deref())?,
                     false,
                 )
             })
@@ -180,12 +206,25 @@ where
         PackageSource::Github {
             repository,
             reference,
+            subdirectory,
         } => {
+            if subdirectory
+                .as_deref()
+                .is_some_and(|path| !valid_subdirectory(path))
+            {
+                return Err(IntakeError::UnsafePath);
+            }
             network_gate(network_allowed())?;
             let (repository, reference) = github_source(repository, reference.as_deref())?;
             tokio::time::timeout(
                 Duration::from_secs(40),
-                github_package(repository, &reference, &network_allowed, access),
+                github_package(
+                    repository,
+                    &reference,
+                    subdirectory.as_deref(),
+                    &network_allowed,
+                    access,
+                ),
             )
             .await
             .map_err(|_| IntakeError::FetchTimeout)?
@@ -488,13 +527,13 @@ struct GitCommitData {
 struct GitSha {
     sha: String,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct GitTree {
     sha: String,
     truncated: bool,
     tree: Vec<GitEntry>,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct GitEntry {
     path: String,
     mode: String,
@@ -679,6 +718,7 @@ where
 async fn github_package<A, F>(
     repo: GithubRepository,
     reference: &str,
+    subdirectory: Option<&str>,
     network_allowed: &(impl Fn() -> bool + Sync),
     access: A,
 ) -> Result<Package, IntakeError>
@@ -688,13 +728,23 @@ where
 {
     let client = github_client()?;
     let send = |request| async { client.execute(request).await.map_err(fetch_error) };
-    github_package_with(&client, repo, reference, network_allowed, access, &send).await
+    github_package_with(
+        &client,
+        repo,
+        reference,
+        subdirectory,
+        network_allowed,
+        access,
+        &send,
+    )
+    .await
 }
 
 async fn github_package_with<A, F, S, R>(
     client: &Client,
     repo: GithubRepository,
     reference: &str,
+    subdirectory: Option<&str>,
     network_allowed: &(impl Fn() -> bool + Sync),
     access: A,
     send: &S,
@@ -707,31 +757,46 @@ where
 {
     let (resolved, grant) =
         github_commit(client, &repo, reference, network_allowed, access, send).await?;
-    let mut url = repo.api(&["git", "trees", &resolved.commit.tree.sha]);
-    url.query_pairs_mut().append_pair("recursive", "1");
-    let response = github_api_request(
+    let mut tree_sha = resolved.commit.tree.sha;
+    if let Some(path) = subdirectory {
+        for component in path.split('/') {
+            let tree = github_tree(
+                client,
+                &repo,
+                &tree_sha,
+                false,
+                grant.as_ref(),
+                network_allowed,
+                send,
+            )
+            .await?;
+            tree_sha = tree
+                .tree
+                .into_iter()
+                .find(|entry| {
+                    entry.path == component
+                        && entry.mode == "040000"
+                        && entry.kind == "tree"
+                        && valid_commit(&entry.sha)
+                })
+                .ok_or(IntakeError::UnsafePath)?
+                .sha;
+        }
+    }
+    let tree = github_tree(
         client,
-        url,
+        &repo,
+        &tree_sha,
+        true,
         grant.as_ref(),
-        GITHUB_JSON,
         network_allowed,
         send,
     )
     .await?;
-    if grant.is_some() {
-        authenticated_status(response.status())?;
-    } else {
-        accept_fetch_status(response.status())?;
-    }
-    let tree: GitTree = serde_json::from_slice(&bounded_body(response, 2 * 1024 * 1024).await?)
-        .map_err(|_| IntakeError::FetchFailed)?;
-    if tree.sha != resolved.commit.tree.sha {
-        return Err(IntakeError::SourceChanged);
-    }
-    let entries = selected_git_entries(tree)?;
+    let entries = selected_git_entries(tree.clone())?;
     let commit = resolved.sha;
     // Requests target immutable blobs from the resolved tree, with no checkout, scripts, or hooks.
-    let downloads = futures::stream::iter(entries.into_iter().map(|entry| {
+    let download = |entry: GitEntry| {
         let (repo, commit, grant) = (&repo, &commit, &grant);
         async move {
             let size = entry.size.ok_or(IntakeError::InvalidPackage)?;
@@ -749,7 +814,13 @@ where
                 bounded_body(response, size).await?
             } else {
                 network_gate(network_allowed())?;
-                let url = repo.raw(commit, entry.path.split('/'));
+                let url = repo.raw(
+                    commit,
+                    subdirectory
+                        .into_iter()
+                        .flat_map(|path| path.split('/'))
+                        .chain(entry.path.split('/')),
+                );
                 let response = send(client.get(url).build().map_err(fetch_error)?).await?;
                 accept_fetch_status(response.status())?;
                 bounded_body(response, size).await?
@@ -759,19 +830,95 @@ where
             }
             Ok((entry.path, data))
         }
-    }));
+    };
     use futures::{StreamExt, TryStreamExt};
-    let files = downloads.buffer_unordered(6).try_collect().await?;
+    let mut files: BTreeMap<String, Vec<u8>> =
+        futures::stream::iter(entries.into_iter().map(&download))
+            .buffer_unordered(6)
+            .try_collect()
+            .await?;
+    let paths = referenced_scripts(files.get("mcp.json").map(Vec::as_slice))?;
+    if !paths.is_empty() {
+        let mut total = files.values().map(Vec::len).sum();
+        let mut selected = Vec::new();
+        for path in &paths {
+            let same: Vec<_> = tree
+                .tree
+                .iter()
+                .filter(|entry| entry.path.eq_ignore_ascii_case(path))
+                .collect();
+            match same.as_slice() {
+                [entry]
+                    if entry.path == *path
+                        && matches!(entry.mode.as_str(), "100644" | "100755")
+                        && entry.kind == "blob"
+                        && valid_commit(&entry.sha) =>
+                {
+                    check_size(
+                        path,
+                        entry.size.ok_or(IntakeError::InvalidPackage)?,
+                        &mut total,
+                    )?;
+                    selected.push((*entry).clone());
+                }
+                _ => return Err(IntakeError::UnsafePath),
+            }
+        }
+        if selected.len() + files.len() > ENTRIES {
+            return Err(IntakeError::PackageTooLarge);
+        }
+        let scripts: BTreeMap<String, Vec<u8>> =
+            futures::stream::iter(selected.into_iter().map(download))
+                .buffer_unordered(6)
+                .try_collect()
+                .await?;
+        files.extend(scripts);
+    }
     parse_package(
         PackageOrigin::Github {
             repository: repo.canonical(),
             commit,
             reference: (reference != "HEAD").then(|| reference.to_owned()),
+            subdirectory: subdirectory.map(str::to_owned),
         },
         files,
         false,
     )
 }
+async fn github_tree<S, R>(
+    client: &Client,
+    repo: &GithubRepository,
+    sha: &str,
+    recursive: bool,
+    grant: Option<&OAuthAccess>,
+    allowed: &(impl Fn() -> bool + Sync),
+    send: &S,
+) -> Result<GitTree, IntakeError>
+where
+    S: Fn(Request) -> R + Sync,
+    R: Future<Output = Result<Response, IntakeError>>,
+{
+    let mut url = repo.api(&["git", "trees", sha]);
+    if recursive {
+        url.query_pairs_mut().append_pair("recursive", "1");
+    }
+    let response = github_api_request(client, url, grant, GITHUB_JSON, allowed, send).await?;
+    if grant.is_some() {
+        authenticated_status(response.status())?;
+    } else {
+        accept_fetch_status(response.status())?;
+    }
+    let tree: GitTree = serde_json::from_slice(&bounded_body(response, 2 * 1024 * 1024).await?)
+        .map_err(|_| IntakeError::FetchFailed)?;
+    if tree.sha != sha {
+        return Err(IntakeError::SourceChanged);
+    }
+    if tree.truncated {
+        return Err(IntakeError::PackageTooLarge);
+    }
+    Ok(tree)
+}
+
 fn selected_git_entries(tree: GitTree) -> Result<Vec<GitEntry>, IntakeError> {
     if tree.truncated {
         return Err(IntakeError::PackageTooLarge);
@@ -780,14 +927,17 @@ fn selected_git_entries(tree: GitTree) -> Result<Vec<GitEntry>, IntakeError> {
     let mut total = 0;
     let mut selected = Vec::new();
     for entry in tree.tree {
-        if !relevant(&entry.path) {
+        if !relevant(&entry.path) || script_file(&entry.path) {
             continue;
         }
         validate_relative(&entry.path)?;
         count_path(&mut names, &entry.path)?;
         if entry.mode == "040000"
             && entry.kind == "tree"
-            && (entry.path == "skills" || entry.path.starts_with("skills/"))
+            && (entry.path == "skills"
+                || entry.path.starts_with("skills/")
+                || entry.path == "scripts"
+                || entry.path.starts_with("scripts/"))
         {
             continue;
         }
@@ -853,6 +1003,17 @@ fn relevant(path: &str) -> bool {
         || lower == "skills"
         || lower.starts_with("skills/")
 }
+fn script_file(path: &str) -> bool {
+    [".js", ".mjs", ".cjs", ".py"]
+        .iter()
+        .any(|ext| path.ends_with(ext))
+}
+pub(crate) fn valid_managed_path(path: &str) -> bool {
+    !path.contains("${")
+        && path.len() <= 512
+        && path.split('/').count() <= 10
+        && path.split('/').all(portable_segment)
+}
 fn portable_segment(part: &str) -> bool {
     if part.is_empty()
         || part.len() > 120
@@ -882,15 +1043,18 @@ fn portable_segment(part: &str) -> bool {
         })
     })
 }
+pub fn valid_subdirectory(path: &str) -> bool {
+    path.len() <= 512 && path.split('/').count() <= 10 && path.split('/').all(portable_segment)
+}
 fn validate_relative(path: &str) -> Result<(), IntakeError> {
     let parts: Vec<_> = path.split('/').collect();
     if path.len() > 512
         || parts.len() > 10
         || parts.iter().any(|part| !portable_segment(part))
-        || !matches!(
+        || (!matches!(
             parts.first().copied(),
-            Some("plugin.json" | "mcp.json" | "skills")
-        )
+            Some("plugin.json" | "mcp.json" | "skills" | "scripts")
+        ) && !script_file(path))
     {
         Err(IntakeError::UnsafePath)
     } else {
@@ -940,6 +1104,21 @@ fn check_size(path: &str, size: usize, total: &mut usize) -> Result<(), IntakeEr
     Ok(())
 }
 fn read_local_files(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, IntakeError> {
+    read_local_files_under(root, root, None)
+}
+
+fn read_local_files_under(
+    root: &Path,
+    anchor: &Path,
+    subdirectory: Option<&str>,
+) -> Result<BTreeMap<String, Vec<u8>>, IntakeError> {
+    // For catalog entries use the accepted marketplace directory as the open
+    // anchor, not merely a prior canonicalization of the selected child path.
+    let open = |relative: &str| match subdirectory {
+        Some(prefix) => open_local(anchor, &format!("{prefix}/{relative}")),
+        None => open_local(anchor, relative),
+    };
+
     let mut found = BTreeMap::new();
     let mut seen = BTreeSet::new();
     let mut total = 0;
@@ -965,7 +1144,7 @@ fn read_local_files(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, IntakeErro
             } else {
                 format!("{folder}/{name}")
             };
-            if !relevant(&relative) {
+            if !relevant(&relative) || script_file(&relative) {
                 continue;
             }
             validate_relative(&relative)?;
@@ -988,7 +1167,7 @@ fn read_local_files(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, IntakeErro
             if !retain_file(&relative)? {
                 continue;
             }
-            let file = open_local(root, &relative)?;
+            let file = open(&relative)?;
             let actual = file.metadata().map_err(|_| IntakeError::LocalUnavailable)?;
             #[cfg(unix)]
             {
@@ -1011,6 +1190,32 @@ fn read_local_files(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, IntakeErro
             }
             found.insert(relative, bytes);
         }
+    }
+    let paths = referenced_scripts(found.get("mcp.json").map(Vec::as_slice))?;
+    for relative in paths {
+        count_path(&mut seen, &relative)?;
+        let file = open(&relative)?;
+        let metadata = file.metadata().map_err(|_| IntakeError::LocalUnavailable)?;
+        if !metadata.is_file() || is_link(&metadata) {
+            return Err(IntakeError::UnsafePath);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if metadata.nlink() != 1 {
+                return Err(IntakeError::UnsafePath);
+            }
+        }
+        let size = usize::try_from(metadata.len()).map_err(|_| IntakeError::PackageTooLarge)?;
+        check_size(&relative, size, &mut total)?;
+        let mut bytes = Vec::new();
+        file.take(metadata.len() + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| IntakeError::LocalUnavailable)?;
+        if bytes.len() != size {
+            return Err(IntakeError::SourceChanged);
+        }
+        found.insert(relative, bytes);
     }
     Ok(found)
 }
@@ -1237,6 +1442,36 @@ fn declared_server(id: String, server: Server) -> Result<DeclaredServer, IntakeE
         },
     })
 }
+fn referenced_scripts(mcp: Option<&[u8]>) -> Result<BTreeSet<String>, IntakeError> {
+    let Some(data) = mcp else {
+        return Ok(BTreeSet::new());
+    };
+    let mcp: Mcp = strict_json(data, IntakeError::InvalidPackage)?;
+    let mut out = BTreeSet::new();
+    for server in mcp.servers.into_values() {
+        if let Server::Stdio {
+            command,
+            args,
+            env,
+            cwd,
+        } = server
+            && let Some(config) = declared_stdio(command, args, env, cwd)?
+        {
+            out.extend(
+                config
+                    .args
+                    .iter()
+                    .filter_map(|arg| {
+                        crate::mcp::plugin_runner::root_argument(arg).map(|(_, path)| path)
+                    })
+                    .filter(|path| script_file(path))
+                    .map(str::to_owned),
+            );
+        }
+    }
+    Ok(out)
+}
+
 fn declared_stdio(
     command: String,
     args: Vec<String>,
@@ -1246,15 +1481,17 @@ fn declared_stdio(
     if let Some(relative) = command.strip_prefix("./") {
         validate_stdio_path(relative)?;
     }
-    if command.contains("${")
-        || args.iter().any(|arg| arg.contains("${"))
-        || cwd.as_ref().is_some_and(|dir| dir.contains("${"))
-        || env.iter().any(|(name, value)| {
-            name.eq_ignore_ascii_case("PLUGIN_ROOT")
-                || name.eq_ignore_ascii_case("PLUGIN_DATA")
-                || value != &format!("${{{name}}}")
-        })
-    {
+    use crate::mcp::plugin_runner::root_argument;
+    if args.iter().chain(cwd.iter()).any(|arg| {
+        arg.contains("${CLEW_PLUGIN_ROOT}") || arg.contains("${CLAUDE_PLUGIN_ROOT}")
+    } && root_argument(arg).is_none()) {
+        return Err(IntakeError::UnsafePath);
+    }
+    if env.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("PLUGIN_ROOT")
+            || name.eq_ignore_ascii_case("PLUGIN_DATA")
+            || value != &format!("${{{name}}}")
+    }) {
         return Ok(None);
     }
     let cwd = match cwd.as_deref() {
@@ -1267,8 +1504,12 @@ fn declared_stdio(
         args,
         cwd,
         env_vars: env.into_keys().collect(),
+        managed: None,
     };
-    Ok(config.validate().is_ok().then_some(config))
+    Ok(config
+        .validate_external_declaration()
+        .is_ok()
+        .then_some(config))
 }
 fn validate_stdio_path(relative: &str) -> Result<(), IntakeError> {
     if relative.len() > 512 || relative.split('/').any(|x| !portable_segment(x)) {
@@ -1403,7 +1644,20 @@ fn parse_package(
             }
         }
     }
+    let script_paths: BTreeSet<&str> = servers
+        .iter()
+        .filter_map(|server| server.stdio.as_ref())
+        .flat_map(|stdio| stdio.args.iter())
+        .filter_map(|arg| crate::mcp::plugin_runner::root_argument(arg).map(|(_, path)| path))
+        .filter(|path| script_file(path))
+        .collect();
+    if script_paths.iter().any(|path| !files.contains_key(*path)) {
+        return Err(IntakeError::InvalidPackage);
+    }
     files.retain(|p, _| {
+        if script_file(p) {
+            return script_paths.contains(p.as_str());
+        }
         p.strip_prefix("skills/")
             .is_none_or(|rest| rest.split('/').next().is_some_and(|n| names.contains(n)))
     });
@@ -1705,6 +1959,7 @@ mod proxy_tests {
                 &PackageSource::Github {
                     repository: "https://example.invalid/elsewhere/repo".to_owned(),
                     reference: None,
+                    subdirectory: None,
                 },
                 false
             )

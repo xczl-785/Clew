@@ -966,6 +966,7 @@ mod native {
         network: NetworkMode,
     ) -> Result<crate::restricted_execution::ExecutionRequest, McpError> {
         let config = crate::mcp::McpStdioConfig {
+            managed: None,
             command: receipt
                 .executable
                 .to_str()

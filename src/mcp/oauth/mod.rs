@@ -9,6 +9,7 @@ mod tokens;
 
 pub(super) use discovery::{has_bearer_challenge, insufficient_scope};
 pub(super) use http::{PublicDnsFailure, build_resource_client, strict_endpoint};
+pub(crate) use http::{fetch_public_metadata, public_metadata_url};
 
 use super::McpServerConfig;
 use crate::TurnCancellation;

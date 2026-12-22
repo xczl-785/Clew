@@ -791,3 +791,46 @@
 .clew-plugin-technical .clew-plugin-tools {
   padding: 0;
 }
+
+.clew-marketplace {
+  display: grid;
+  gap: 16px;
+}
+
+.clew-marketplace > button {
+  justify-self: start;
+}
+
+.clew-marketplace-controls,
+.clew-marketplace-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.clew-marketplace-controls input {
+  flex: 1 1 240px;
+}
+
+.clew-marketplace-controls input,
+.clew-marketplace-controls select,
+.clew-marketplace-search {
+  min-width: 0;
+  padding: 8px 10px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--border, currentColor);
+  border-radius: 6px;
+}
+
+.clew-marketplace-row > :first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.clew-marketplace-entry {
+  padding: 10px 0;
+}

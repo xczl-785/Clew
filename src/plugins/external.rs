@@ -19,6 +19,8 @@ pub enum ExternalOrigin {
         commit: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reference: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subdirectory: Option<String>,
     },
     Local {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -32,10 +34,12 @@ impl ExternalOrigin {
                 repository,
                 commit,
                 reference,
+                subdirectory,
             } => Self::Github {
                 repository: repository.clone(),
                 commit: commit.clone(),
                 reference: reference.clone(),
+                subdirectory: subdirectory.clone(),
             },
             PackageOrigin::Local { path } => Self::Local {
                 path: Some(path.clone()),
@@ -49,10 +53,12 @@ impl ExternalOrigin {
                 repository,
                 commit,
                 reference,
+                subdirectory,
             } => PackageOrigin::Github {
                 repository: repository.clone(),
                 commit: commit.clone(),
                 reference: reference.clone(),
+                subdirectory: subdirectory.clone(),
             },
             Self::Local { path } => PackageOrigin::Local {
                 path: path.clone()?,
@@ -74,7 +80,18 @@ impl ExternalOrigin {
 
     pub fn same_publisher(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Github { repository: a, .. }, Self::Github { repository: b, .. }) => a == b,
+            (
+                Self::Github {
+                    repository: a,
+                    subdirectory: pa,
+                    ..
+                },
+                Self::Github {
+                    repository: b,
+                    subdirectory: pb,
+                    ..
+                },
+            ) => a == b && pa == pb,
             (Self::Local { path: a }, Self::Local { path: b }) => a == b,
             _ => false,
         }
@@ -109,7 +126,13 @@ impl ExternalInstall {
                 repository,
                 commit,
                 reference,
-            } => ExternalOrigin::valid_github_lock(repository, commit, reference.as_deref()),
+                subdirectory,
+            } => {
+                ExternalOrigin::valid_github_lock(repository, commit, reference.as_deref())
+                    && subdirectory
+                        .as_deref()
+                        .is_none_or(crate::external_plugin_package::valid_subdirectory)
+            }
             ExternalOrigin::Local { path } => path
                 .as_ref()
                 .is_none_or(|p| p.is_absolute() && p.as_os_str().len() <= 4096),

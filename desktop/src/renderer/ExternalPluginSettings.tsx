@@ -123,6 +123,9 @@ export function PackageFacts({ item }: { item: PackageInfo }) {
               {source.kind === "github" && source.reference && (
                 <code>{source.reference}</code>
               )}
+              {source.kind === "github" && source.subdirectory && (
+                <code>{source.subdirectory}</code>
+              )}
             </Labeled>
             <Labeled
               label={st(source.kind === "github" ? "锁定提交" : "内容摘要")}
@@ -568,6 +571,13 @@ export function TransferPlugins({
                           <>
                             {" · "}
                             <code>{row.desired.source.reference}</code>
+                          </>
+                        )}
+                      {row.desired.source.kind === "github" &&
+                        row.desired.source.subdirectory && (
+                          <>
+                            {" · "}
+                            <code>{row.desired.source.subdirectory}</code>
                           </>
                         )}
                       {" · "}

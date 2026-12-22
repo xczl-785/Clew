@@ -16,6 +16,8 @@ import type {
   PluginGhStatus,
   PluginOptionValue,
   PluginSettings,
+  PluginCatalogSnapshot,
+  PluginCatalogKind,
 } from "../shared";
 import { languageState, useI18n } from "./i18n";
 import { settingsText as st } from "./settings-locales";
@@ -37,6 +39,7 @@ import { ProtectedKeyField } from "./ProtectedKeyField";
 import { Skills } from "./SkillsPanel";
 import { builtinPluginSkillDescription } from "./builtin-plugin-skill-copy";
 import { InstallExternal, TransferPlugins } from "./ExternalPluginSettings";
+import { PluginMarketplace } from "./PluginMarketplace";
 import { ExternalDetails } from "./ExternalPluginDetails";
 import "./extension-settings.css";
 
@@ -1137,10 +1140,13 @@ export function ExtensionSettings({
   const [installedOnly, setInstalledOnly] = useState(false);
   const [retry, setRetry] = useState(0);
   const [workflow, setWorkflow] = useState<
-    "install" | "update" | "import" | "export"
+    "install" | "update" | "import" | "export" | "marketplace"
   >();
   const [externalPreview, setExternalPreview] =
     useState<ExternalInstallPreview>();
+  const [catalog, setCatalog] = useState<PluginCatalogSnapshot>();
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogInstall, setCatalogInstall] = useState(false);
   const [portablePreview, setPortablePreview] = useState<PluginImportPreview>();
 
   useEffect(() => {
@@ -1164,6 +1170,34 @@ export function ExtensionSettings({
   }, [api, retry]);
 
   const version = state?.version;
+  useEffect(() => {
+    if (workflow !== "marketplace" || !version) return;
+    let active = true;
+    setCatalogLoading(true);
+    void api
+      .pluginsCatalogList()
+      .then(async (result) => {
+        const settings =
+          result.version === version ? undefined : await api.pluginsSettings();
+        return { result, settings };
+      })
+      .then(
+        ({ result, settings }) => {
+          if (!active) return;
+          setCatalog(result);
+          if (settings) setState(settings);
+          setCatalogLoading(false);
+        },
+        () => {
+          if (!active) return;
+          setError(st("无法读取插件目录。"));
+          setCatalogLoading(false);
+        },
+      );
+    return () => {
+      active = false;
+    };
+  }, [api, version, workflow]);
   useEffect(() => {
     if (tab !== "plugins" || !version) return;
     let active = true;
@@ -1211,6 +1245,13 @@ export function ExtensionSettings({
   }
   function closeDetail() {
     if (busy.current || childBusy) return;
+    if (workflow === "install" && catalogInstall) {
+      setCatalogInstall(false);
+      setWorkflow("marketplace");
+      setExternalPreview(undefined);
+      setError("");
+      return;
+    }
     if (workflow === "update") {
       setWorkflow(undefined);
       setExternalPreview(undefined);
@@ -1268,7 +1309,7 @@ export function ExtensionSettings({
   }, [selectedId, workflow, childBusy]);
 
   function openWorkflow(
-    next: "install" | "import" | "export",
+    next: "install" | "import" | "export" | "marketplace",
     origin: HTMLElement,
   ) {
     if (busy.current || childBusy) return;
@@ -1278,6 +1319,11 @@ export function ExtensionSettings({
     setSelectedId(undefined);
     selected.current = undefined;
     setWorkflow(next);
+    if (next === "marketplace") {
+      setCatalog(undefined);
+      setCatalogLoading(true);
+    }
+    setCatalogInstall(false);
     setExternalPreview(undefined);
     setPortablePreview(undefined);
     setError("");
@@ -1290,6 +1336,7 @@ export function ExtensionSettings({
     if (code.includes("confirmation_cancelled")) return;
     if (code.includes("version_conflict")) {
       if (workflow === "update") setWorkflow(undefined);
+      if (workflow === "marketplace") setCatalog(undefined);
       setExternalPreview(undefined);
       setPortablePreview(undefined);
       void api.pluginsSettings().then(setState, () => {});
@@ -1304,6 +1351,18 @@ export function ExtensionSettings({
     const copy: [RegExp, string][] = [
       [/oauth_policy_denied/, "无法连接这个服务，请检查地址和访问设置。"],
       [/plugin_review_expired/, "此预览已过期，请重新读取。"],
+      [/plugin_catalog_exists/, "这个市场来源已添加。"],
+      [/plugin_catalog_limit/, "市场来源已达上限。请先移除不需要的来源。"],
+      [
+        /plugin_catalog_missing|plugin_catalog_entry_missing/,
+        "市场来源或条目已变化，请重新打开市场。",
+      ],
+      [
+        /mcp_runner_unavailable/,
+        "找不到插件所需的运行器。请安装对应运行器并检查 PATH。",
+      ],
+      [/plugin_launch_changed/, "启动命令已变化，请重新检查并确认。"],
+      [/plugin_unsafe_path/, "插件脚本或工作目录不在安全的安装目录内。"],
       [/plugin_export_exists/, "文件已存在。请另选一个文件名。"],
       [/plugin_import_too_large/, "JSON 文件超过允许大小。"],
       [/\bmcp_project_required\b/, stdioProjectRequired],
@@ -1361,6 +1420,36 @@ export function ExtensionSettings({
     );
   }
 
+  function manageCatalog(
+    request: (version: string) => Promise<PluginCatalogSnapshot | null>,
+  ) {
+    if (!catalog || catalog.version !== state?.version) return;
+    void runExternal(
+      async () => {
+        const result = await request(catalog.version);
+        if (!result) return null;
+        return { catalog: result, plugins: await api.pluginsSettings() };
+      },
+      (result) => {
+        if (!result) return;
+        setCatalog(result.catalog);
+        setState(result.plugins);
+      },
+    );
+  }
+
+  function startCatalogInstall(id: string, entry: string) {
+    if (!catalog || catalog.version !== state?.version) return;
+    void runExternal(
+      () => api.pluginsCatalogSelect(catalog.version, id, entry),
+      (result) => {
+        setExternalPreview(result);
+        setCatalogInstall(true);
+        setWorkflow("install");
+      },
+    );
+  }
+
   function pickPortable() {
     void runExternal(
       () => api.pluginsPortablePreview(undefined, state!.version),
@@ -1386,6 +1475,7 @@ export function ExtensionSettings({
           "github",
           origin.repository,
           origin.reference,
+          origin.subdirectory,
         ),
       (result) => {
         if (result?.kind !== "package") {
@@ -1661,7 +1751,41 @@ export function ExtensionSettings({
       data-testid="extension-settings"
     >
       {workflow && state ? (
-        workflow === "install" || workflow === "update" ? (
+        workflow === "marketplace" ? (
+          <PluginMarketplace
+            snapshot={catalog?.version === version ? catalog : undefined}
+            pending={pending || catalogLoading}
+            back={closeDetail}
+            retry={() =>
+              void runExternal(
+                async () => {
+                  const result = await api.pluginsCatalogList();
+                  const settings =
+                    result.version === version
+                      ? undefined
+                      : await api.pluginsSettings();
+                  return { result, settings };
+                },
+                ({ result, settings }) => {
+                  setCatalog(result);
+                  if (settings) setState(settings);
+                },
+              )
+            }
+            add={(kind: PluginCatalogKind, url) =>
+              manageCatalog((version) =>
+                api.pluginsCatalogAdd(version, kind, url),
+              )
+            }
+            refresh={(id) =>
+              manageCatalog((version) => api.pluginsCatalogRefresh(version, id))
+            }
+            remove={(id) =>
+              manageCatalog((version) => api.pluginsCatalogRemove(version, id))
+            }
+            install={startCatalogInstall}
+          />
+        ) : workflow === "install" || workflow === "update" ? (
           <InstallExternal
             updating={workflow === "update" ? plugin?.external : undefined}
             preview={externalPreview}
@@ -1692,6 +1816,7 @@ export function ExtensionSettings({
                   setWorkflow(undefined);
                   setExternalPreview(undefined);
                   const id = externalPreview.package.id;
+                  setCatalogInstall(false);
                   if (workflow === "update") {
                     const actual = next.items.find((item) => item.id === id);
                     if (
@@ -1817,6 +1942,12 @@ export function ExtensionSettings({
                       testId="plugin-manage-menu"
                       disabled={pending}
                       actions={[
+                        {
+                          id: "plugin-workflow-marketplace",
+                          label: st("插件市场"),
+                          icon: "folder-open",
+                          run: (origin) => openWorkflow("marketplace", origin),
+                        },
                         {
                           id: "plugin-workflow-install",
                           label: st("安装外部插件"),

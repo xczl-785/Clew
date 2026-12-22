@@ -746,3 +746,139 @@ test("offline update checks are silent, do not steal review tickets and respect 
   assert.equal(requests.at(-1).source.reference, sha);
   assert.equal(f.prompts.length, 1);
 });
+
+test("catalog add uses the chosen local folder; selecting a GitHub subdirectory preserves the reviewed origin and digest", async () => {
+  const requests = [];
+  const confirms = [];
+  const catalog = {
+    id: "test-market",
+    name: "Test marketplace",
+    entries: [
+      {
+        id: "weather-notes",
+        name: "Weather notes",
+        description: "Local forecast notes",
+        source: { secret: "not a renderer field" },
+      },
+    ],
+  };
+  const pkg = {
+    ...data,
+    source: {
+      ...data.source,
+      reference: "release/pinned",
+      subdirectory: "plugins/weather",
+    },
+  };
+  const { handlers } = fixture({
+    confirm: async (...args) => {
+      confirms.push(args);
+      return confirms.length > 1;
+    },
+    query: async (request) => {
+      requests.push(request);
+      if (
+        request.op === "pluginsCatalogList" ||
+        request.op === "pluginsCatalogAdd"
+      )
+        return { version: "rev1", catalogs: [catalog] };
+      if (request.op === "pluginsCatalogSelect")
+        return {
+          version: "rev1",
+          source: {
+            kind: "github",
+            repository: pkg.source.repository,
+            reference: pkg.source.reference,
+            subdirectory: pkg.source.subdirectory,
+          },
+        };
+      if (request.op === "pluginsExternalPreview")
+        return { version: "rev1", package: pkg };
+      if (request.op === "pluginsExternalInstall") return externalState;
+      throw Error("Unexpected operation: " + request.op);
+    },
+  });
+  const list = await handlers.pluginsCatalogList();
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0], { op: "pluginsCatalogList" });
+  assert(!JSON.stringify(list).includes("not a renderer field"));
+  await handlers.pluginsCatalogAdd("rev1", "local");
+  assert.deepEqual(requests[1].source, {
+    kind: "local",
+    path: "/native/selection",
+  });
+  const reviewed = await handlers.pluginsCatalogSelect(
+    "rev1",
+    "test-market",
+    "weather-notes",
+  );
+  assert.equal(reviewed.package.source.subdirectory, "plugins/weather");
+  assert.equal(requests.at(-1).source.reference, "release/pinned");
+  assert.equal(confirms.length, 0);
+  assert.equal(
+    await handlers.pluginsExternalInstall(undefined, reviewed.ticket),
+    null,
+  );
+  assert.equal(requests.at(-1).op, "pluginsExternalPreview");
+  await handlers.pluginsExternalInstall(undefined, reviewed.ticket);
+  assert.deepEqual(requests.at(-1), {
+    op: "pluginsExternalInstall",
+    version: "rev1",
+    source: {
+      kind: "github",
+      repository: pkg.source.repository,
+      reference: sha,
+      subdirectory: "plugins/weather",
+    },
+    expectedDigest: digest,
+    expectedId: pkg.id,
+    trackedReference: "release/pinned",
+  });
+});
+
+test("bundled STDIO detects missing runners or changed launch before starting any program", async () => {
+  const service = {
+    id: "bundled",
+    transport: "stdio",
+    auth: "not_applicable",
+  };
+  const launch = {
+    command: "/opt/bin/node",
+    args: ["/managed/plugin/stdout.cjs"],
+    cwd: "/managed/plugin",
+    envVars: [],
+  };
+  for (const missing of [true, false]) {
+    let snapshots = 0;
+    const { handlers, prompts } = fixture({
+      checkRepo: async () => "/fixture/repo",
+      query: async (request) => {
+        // A launch must never be sent to the Rust sidecar in either case.
+        assert.equal(request.op, "pluginsSettings");
+        const installed = missing
+          ? { ...service, launchUnavailable: "mcp_runner_unavailable" }
+          : {
+              ...service,
+              launch:
+                snapshots++ === 0
+                  ? launch
+                  : { ...launch, command: "/changed/node" },
+            };
+        return {
+          ...externalState,
+          items: [{ ...externalState.items[0], services: [installed] }],
+        };
+      },
+    });
+    await assert.rejects(
+      handlers.pluginsExternalProbe("project", "rev1", data.id, service.id),
+      missing ? /mcp_runner_unavailable/ : /plugin_launch_changed/,
+    );
+    assert.equal(prompts.length, missing ? 0 : 1);
+    if (!missing)
+      assert.match(
+        prompts[0][2],
+        /\/opt\/bin\/node.*\/managed\/plugin\/stdout\.cjs/s,
+      );
+  }
+});

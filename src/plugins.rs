@@ -255,6 +255,8 @@ impl Cleanup {
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct PluginSettings {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub catalogs: BTreeMap<String, crate::external_plugin_package::catalog::Catalog>,
     pub installed: BTreeMap<String, PluginInstall>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub external: BTreeMap<String, ExternalInstall>,
@@ -266,6 +268,7 @@ impl<'de> Deserialize<'de> for PluginSettings {
         #[derive(Default, Deserialize)]
         #[serde(default, deny_unknown_fields)]
         struct Stored {
+            catalogs: BTreeMap<String, crate::external_plugin_package::catalog::Catalog>,
             installed: BTreeMap<String, PluginInstall>,
             external: BTreeMap<String, ExternalInstall>,
             cleanup: BTreeMap<String, Cleanup>,
@@ -274,6 +277,7 @@ impl<'de> Deserialize<'de> for PluginSettings {
             cleanup_pending: bool,
         }
         let Stored {
+            catalogs,
             installed,
             external,
             mut cleanup,
@@ -293,7 +297,11 @@ impl<'de> Deserialize<'de> for PluginSettings {
         {
             return Err(serde::de::Error::custom("invalid external plugin state"));
         }
+        if !crate::external_plugin_package::catalog::valid_saved(&catalogs) {
+            return Err(serde::de::Error::custom("invalid plugin catalog state"));
+        }
         Ok(Self {
+            catalogs,
             installed,
             external,
             cleanup,
@@ -302,7 +310,10 @@ impl<'de> Deserialize<'de> for PluginSettings {
 }
 impl PluginSettings {
     pub fn is_empty(&self) -> bool {
-        self.installed.is_empty() && self.external.is_empty() && self.cleanup.is_empty()
+        self.catalogs.is_empty()
+            && self.installed.is_empty()
+            && self.external.is_empty()
+            && self.cleanup.is_empty()
     }
     pub fn enabled(&self, id: &str) -> bool {
         self.installed.get(id).is_some_and(|x| x.enabled)

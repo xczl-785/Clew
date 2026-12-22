@@ -6,6 +6,7 @@ import type {
   ExternalProbe,
   ExternalSource,
   ExternalUpdateStatus,
+  PluginCatalogSnapshot,
   PluginImportPreview,
   PluginPortableFacts,
   PluginPortableDetail,
@@ -124,6 +125,10 @@ function hex(value: unknown, lengths: readonly number[]) {
     throw invalid();
   return lock;
 }
+function subdirectory(value: unknown) {
+  // Rust validates traversal and resolves paths against the pinned package root.
+  return text(value, 1024);
+}
 function source(value: unknown): ExternalSource {
   const row = extObject(value);
   if (row.kind === "local")
@@ -137,6 +142,9 @@ function source(value: unknown): ExternalSource {
     repository: repository(row.repository),
     commit: hex(row.commit, [40]),
     ...(row.reference == null ? {} : { reference: text(row.reference, 256) }),
+    ...(row.subdirectory == null
+      ? {}
+      : { subdirectory: subdirectory(row.subdirectory) }),
   };
 }
 
@@ -171,7 +179,8 @@ export function visibleExternalPackage(
           transport === "streamable_http" || transport === "streamable-http";
         const blockedReason = svc.blockedReason
           ? text(svc.blockedReason, 128)
-          : !supported && !(transport === "stdio" && svc.launch)
+          : !supported &&
+              !(transport === "stdio" && (svc.launch || svc.launchUnavailable))
             ? "unsupported_transport"
             : undefined;
         return {
@@ -290,6 +299,9 @@ function portableFacts(value: unknown, id: string): PluginPortableFacts {
               ...(origin.reference == null
                 ? {}
                 : { reference: text(origin.reference, 256) }),
+              ...(origin.subdirectory == null
+                ? {}
+                : { subdirectory: subdirectory(origin.subdirectory) }),
               digest,
             }
           : (() => {
@@ -381,8 +393,13 @@ function portablePrerequisite(value: unknown): PluginPortablePrerequisite {
 
 type InstallArgs = {
   source:
-    | { kind: "local"; path: string }
-    | { kind: "github"; repository: string; reference?: string };
+    | { kind: "local"; path: string; subdirectory?: string }
+    | {
+        kind: "github";
+        repository: string;
+        reference?: string;
+        subdirectory?: string;
+      };
   expectedId: string;
   expectedDigest: string;
   trackedReference?: string;
@@ -481,13 +498,18 @@ export function createExternalPluginHandlers(
     let pinned: InstallArgs["source"];
     if (pkg.source.kind === "local") {
       if (input.kind !== "local" || !pkg.source.path) throw bad();
-      pinned = { kind: "local", path: pkg.source.path };
+      pinned = input.subdirectory
+        ? input
+        : { kind: "local", path: pkg.source.path };
     } else {
       if (input.kind !== "github") throw bad();
       pinned = {
         kind: "github",
         repository: pkg.source.repository,
         reference: pkg.source.commit,
+        ...(pkg.source.subdirectory == null
+          ? {}
+          : { subdirectory: pkg.source.subdirectory }),
       };
     }
     return {
@@ -506,7 +528,10 @@ export function createExternalPluginHandlers(
         title: [
           pkg.name,
           pkg.source.kind === "github"
-            ? pkg.source.repository + " @ " + pkg.source.commit
+            ? pkg.source.repository +
+              " @ " +
+              pkg.source.commit +
+              (pkg.source.subdirectory ? " / " + pkg.source.subdirectory : "")
             : pkg.source.path,
           pkg.digest,
         ]
@@ -536,7 +561,11 @@ export function createExternalPluginHandlers(
       return [
         {
           id: item.id,
-          key: JSON.stringify([source.repository, source.reference]),
+          key: JSON.stringify([
+            source.repository,
+            source.reference,
+            source.subdirectory,
+          ]),
           commit: source.commit,
         },
       ];
@@ -625,13 +654,20 @@ export function createExternalPluginHandlers(
     if (!service) throw invalid();
     if (service.transport !== "stdio") return undefined;
     if (project === undefined) throw Error("mcp_project_required");
-    const item = list(raw.items, null, extObject).find(
-      (row) => row.id === pluginId,
-    );
-    const launch = extObject(
-      list(item?.services, null, extObject).find((row) => row.id === serverId)
-        ?.launch,
-    );
+    function readLaunch(snapshot: Obj) {
+      const item = list(snapshot.items, null, extObject).find(
+        (row) => row.id === pluginId,
+      );
+      const entry = list(item?.services, null, extObject).find(
+        (row) => row.id === serverId,
+      );
+      if (entry?.launchUnavailable === "mcp_runner_unavailable")
+        throw Error("mcp_runner_unavailable");
+      if (entry?.launchUnavailable === "plugin_unsafe_path")
+        throw Error("plugin_unsafe_path");
+      return extObject(entry?.launch);
+    }
+    const launch = readLaunch(raw);
     const id = text(project, 256);
     const repo = await host.checkRepo(id);
     ownerIs(owner);
@@ -640,7 +676,7 @@ export function createExternalPluginHandlers(
       "项目 " + JSON.stringify(repo),
       "程序 " + JSON.stringify(launch.command),
       "参数 " + JSON.stringify(launch.args),
-      "工作目录（相对项目） " + JSON.stringify(launch.cwd ?? "."),
+      "工作目录 " + JSON.stringify(launch.cwd ?? repo),
       "环境变量名 " + JSON.stringify(launch.envVars),
       policy
         ? ("deniedTools" in policy
@@ -658,6 +694,13 @@ export function createExternalPluginHandlers(
     if ((await host.checkRepo(id)) !== repo)
       throw Error("mcp_project_required");
     ownerIs(owner);
+    const currentSnapshot = extObject(
+      await host.query({ op: "pluginsSettings" }),
+    );
+    ownerIs(owner);
+    if (currentSnapshot.version !== version) throw Error("version_conflict");
+    if (JSON.stringify(readLaunch(currentSnapshot)) !== JSON.stringify(launch))
+      throw Error("plugin_launch_changed");
     return repo;
   }
   async function ownedService(
@@ -687,7 +730,139 @@ export function createExternalPluginHandlers(
         cancelled: boolean;
       }
     | undefined;
+  function catalogSnapshot(value: unknown): PluginCatalogSnapshot {
+    const row = extObject(value);
+    return {
+      version: text(row.version, 256),
+      catalogs: unique(
+        list(row.catalogs, 100, (data) => {
+          const catalog = extObject(data);
+          return {
+            id: extId(catalog.id),
+            name: copy(catalog.name, 128),
+            entries: unique(
+              list(catalog.entries, 1000, (data) => {
+                const entry = extObject(data);
+                return {
+                  id: extId(entry.id),
+                  name: copy(entry.name ?? entry.id, 128),
+                  ...(entry.description == null
+                    ? {}
+                    : { description: copy(entry.description, 1024) }),
+                };
+              }),
+              (entry) => entry.id,
+            ),
+          };
+        }),
+        (catalog) => catalog.id,
+      ),
+    };
+  }
+  async function catalogRequest(owner: unknown, request: Obj) {
+    const raw = await host.query(request);
+    ownerIs(owner);
+    return parsed(() => catalogSnapshot(raw));
+  }
   return {
+    pluginsCatalogList(...extra: unknown[]) {
+      if (extra.length) throw invalid();
+      return catalogRequest(host.owner(), { op: "pluginsCatalogList" });
+    },
+    pluginsCatalogAdd(
+      revision: unknown,
+      rawKind: unknown,
+      url?: unknown,
+      ...extra: unknown[]
+    ) {
+      if (extra.length) throw invalid();
+      return run(async (owner) => {
+        const version = text(revision, 256);
+        const kind = enumValue(rawKind, ["github", "local", "https"]);
+        let input: Obj;
+        if (kind === "local") {
+          if (url !== undefined) throw invalid();
+          const path = await host.selectDirectory(owner);
+          if (!path) return null;
+          input = { kind, path };
+        } else {
+          input =
+            kind === "github"
+              ? { kind, repository: repository(url) }
+              : { kind, url: cleanHttps(url) };
+        }
+        ownerIs(owner);
+        return catalogRequest(owner, {
+          op: "pluginsCatalogAdd",
+          version,
+          source: input,
+        });
+      });
+    },
+    pluginsCatalogRefresh(revision: unknown, id: unknown, ...extra: unknown[]) {
+      if (extra.length) throw invalid();
+      return run((owner) =>
+        catalogRequest(owner, {
+          op: "pluginsCatalogRefresh",
+          version: text(revision, 256),
+          catalogId: extId(id),
+        }),
+      );
+    },
+    pluginsCatalogRemove(revision: unknown, id: unknown, ...extra: unknown[]) {
+      if (extra.length) throw invalid();
+      return run((owner) =>
+        catalogRequest(owner, {
+          op: "pluginsCatalogRemove",
+          version: text(revision, 256),
+          catalogId: extId(id),
+        }),
+      );
+    },
+    pluginsCatalogSelect(
+      revision: unknown,
+      id: unknown,
+      entry: unknown,
+      ...extra: unknown[]
+    ) {
+      if (extra.length) throw invalid();
+      return run(async (owner) => {
+        current = undefined;
+        const version = text(revision, 256);
+        const value = await host.query({
+          op: "pluginsCatalogSelect",
+          version,
+          catalogId: extId(id),
+          entryId: extId(entry),
+        });
+        ownerIs(owner);
+        const raw = extObject(versioned(value, version).source);
+        const input: InstallArgs["source"] =
+          raw.kind === "local"
+            ? {
+                kind: "local",
+                path: text(raw.path, 4096),
+                ...(raw.subdirectory == null
+                  ? {}
+                  : { subdirectory: subdirectory(raw.subdirectory) }),
+              }
+            : raw.kind === "github"
+              ? {
+                  kind: "github",
+                  repository: repository(raw.repository),
+                  ...(raw.reference == null
+                    ? {}
+                    : { reference: text(raw.reference, 256) }),
+                  ...(raw.subdirectory == null
+                    ? {}
+                    : { subdirectory: subdirectory(raw.subdirectory) }),
+                }
+              : (() => {
+                  throw bad();
+                })();
+        return preview(owner, version, input);
+      });
+    },
     async pluginsExternalUpdateStatus(revision: unknown, ...extra: unknown[]) {
       if (extra.length) throw invalid();
       const version = text(revision, 256);
@@ -712,9 +887,14 @@ export function createExternalPluginHandlers(
       kind: unknown,
       url?: unknown,
       reference?: unknown,
+      rawSubdirectory?: unknown,
       ...extra: unknown[]
     ) {
-      if (extra.length || (kind !== "github" && reference !== undefined))
+      if (
+        extra.length ||
+        (kind !== "github" &&
+          (reference !== undefined || rawSubdirectory !== undefined))
+      )
         throw invalid();
       return run(async (owner) => {
         current = undefined;
@@ -735,6 +915,9 @@ export function createExternalPluginHandlers(
             ...(reference === undefined
               ? {}
               : { reference: text(reference, 256) }),
+            ...(rawSubdirectory === undefined
+              ? {}
+              : { subdirectory: subdirectory(rawSubdirectory) }),
           });
         const index = cleanHttps(url, [
           "github.com",

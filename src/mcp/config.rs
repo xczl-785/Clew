@@ -160,6 +160,7 @@ pub struct McpStdioConfig {
     pub args: Vec<String>,
     pub cwd: Option<String>,
     pub env_vars: Vec<String>,
+    pub managed: Option<super::ManagedPluginLaunch>,
 }
 
 #[derive(Deserialize)]
@@ -203,6 +204,7 @@ enum ServerInput {
         cwd: Option<String>,
         #[serde(default)]
         env_vars: Vec<String>,
+        managed_plugin_launch: Option<super::ManagedPluginLaunch>,
         #[serde(default)]
         enabled_tools: Option<Vec<String>>,
         denied_tools: Option<Vec<String>>,
@@ -289,6 +291,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 args,
                 cwd,
                 env_vars,
+                managed_plugin_launch,
                 enabled_tools,
                 denied_tools,
                 allow_resources,
@@ -300,6 +303,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                     args,
                     cwd,
                     env_vars,
+                    managed: managed_plugin_launch,
                 }),
                 url: String::new(),
                 denied_tools: discovery_policy::<D::Error>(
@@ -368,6 +372,9 @@ impl Serialize for McpServerConfig {
                 }
                 if !config.env_vars.is_empty() {
                     map.serialize_entry("env_vars", &config.env_vars)?;
+                }
+                if let Some(managed) = &config.managed {
+                    map.serialize_entry("managed_plugin_launch", managed)?;
                 }
             }
         }
@@ -632,6 +639,54 @@ impl std::fmt::Debug for McpStdioConfig {
 
 impl McpStdioConfig {
     pub(crate) fn validate(&self) -> Result<(), McpError> {
+        if self.managed.is_some() {
+            return Err(McpError::InvalidConfig);
+        }
+        self.validate_fields(false, false)
+    }
+
+    pub(crate) fn validate_external_declaration(&self) -> Result<(), McpError> {
+        use super::plugin_runner::{interpreter_name, root_argument, runner, valid_runner_args};
+        if self.managed.is_some()
+            || self.command.contains("${")
+            || self
+                .args
+                .iter()
+                .any(|arg| arg.contains("${") && root_argument(arg).is_none())
+            || self.cwd.as_ref().is_some_and(|cwd| {
+                if cwd.contains("${") {
+                    !matches!(root_argument(cwd), Some(("", _)))
+                } else {
+                    Path::new(cwd).is_absolute()
+                }
+            })
+            || (runner(&self.command).is_some()
+                || self
+                    .args
+                    .iter()
+                    .chain(self.cwd.iter())
+                    .any(|arg| arg.contains("${")))
+                && interpreter_name(Path::new(&self.command))
+                    .is_some_and(|name| !valid_runner_args(name, &self.args))
+        {
+            return Err(McpError::InvalidConfig);
+        }
+        self.validate_fields(runner(&self.command).is_some(), true)
+    }
+
+    fn validate_resolved(&self) -> Result<(), McpError> {
+        let managed = self.managed.as_ref().ok_or(McpError::InvalidConfig)?;
+        if !managed.root.is_absolute()
+            || self.cwd.as_ref().is_some_and(|cwd| {
+                Path::new(cwd).is_absolute() && !Path::new(cwd).starts_with(&managed.root)
+            })
+        {
+            return Err(McpError::InvalidConfig);
+        }
+        self.validate_fields(false, true)
+    }
+
+    fn validate_fields(&self, allow_runner: bool, external: bool) -> Result<(), McpError> {
         let env_names: BTreeSet<_> = self
             .env_vars
             .iter()
@@ -643,7 +698,7 @@ impl McpStdioConfig {
                 }
             })
             .collect();
-        if !literal_path(&self.command, true)
+        if (!allow_runner && !literal_path(&self.command, true))
             || is_shell_launcher(Path::new(&self.command))
             || self.args.len() > 64
             || self.args.iter().map(String::len).sum::<usize>() > 16 * 1024
@@ -651,13 +706,15 @@ impl McpStdioConfig {
                 .args
                 .iter()
                 .any(|arg| arg.contains('\0') || arg.len() > 4096)
-            || self
-                .cwd
-                .as_deref()
-                .is_some_and(|cwd| !literal_path(cwd, false))
+            || self.cwd.as_deref().is_some_and(|cwd| {
+                !literal_path(cwd, false) && !(external && literal_path(cwd, true))
+            })
             || self.env_vars.len() > 32
             || env_names.len() != self.env_vars.len()
-            || self.env_vars.iter().any(|name| !valid_env_name(name))
+            || self.env_vars.iter().any(|name| {
+                !valid_env_name(name)
+                    || (external && super::plugin_runner::reserved_runner_env(name))
+            })
         {
             return Err(McpError::InvalidConfig);
         }
@@ -787,7 +844,17 @@ impl McpServerConfig {
                 if !self.url.is_empty() {
                     return Err(McpError::InvalidConfig);
                 }
-                config.validate()?;
+                if matches!(self.owner, McpOwner::ExternalPlugin(_)) {
+                    if config.managed.is_some() {
+                        config.validate_resolved()?;
+                    } else if !self.enabled {
+                        config.validate_external_declaration()?;
+                    } else {
+                        config.validate()?;
+                    }
+                } else {
+                    config.validate()?;
+                }
                 Target::Stdio(config.clone())
             }
         };

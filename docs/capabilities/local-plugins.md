@@ -199,9 +199,11 @@ directory (including a directory copied from another machine), enter a GitHub
 repository URL optionally pinned to a ref or full commit, or pick an entry from
 a static GitHub registry. The registry is a small JSON file with
 `{"version":1,"plugins":[{"id":"example","repository":"https://github.com/acme/example","reference":"v1"}]}`.
-GitHub package requests do not require a registered project, git, or SSH. The
-repository root is the package; a GitHub `/tree/…` URL names a ref, not a
-monorepo subdirectory. A bare URL follows the default branch; a branch or
+GitHub package requests do not require a registered project, git, or SSH. A direct
+GitHub install uses the repository root; a `/tree/…` URL names a ref, not a
+monorepo subdirectory. A marketplace entry may instead name a relative
+package subdirectory, which is preserved with the reviewed GitHub origin and
+in desired-state export. A bare URL follows the default branch; a branch or
 tag stays attached to that ref. A full 40-character SHA stays pinned. Older
 installs with no recorded ref retain their previous default-branch behavior.
 The preview identifies the tracked ref, resolved commit/content digest,
@@ -229,24 +231,57 @@ manual replacement confirmation, service re-review, and next-session effect
 remain unchanged. There is no automatic package replacement, clone hook,
 dependency installation command, or registry-driven trust.
 
+### Catalog marketplace
+
+In Plugins → Manage → Plugin marketplace, add a GitHub repository, a public
+HTTPS index ending in `.json`, or choose a local directory. GitHub and local
+catalogs look for `.claude-plugin/marketplace.json`, `marketplace.json`, then
+`registry.json`. The supported [Claude marketplace index format](https://code.claude.com/docs/en/plugins/create-marketplace)
+subset points to a plugin directory relative to the catalog repository or
+folder, or to a GitHub repository with an optional ref or full commit. The
+existing Clew static registry entries are also supported. An HTTPS-only index
+can point to GitHub sources; it has no local/repository root for relative
+entries. Unsupported package-source types do not grant executable capability.
+A listing is not support for additional Claude plugin components or hooks.
+
+GitHub catalog reads use the same public-first protected device login and
+fixed host as package reads. Opening the catalog shows the locally saved
+snapshot. Add and Refresh are explicit reads; an unavailable origin leaves
+the previous snapshot intact. Search and Remove are local; removing a
+marketplace does not uninstall its plugins. Selecting an entry opens the
+normal package review and native confirmation and does not establish tool
+or launch approval. Application startup, config reads and history remain
+offline.
+
 Clew accepts the supported subset of the
 [Agent Plugins 1.0.0 format](https://github.com/agentplugins/agent-plugins-spec/blob/main/spec/1.0.0.md):
 a manifest, optional `mcp.json`, and optional Skill directories. External
 Skills are chosen explicitly by the user (such as with `$`), and do not gain
 implicit activation or tool approval from package metadata. Only the accepted
-text snapshot is mounted: no scripts, executable packages, symlink escapes,
-or reading resources that were not part of the accepted snapshot. The Skill
+text snapshot is mounted: an accepted single-file script may be included in
+that snapshot; no symlink escapes or access to resources outside the accepted
+package. Scripts are inert until an approved STDIO launch. The Skill
 can be used even while the plugin's connector has not been configured.
 
-For STDIO, use an absolute path to an already installed program, literal
-non-secret arguments, an optional project-relative working directory and
-optional environment names mapped to themselves (for example `"KEY":"${KEY}"`).
+For STDIO, use an absolute path to an already installed program or a supported
+runner (`npx`, `uvx`, `uv tool run`, `node`, `python` or `python3`). Shell
+wrappers and inline interpreter commands are not accepted. Use separate,
+literal non-secret arguments and optional environment names mapped to
+themselves (for example `"KEY":"${KEY}"`). To reference an installed script
+or directory, use `${CLEW_PLUGIN_ROOT}/relative/path` (or
+`${CLAUDE_PLUGIN_ROOT}`) in an argument or working directory. Paths cannot
+escape the current package. An ordinary relative working directory remains
+project-relative. A missing local runner is reported before launch.
+
 Select a registered project. Test Connection and saving a tool policy that
-admits discovery both launch the program after native confirmation of the project,
-program, arguments, directory and environment names. Tool grants apply across
-projects under each session's own execution permissions. Installation alone
-never launches the program. Reinstall previously blocked packages from source
-to recover declarations omitted by older installations.
+admits discovery launch only after the native confirmation of the project,
+resolved program, argument list, working directory and environment names.
+Tool grants apply across projects under each session's own execution
+permissions. Installation and preview never run a program, download runner
+dependencies, or run hooks. Supported package-runner execution starts only
+after approval; lifecycle scripts and build-from-source hooks are suppressed.
+The app does not manage dependency environments. Reinstall previously blocked
+packages from source to recover declarations omitted by older installations.
 
 Remote services require public HTTPS Streamable HTTP. Legacy SSE and
 unsupported custom headers remain blocked. Authentication requirements

@@ -25,6 +25,7 @@ use std::{
     time::Duration,
 };
 
+pub(crate) mod catalog;
 mod external;
 mod portable;
 pub(crate) use external::{

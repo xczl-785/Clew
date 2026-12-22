@@ -57,6 +57,8 @@ pub(crate) enum PortableSource {
         digest: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reference: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subdirectory: Option<String>,
     },
     Local {
         digest: String,
@@ -137,9 +139,14 @@ impl PortableSource {
                 repository,
                 commit,
                 reference,
+                subdirectory,
                 ..
             } => {
                 ExternalOrigin::valid_github_lock(repository, commit, reference.as_deref())
+                    && subdirectory.as_deref().is_none_or(|path| {
+                        clew::external_plugin_package::valid_subdirectory(path)
+                            && path.split('/').all(|part| !looks_like_credential(part))
+                    })
                     && repository
                         .trim_start_matches("https://github.com/")
                         .split('/')
@@ -362,6 +369,7 @@ mod tests {
             commit: "fc".repeat(20),
             digest: "33".repeat(32),
             reference: None,
+            subdirectory: None,
         }
     }
 
@@ -626,6 +634,7 @@ mod tests {
                         commit: "ba".repeat(20),
                         digest: "af".repeat(32),
                         reference: None,
+                        subdirectory: None,
                     }
                 )]),
                 Err("invalid_external_plugin_source")
@@ -662,6 +671,34 @@ mod tests {
             "x".repeat(201),
         ] {
             draft["plugins"][0]["source"]["reference"] = json!(bad);
+            assert_eq!(decode(&draft), Err("invalid_external_plugin_source"));
+        }
+    }
+
+    #[test]
+    fn github_catalog_subdirectory_round_trips_and_old_files_keep_the_root() {
+        let mut draft = with_one(json!({
+            "kind":"external","id":"demo","enabled":true,"tools":[],
+            "source":{"kind":"github","repository":"https://github.com/org/pkg",
+                "commit":"fc".repeat(20),"digest":"dd".repeat(32)}
+        }));
+        assert!(
+            !decode(&draft)
+                .unwrap()
+                .to_json()
+                .unwrap()
+                .contains("subdirectory")
+        );
+        draft["plugins"][0]["source"]["subdirectory"] = json!("plugins/demo");
+        let wire: Value =
+            serde_json::from_str(&decode(&draft).unwrap().to_json().unwrap()).unwrap();
+        assert_eq!(wire["plugins"][0]["source"]["subdirectory"], "plugins/demo");
+        for path in [
+            "plugins/../demo",
+            "plugins/%2e%2e",
+            "plugins/github_pat_secret",
+        ] {
+            draft["plugins"][0]["source"]["subdirectory"] = json!(path);
             assert_eq!(decode(&draft), Err("invalid_external_plugin_source"));
         }
     }

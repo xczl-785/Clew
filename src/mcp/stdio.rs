@@ -106,7 +106,8 @@ impl StdioConnection {
         }
         // An explicitly saved MCP executable has its own network access.
         // The same project filesystem constraints still apply.
-        let request = prepare_start(config, permissions, NetworkMode::Allow)?;
+        let mut request = prepare_start(config, permissions, NetworkMode::Allow)?;
+        let scratch = runner_scratch(config, permissions, &mut request)?;
         if cancellation.is_cancelled() {
             return Err(McpError::Cancelled);
         }
@@ -146,6 +147,7 @@ impl StdioConnection {
                 state: state_tx,
                 requests: receiver,
                 observe_resource_changes,
+                _runner_scratch: scratch,
             }
             .run(),
         );
@@ -221,6 +223,13 @@ fn path_text(path: &Path) -> Result<String, McpError> {
         .ok_or(McpError::LaunchDenied)
 }
 
+fn same_tree(path: &Path, root: &Path) -> bool {
+    #[cfg(windows)]
+    return dunce::simplified(path).starts_with(dunce::simplified(root));
+    #[cfg(not(windows))]
+    return path.starts_with(root);
+}
+
 pub(super) fn prepare_start(
     config: &McpStdioConfig,
     permissions: &EffectivePermissions,
@@ -240,7 +249,13 @@ pub(super) fn prepare_start(
     let cwd = permissions
         .resolve_cwd(config.cwd.as_deref().map(Path::new))
         .map_err(|_| McpError::LaunchDenied)?;
-    if !cwd.starts_with(workspace) || !permissions.can_read(&cwd) {
+    let installed_cwd = config.managed.as_ref().is_some_and(|managed| {
+        same_tree(&cwd, &managed.root)
+            && crate::plugins::is_direct(&managed.root)
+            && !permissions.can_write_declared(&managed.root)
+            && !permissions.can_write_declared(&cwd)
+    });
+    if !(same_tree(&cwd, workspace) || installed_cwd) || !permissions.can_read(&cwd) {
         return Err(McpError::LaunchDenied);
     }
     let program = Path::new(&config.command);
@@ -254,6 +269,10 @@ pub(super) fn prepare_start(
         return Err(McpError::LaunchDenied);
     }
     if !canonical.is_file()
+        || config.managed.as_ref().is_some_and(|managed| {
+            !crate::plugins::is_direct(program) || same_tree(&canonical, workspace)
+                || same_tree(&canonical, &managed.root)
+        })
         || config::is_shell_launcher(&canonical)
         || !permissions.can_read(program)
         || !permissions.can_read(&canonical)
@@ -263,6 +282,46 @@ pub(super) fn prepare_start(
         // is enabled, beyond the host's process-specific temp directory.
         || (cfg!(target_os = "macos") && permissions.include_temp()
             && ["/private/tmp", "/private/var/tmp"].iter().any(|root| canonical.starts_with(root)))
+    {
+        return Err(McpError::LaunchDenied);
+    }
+    if config.managed.as_ref().and_then(|managed| managed.runtime)
+        == Some(super::PackageRuntime::Npm)
+    {
+        let npm = config
+            .args
+            .first()
+            .map(Path::new)
+            .ok_or(McpError::LaunchDenied)?;
+        if !crate::plugins::is_direct(npm)
+            || same_tree(npm, workspace)
+            || config
+                .managed
+                .as_ref()
+                .is_some_and(|managed| same_tree(npm, &managed.root))
+            || !permissions.can_read(npm)
+            || permissions.can_write_declared(npm)
+        {
+            return Err(McpError::LaunchDenied);
+        }
+    }
+    if config.managed.as_ref().and_then(|managed| managed.runtime)
+        == Some(super::PackageRuntime::Uv)
+        && let Some(python) = config
+            .args
+            .iter()
+            .take_while(|arg| *arg != "--")
+            .skip_while(|arg| *arg != "--python")
+            .nth(1)
+            .map(Path::new)
+        && (!crate::plugins::is_direct(python)
+            || same_tree(python, workspace)
+            || config
+                .managed
+                .as_ref()
+                .is_some_and(|managed| same_tree(python, &managed.root))
+            || !permissions.can_read(python)
+            || permissions.can_write_declared(python))
     {
         return Err(McpError::LaunchDenied);
     }
@@ -319,6 +378,70 @@ pub(super) fn prepare_start(
     })
 }
 
+fn runner_scratch(
+    config: &McpStdioConfig,
+    permissions: &EffectivePermissions,
+    request: &mut ExecutionRequest,
+) -> Result<Option<tempfile::TempDir>, McpError> {
+    let Some(runtime @ (super::PackageRuntime::Npm | super::PackageRuntime::Uv)) =
+        config.managed.as_ref().and_then(|managed| managed.runtime)
+    else {
+        return Ok(None);
+    };
+    let temp = super::plugin_runner::canonical_path(std::env::temp_dir())
+        .map_err(|_| McpError::EnvironmentUnavailable)?;
+    if !permissions.include_temp() || !permissions.can_write_declared(&temp) {
+        return Err(McpError::EnvironmentUnavailable);
+    }
+    let scratch = tempfile::Builder::new()
+        .prefix("clew-stdio-runtime-")
+        .tempdir_in(temp)
+        .map_err(|_| McpError::EnvironmentUnavailable)?;
+    let dir = path_text(scratch.path())?;
+    let Environment::Explicit(environment) = &mut request.environment else {
+        return Err(McpError::EnvironmentUnavailable);
+    };
+    // Only this approved subprocess owns its package cache. No dependency
+    // is fetched as part of plugin preview, install, or update.
+    environment.push(format!("TMPDIR={dir}"));
+    environment.push(format!("TMP={dir}"));
+    environment.push(format!("TEMP={dir}"));
+    match runtime {
+        super::PackageRuntime::Npm => {
+            environment.push(format!("npm_config_cache={dir}"));
+            let config = scratch.path().join("npmrc");
+            std::fs::File::create(&config).map_err(|_| McpError::EnvironmentUnavailable)?;
+            environment.push(format!("npm_config_userconfig={}", path_text(&config)?));
+            let global = scratch.path().join("global-npmrc");
+            std::fs::File::create(&global).map_err(|_| McpError::EnvironmentUnavailable)?;
+            environment.push(format!("npm_config_globalconfig={}", path_text(&global)?));
+            environment.push("npm_config_ignore_scripts=true".into());
+            let program_dir = Path::new(&request.argv[0])
+                .parent()
+                .ok_or(McpError::EnvironmentUnavailable)?;
+            if let Some(path) = environment.iter_mut().find(|s| s.starts_with("PATH=")) {
+                let system = std::env::split_paths(std::ffi::OsStr::new(&path[5..]));
+                let joined =
+                    std::env::join_paths(std::iter::once(program_dir.to_owned()).chain(system))
+                        .map_err(|_| McpError::EnvironmentUnavailable)?;
+                *path = format!(
+                    "PATH={}",
+                    joined.to_str().ok_or(McpError::EnvironmentUnavailable)?
+                );
+            }
+        }
+        super::PackageRuntime::Uv => {
+            environment.push(format!("UV_CACHE_DIR={dir}"));
+            environment.push("UV_NO_BUILD=1".into());
+            environment.push("UV_NO_CONFIG=1".into());
+            environment.push("UV_PYTHON_DOWNLOADS=never".into());
+            environment.push(format!("UV_TOOL_DIR={dir}"));
+        }
+        _ => unreachable!(),
+    }
+    Ok(Some(scratch))
+}
+
 struct Actor {
     execution: StdioExecution,
     stdin: ProtocolPipe,
@@ -328,6 +451,7 @@ struct Actor {
     state: watch::Sender<State>,
     requests: mpsc::Receiver<Request>,
     observe_resource_changes: bool,
+    _runner_scratch: Option<tempfile::TempDir>,
 }
 
 impl Actor {
@@ -341,6 +465,7 @@ impl Actor {
             state,
             mut requests,
             observe_resource_changes,
+            _runner_scratch,
         } = self;
         let drain_stderr = async {
             let mut discard = [0; READ_CHUNK];

@@ -105,6 +105,11 @@ const api: DesktopAPI = {
   renameThread: (...a) => call("renameThread", ...a),
   setPermission: (...a) => call("setPermission", ...a),
   setReasoning: (...a) => call("setReasoning", ...a),
+  pluginsCatalogList: (...a) => call("pluginsCatalogList", ...a),
+  pluginsCatalogAdd: (...a) => call("pluginsCatalogAdd", ...a),
+  pluginsCatalogRefresh: (...a) => call("pluginsCatalogRefresh", ...a),
+  pluginsCatalogRemove: (...a) => call("pluginsCatalogRemove", ...a),
+  pluginsCatalogSelect: (...a) => call("pluginsCatalogSelect", ...a),
   pluginsExternalPreview: (...a) => call("pluginsExternalPreview", ...a),
   pluginsExternalUpdateStatus: (...a) =>
     call("pluginsExternalUpdateStatus", ...a),

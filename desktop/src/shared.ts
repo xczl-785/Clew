@@ -532,8 +532,24 @@ export type GuidedCliSetup = {
 };
 export type ExternalSourceKind = "github" | "registry" | "local";
 export type ExternalSource =
-  | { kind: "github"; repository: string; commit: string; reference?: string }
+  | {
+      kind: "github";
+      repository: string;
+      commit: string;
+      reference?: string;
+      subdirectory?: string;
+    }
   | { kind: "local"; path?: string };
+export type PluginCatalog = {
+  id: string;
+  name: string;
+  entries: { id: string; name: string; description?: string }[];
+};
+export type PluginCatalogSnapshot = {
+  version: string;
+  catalogs: PluginCatalog[];
+};
+export type PluginCatalogKind = "github" | "local" | "https";
 export type ExternalUpdateStatus = {
   id: string;
   commit: string;
@@ -589,6 +605,7 @@ export type PluginPortableFacts = {
         commit: string;
         digest: string;
         reference?: string;
+        subdirectory?: string;
       };
   tools?: {
     serverId: string;
@@ -1119,7 +1136,27 @@ export interface DesktopAPI {
     kind: ExternalSourceKind,
     url?: string,
     reference?: string,
+    subdirectory?: string,
   ): Promise<ExternalInstallPreview | null>;
+  pluginsCatalogList(): Promise<PluginCatalogSnapshot>;
+  pluginsCatalogAdd(
+    version: string,
+    kind: PluginCatalogKind,
+    url?: string,
+  ): Promise<PluginCatalogSnapshot | null>;
+  pluginsCatalogRefresh(
+    version: string,
+    id: string,
+  ): Promise<PluginCatalogSnapshot>;
+  pluginsCatalogRemove(
+    version: string,
+    id: string,
+  ): Promise<PluginCatalogSnapshot>;
+  pluginsCatalogSelect(
+    version: string,
+    id: string,
+    entry: string,
+  ): Promise<ExternalInstallPreview>;
   pluginsExternalUpdateStatus(version: string): Promise<ExternalUpdateStatus[]>;
   pluginsExternalChoose(
     projectId: string | undefined,

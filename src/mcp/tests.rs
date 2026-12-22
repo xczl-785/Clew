@@ -1253,6 +1253,7 @@ async fn repository_free_probe_cannot_launch_stdio_or_guided_cli() {
             "fixture",
             McpOwner::Manual,
             McpTransport::Stdio(McpStdioConfig {
+                managed: None,
                 command: executable.to_str().unwrap().to_owned(),
                 args: Vec::new(),
                 cwd: None,

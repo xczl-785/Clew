@@ -232,6 +232,34 @@ enum Query {
         #[serde(rename = "pluginId")]
         plugin_id: String,
     },
+    PluginsCatalogList {
+        repo: Option<PathBuf>,
+    },
+    PluginsCatalogAdd {
+        repo: Option<PathBuf>,
+        version: String,
+        source: clew::external_plugin_package::catalog::Source,
+    },
+    PluginsCatalogRefresh {
+        repo: Option<PathBuf>,
+        version: String,
+        #[serde(rename = "catalogId")]
+        catalog_id: String,
+    },
+    PluginsCatalogRemove {
+        repo: Option<PathBuf>,
+        version: String,
+        #[serde(rename = "catalogId")]
+        catalog_id: String,
+    },
+    PluginsCatalogSelect {
+        repo: Option<PathBuf>,
+        version: String,
+        #[serde(rename = "catalogId")]
+        catalog_id: String,
+        #[serde(rename = "entryId")]
+        entry_id: String,
+    },
     PluginsExternalRegistry {
         repo: Option<PathBuf>,
         url: String,
@@ -1179,6 +1207,48 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             let store = config_store(root, None)?;
             crate::plugin_management::check(&store, root, &excluded_repos, &version, &plugin_id)
                 .await
+        }
+        Query::PluginsCatalogList { repo } => {
+            let repo = repo.as_deref().map(exact_binding).transpose()?;
+            let store = config_store(root, repo.as_ref().map(RepositoryBinding::root))?;
+            crate::plugin_management::catalog::list(&store)
+        }
+        Query::PluginsCatalogAdd {
+            repo,
+            version,
+            source,
+        } => {
+            let repo = repo.as_deref().map(exact_binding).transpose()?;
+            let store = config_store(root, repo.as_ref().map(RepositoryBinding::root))?;
+            crate::plugin_management::catalog::add(&store, root, &version, &source).await
+        }
+        Query::PluginsCatalogRefresh {
+            repo,
+            version,
+            catalog_id,
+        } => {
+            let repo = repo.as_deref().map(exact_binding).transpose()?;
+            let store = config_store(root, repo.as_ref().map(RepositoryBinding::root))?;
+            crate::plugin_management::catalog::refresh(&store, root, &version, &catalog_id).await
+        }
+        Query::PluginsCatalogRemove {
+            repo,
+            version,
+            catalog_id,
+        } => {
+            let repo = repo.as_deref().map(exact_binding).transpose()?;
+            let store = config_store(root, repo.as_ref().map(RepositoryBinding::root))?;
+            crate::plugin_management::catalog::remove(&store, &version, &catalog_id)
+        }
+        Query::PluginsCatalogSelect {
+            repo,
+            version,
+            catalog_id,
+            entry_id,
+        } => {
+            let repo = repo.as_deref().map(exact_binding).transpose()?;
+            let store = config_store(root, repo.as_ref().map(RepositoryBinding::root))?;
+            crate::plugin_management::catalog::select(&store, &version, &catalog_id, &entry_id)
         }
         Query::PluginsExternalRegistry { repo, url } => {
             let repo = repo.as_deref().map(exact_binding).transpose()?;

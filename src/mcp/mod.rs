@@ -2,6 +2,8 @@
 //! App adapters must authorize discovery and each exact invocation before using this API.
 
 mod config;
+pub(crate) mod plugin_runner;
+pub use plugin_runner::{ManagedPluginLaunch, PackageRuntime, resolve_managed_stdio};
 mod connection;
 mod directory;
 mod guided_cli;
@@ -85,6 +87,7 @@ pub enum McpError {
     LaunchDenied,
     UnsupportedPlatform,
     EnvironmentUnavailable,
+    RunnerUnavailable,
     CleanupUnconfirmed,
     AuthRequired,
     InsufficientScope,
@@ -121,6 +124,7 @@ impl McpError {
             Self::LaunchDenied => "McpLaunchDenied",
             Self::UnsupportedPlatform => "McpUnsupportedPlatform",
             Self::EnvironmentUnavailable => "McpEnvironmentUnavailable",
+            Self::RunnerUnavailable => "McpRunnerUnavailable",
             Self::CleanupUnconfirmed => "McpCleanupUnconfirmed",
             Self::AuthRequired => "McpAuthRequired",
             Self::InsufficientScope => "McpInsufficientScope",

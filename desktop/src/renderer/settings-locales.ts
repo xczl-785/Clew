@@ -452,6 +452,43 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "No MCP services or skills declared.",
     "未宣告 MCP 服務或技能。",
   ],
+  "找不到插件所需的运行器。请安装对应运行器并检查 PATH。": [
+    "Plugin runtime not found. Install it and check PATH.",
+    "找不到外掛程式所需的執行器。請安裝對應執行器並檢查 PATH。",
+  ],
+  "启动命令已变化，请重新检查并确认。": [
+    "The launch command changed. Check it and confirm again.",
+    "啟動命令已變更，請重新檢查並確認。",
+  ],
+  "插件脚本或工作目录不在安全的安装目录内。": [
+    "The plugin script or working folder is outside its managed installation.",
+    "外掛程式指令碼或工作目錄不在受管理的安裝目錄內。",
+  ],
+  "这个市场来源已添加。": [
+    "This marketplace source is already added.",
+    "此市集來源已新增。",
+  ],
+  "市场来源已达上限。请先移除不需要的来源。": [
+    "Marketplace source limit reached. Remove an unused source first.",
+    "市集來源已達上限。請先移除不需要的來源。",
+  ],
+  "市场来源或条目已变化，请重新打开市场。": [
+    "This source or listing changed. Reopen the marketplace.",
+    "市集來源或項目已變更，請重新開啟市集。",
+  ],
+  插件市场: ["Plugin marketplace", "外掛程式市集"],
+  市场来源: ["Marketplace source", "市集來源"],
+  市场地址: ["Marketplace address", "市集網址"],
+  选择市场目录: ["Choose marketplace folder", "選擇市集資料夾"],
+  添加来源: ["Add source", "新增來源"],
+  刷新来源: ["Refresh source", "重新整理來源"],
+  移除来源: ["Remove source", "移除來源"],
+  搜索市场插件: ["Search marketplace plugins", "搜尋市集外掛程式"],
+  "没有匹配的市场插件。": ["No matching plugins.", "沒有相符的市集外掛程式。"],
+  "此市场暂未列出插件。": [
+    "This marketplace lists no plugins.",
+    "此市集尚未列出外掛程式。",
+  ],
   安装外部插件: ["Install external plugin", "安裝外部外掛程式"],
   "先核对来源和声明的能力。预览不会安装插件或启用任何工具。": [
     "Review the source and its capabilities before installation. Preview installs nothing and enables no tools.",
