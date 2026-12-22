@@ -9,6 +9,39 @@ import {
 
 import { ImageDrafts } from "../src/renderer/image-drafts";
 import { createImageDraftOwner } from "../src/renderer/image-draft-owner";
+import {
+  isUserImageSource,
+  userImageExtensions,
+} from "../src/user-image-sources";
+
+test("attachment picker and file hints use the supported source formats", () => {
+  assert.deepEqual(userImageExtensions, [
+    "png",
+    "jpg",
+    "jpeg",
+    "webp",
+    "bmp",
+    "gif",
+  ]);
+  for (const extension of userImageExtensions) {
+    assert.equal(
+      isUserImageSource({
+        type: "",
+        name: `fixture.${extension.toUpperCase()}`,
+      }),
+      true,
+    );
+  }
+  assert.equal(
+    isUserImageSource({ type: "image/webp", name: "clipboard" }),
+    true,
+  );
+  assert.equal(
+    isUserImageSource({ type: "image/svg+xml", name: "file.svg" }),
+    false,
+  );
+});
+
 const image = (key: string, id = key) => ({
   key,
   preview: "data:image/png;base64,AA==",

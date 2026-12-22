@@ -450,9 +450,68 @@ fn decode(raw: &[u8], normalized: bool) -> Result<(Envelope, image::DynamicImage
         }
         let image = DynamicImage::from_decoder(decoder).map_err(|_| ImageError::InvalidImage)?;
         Ok((info, image))
+    } else if !normalized {
+        use image::codecs::{bmp::BmpDecoder, gif::GifDecoder, webp::WebPDecoder};
+        let cursor = std::io::Cursor::new(raw);
+        if raw.starts_with(b"GIF87a") || raw.starts_with(b"GIF89a") {
+            // GifDecoder's ImageDecoder reads just the first displayed frame.
+            decode_source(
+                GifDecoder::new(cursor).map_err(|_| ImageError::InvalidImage)?,
+                "image/gif",
+            )
+        } else if raw.starts_with(b"BM") {
+            decode_source(
+                BmpDecoder::new(cursor).map_err(|_| ImageError::InvalidImage)?,
+                "image/bmp",
+            )
+        } else if raw.starts_with(b"RIFF") && raw.get(8..12) == Some(b"WEBP") {
+            let decoder = WebPDecoder::new(cursor).map_err(|_| ImageError::InvalidImage)?;
+            if decoder.has_animation() {
+                return Err(ImageError::Animated);
+            }
+            decode_source(decoder, "image/webp")
+        } else {
+            Err(ImageError::UnsupportedFormat)
+        }
     } else {
         Err(ImageError::UnsupportedFormat)
     }
+}
+
+fn decode_source(
+    mut decoder: impl image::ImageDecoder,
+    mime: &'static str,
+) -> Result<(Envelope, image::DynamicImage), ImageError> {
+    let (width, height) = decoder.dimensions();
+    check_dimensions(width, height, false)?;
+    let size = decoder.total_bytes();
+    if size == 0 || size > MAX_PIXEL_BYTES {
+        return Err(ImageError::Dimensions);
+    }
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_SOURCE_DIMENSION);
+    limits.max_image_height = Some(MAX_SOURCE_DIMENSION);
+    // GIF may allocate a frame rectangle in addition to the logical screen.
+    limits.max_alloc = Some(MAX_PIXEL_BYTES - size);
+    decoder
+        .set_limits(limits)
+        .map_err(|_| ImageError::Dimensions)?;
+    let orientation = decoder
+        .orientation()
+        .map_err(|_| ImageError::InvalidImage)?;
+    let pixels = image::DynamicImage::from_decoder(decoder).map_err(|error| match error {
+        image::ImageError::Limits(_) => ImageError::Dimensions,
+        _ => ImageError::InvalidImage,
+    })?;
+    Ok((
+        Envelope {
+            width,
+            height,
+            orientation,
+            mime,
+        },
+        pixels,
+    ))
 }
 
 struct BoundedOutput {
@@ -704,13 +763,56 @@ mod tests {
         assert_eq!(pixels, [255, 0, 0, 0, 0, 180, 0, 180]);
     }
     #[test]
+    fn accepts_webp_bmp_and_the_first_gif_frame_as_normalized_images() {
+        use image::{ExtendedColorType, Frame, ImageEncoder, Rgba, RgbaImage};
+        let mut webp = Vec::new();
+        let mut bmp = Vec::new();
+        let mut gif = Vec::new();
+        let rgba = [255, 0, 0, 255, 255, 0, 0, 255];
+        image::codecs::webp::WebPEncoder::new_lossless(&mut webp)
+            .write_image(&rgba, 2, 1, ExtendedColorType::Rgba8)
+            .unwrap();
+        image::codecs::bmp::BmpEncoder::new(&mut bmp)
+            .write_image(&rgba, 2, 1, ExtendedColorType::Rgba8)
+            .unwrap();
+        {
+            let mut encoder = image::codecs::gif::GifEncoder::new(&mut gif);
+            for color in [[255, 0, 0, 255], [0, 255, 0, 255]] {
+                encoder
+                    .encode_frame(Frame::new(RgbaImage::from_pixel(2, 1, Rgba(color))))
+                    .unwrap();
+            }
+        }
+        for source in [&webp, &bmp, &gif] {
+            let prepared = PreparedUserImage::prepare(source).unwrap();
+            assert_eq!(prepared.reference().mime, "image/png");
+            assert!(prepared.reference().is_valid());
+            let pixels = decode_prepared(&prepared).to_rgba8();
+            assert_eq!(pixels.dimensions(), (2, 1));
+            assert_eq!(pixels.get_pixel(0, 0).0, [255, 0, 0, 255]);
+            assert!(PreparedUserImage::from_prepared(prepared.bytes()).is_ok());
+            assert_eq!(
+                PreparedUserImage::from_prepared(source),
+                Err(ImageError::UnsupportedFormat)
+            );
+        }
+
+        // Reject a tiny file declaring a huge logical GIF screen before allocation.
+        gif[6..8].copy_from_slice(&8193u16.to_le_bytes());
+        assert_eq!(
+            PreparedUserImage::prepare(&gif),
+            Err(ImageError::Dimensions)
+        );
+    }
+
+    #[test]
     fn source_limits_and_unsupported_format_are_explicit() {
         assert_eq!(
             PreparedUserImage::prepare(&vec![0; MAX_SOURCE_BYTES + 1]),
             Err(ImageError::InputTooLarge)
         );
         assert_eq!(
-            PreparedUserImage::prepare(b"GIF89a"),
+            PreparedUserImage::prepare(b"<svg/>"),
             Err(ImageError::UnsupportedFormat)
         );
     }

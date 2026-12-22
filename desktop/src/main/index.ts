@@ -1,3 +1,4 @@
+import { userImageExtensions } from "../user-image-sources.ts";
 import { editOperationId } from "../edit-input-facts.ts";
 import {
   editAccepted,
@@ -1481,7 +1482,12 @@ function routes() {
       const workbench = imageWorkbench(scope);
       const choice = await dialog.showOpenDialog(workbench.owner, {
         properties: ["openFile", "multiSelections"],
-        filters: [{ name: "PNG / JPEG", extensions: ["png", "jpg", "jpeg"] }],
+        filters: [
+          {
+            name: "PNG / JPEG / WebP / BMP / GIF",
+            extensions: userImageExtensions,
+          },
+        ],
       });
       if (choice.canceled) return [];
       workbench.assertCurrent();

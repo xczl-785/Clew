@@ -24,15 +24,21 @@ export function imageError(error: unknown): string {
       "Image limit exceeded. Attach up to 4 images, each source at most 16 MiB.",
       "圖片超出限制。每次最多 4 張，每張原圖不超過 16 MiB。",
     );
+  if (/image_dimensions/.test(code))
+    return t(
+      "图片尺寸过大，请缩小后再添加。",
+      "This image is too large in pixels. Resize it and try again.",
+      "圖片尺寸過大，請縮小後再加入。",
+    );
   if (
-    /unsupported|format|decode|animated|invalid_image|image_invalid|not_normalized|dimensions|pixels/.test(
+    /unsupported|format|decode|animated|invalid_image|image_invalid|not_normalized/.test(
       code,
     )
   )
     return t(
-      "无法处理这张图片。请使用尺寸合理的静态 PNG 或 JPEG。",
-      "Cannot prepare this image. Use a reasonably sized static PNG or JPEG.",
-      "無法處理這張圖片。請使用尺寸合理的靜態 PNG 或 JPEG。",
+      "无法处理这张图片。支持静态 PNG、JPEG、WebP、BMP 和 GIF 首帧。",
+      "Cannot prepare this image. Use a static PNG, JPEG, WebP, BMP or the first frame of a GIF.",
+      "無法處理這張圖片。支援靜態 PNG、JPEG、WebP、BMP 和 GIF 首幀。",
     );
   if (/missing|not_found|unavailable|corrupt|image_read_failed/.test(code))
     return t(

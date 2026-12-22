@@ -391,7 +391,7 @@ export function ComposerToolbar({
   useLayoutEffect(() => {
     onColdModel({
       projectId: project.id,
-      model: locked || connected ? undefined : choice ?? undefined,
+      model: locked || connected ? undefined : (choice ?? undefined),
     });
   }, [choice, connected, locked, onColdModel, project.id]);
   const sharedProfile = profileEntries.find((p) => p.id === choice?.profile);
@@ -756,9 +756,9 @@ export function ComposerToolbar({
                     <b>{translate("添加图片", "Add images", "新增圖片")}</b>
                     <small>
                       {translate(
-                        "PNG / JPEG，仅发送到当前这一轮",
-                        "PNG / JPEG, sent only with this turn",
-                        "PNG / JPEG，僅傳送至這一輪",
+                        "仅发送到当前这一轮",
+                        "Sent only with this turn",
+                        "僅傳送至這一輪",
                       )}
                     </small>
                   </span>

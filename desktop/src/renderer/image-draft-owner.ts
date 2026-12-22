@@ -1,3 +1,4 @@
+import { isUserImageSource } from "../user-image-sources";
 import { useState } from "react";
 import type {
   DesktopAPI,
@@ -65,10 +66,7 @@ export function createImageDraftOwner(
         ? source.map((file) => ({
             name: file.name,
             run: async () => {
-              if (
-                !/^(image\/(png|jpeg))$/i.test(file.type) &&
-                !/\.(png|jpe?g)$/i.test(file.name)
-              )
+              if (!isUserImageSource(file))
                 throw Error("image_format_unsupported");
               if (file.size > MAX_IMAGE_SOURCE_BYTES)
                 throw Error("image_source_too_large");

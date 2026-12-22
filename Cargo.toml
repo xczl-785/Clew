@@ -31,7 +31,7 @@ hyper-util = { version = "0.1.20", default-features = false, features = ["client
 html5ever = "=0.40.1"
 ignore = "0.4"
 # User-selected raster preparation; no other image formats or threaded codecs.
-image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "webp", "bmp", "gif"] }
 notify = "=8.2.1"
 oauth2 = { version = "=5.0.0", default-features = false }
 percent-encoding = "=2.3.2"
