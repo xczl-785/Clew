@@ -106,7 +106,7 @@ impl StdioConnection {
         }
         // An explicitly saved MCP executable has its own network access.
         // The same project filesystem constraints still apply.
-        let mut request = prepare_start(config, permissions, NetworkMode::Allow)?;
+        let mut request = prepare_start(config, permissions, NetworkMode::Allow, true)?;
         let scratch = runner_scratch(config, permissions, &mut request)?;
         if cancellation.is_cancelled() {
             return Err(McpError::Cancelled);
@@ -234,6 +234,7 @@ pub(super) fn prepare_start(
     config: &McpStdioConfig,
     permissions: &EffectivePermissions,
     network: NetworkMode,
+    inherit_user_env: bool,
 ) -> Result<ExecutionRequest, McpError> {
     if permissions.is_unrestricted() {
         return Err(McpError::LaunchDenied);
@@ -344,6 +345,7 @@ pub(super) fn prepare_start(
     argv.extend(config.args.iter().cloned());
     let mut environment = stdio_environment(
         config.managed.as_ref().and_then(|managed| managed.runtime),
+        inherit_user_env,
         |key| std::env::var(key).ok(),
     )?;
     for name in &config.env_vars {
@@ -398,6 +400,7 @@ fn set_process_env(environment: &mut Vec<String>, key: &str, value: &str) {
 
 fn stdio_environment(
     runtime: Option<super::PackageRuntime>,
+    inherit_user_env: bool,
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Result<Vec<String>, McpError> {
     #[cfg(target_os = "macos")]
@@ -422,7 +425,11 @@ fn stdio_environment(
     };
     let valid = |key| lookup(key).filter(|v| v.len() <= MAX_ENV_VALUE && !v.contains('\0'));
     let mut paths = std::collections::BTreeSet::new();
-    let host_path = valid("PATH").unwrap_or_default();
+    let host_path = if inherit_user_env {
+        valid("PATH").unwrap_or_default()
+    } else {
+        String::new()
+    };
     let path = std::env::join_paths(
         std::env::split_paths(&host_path)
             .chain(system_paths)
@@ -434,6 +441,11 @@ fn stdio_environment(
         "PATH",
         path.to_str().ok_or(McpError::EnvironmentUnavailable)?,
     );
+    // The guided fixed-command bridge adds its *own* protected HOME and
+    // isolation settings. It is not a user-selected STDIO subprocess.
+    if !inherit_user_env {
+        return Ok(environment);
+    }
     for name in [
         "HTTP_PROXY",
         "HTTPS_PROXY",
@@ -875,16 +887,19 @@ mod runner_cache_tests {
         let root = super::super::plugin_runner::canonical_path(std::env::temp_dir()).unwrap();
         let absolute = root.join("installed-cli");
         let path = std::env::join_paths([absolute.as_path(), Path::new("relative")]).unwrap();
-        let environment =
-            stdio_environment(Some(super::super::PackageRuntime::Npm), |name| match name {
+        let environment = stdio_environment(
+            Some(super::super::PackageRuntime::Npm),
+            true,
+            |name| match name {
                 "PATH" => path.to_str().map(str::to_owned),
                 "HTTPS_PROXY" => Some("http://127.0.0.1:7890".into()),
                 "NO_PROXY" => Some("localhost,example.test".into()),
                 "NPM_CONFIG_USERCONFIG" => Some("fixture-npmrc".into()),
                 "CLEW_TOKEN" | "OPENAI_API_KEY" | "NODE_OPTIONS" => Some("fixture-secret".into()),
                 _ => None,
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         let path = environment
             .iter()
             .find_map(|entry| entry.strip_prefix("PATH="))

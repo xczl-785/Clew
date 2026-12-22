@@ -977,7 +977,7 @@ mod native {
             env_vars: vec![],
             env_literals: Default::default(),
         };
-        let mut request = super::super::stdio::prepare_start(&config, permissions, network)?;
+        let mut request = super::super::stdio::prepare_start(&config, permissions, network, false)?;
         if request
             .argv
             .first()
