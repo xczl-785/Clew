@@ -90,6 +90,7 @@ impl Fixture {
                 transport: McpTransport::StreamableHttp,
                 enabled: false,
                 url: "https://manual.example.com/mcp".into(),
+                description: None,
                 enabled_tools: vec![],
                 allow_resources: false,
                 plugin_headers: None,

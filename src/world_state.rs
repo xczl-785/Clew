@@ -301,6 +301,40 @@ fn valid_names<'a>(mut names: impl Iterator<Item = &'a str>) -> bool {
     })
 }
 
+const MAX_MCP_DIRECTORY_RENDER_BYTES: usize = 4 * 1024;
+
+fn escape_world_state_json(json: String) -> String {
+    json.replace('&', "\\u0026")
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+}
+
+fn render_mcp_service_delta(delta: &BTreeMap<String, Option<McpServiceDirectoryEntry>>) -> String {
+    let serialized =
+        escape_world_state_json(serde_json::to_string(delta).expect("typed directory serializes"));
+    if serialized.len() <= MAX_MCP_DIRECTORY_RENDER_BYTES {
+        return serialized;
+    }
+    // Enforce a bounded directory rendering budget while preserving all service
+    // names, statuses, scopes, and withdrawals ahead of optional descriptions.
+    let mut bounded = delta.clone();
+    let keys: Vec<String> = bounded.keys().cloned().collect();
+    for key in keys.into_iter().rev() {
+        if let Some(Some(entry)) = bounded.get_mut(&key)
+            && entry.description().is_some()
+        {
+            entry.clear_description();
+            let candidate = escape_world_state_json(
+                serde_json::to_string(&bounded).expect("typed directory serializes"),
+            );
+            if candidate.len() <= MAX_MCP_DIRECTORY_RENDER_BYTES {
+                return candidate;
+            }
+        }
+    }
+    escape_world_state_json(serde_json::to_string(&bounded).expect("typed directory serializes"))
+}
+
 impl WorldStateUpdate {
     pub(crate) fn has_text_projection(&self) -> bool {
         !self.changed.is_empty()
@@ -317,19 +351,14 @@ impl WorldStateUpdate {
             .collect();
         // JSON strings keep values as data; escaping markup delimiters also
         // prevents source text from closing the surrounding host-owned block.
-        let data = serde_json::to_string(&updates)
-            .expect("world-state section strings are JSON serializable")
-            .replace('&', "\\u0026")
-            .replace('<', "\\u003c")
-            .replace('>', "\\u003e");
+        let data = escape_world_state_json(
+            serde_json::to_string(&updates)
+                .expect("world-state section strings are JSON serializable"),
+        );
         let services = if self.mcp_service_delta.is_empty() {
             String::new()
         } else {
-            let delta = serde_json::to_string(&self.mcp_service_delta)
-                .expect("typed directory serializes")
-                .replace('&', "\\u0026")
-                .replace('<', "\\u003c")
-                .replace('>', "\\u003e");
+            let delta = render_mcp_service_delta(&self.mcp_service_delta);
             format!(
                 "\nMCP service directory changes (null means withdrawn; other services unchanged). Tool scope is limited to the declared selection; status does not grant access or indicate facts about the user's account. If tool_search is offered, use it to load the underlying tool schemas.\n{delta}"
             )
@@ -633,5 +662,55 @@ mod tests {
                 .unwrap(),
             update
         );
+    }
+
+    #[test]
+    fn mcp_directory_rendering_enforces_budget_prioritizing_names_over_descriptions() {
+        let mut snap = WorldStateSnapshot::default();
+        let desc = "Trusted service description with bounded single-line summary text ".repeat(3);
+        let desc = desc.trim().to_owned();
+        assert!(desc.len() <= 256 && desc.chars().count() <= 200);
+        for i in 0..25 {
+            let server = format!("svc_{i:02}");
+            let entry = McpServiceDirectoryEntry::authentication_required(&server, 2, None)
+                .unwrap()
+                .with_description(Some(desc.clone()));
+            assert!(entry.is_valid());
+            snap.mcp_service_directory.insert(server, entry);
+        }
+        let update = snap.full_update();
+        assert!(update.is_valid());
+        let rendered = update.render();
+        // Extract the JSON line after the MCP service directory changes heading.
+        let json_line = rendered
+            .lines()
+            .find(|line| line.starts_with("{\"svc_00\":"))
+            .expect("rendered directory JSON line");
+        assert!(
+            json_line.len() <= MAX_MCP_DIRECTORY_RENDER_BYTES,
+            "rendered directory {} exceeded budget {}",
+            json_line.len(),
+            MAX_MCP_DIRECTORY_RENDER_BYTES
+        );
+        let parsed: serde_json::Value = serde_json::from_str(json_line).unwrap();
+        let map = parsed.as_object().unwrap();
+        // Every single service name and status is preserved.
+        assert_eq!(map.len(), 25);
+        for i in 0..25 {
+            let server = format!("svc_{i:02}");
+            assert_eq!(map[&server]["server"], server);
+            assert_eq!(map[&server]["status"], "authentication_required");
+        }
+        // Earlier services keep their descriptions while tail descriptions were shed to fit budget.
+        assert!(map["svc_00"].get("description").is_some());
+        assert!(map["svc_24"].get("description").is_none());
+
+        // Invalid description fails WorldStateUpdate::is_valid().
+        let mut bad = WorldStateSnapshot::default();
+        let bad_entry = McpServiceDirectoryEntry::authentication_required("bad", 1, None)
+            .unwrap()
+            .with_description(Some("line1\nline2".into()));
+        bad.mcp_service_directory.insert("bad".into(), bad_entry);
+        assert!(!bad.full_update().is_valid());
     }
 }

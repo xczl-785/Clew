@@ -23,11 +23,78 @@ enum Status {
     Unavailable,
 }
 
+/// Maximum Unicode scalar values for a trusted single-line MCP service description.
+pub const MAX_SERVICE_DESCRIPTION_CHARS: usize = 200;
+/// Maximum UTF-8 byte length for a trusted single-line MCP service description.
+pub const MAX_SERVICE_DESCRIPTION_BYTES: usize = 256;
+
+/// Returns whether a trusted service description satisfies the single-line,
+/// bounded, control-free contract.
+pub fn valid_service_description(value: &str) -> bool {
+    !value.is_empty()
+        && value.trim() == value
+        && value.len() <= MAX_SERVICE_DESCRIPTION_BYTES
+        && value.chars().count() <= MAX_SERVICE_DESCRIPTION_CHARS
+        && !value.chars().any(char::is_control)
+}
+
+/// Normalize trusted plugin/config metadata into a single-line bounded
+/// description. Returns `None` if empty after stripping whitespace/control chars.
+pub fn normalize_service_description(raw: &str) -> Option<String> {
+    let mut normalized = String::new();
+    let mut pending_space = false;
+    for ch in raw.chars() {
+        if ch.is_whitespace() {
+            if !normalized.is_empty() {
+                pending_space = true;
+            }
+            continue;
+        }
+        if ch.is_control() {
+            continue;
+        }
+        if pending_space {
+            normalized.push(' ');
+            pending_space = false;
+        }
+        normalized.push(ch);
+    }
+    if normalized.is_empty() {
+        return None;
+    }
+    if valid_service_description(&normalized) {
+        return Some(normalized);
+    }
+    // Truncate cleanly on a UTF-8 char boundary with ellipsis within both limits.
+    const ELLIPSIS: char = '…';
+    let max_chars = MAX_SERVICE_DESCRIPTION_CHARS - 1;
+    let max_bytes = MAX_SERVICE_DESCRIPTION_BYTES - ELLIPSIS.len_utf8();
+    let mut truncated = String::new();
+    let mut chars = 0usize;
+    for ch in normalized.chars() {
+        if chars >= max_chars || truncated.len() + ch.len_utf8() > max_bytes {
+            break;
+        }
+        truncated.push(ch);
+        chars += 1;
+    }
+    let trimmed = truncated.trim_end();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut out = trimmed.to_owned();
+    out.push(ELLIPSIS);
+    debug_assert!(valid_service_description(&out));
+    Some(out)
+}
+
 #[doc(hidden)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct McpServiceDirectoryEntry {
     pub server: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
     status: Status,
     selected_tools: usize,
     available_tools: usize,
@@ -48,6 +115,19 @@ impl McpServiceDirectoryEntry {
         matches!(self.status, Status::Pending | Status::Unavailable)
     }
 
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref()
+    }
+
+    pub fn with_description(mut self, description: Option<String>) -> Self {
+        self.description = description;
+        self
+    }
+
+    pub(crate) fn clear_description(&mut self) {
+        self.description = None;
+    }
+
     #[doc(hidden)]
     pub fn authentication_required(
         server: &str,
@@ -57,6 +137,7 @@ impl McpServiceDirectoryEntry {
         (Self::valid_server(server) && (selected_tools > 0 || headers.is_none())).then(|| {
             Self::new(
                 server,
+                None,
                 selected_tools,
                 headers,
                 None,
@@ -73,6 +154,10 @@ impl McpServiceDirectoryEntry {
     pub(crate) fn is_valid(&self) -> bool {
         let github_scope = !self.toolsets.is_empty();
         Self::valid_server(&self.server)
+            && self
+                .description
+                .as_deref()
+                .is_none_or(valid_service_description)
             && self.available_tools <= self.selected_tools
             && (self.catalog_revision.is_some() == (self.available_tools > 0))
             && self.catalog_revision.as_deref().is_none_or(|revision| {
@@ -112,6 +197,7 @@ impl McpServiceDirectoryEntry {
 
     fn new(
         server: &str,
+        description: Option<String>,
         selected_tools: usize,
         headers: Option<&McpPluginHeaders>,
         published: Option<&Published>,
@@ -120,6 +206,7 @@ impl McpServiceDirectoryEntry {
     ) -> Self {
         Self {
             server: server.to_owned(),
+            description,
             status,
             selected_tools,
             available_tools: published.map_or(0, |p| p.count),
@@ -252,6 +339,7 @@ impl McpSession {
                 };
                 Some(McpServiceDirectoryEntry::new(
                     &endpoint.id,
+                    endpoint.description.clone(),
                     selected,
                     headers,
                     active,
@@ -322,5 +410,99 @@ mod tests {
         expect("insufficient_scope", Some("insufficient_scope"));
         owner.revoke();
         assert!(owner.service_directory().is_empty());
+    }
+
+    #[test]
+    fn service_description_validation_and_projection_enforce_bounds_and_compat() {
+        // Legacy JSON without description still deserializes and stays valid.
+        let legacy = json!({
+            "server": "legacy_srv",
+            "status": "pending",
+            "selected_tools": 1,
+            "available_tools": 0
+        });
+        let entry: McpServiceDirectoryEntry = serde_json::from_value(legacy).unwrap();
+        assert!(entry.is_valid());
+        assert_eq!(entry.description(), None);
+        assert!(
+            !serde_json::to_string(&entry)
+                .unwrap()
+                .contains("description")
+        );
+
+        // Valid single-line description round-trips cleanly.
+        let with_desc = entry
+            .clone()
+            .with_description(Some("Trusted local service summary.".into()));
+        assert!(with_desc.is_valid());
+        assert_eq!(
+            with_desc.description(),
+            Some("Trusted local service summary.")
+        );
+
+        // Invalid descriptions (empty, untrimmed, multiline, control char, too long) fail validation.
+        for bad in [
+            "".to_owned(),
+            " leading".to_owned(),
+            "trailing ".to_owned(),
+            "line1\nline2".to_owned(),
+            "line1\rline2".to_owned(),
+            "tab\there".to_owned(),
+            "a".repeat(MAX_SERVICE_DESCRIPTION_CHARS + 1),
+            "中".repeat(90), // 90 chars < 200, but 270 UTF-8 bytes > 256
+        ] {
+            let candidate = entry.clone().with_description(Some(bad.clone()));
+            assert!(!candidate.is_valid(), "should reject {bad:?}");
+        }
+
+        // Normalization collapses whitespace/newlines and truncates within both char and byte bounds.
+        let normalized = normalize_service_description("  Hello\n\tworld  \r\n  ").unwrap();
+        assert_eq!(normalized, "Hello world");
+        assert!(valid_service_description(&normalized));
+
+        let long_cjk = "测试".repeat(100);
+        let bounded = normalize_service_description(&long_cjk).unwrap();
+        assert!(valid_service_description(&bounded));
+        assert!(bounded.ends_with('…'));
+
+        // Built-in plugin config projects its trusted catalog description; manual config
+        // projects configured description and rejects invalid descriptions.
+        let config: McpConfig = serde_json::from_value(json!({"servers":{
+            "clew_github":{
+                "enabled":true,"owner":"plugin:github","transport":"streamable_http",
+                "url":"https://api.githubcopilot.com/mcp/",
+                "enabled_tools":["issue_read","get_me"],
+                "plugin_headers":{"readonly":true,"toolsets":["issues"]}
+            },
+            "custom_srv":{
+                "enabled":true,"transport":"streamable_http",
+                "url":"https://custom.example/mcp",
+                "description":"Internal issue tracker",
+                "enabled_tools":["lookup"]
+            }
+        }}))
+        .unwrap();
+        let owner = McpSession::new(config).unwrap();
+        let rows = owner.service_directory();
+        let github = rows.iter().find(|r| r.server == "clew_github").unwrap();
+        assert_eq!(
+            github.description(),
+            Some("Work with GitHub repositories, issues, and pull requests.")
+        );
+        assert!(github.is_valid());
+        let custom = rows.iter().find(|r| r.server == "custom_srv").unwrap();
+        assert_eq!(custom.description(), Some("Internal issue tracker"));
+        assert!(custom.is_valid());
+
+        let invalid: McpConfig = serde_json::from_value(json!({"servers":{
+            "bad_desc":{
+                "enabled":true,"transport":"streamable_http",
+                "url":"https://custom.example/mcp",
+                "description":"multiline\nnot allowed",
+                "enabled_tools":["lookup"]
+            }
+        }}))
+        .unwrap();
+        assert!(invalid.validate().is_err());
     }
 }

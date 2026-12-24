@@ -349,6 +349,7 @@ pub(crate) fn apply_with_auth(
                     enabled,
                     transport,
                     url,
+                    description: None,
                     enabled_tools: Vec::new(),
                     denied_tools: Some(Vec::new()),
                     allow_resources: false,

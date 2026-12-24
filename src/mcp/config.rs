@@ -104,6 +104,8 @@ pub struct McpServerConfig {
     pub transport: McpTransport,
     /// W1 endpoint field. Empty for the STDIO variant; never sent in its YAML.
     pub url: String,
+    /// Optional trusted, single-line short description for model service directory.
+    pub description: Option<String>,
     pub enabled_tools: Vec<String>,
     /// Some (including empty) chooses all eligible discoveries minus these names.
     /// None preserves the exact allowlist in enabled_tools.
@@ -171,6 +173,8 @@ enum ServerInput {
         #[serde(default)]
         enabled: bool,
         url: String,
+        #[serde(default)]
+        description: Option<String>,
         oauth: Option<OAuthConfig>,
         bearer_ref: Option<String>,
         plugin_headers: Option<McpPluginHeaders>,
@@ -185,6 +189,8 @@ enum ServerInput {
     GuidedLocalCli {
         #[serde(default)]
         enabled: bool,
+        #[serde(default)]
+        description: Option<String>,
         executable: std::path::PathBuf,
         sha256: String,
         auth_fingerprint: Option<String>,
@@ -199,6 +205,8 @@ enum ServerInput {
         owner: McpOwner,
         #[serde(default)]
         enabled: bool,
+        #[serde(default)]
+        description: Option<String>,
         command: String,
         #[serde(default)]
         args: Vec<String>,
@@ -235,6 +243,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
             ServerInput::StreamableHttp {
                 enabled,
                 url,
+                description,
                 oauth,
                 bearer_ref,
                 plugin_headers,
@@ -252,6 +261,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                     _ => return Err(serde::de::Error::custom("MCP auth methods are exclusive")),
                 },
                 url,
+                description,
                 denied_tools: discovery_policy::<D::Error>(
                     &owner,
                     allow_resources,
@@ -264,6 +274,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
             },
             ServerInput::GuidedLocalCli {
                 enabled,
+                description,
                 executable,
                 sha256,
                 auth_fingerprint,
@@ -284,12 +295,14 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                     can_gmail_write,
                 }),
                 url: String::new(),
+                description,
                 plugin_headers: None,
                 allow_resources: false,
             },
             ServerInput::Stdio {
                 owner,
                 enabled,
+                description,
                 command,
                 args,
                 cwd,
@@ -311,6 +324,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                     managed: managed_plugin_launch,
                 }),
                 url: String::new(),
+                description,
                 denied_tools: discovery_policy::<D::Error>(
                     &owner,
                     allow_resources,
@@ -386,6 +400,9 @@ impl Serialize for McpServerConfig {
                 }
             }
         }
+        if let Some(description) = &self.description {
+            map.serialize_entry("description", description)?;
+        }
         if let Some(headers) = &self.plugin_headers {
             map.serialize_entry("plugin_headers", headers)?;
         }
@@ -453,6 +470,7 @@ impl Target {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Endpoint {
     pub id: String,
+    pub description: Option<String>,
     pub target: Target,
     pub allowed: BTreeSet<String>,
     pub denied: Option<BTreeSet<String>>,
@@ -754,6 +772,10 @@ impl McpStdioConfig {
 impl McpServerConfig {
     pub(super) fn endpoint(&self, id: &str) -> Result<Endpoint, McpError> {
         if !valid_name(id, 32)
+            || self
+                .description
+                .as_deref()
+                .is_some_and(|text| !super::directory::valid_service_description(text))
             || (self.enabled
                 && self.enabled_tools.is_empty()
                 && self.denied_tools.is_none()
@@ -887,8 +909,17 @@ impl McpServerConfig {
                 Target::Stdio(config.clone())
             }
         };
+        let description = self.description.clone().or_else(|| match &self.owner {
+            McpOwner::Plugin(name) => plugins::by_id(name)
+                .filter(|entry| entry.server == id)
+                .and_then(|entry| {
+                    super::directory::normalize_service_description(entry.description)
+                }),
+            _ => None,
+        });
         Ok(Endpoint {
             id: id.into(),
+            description,
             target,
             allowed,
             denied: self

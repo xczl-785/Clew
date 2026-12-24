@@ -136,6 +136,7 @@ fn projected(
         owner: McpOwner::ExternalPlugin(id.into()),
         enabled: wanted.enabled && (!tools.is_empty() || denied_tools.is_some()),
         url: service.endpoint.clone().unwrap_or_default(),
+        description: None,
         transport,
         enabled_tools: tools,
         denied_tools,
@@ -194,11 +195,19 @@ pub(super) fn admit(doc: &ConfigFile, root: &LocalDataRoot, into: &mut clew::mcp
                 })
     }) {
         if let Some(package) = wanted.package(root, id) {
+            let package_description = package
+                .description
+                .as_deref()
+                .and_then(clew::mcp::normalize_service_description);
             for server in &package.servers {
                 if let Some(row) =
                     authority_for(doc, root, wanted, &package, &server.id).filter(|r| r.enabled)
                 {
-                    into.servers.insert(server.id.clone(), row.clone());
+                    let mut admitted = row.clone();
+                    if admitted.description.is_none() {
+                        admitted.description = package_description.clone();
+                    }
+                    into.servers.insert(server.id.clone(), admitted);
                 }
             }
         }

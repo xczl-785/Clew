@@ -1351,6 +1351,13 @@ where
             // and is not represented as a model tool call or a history event.
             discovery.await;
         }
+        if !cancellation.is_cancelled() {
+            let restored = restored_mcp_declarations(self.history.entries());
+            if !restored.is_empty() {
+                self.tool_executor
+                    .restore_mcp_deferred_declarations(&restored);
+            }
+        }
         if capture_tool_prefix && !existing_tool_window && !cancellation.is_cancelled() {
             pending_tool_prefix =
                 Some(self.tool_prefix(self.model.capabilities().mcp_tool_dispatch));
@@ -2388,9 +2395,64 @@ fn latest_world_state(history: &[HistoryEntry]) -> Option<&crate::world_state::W
     })
 }
 
+fn restored_mcp_declarations(
+    history: &[HistoryEntry],
+) -> Vec<crate::world_state::WorldStateToolDeclaration> {
+    let Some(snapshot) = latest_world_state(history) else {
+        return Vec::new();
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut declarations = Vec::new();
+    for declaration in snapshot
+        .tool_catalog
+        .iter()
+        .flatten()
+        .chain(snapshot.tool_prefix.iter().flatten())
+    {
+        if declaration.name.starts_with("mcp__") && seen.insert(declaration.name.clone()) {
+            declarations.push(declaration.clone());
+        }
+    }
+    declarations
+}
+
 #[cfg(test)]
 mod tests {
     mod persistence_faults;
+
+    #[test]
+    fn restored_mcp_declarations_extracts_unique_mcp_tools_from_catalog_and_prefix() {
+        use crate::world_state::{WorldStateSnapshot, WorldStateToolDeclaration};
+        let empty_params = serde_json::json!({"type":"object"});
+        let catalog_keep = WorldStateToolDeclaration {
+            name: "mcp__svc__keep".into(),
+            description: "catalog version".into(),
+            parameters: empty_params.clone(),
+        };
+        let prefix_keep = WorldStateToolDeclaration {
+            name: "mcp__svc__keep".into(),
+            description: "prefix version".into(),
+            parameters: empty_params.clone(),
+        };
+        let prefix_extra = WorldStateToolDeclaration {
+            name: "mcp__svc__extra".into(),
+            description: "extra".into(),
+            parameters: empty_params.clone(),
+        };
+        let builtin = WorldStateToolDeclaration {
+            name: "read_file".into(),
+            description: "read".into(),
+            parameters: empty_params,
+        };
+        let snapshot = WorldStateSnapshot {
+            tool_catalog: Some(vec![builtin.clone(), catalog_keep.clone()]),
+            tool_prefix: Some(vec![builtin, prefix_keep, prefix_extra.clone()]),
+            ..Default::default()
+        };
+        let history = vec![super::HistoryEntry::WorldState(snapshot.full_update())];
+        let restored = super::restored_mcp_declarations(&history);
+        assert_eq!(restored, vec![catalog_keep, prefix_extra]);
+    }
 
     #[test]
     fn token_anchor_cannot_survive_rule_epoch_replacement() {

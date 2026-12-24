@@ -188,6 +188,14 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         self.repository_tools.mcp_deferred_declarations()
     }
 
+    fn restore_mcp_deferred_declarations(
+        &self,
+        declarations: &[clew::world_state::WorldStateToolDeclaration],
+    ) {
+        self.repository_tools
+            .restore_mcp_deferred_declarations(declarations);
+    }
+
     fn mcp_service_directory(&self) -> Vec<clew::mcp::McpServiceDirectoryEntry> {
         self.repository_tools.mcp_service_directory()
     }
@@ -785,6 +793,14 @@ impl ToolExecutor for ChildTools {
 
     fn mcp_deferred_declarations(&self) -> Option<Vec<ToolSpec>> {
         self.repository_tools.mcp_deferred_declarations()
+    }
+
+    fn restore_mcp_deferred_declarations(
+        &self,
+        declarations: &[clew::world_state::WorldStateToolDeclaration],
+    ) {
+        self.repository_tools
+            .restore_mcp_deferred_declarations(declarations);
     }
 
     fn mcp_service_directory(&self) -> Vec<clew::mcp::McpServiceDirectoryEntry> {

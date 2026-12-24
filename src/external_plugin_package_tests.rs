@@ -437,6 +437,7 @@ fn managed_stdio_round_trips_without_exposing_arguments_in_metadata() {
                 owner: McpOwner::ExternalPlugin(data.id),
                 enabled: true,
                 url: String::new(),
+                description: None,
                 enabled_tools: vec!["lookup".into()],
                 plugin_headers: None,
                 allow_resources: false,

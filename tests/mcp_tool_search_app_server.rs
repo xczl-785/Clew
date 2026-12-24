@@ -21,7 +21,6 @@ use tokio::{process::Command as Process, time::timeout};
 
 const TARGET: &str = "mcp__fixture__target_z";
 const KEYWORD: &str = "mcp__fixture__ambient_waves";
-const NOT_LOADED: &str = "mcp__fixture__related_004";
 const MARKER: &str = "synthetic MCP discovery exercise";
 
 fn rpc(req: &Request, result: Value) -> Reply {
@@ -101,9 +100,11 @@ async fn exercise(protocol: &'static str, count: usize) {
     })
     .await;
     let samples = Arc::new(AtomicUsize::new(0));
-    let fold = count > 24;
+    let fold = count > 6;
+    let not_loaded = format!("mcp__fixture__related_{:03}", (count - 3).min(4));
     let model = Server::listen({
         let samples = samples.clone();
+        let not_loaded = not_loaded.clone();
         move |req| {
             if req.body["stream"] != true || !req.body.to_string().contains(MARKER) {
                 return response(protocol, 700, None);
@@ -131,7 +132,7 @@ async fn exercise(protocol: &'static str, count: usize) {
                 match step {
                     0 => {
                         assert!(
-                            model_text.contains(NOT_LOADED),
+                            model_text.contains(&not_loaded),
                             "small catalog must be directly visible"
                         );
                         Some(dispatch(TARGET))
@@ -145,7 +146,7 @@ async fn exercise(protocol: &'static str, count: usize) {
             } else {
                 if step <= 3 {
                     assert!(
-                        !model_text.contains(NOT_LOADED),
+                        !model_text.contains(&not_loaded),
                         "undeclared full catalog leaked"
                     );
                 }
@@ -196,7 +197,7 @@ async fn exercise(protocol: &'static str, count: usize) {
                         assert_eq!(offered(KEYWORD), usize::from(protocol == "responses"));
                         // A model guessing an admitted but not loaded raw alias
                         // cannot bypass the actual request's declaration gate.
-                        Some((NOT_LOADED, json!({})))
+                        Some((not_loaded.as_str(), json!({})))
                     }
                     4 => Some(dispatch(TARGET)),
                     5 => {
@@ -285,8 +286,328 @@ async fn exercise(protocol: &'static str, count: usize) {
 #[tokio::test]
 async fn production_stdio_direct_and_deferred_catalogs() {
     for protocol in ["chat_completions", "responses"] {
-        exercise(protocol, 24).await;
-        exercise(protocol, 25).await;
+        exercise(protocol, 6).await;
+        exercise(protocol, 7).await;
         exercise(protocol, 110).await;
     }
+}
+
+#[tokio::test]
+async fn cold_resume_restores_unchanged_loaded_mcp_tools_and_skips_revoked_or_drifted() {
+    use std::sync::atomic::AtomicBool;
+
+    const KEEP: &str = "mcp__fixture__keep_me";
+    const REVOKE: &str = "mcp__fixture__revoke_me";
+    const DRIFT: &str = "mcp__fixture__drift_me";
+    const TURN1_PROMPT: &str = "cold-resume-turn-1";
+    const TURN2_PROMPT: &str = "cold-resume-turn-2";
+
+    let drifted = Arc::new(AtomicBool::new(false));
+    let mcp_server = Server::listen({
+        let drifted = drifted.clone();
+        move |req| {
+            if req.method == "DELETE" {
+                return Reply::status("204 No Content", "");
+            }
+            if req.method == "GET" {
+                return Reply::status("405 Method Not Allowed", "");
+            }
+            match req.body["method"].as_str().unwrap() {
+                "initialize" => rpc(
+                    req,
+                    json!({
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "Resume fixture", "version": "1"}
+                    }),
+                ),
+                "notifications/initialized" => Reply::status("202 Accepted", ""),
+                "tools/list" => {
+                    let drift_desc = if drifted.load(Ordering::SeqCst) {
+                        "Drifted description after server update"
+                    } else {
+                        "Original drift tool description"
+                    };
+                    let mut tools = vec![
+                        json!({
+                            "name": "keep_me",
+                            "description": "Stable read tool",
+                            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+                            "annotations": {"readOnlyHint": true}
+                        }),
+                        json!({
+                            "name": "revoke_me",
+                            "description": "Tool to be revoked before resume",
+                            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+                            "annotations": {"readOnlyHint": true}
+                        }),
+                        json!({
+                            "name": "drift_me",
+                            "description": drift_desc,
+                            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+                            "annotations": {"readOnlyHint": true}
+                        }),
+                    ];
+                    for i in 0..6 {
+                        tools.push(json!({
+                            "name": format!("filler_{i:02}"),
+                            "description": format!("Filler tool {i}"),
+                            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+                            "annotations": {"readOnlyHint": true}
+                        }));
+                    }
+                    rpc(req, json!({"tools": tools}))
+                }
+                "tools/call" => {
+                    assert_eq!(req.body["params"]["name"], "keep_me");
+                    rpc(
+                        req,
+                        json!({"content": [{"type": "text", "text": "KEEP_ME_EXECUTED"}]}),
+                    )
+                }
+                other => panic!("unexpected method {other}"),
+            }
+        }
+    })
+    .await;
+
+    let phase = Arc::new(AtomicUsize::new(1));
+    let turn1_step = Arc::new(AtomicUsize::new(0));
+    let turn2_step = Arc::new(AtomicUsize::new(0));
+    let model = Server::listen({
+        let phase = phase.clone();
+        let turn1_step = turn1_step.clone();
+        let turn2_step = turn2_step.clone();
+        move |req| {
+            let body_text = req.body.to_string();
+            if req.body["stream"] != true
+                || (!body_text.contains(TURN1_PROMPT) && !body_text.contains(TURN2_PROMPT))
+            {
+                return response("chat_completions", 900, None);
+            }
+            if phase.load(Ordering::SeqCst) == 1 {
+                let step = turn1_step.fetch_add(1, Ordering::SeqCst);
+                let call = match step {
+                    0 => Some(("tool_search", json!({"query": KEEP, "limit": 1}))),
+                    1 => Some(("tool_search", json!({"query": REVOKE, "limit": 1}))),
+                    2 => Some(("tool_search", json!({"query": DRIFT, "limit": 1}))),
+                    3 => {
+                        assert!(body_text.contains(KEEP));
+                        assert!(body_text.contains(REVOKE));
+                        assert!(body_text.contains(DRIFT));
+                        None
+                    }
+                    _ => panic!("unexpected turn 1 step {step}"),
+                };
+                return response("chat_completions", step, call);
+            }
+
+            let step = turn2_step.fetch_add(1, Ordering::SeqCst);
+            let messages = req.body["messages"].as_array().unwrap();
+            let call = match step {
+                0 => {
+                    // Find the latest WorldState MCP catalog delta emitted on resume:
+                    // keep_me was restored so it must NOT be removed, while revoke_me and
+                    // drift_me must be removed from the active tool catalog.
+                    let last_catalog_delta = messages
+                        .iter()
+                        .rev()
+                        .filter_map(|m| m["content"].as_str())
+                        .find(|text| text.contains("removed"))
+                        .expect("expected catalog delta removing revoked/drifted tools");
+                    assert!(
+                        !last_catalog_delta.contains(KEEP),
+                        "restored keep_me must not be removed: {last_catalog_delta}"
+                    );
+                    assert!(
+                        last_catalog_delta.contains(REVOKE),
+                        "revoked tool must be removed: {last_catalog_delta}"
+                    );
+                    assert!(
+                        last_catalog_delta.contains(DRIFT),
+                        "drifted tool must be removed: {last_catalog_delta}"
+                    );
+                    // Invoke keep_me directly WITHOUT calling tool_search again!
+                    Some(("call_mcp_tool", json!({"tool": KEEP, "arguments": {}})))
+                }
+                1 => {
+                    assert!(body_text.contains("KEEP_ME_EXECUTED"));
+                    // Revoked tool must be rejected by the host.
+                    Some(("call_mcp_tool", json!({"tool": REVOKE, "arguments": {}})))
+                }
+                2 => {
+                    let last_tool_msg =
+                        messages.iter().rev().find(|m| m["role"] == "tool").unwrap()["content"]
+                            .as_str()
+                            .unwrap();
+                    assert!(
+                        last_tool_msg.contains("error"),
+                        "revoked tool must fail: {last_tool_msg}"
+                    );
+                    // Schema-changed tool must not have been restored and must fail.
+                    Some(("call_mcp_tool", json!({"tool": DRIFT, "arguments": {}})))
+                }
+                3 => {
+                    let last_tool_msg =
+                        messages.iter().rev().find(|m| m["role"] == "tool").unwrap()["content"]
+                            .as_str()
+                            .unwrap();
+                    assert!(
+                        last_tool_msg.contains("error"),
+                        "drifted tool must fail: {last_tool_msg}"
+                    );
+                    None
+                }
+                _ => panic!("unexpected turn 2 step {step}"),
+            };
+            response("chat_completions", 100 + step, call)
+        }
+    })
+    .await;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    for dir in ["home/.clew", "repo", "temp"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    let config_path = root.join("home/.clew/config.json");
+    let write_config = |denied: Vec<&str>| {
+        fs::write(
+            &config_path,
+            json!({
+                "permissions": {"mode": "ask", "include_temp": false},
+                "mcp": {"servers": {"fixture": {
+                    "enabled": true,
+                    "transport": "streamable_http",
+                    "url": mcp_server.url("/mcp"),
+                    "denied_tools": denied
+                }}},
+                "models": {
+                    "default_profile": "fixture",
+                    "services": {"fixture": {"backend": "custom", "base_url": model.url("/v1"), "auth": {"type": "none"}}},
+                    "profiles": {"fixture": {
+                        "service": "fixture",
+                        "model": "fixture-model",
+                        "protocol": "chat_completions",
+                        "context_window_tokens": 65536,
+                        "max_output_tokens": 1024,
+                        "output_reserve_tokens": 1024,
+                        "compact_threshold_tokens": 40960
+                    }}
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+    };
+    write_config(vec![]);
+
+    let spawn_client = |resume_thread: Option<&str>| {
+        let mut proc = Process::new(env!("CARGO_BIN_EXE_clew"));
+        proc.args(["app-server", "--stdio"]);
+        if let Some(thread_id) = resume_thread {
+            proc.args(["--resume", thread_id]);
+        } else {
+            proc.arg("--repo").arg(root.join("repo"));
+        }
+        proc.arg("--config")
+            .arg(&config_path)
+            .current_dir(root.join("repo"))
+            .env("HOME", root.join("home"))
+            .env("USERPROFILE", root.join("home"))
+            .env("LOCALAPPDATA", root.join("home"))
+            .env("XDG_DATA_HOME", root.join("home"))
+            .env("NO_PROXY", "127.0.0.1")
+            .env("no_proxy", "127.0.0.1")
+            .env("TMPDIR", root.join("temp"))
+            .env("CLEW_LANG", "en")
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        Client::spawn(proc, 256).unwrap()
+    };
+
+    // Session 1: search & load keep_me, revoke_me, drift_me; then close cleanly.
+    let mut client1 = spawn_client(None);
+    timeout(Duration::from_secs(15), async {
+        client1
+            .request(Command::Hello { version: VERSION })
+            .await
+            .unwrap();
+        client1
+            .request(Command::Start {
+                desktop_user: false,
+                skills: vec![],
+                input_id: "turn-1".into(),
+                text: TURN1_PROMPT.into(),
+            })
+            .await
+            .unwrap();
+        loop {
+            if let Frame::Event { event, .. } = client1.next_event().await.unwrap()
+                && event["type"] == "turn_result"
+            {
+                assert_eq!(event["outcome"], "completed", "{event}");
+                break;
+            }
+        }
+        client1.close().await.unwrap();
+    })
+    .await
+    .unwrap();
+
+    let thread_id = fs::read_dir(root.join("home/.clew/threads"))
+        .unwrap()
+        .flatten()
+        .flat_map(|repo_dir| fs::read_dir(repo_dir.path()).ok().into_iter().flatten())
+        .flatten()
+        .find_map(|entry| {
+            let path = entry.path();
+            (path.extension().and_then(|e| e.to_str()) == Some("jsonl"))
+                .then(|| path.file_stem().unwrap().to_str().unwrap().to_owned())
+        })
+        .expect("persisted thread jsonl");
+
+    // Mutate config (revoke revoke_me) and MCP server (drift drift_me schema/description)
+    // before cold-resuming in a brand new app-server process.
+    write_config(vec!["revoke_me"]);
+    drifted.store(true, Ordering::SeqCst);
+    phase.store(2, Ordering::SeqCst);
+
+    let mut client2 = spawn_client(Some(&thread_id));
+    timeout(Duration::from_secs(15), async {
+        client2
+            .request(Command::Hello { version: VERSION })
+            .await
+            .unwrap();
+        client2
+            .request(Command::Start {
+                desktop_user: false,
+                skills: vec![],
+                input_id: "turn-2".into(),
+                text: TURN2_PROMPT.into(),
+            })
+            .await
+            .unwrap();
+        loop {
+            if let Frame::Event { event, .. } = client2.next_event().await.unwrap()
+                && event["type"] == "turn_result"
+            {
+                assert_eq!(event["outcome"], "completed", "{event}");
+                break;
+            }
+        }
+        client2.close().await.unwrap();
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(turn1_step.load(Ordering::SeqCst), 4);
+    assert_eq!(turn2_step.load(Ordering::SeqCst), 4);
+    let calls: Vec<_> = mcp_server
+        .requests()
+        .into_iter()
+        .filter(|req| req.body["method"] == "tools/call")
+        .map(|req| req.body["params"]["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(calls, vec!["keep_me"]);
 }

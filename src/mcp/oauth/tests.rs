@@ -621,6 +621,7 @@ async fn saved_anonymous_check_classifies_actual_bearer_only_without_login_or_to
             enabled: false,
             transport: McpTransport::StreamableHttp,
             url: format!("{}{}", peer.url, path),
+            description: None,
             enabled_tools: vec![],
             allow_resources: false,
         };

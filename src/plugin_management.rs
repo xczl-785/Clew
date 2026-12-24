@@ -122,6 +122,7 @@ fn server(plugin: &Builtin, wanted: &PluginInstall, transport: McpTransport) -> 
                 || matches!(transport, McpTransport::BearerHttp(_))),
         transport,
         url: plugin.endpoint.into(),
+        description: None,
         enabled_tools,
         denied_tools: None,
         allow_resources: false,
@@ -273,6 +274,9 @@ fn directory_hints(
                 row.enabled_tools.len(),
                 row.plugin_headers.as_ref(),
             )
+            .map(|entry| {
+                entry.with_description(clew::mcp::normalize_service_description(plugin.description))
+            })
         })
         .collect();
     hints.extend(doc.mcp.servers.iter().filter_map(|(id, row)| {
@@ -289,7 +293,17 @@ fn directory_hints(
         if !oauth_requires_sign_in(id, row, vault) {
             return None;
         }
+        let description = row.description.clone().or_else(|| {
+            doc.plugins
+                .external
+                .get(plugin)
+                .and_then(|install| install.package(root, plugin))
+                .and_then(|package| package.description)
+                .as_deref()
+                .and_then(clew::mcp::normalize_service_description)
+        });
         McpServiceDirectoryEntry::authentication_required(id, row.enabled_tools.len(), None)
+            .map(|entry| entry.with_description(description))
     }));
     hints
 }

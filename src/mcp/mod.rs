@@ -25,7 +25,10 @@ pub use config::{
     McpTransport,
 };
 #[doc(hidden)]
-pub use directory::{McpDirectoryHintsSource, McpServiceDirectoryEntry};
+pub use directory::{
+    McpDirectoryHintsSource, McpServiceDirectoryEntry, normalize_service_description,
+    valid_service_description,
+};
 pub use guided_cli::{McpGuidedCliProbe, McpGuidedCliReceipt, guided_cli_probe};
 pub use probe::{
     McpProbeCleanup, McpProbeReport, McpProbeStatus, McpProbeTool, McpResourceCapability,

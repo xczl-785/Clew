@@ -468,6 +468,16 @@ pub trait ToolExecutor {
         None
     }
 
+    /// Re-populate session-local deferred MCP declarations from an active
+    /// WorldState window after discovery. Implementations must recheck live
+    /// authorization, presence, exact schema/description match, and budgets.
+    #[doc(hidden)]
+    fn restore_mcp_deferred_declarations(
+        &self,
+        _declarations: &[crate::world_state::WorldStateToolDeclaration],
+    ) {
+    }
+
     #[doc(hidden)]
     fn mcp_service_directory(&self) -> Vec<crate::mcp::McpServiceDirectoryEntry> {
         Vec::new()
@@ -1484,6 +1494,39 @@ impl ToolExecutor for ToolRegistry {
         (!loaded.is_empty()
             || self.eligible_mcp_search_catalog().len() > mcp_search::DIRECT_THRESHOLD)
             .then(|| loaded.clone())
+    }
+
+    fn restore_mcp_deferred_declarations(
+        &self,
+        declarations: &[crate::world_state::WorldStateToolDeclaration],
+    ) {
+        if declarations.is_empty() {
+            return;
+        }
+        let Some((owner, _, _)) = self.mcp_access() else {
+            return;
+        };
+        let mut catalog = self.eligible_mcp_search_catalog();
+        if catalog.len() <= mcp_search::DIRECT_THRESHOLD {
+            return;
+        }
+        if let Some(source) = &self.mcp_source {
+            let saved = source();
+            let source: crate::mcp::McpConfigSource = std::sync::Arc::new(move || saved.clone());
+            catalog.retain(|tool| {
+                owner
+                    .check_saved_binding(&source, tool.server_id(), Some(tool.tool_name()))
+                    .is_ok()
+            });
+            if catalog.len() <= mcp_search::DIRECT_THRESHOLD {
+                return;
+            }
+        }
+        let mut loaded = self.mcp_search_loaded.lock().unwrap();
+        if !loaded.is_empty() {
+            return;
+        }
+        mcp_search::restore(declarations, &catalog, &mut loaded);
     }
 
     fn mcp_service_directory(&self) -> Vec<crate::mcp::McpServiceDirectoryEntry> {
