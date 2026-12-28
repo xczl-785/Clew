@@ -1,3 +1,4 @@
+import "./styles/index.css";
 // Keep the existing stylesheet cascade independent of how views are split.
 import "./rich.css";
 import "./sent-browser-annotations.css";
@@ -30,4 +31,11 @@ import "./windows-chrome";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 
-createRoot(document.getElementById("root")!).render(<App />);
+declare const __CLEW_UI_KIT__: boolean;
+const root = createRoot(document.getElementById("root")!);
+if (__CLEW_UI_KIT__ && window.location.hash === "#ui-kit") {
+  // Constant-folded out of packaged builds, including the showcase module.
+  void import("./ui/UiKitPreview").then(({ UiKitPreview }) =>
+    root.render(<UiKitPreview />),
+  );
+} else root.render(<App />);

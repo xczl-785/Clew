@@ -41,3 +41,9 @@ Renderer 装配仍按窗口拥有一次事件订阅、原会话/写端映射、S
 V3 的刷新和截图仍属于原主进程 浏览器 Guest / 手动源会话路由。刷新依赖宿主记录的主文档 HTTP 事实，不依赖模型参数；截图不把像素发送给 renderer 或通用日志，独立的一次性 STDIO 回复跟随原调用，Rust 复用已验证的 PNG 与同轮 CallId 媒体投影。持久结果和模型实际收到的媒体是两件事；支持性由实际模型配置与现有管道判断。
 
 [可观察契约](../contracts/DESKTOP_CONTRACT.md) · [能力和验证](../capabilities/desktop-local.md) · [项目范围](../archive/plans/cba-desktop-gui.md)
+
+## Desktop UI 地基
+
+`desktop/src/renderer/ui/index.ts` 是标准件统一入口，颜色、排版、尺寸及语义层级由 `styles/tokens.css` 定义；`styles/index.css` 将其映射为 Tailwind 工具类。构建与预览共用 `scripts/renderer-styles.mjs` 编译，不引入第二套渲染或状态所有者。Radix 管理浮层焦点与键盘语义；内部浮层 context 只让子 portal 继承父层级，避免 Select 被承载它的 Popover/Dialog 遮盖。
+
+渐进迁移仍保留旧 CSS 和语义/测试钩子；`check:ui-boundaries` 以逐处签名和计数约束旧债，迁移后 `--prune-baseline` 只能删减。新增控件用标准件、图标用 lucide-react。标准件使用及开发验收入口见 [预览说明](../../desktop/preview/README.md#ui-标准件验收页)。

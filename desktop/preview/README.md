@@ -60,3 +60,11 @@ npm run preview:experiment -- discard composer-layout
 浏览器不能提供 Electron 的原生 Guest、可信 sibling、IPC 来源隔离与权限执行。本入口以同源 iframe 模拟这些区域；UI 源码共用，宿主动作由显式 fixture 承担。预览 CSP 仅在本机预览响应中调整；独立示例网页允许 `unsafe-eval`，以模拟宿主执行正式 DOM 批注程序。生产 HTML/CSP、preload 和打包入口不修改。预览不能证明真实截图资格、原生焦点、权限、文件读取或模型接纳；正式行为仍需对应原生/发送夹具验证。
 
 预览服务只提供固定路径和构建输出，不暴露任意本机路径、目录或网络代理。此入口用于快速设计和 Agent 检查，不应加入生产构建或替代正式状态所有者。指导策略见[界面原型先行策略](../../docs/guides/ui-prototyping-strategy.md)，当前任务状态见 [STATUS](../../docs/STATUS.md)。
+
+## UI 标准件验收页
+
+`npm run preview` 后直接打开 <http://localhost:4176/app/#ui-kit>，展示 `src/renderer/ui/` 的 19 组标准件。页面只使用自身示例状态，不读取配置、凭据或会话；返回按钮重新打开普通工作台。正式 `npm run build` 固定关闭该入口，并从 JS 产物中移除整个验收页模块。
+
+`npm run test:ui-kit` 运行浅/深色、键盘、浮层与嵌套选择器验证。测试对验收页使用原始生产 HTML 的 CSP，并去掉无关的预览宿主 fixture 脚本，避免把 fixture 图片预取误报成 Radix 问题。与现有检查一样，可用 `CLEW_QA_BROWSER_EXECUTABLE` 选择本机 Chromium 浏览器，`CLEW_PREVIEW_URL` 指向独立回环服务。
+
+新样式通过 `scripts/renderer-styles.mjs` 同时进入正式/预览 esbuild。迁移期间使用 Tailwind v4 官方的 theme/utilities 拆分导入而不启用全局 Preflight，避免重置未迁移页面；工具类使用 important 优先于临时旧 CSS。原语声明自身基础样式，不依赖新的全局重置。配色、控件尺寸和层级由 `styles/tokens.css` 维护。

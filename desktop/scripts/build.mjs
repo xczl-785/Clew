@@ -1,4 +1,5 @@
 import { build } from "esbuild";
+import { rendererStyles } from "./renderer-styles.mjs";
 import {
   chmod,
   mkdir,
@@ -51,11 +52,15 @@ const [, , web] = await Promise.all([
     outfile: "dist/renderer/index.js",
     bundle: true,
     metafile: true,
+    plugins: [rendererStyles()],
     minify: true,
     platform: "browser",
     jsx: "automatic",
     target: "chrome134",
-    define: { "process.env.NODE_ENV": '"production"' },
+    define: {
+      "process.env.NODE_ENV": '"production"',
+      __CLEW_UI_KIT__: "false",
+    },
     logLevel: "info",
   }),
   build({
@@ -91,7 +96,11 @@ if (!/<head[\s>]/i.test(html))
   throw new Error("renderer requires an HTML head");
 // Collect attribution for the packages actually embedded in the browser output.
 // NPM "devDependencies" are build inputs here; their shipped code is still licensed.
-const roots = new Set(["node_modules/node-pty", "node_modules/node-addon-api"]);
+const roots = new Set([
+  "node_modules/node-pty",
+  "node_modules/node-addon-api",
+  "node_modules/tailwindcss",
+]);
 for (const file of Object.keys(web.metafile.inputs)) {
   const rel = file.split(path.sep).join("/"),
     i = rel.lastIndexOf("node_modules/");

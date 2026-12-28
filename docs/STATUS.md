@@ -2,6 +2,10 @@
 
 截至 2026-12-21。本文维护当前推进重点和待观察事项；已实现能力以[能力索引](capabilities/README.md)为准，可观察语义以[行为契约](contracts/BEHAVIOR_CONTRACT.md)为准。
 
+## Desktop UI 地基迁移（独立分支）
+
+`refactor/desktop-ui-foundation` 从 `cc5adae7` 开始。当前仅完成 Step 1 的地基、标准件、构建接线、渐进护栏及开发验收页，等待共享指令板审核；没有迁移业务页面或删除旧 CSS，没有合入 master。后续 Wave 由同一指令板派发，不凭路线图自行开工。证据见 [Step 1 交付记录](archive/deliveries/2026-12-29-desktop-ui-foundation-step1.md)。
+
 ## 实际使用与当前重点
 
 - LC 与朋友已把 Clew（包括 Windows 原生 Desktop 与真实模型供应商链路）用于日常编码和开发，使用至今未反馈阻断性问题。这是日常使用反馈，不是对所有供应商、平台或边界条件的穷尽测试。

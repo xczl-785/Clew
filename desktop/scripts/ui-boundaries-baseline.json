@@ -1,0 +1,1836 @@
+{
+  "version": 1,
+  "description": "Step 0 cc5adae7 occurrence-level migration debt. Do not add new violations. --prune-baseline removes only resolved allowances; remove each legacy CSS file at its Wave. Only exact, explained data visualizations may remain after Wave 6.",
+  "legacy": [
+    {
+      "file": "activity.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "activity.css",
+      "count": 1
+    },
+    {
+      "file": "ActivityRows.tsx",
+      "rule": "inline-svg",
+      "line": 129,
+      "signature": "<svg className=\"turn-work-chevron\" width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" strokeWidth=\"1.6\" aria-hidden=\"true\" > <path d=\"m9 5 7 7-7 7\" /> </svg>",
+      "count": 1
+    },
+    {
+      "file": "ActivityRows.tsx",
+      "rule": "native-details",
+      "line": 157,
+      "signature": "<details ref={ref} className=\"turn-work\" data-active={active ? \"true\" : undefined} open={open} onToggle={(event) => { const next = event.currentTarget.open; if (next !== open) { manual.current = next; setOpen(next); } }} >",
+      "count": 1
+    },
+    {
+      "file": "browser-annotation-attachment.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "browser-annotation-attachment.css",
+      "count": 1
+    },
+    {
+      "file": "browser-annotation-attachment.css",
+      "rule": "magic-z-index",
+      "line": 30,
+      "signature": "z-index: 30",
+      "count": 1
+    },
+    {
+      "file": "browser-annotation-attachment.css",
+      "rule": "hardcoded-color",
+      "line": 77,
+      "signature": "background: #2788ef :: #2788ef",
+      "count": 1
+    },
+    {
+      "file": "BrowserAnnotation.tsx",
+      "rule": "inline-svg",
+      "line": 112,
+      "signature": "<svg aria-hidden=\"true\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" > <path d=\"M3 2l10 6-5 1-2 5z\" /> </svg>",
+      "count": 1
+    },
+    {
+      "file": "ChildRecords.tsx",
+      "rule": "native-details",
+      "line": 219,
+      "signature": "<details className=\"activity\">",
+      "count": 1
+    },
+    {
+      "file": "composer-choice-popovers.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "composer-choice-popovers.css",
+      "count": 1
+    },
+    {
+      "file": "composer-toolbar.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "composer-toolbar.css",
+      "count": 1
+    },
+    {
+      "file": "composer-toolbar.css",
+      "rule": "magic-z-index",
+      "line": 108,
+      "signature": "z-index: 23",
+      "count": 1
+    },
+    {
+      "file": "context-meter.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "context-meter.css",
+      "count": 1
+    },
+    {
+      "file": "context-meter.css",
+      "rule": "hardcoded-color",
+      "line": 34,
+      "signature": "box-shadow: 0 4px 20px #20233a15 :: #20233a15",
+      "count": 1
+    },
+    {
+      "file": "context-meter.css",
+      "rule": "magic-z-index",
+      "line": 35,
+      "signature": "z-index: 30",
+      "count": 1
+    },
+    {
+      "file": "ContextMeter.tsx",
+      "rule": "hardcoded-color",
+      "line": 58,
+      "signature": "\"#e4e4e7\" :: #e4e4e7",
+      "count": 1
+    },
+    {
+      "file": "ContextMeter.tsx",
+      "rule": "hardcoded-color",
+      "line": 63,
+      "signature": "\"#85858d\" :: #85858d",
+      "count": 1
+    },
+    {
+      "file": "conversation-find.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "conversation-find.css",
+      "count": 1
+    },
+    {
+      "file": "ConversationFork.tsx",
+      "rule": "native-select",
+      "line": 194,
+      "signature": "<select className=\"fork-point-select\" data-dialog-focus data-testid=\"fork-point\" value={cutoff ?? \"\"} disabled={busy || attempted} onChange={(e) => setCutoff(e.target.value ? Number(e.target.value) : undefined) } >",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "desk-visual-tokens.css",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 12,
+      "signature": "--canvas: light-dark(#fcfcfd, #1b1d21) :: #fcfcfd",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 12,
+      "signature": "--canvas: light-dark(#fcfcfd, #1b1d21) :: #1b1d21",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 13,
+      "signature": "--canvas-raised: light-dark(#ffffff, #24272d) :: #ffffff",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 13,
+      "signature": "--canvas-raised: light-dark(#ffffff, #24272d) :: #24272d",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 14,
+      "signature": "--rail: light-dark(#f3f4f6, #202329) :: #f3f4f6",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 14,
+      "signature": "--rail: light-dark(#f3f4f6, #202329) :: #202329",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 15,
+      "signature": "--surface: light-dark(#f7f8fa, #22252a) :: #f7f8fa",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 15,
+      "signature": "--surface: light-dark(#f7f8fa, #22252a) :: #22252a",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 16,
+      "signature": "--text-primary: light-dark(#1d2026, #e6eaf0) :: #1d2026",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 16,
+      "signature": "--text-primary: light-dark(#1d2026, #e6eaf0) :: #e6eaf0",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 17,
+      "signature": "--text-muted: light-dark(#5c6470, #a9b0bc) :: #5c6470",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 17,
+      "signature": "--text-muted: light-dark(#5c6470, #a9b0bc) :: #a9b0bc",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 18,
+      "signature": "--border-subtle: light-dark(#dce0e6, #363c47) :: #dce0e6",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 18,
+      "signature": "--border-subtle: light-dark(#dce0e6, #363c47) :: #363c47",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 19,
+      "signature": "--border-control: light-dark(#c1c8d3, #5a6371) :: #c1c8d3",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 19,
+      "signature": "--border-control: light-dark(#c1c8d3, #5a6371) :: #5a6371",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 20,
+      "signature": "--surface-hover: light-dark(#ebedf1, #2b3039) :: #ebedf1",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 20,
+      "signature": "--surface-hover: light-dark(#ebedf1, #2b3039) :: #2b3039",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 21,
+      "signature": "--surface-active: light-dark(#e6eaf0, #2e3541) :: #e6eaf0",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 21,
+      "signature": "--surface-active: light-dark(#e6eaf0, #2e3541) :: #2e3541",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 22,
+      "signature": "--surface-message: light-dark(#eef0f4, #2a2e36) :: #eef0f4",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 22,
+      "signature": "--surface-message: light-dark(#eef0f4, #2a2e36) :: #2a2e36",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 23,
+      "signature": "--action-fill: light-dark(#242831, #e6eaf0) :: #242831",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 23,
+      "signature": "--action-fill: light-dark(#242831, #e6eaf0) :: #e6eaf0",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 24,
+      "signature": "--action-text: light-dark(#ffffff, #202329) :: #ffffff",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 24,
+      "signature": "--action-text: light-dark(#ffffff, #202329) :: #202329",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 25,
+      "signature": "--accent-text: light-dark(#24558f, #a2ccff) :: #24558f",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 25,
+      "signature": "--accent-text: light-dark(#24558f, #a2ccff) :: #a2ccff",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 26,
+      "signature": "--accent-ring: light-dark(#2259c9, #8cb7ff) :: #2259c9",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 26,
+      "signature": "--accent-ring: light-dark(#2259c9, #8cb7ff) :: #8cb7ff",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 27,
+      "signature": "--intent-positive: light-dark(#246842, #a0dcb3) :: #246842",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 27,
+      "signature": "--intent-positive: light-dark(#246842, #a0dcb3) :: #a0dcb3",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 28,
+      "signature": "--intent-warn: light-dark(#714809, #f5c576) :: #714809",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 28,
+      "signature": "--intent-warn: light-dark(#714809, #f5c576) :: #f5c576",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 29,
+      "signature": "--intent-warn-tint: light-dark(#fff4da, #332918) :: #fff4da",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 29,
+      "signature": "--intent-warn-tint: light-dark(#fff4da, #332918) :: #332918",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 30,
+      "signature": "--intent-warn-edge: light-dark(#dfc48e, #665334) :: #dfc48e",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 30,
+      "signature": "--intent-warn-edge: light-dark(#dfc48e, #665334) :: #665334",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 31,
+      "signature": "--intent-danger: light-dark(#a52435, #ffa3ae) :: #a52435",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 31,
+      "signature": "--intent-danger: light-dark(#a52435, #ffa3ae) :: #ffa3ae",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 32,
+      "signature": "--intent-danger-tint: light-dark(#fcebed, #351f25) :: #fcebed",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 32,
+      "signature": "--intent-danger-tint: light-dark(#fcebed, #351f25) :: #351f25",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 33,
+      "signature": "--intent-add-tint: light-dark(#eaf5ed, #23352b) :: #eaf5ed",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 33,
+      "signature": "--intent-add-tint: light-dark(#eaf5ed, #23352b) :: #23352b",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 34,
+      "signature": "--intent-del-tint: light-dark(#f9edf0, #3a292e) :: #f9edf0",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 34,
+      "signature": "--intent-del-tint: light-dark(#f9edf0, #3a292e) :: #3a292e",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 35,
+      "signature": "--shadow-float: 0 6px 24px light-dark(#18223516, #00000048) :: #18223516",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 35,
+      "signature": "--shadow-float: 0 6px 24px light-dark(#18223516, #00000048) :: #00000048",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 36,
+      "signature": "--shadow-dialog: 0 16px 54px light-dark(#18223522, #00000050) :: #18223522",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 36,
+      "signature": "--shadow-dialog: 0 16px 54px light-dark(#18223522, #00000050) :: #00000050",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 37,
+      "signature": "--desktop-scrim: light-dark(#17223430, #06080c64) :: #17223430",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 37,
+      "signature": "--desktop-scrim: light-dark(#17223430, #06080c64) :: #06080c64",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 38,
+      "signature": "--desktop-scroll-thumb: light-dark(#929ba756, #bac7d25c) :: #929ba756",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 38,
+      "signature": "--desktop-scroll-thumb: light-dark(#929ba756, #bac7d25c) :: #bac7d25c",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 39,
+      "signature": "--desktop-selection: light-dark(#d6e8fc, #3a536d) :: #d6e8fc",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 39,
+      "signature": "--desktop-selection: light-dark(#d6e8fc, #3a536d) :: #3a536d",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 42,
+      "signature": "--workbench-shell: light-dark(#f7f9fc, #23262d) :: #f7f9fc",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 42,
+      "signature": "--workbench-shell: light-dark(#f7f9fc, #23262d) :: #23262d",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 43,
+      "signature": "--workbench-conversation: light-dark(#ffffff, #1b1d22) :: #ffffff",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 43,
+      "signature": "--workbench-conversation: light-dark(#ffffff, #1b1d22) :: #1b1d22",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 44,
+      "signature": "--workbench-review: light-dark(#f8f9fb, #242830) :: #f8f9fb",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 44,
+      "signature": "--workbench-review: light-dark(#f8f9fb, #242830) :: #242830",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 45,
+      "signature": "--workbench-rule: light-dark(#e4e7ec, #383e48) :: #e4e7ec",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 45,
+      "signature": "--workbench-rule: light-dark(#e4e7ec, #383e48) :: #383e48",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 46,
+      "signature": "--workbench-ink: light-dark(#1d232e, #e9edf2) :: #1d232e",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 46,
+      "signature": "--workbench-ink: light-dark(#1d232e, #e9edf2) :: #e9edf2",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 47,
+      "signature": "--workbench-quiet: light-dark(#555f6f, #b0bac8) :: #555f6f",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 47,
+      "signature": "--workbench-quiet: light-dark(#555f6f, #b0bac8) :: #b0bac8",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 48,
+      "signature": "--workbench-icon-ink: light-dark(#4b5463, #b6bfcc) :: #4b5463",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 48,
+      "signature": "--workbench-icon-ink: light-dark(#4b5463, #b6bfcc) :: #b6bfcc",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 49,
+      "signature": "--workbench-hover: light-dark(#edf0f4, #303540) :: #edf0f4",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 49,
+      "signature": "--workbench-hover: light-dark(#edf0f4, #303540) :: #303540",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 50,
+      "signature": "--workbench-selected: light-dark(#e4e9f0, #394250) :: #e4e9f0",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 50,
+      "signature": "--workbench-selected: light-dark(#e4e9f0, #394250) :: #394250",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 51,
+      "signature": "--workbench-focus: light-dark(#356ecc, #92baff) :: #356ecc",
+      "count": 1
+    },
+    {
+      "file": "desk-visual-tokens.css",
+      "rule": "hardcoded-color",
+      "line": 51,
+      "signature": "--workbench-focus: light-dark(#356ecc, #92baff) :: #92baff",
+      "count": 1
+    },
+    {
+      "file": "desktop-preferences.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "desktop-preferences.css",
+      "count": 1
+    },
+    {
+      "file": "dialogs-polish.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "dialogs-polish.css",
+      "count": 1
+    },
+    {
+      "file": "dialogs-polish.css",
+      "rule": "magic-z-index",
+      "line": 345,
+      "signature": "z-index: 1",
+      "count": 1
+    },
+    {
+      "file": "dialogs-polish.css",
+      "rule": "magic-z-index",
+      "line": 566,
+      "signature": "z-index: 18",
+      "count": 1
+    },
+    {
+      "file": "dialogs-polish.css",
+      "rule": "hardcoded-color",
+      "line": 573,
+      "signature": "box-shadow: 0 6px 24px light-dark(#1822351f, #0006) :: #1822351f",
+      "count": 1
+    },
+    {
+      "file": "dialogs-polish.css",
+      "rule": "hardcoded-color",
+      "line": 573,
+      "signature": "box-shadow: 0 6px 24px light-dark(#1822351f, #0006) :: #0006",
+      "count": 1
+    },
+    {
+      "file": "edit-sent-message.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "edit-sent-message.css",
+      "count": 1
+    },
+    {
+      "file": "extension-settings.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "extension-settings.css",
+      "count": 1
+    },
+    {
+      "file": "extension-settings.css",
+      "rule": "magic-z-index",
+      "line": 237,
+      "signature": "z-index: 20",
+      "count": 1
+    },
+    {
+      "file": "extensions.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "extensions.css",
+      "count": 1
+    },
+    {
+      "file": "ExtensionSettings.tsx",
+      "rule": "inline-svg",
+      "line": 100,
+      "signature": "<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" strokeWidth=\"1.6\" strokeLinecap=\"round\" strokeLinejoin=\"round\" > {name === \"github\" ? ( <> <path d=\"M9 19c-4 1-4-2-5-2m10 4v-3a3 3 0 0 0-1-2c3-.3 5-1.4 5-5a4 4 0 0 0-1-3 4 4 0 0 0-.1-3s-1-.3-3 1a10 10 0 0 0-5 0C7 5 6 5 6 5a4 4 0 0 0 0 3 4 4 0 0 0-1 3c0 3.6 2.2 4.7 5 5a3 3 0 0 0-1 2v3\" /> <circle cx=\"12\" cy=\"12\" r=\"11\" /> </> ) : name === \"notion\" ? ( <> <rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" rx=\"2\" /> <path d=\"M9 16V8l6 8V8\" /> </> ) : name === \"google-workspace\" ? ( <path d=\"M4 4h7v7H4zm9 0h7v7h-7zm-9 9h7v7H4zm9 0h7v7h-7z\" /> ) : name === \"documentation\" || name === \"book\" || name === \"context7\" ? ( <path d=\"M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20\" /> ) : ( <path d=\"M9 7V3m6 4V3M6 7h12m-2 0v4a4 4 0 0 1-8 0V7m4 8v6\" /> )} </svg>",
+      "count": 1
+    },
+    {
+      "file": "ExtensionSettings.tsx",
+      "rule": "native-checkbox",
+      "line": 915,
+      "signature": "<input type=\"checkbox\" role=\"switch\" className=\"cba-settings-switch\" aria-label={ github && option.id === \"readonly\" ? st(\"只读模式\") : catalogText(option.label, option.labelZh) } data-testid={ github && option.id === \"readonly\" ? \"github-readonly\" : undefined } checked={option.value} disabled={ pending || !plugin.installed || lastService || serviceOff } title={ lastService ? st(\"至少保留一项服务。\") : serviceOff ? st(\"先启用对应服务。\") : undefined } onChange={(event) => void action(\"set_options\", { [option.id]: event.currentTarget.checked, }) } />",
+      "count": 1
+    },
+    {
+      "file": "ExtensionSettings.tsx",
+      "rule": "native-checkbox",
+      "line": 970,
+      "signature": "<input type=\"checkbox\" checked={option.value.includes(choice.id)} onChange={(event) => void action(\"set_options\", { [option.id]: event.currentTarget.checked ? [...option.value, choice.id] : option.value.filter((id) => id !== choice.id), }) } />",
+      "count": 1
+    },
+    {
+      "file": "ExtensionSettings.tsx",
+      "rule": "native-details",
+      "line": 1033,
+      "signature": "<details className=\"cba-settings-card clew-plugin-technical\" data-testid=\"plugin-technical-details\" >",
+      "count": 1
+    },
+    {
+      "file": "ExternalPluginDetails.tsx",
+      "rule": "native-checkbox",
+      "line": 489,
+      "signature": "<input type=\"checkbox\" checked={ tool.schemaSupported && (defaultAdmission ? !chosen.includes(tool.name) : chosen.includes(tool.name)) } disabled={!tool.schemaSupported} onChange={(event) => { const enabled = event.currentTarget.checked; const next = new Set(chosen); if (enabled === defaultAdmission) next.delete(tool.name); else next.add(tool.name); setSelections((items) => ({ ...items, [service.id]: [...next], })); }} />",
+      "count": 1
+    },
+    {
+      "file": "ExternalPluginSettings.tsx",
+      "rule": "native-details",
+      "line": 115,
+      "signature": "<details data-testid=\"external-local-source\">",
+      "count": 1
+    },
+    {
+      "file": "ExternalPluginSettings.tsx",
+      "rule": "native-details",
+      "line": 135,
+      "signature": "<details data-testid=\"external-source-lock\">",
+      "count": 1
+    },
+    {
+      "file": "ExternalPluginSettings.tsx",
+      "rule": "native-radio",
+      "line": 331,
+      "signature": "<input type=\"radio\" name=\"external-registry-entry\" disabled={pending} checked={selected === entry.id} onChange={() => setSelected(entry.id)} />",
+      "count": 1
+    },
+    {
+      "file": "global-rules-settings.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "global-rules-settings.css",
+      "count": 1
+    },
+    {
+      "file": "global-rules-settings.css",
+      "rule": "magic-z-index",
+      "line": 123,
+      "signature": "z-index: 20",
+      "count": 1
+    },
+    {
+      "file": "GlobalRulesSettings.tsx",
+      "rule": "inline-svg",
+      "line": 219,
+      "signature": "<svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" strokeWidth=\"2\" strokeLinecap=\"round\" strokeLinejoin=\"round\" aria-hidden=\"true\" > <path d=\"M20 6 9 17l-5-5\" /> </svg>",
+      "count": 1
+    },
+    {
+      "file": "GlobalRulesSettings.tsx",
+      "rule": "inline-svg",
+      "line": 233,
+      "signature": "<svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" strokeWidth=\"1.75\" strokeLinecap=\"round\" strokeLinejoin=\"round\" aria-hidden=\"true\" > <rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" /> <path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\" /> </svg>",
+      "count": 1
+    },
+    {
+      "file": "GlobalRulesSettings.tsx",
+      "rule": "inline-svg",
+      "line": 271,
+      "signature": "<svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" strokeWidth=\"1.75\" strokeLinecap=\"round\" strokeLinejoin=\"round\" aria-hidden=\"true\" > <path d=\"M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z\" /> <circle cx=\"12\" cy=\"12\" r=\"3\" /> </svg>",
+      "count": 1
+    },
+    {
+      "file": "GlobalRulesSettings.tsx",
+      "rule": "inline-svg",
+      "line": 286,
+      "signature": "<svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" strokeWidth=\"1.75\" strokeLinecap=\"round\" strokeLinejoin=\"round\" aria-hidden=\"true\" > <path d=\"M9.88 9.88a3 3 0 1 0 4.24 4.24\" /> <path d=\"M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68\" /> <path d=\"M6.61 6.61A13.53 13.53 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61\" /> <line x1=\"2\" y1=\"2\" x2=\"22\" y2=\"22\" /> </svg>",
+      "count": 1
+    },
+    {
+      "file": "GlobalRulesSettings.tsx",
+      "rule": "native-details",
+      "line": 414,
+      "signature": "<details>",
+      "count": 1
+    },
+    {
+      "file": "image-attachments.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "image-attachments.css",
+      "count": 1
+    },
+    {
+      "file": "image-attachments.css",
+      "rule": "hardcoded-color",
+      "line": 49,
+      "signature": "box-shadow: 0 1px 3px #0001 :: #0001",
+      "count": 1
+    },
+    {
+      "file": "ImageAttachments.tsx",
+      "rule": "native-dialog",
+      "line": 406,
+      "signature": "<dialog className=\"history-image-viewer\" data-testid=\"history-image-viewer\" ref={dialog} aria-label={t(\"图片查看器\", \"Image viewer\", \"圖片檢視器\")} onCancel={(event) => { event.preventDefault(); dismiss(); }} onPointerDown={(event) => { outsidePress.current = event.button === 0 && isBackdrop(event); }} onPointerCancel={() => { outsidePress.current = false; }} onClick={(event) => { if (outsidePress.current && isBackdrop(event)) dismiss(); outsidePress.current = false; }} onKeyDown={(event) => { // The native dialog owns Escape/Tab and isolates app-level shortcuts. event.stopPropagation(); if ( event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing ) return; if (event.key === \"ArrowLeft\" || event.key === \"ArrowRight\") { event.preventDefault(); move(event.key === \"ArrowLeft\" ? -1 : 1); } }} >",
+      "count": 1
+    },
+    {
+      "file": "ImageAttachments.tsx",
+      "rule": "inline-svg",
+      "line": 456,
+      "signature": "<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" strokeWidth=\"1.7\" strokeLinecap=\"round\" aria-hidden=\"true\" > <path d=\"M6 12h12\" /> </svg>",
+      "count": 1
+    },
+    {
+      "file": "LanguageSettings.tsx",
+      "rule": "native-select",
+      "line": 79,
+      "signature": "<select id=\"settings-language\" data-testid=\"settings-language\" className=\"cba-settings-select\" disabled={busy || !language.writable} value={language.preference} onChange={(e) => void change(e.target.value)} >",
+      "count": 1
+    },
+    {
+      "file": "markdown-rules-editor.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "markdown-rules-editor.css",
+      "count": 1
+    },
+    {
+      "file": "markdown-rules-editor.css",
+      "rule": "hardcoded-color",
+      "line": 120,
+      "signature": "background: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.1)) :: rgba(0, 0, 0, 0.06)",
+      "count": 2
+    },
+    {
+      "file": "markdown-rules-editor.css",
+      "rule": "hardcoded-color",
+      "line": 120,
+      "signature": "background: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.1)) :: rgba(255, 255, 255, 0.1)",
+      "count": 2
+    },
+    {
+      "file": "markdown-rules-editor.css",
+      "rule": "hardcoded-color",
+      "line": 141,
+      "signature": "background: light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.05)) :: rgba(0, 0, 0, 0.035)",
+      "count": 1
+    },
+    {
+      "file": "markdown-rules-editor.css",
+      "rule": "hardcoded-color",
+      "line": 141,
+      "signature": "background: light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.05)) :: rgba(255, 255, 255, 0.05)",
+      "count": 1
+    },
+    {
+      "file": "mcp-settings.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "mcp-settings.css",
+      "count": 1
+    },
+    {
+      "file": "mcp-settings.css",
+      "rule": "hardcoded-color",
+      "line": 204,
+      "signature": "background: light-dark(#f7f7f7, #262626) :: #f7f7f7",
+      "count": 1
+    },
+    {
+      "file": "mcp-settings.css",
+      "rule": "hardcoded-color",
+      "line": 204,
+      "signature": "background: light-dark(#f7f7f7, #262626) :: #262626",
+      "count": 1
+    },
+    {
+      "file": "mcp-settings.css",
+      "rule": "hardcoded-color",
+      "line": 282,
+      "signature": "background: light-dark(#ffffff, #535353) :: #ffffff",
+      "count": 1
+    },
+    {
+      "file": "mcp-settings.css",
+      "rule": "hardcoded-color",
+      "line": 282,
+      "signature": "background: light-dark(#ffffff, #535353) :: #535353",
+      "count": 1
+    },
+    {
+      "file": "mcp-settings.css",
+      "rule": "hardcoded-color",
+      "line": 283,
+      "signature": "box-shadow: 0 1px 3px #0002 :: #0002",
+      "count": 1
+    },
+    {
+      "file": "mcp-settings.css",
+      "rule": "hardcoded-color",
+      "line": 367,
+      "signature": "color: light-dark(#9b2323, #f89494) :: #9b2323",
+      "count": 1
+    },
+    {
+      "file": "mcp-settings.css",
+      "rule": "hardcoded-color",
+      "line": 367,
+      "signature": "color: light-dark(#9b2323, #f89494) :: #f89494",
+      "count": 1
+    },
+    {
+      "file": "McpSettingsPane.tsx",
+      "rule": "native-radio",
+      "line": 443,
+      "signature": "<input type=\"radio\" name=\"mcp-transport\" checked={transport === kind} data-testid={ kind === \"stdio\" ? \"mcp-type-stdio\" : \"mcp-type-http\" } onChange={() => { setTransport(kind); setValidation(\"\"); }} />",
+      "count": 1
+    },
+    {
+      "file": "McpSettingsPane.tsx",
+      "rule": "native-select",
+      "line": 484,
+      "signature": "<select className=\"cba-settings-select\" data-testid=\"mcp-http-auth\" value={httpAuth} onChange={(event) => { setHttpAuth( event.target.value === \"oauth\" ? \"oauth\" : \"none\", ); setValidation(\"\"); }} >",
+      "count": 1
+    },
+    {
+      "file": "McpSettingsPane.tsx",
+      "rule": "native-details",
+      "line": 500,
+      "signature": "<details className=\"cba-mcp-oauth-options\">",
+      "count": 1
+    },
+    {
+      "file": "McpSettingsPane.tsx",
+      "rule": "native-checkbox",
+      "line": 824,
+      "signature": "<input type=\"checkbox\" data-testid={\"mcp-tool-\" + name} checked={selected} disabled={ unavailable && !selected && !selection.has(name) } onChange={(event) => { const enabled = event.currentTarget.checked; setSelection((before) => { const next = new Set(before); if (enabled === defaultAdmission) next.delete(name); else next.add(name); return next; }); }} />",
+      "count": 1
+    },
+    {
+      "file": "McpSettingsPane.tsx",
+      "rule": "native-checkbox",
+      "line": 876,
+      "signature": "<input className=\"cba-settings-switch\" type=\"checkbox\" role=\"switch\" aria-label={st(\"允许会话访问资源\")} aria-describedby={resourceHelp} data-testid=\"mcp-allow-resources\" checked={server.allowResources} disabled={working || view === \"remove\" || lastResourceGrant} onChange={(event) => allowResources(event.target.checked)} />",
+      "count": 1
+    },
+    {
+      "file": "McpSettingsPane.tsx",
+      "rule": "native-checkbox",
+      "line": 1538,
+      "signature": "<input className=\"cba-settings-switch\" type=\"checkbox\" role=\"switch\" aria-label={st(\"启用 \") + server.id} aria-describedby={description} data-testid={\"mcp-enabled-\" + server.id} checked={server.enabled} disabled={working || needsSetup} title={ needsSetup ? t( \"请先点击「配置」检查服务并选择允许的工具\", \"Click Configure to check the server and choose allowed tools first\", \"請先點擊「設定」檢查服務並選擇允許的工具\", ) : undefined } onChange={(event) => write({ action: \"setEnabled\", id: server.id, enabled: event.target.checked, }) } />",
+      "count": 1
+    },
+    {
+      "file": "McpSettingsPane.tsx",
+      "rule": "native-details",
+      "line": 1603,
+      "signature": "<details className=\"cba-settings-advanced cba-mcp-runtime-details\">",
+      "count": 1
+    },
+    {
+      "file": "model-management-support.tsx",
+      "rule": "native-checkbox",
+      "line": 158,
+      "signature": "<input type=\"checkbox\" aria-describedby={helpId} checked={enabled} onChange={(event) => onChange(event.target.checked)} />",
+      "count": 1
+    },
+    {
+      "file": "model-management-support.tsx",
+      "rule": "native-checkbox",
+      "line": 188,
+      "signature": "<input type=\"checkbox\" checked={enabled} aria-describedby={help} onChange={(e) => onChange(e.target.checked)} />",
+      "count": 1
+    },
+    {
+      "file": "model-management.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "model-management.css",
+      "count": 1
+    },
+    {
+      "file": "model-management.css",
+      "rule": "hardcoded-color",
+      "line": 329,
+      "signature": "color: #964c40 :: #964c40",
+      "count": 1
+    },
+    {
+      "file": "model-management.css",
+      "rule": "hardcoded-color",
+      "line": 376,
+      "signature": "box-shadow: 0 16px 48px #20233a26 :: #20233a26",
+      "count": 1
+    },
+    {
+      "file": "model-management.css",
+      "rule": "hardcoded-color",
+      "line": 385,
+      "signature": "background: #20233a40 :: #20233a40",
+      "count": 1
+    },
+    {
+      "file": "model-management.css",
+      "rule": "hardcoded-color",
+      "line": 419,
+      "signature": "color: #9b4e42 :: #9b4e42",
+      "count": 1
+    },
+    {
+      "file": "model-management.css",
+      "rule": "hardcoded-color",
+      "line": 441,
+      "signature": "border: 1px solid #dedad5 :: #dedad5",
+      "count": 1
+    },
+    {
+      "file": "model-management.css",
+      "rule": "hardcoded-color",
+      "line": 465,
+      "signature": "color: #a15c53 :: #a15c53",
+      "count": 2
+    },
+    {
+      "file": "model-management.css",
+      "rule": "hardcoded-color",
+      "line": 473,
+      "signature": "border: 1px solid #e8ccc5 :: #e8ccc5",
+      "count": 1
+    },
+    {
+      "file": "model-management.css",
+      "rule": "hardcoded-color",
+      "line": 483,
+      "signature": "background: #f7f1e7 :: #f7f1e7",
+      "count": 1
+    },
+    {
+      "file": "model-management.css",
+      "rule": "hardcoded-color",
+      "line": 484,
+      "signature": "color: #8d7048 :: #8d7048",
+      "count": 1
+    },
+    {
+      "file": "ModelProfileDialog.tsx",
+      "rule": "native-dialog",
+      "line": 102,
+      "signature": "<dialog ref={dialog} className=\"model-custom-dialog\" aria-labelledby={title} onCancel={(event) => { event.preventDefault(); if (!busy) close(); }} >",
+      "count": 1
+    },
+    {
+      "file": "ModelProfileDialog.tsx",
+      "rule": "native-select",
+      "line": 181,
+      "signature": "<select aria-label={st(\"协议\")} value={protocol} onChange={(e) => { setToolImageInput(false); setToolImageInputEdited(false); setProtocol(e.target.value as typeof protocol); setLevels([]); setLevelsEdited(false); }} >",
+      "count": 1
+    },
+    {
+      "file": "ModelProfileDialog.tsx",
+      "rule": "native-checkbox",
+      "line": 215,
+      "signature": "<input type=\"checkbox\" checked={levels.includes(level)} onChange={(e) => { setLevelsEdited(true); setLevels((current) => e.target.checked ? [...current, level] : current.filter((item) => item !== level), ); }} />",
+      "count": 1
+    },
+    {
+      "file": "ModelProfileDialog.tsx",
+      "rule": "native-select",
+      "line": 235,
+      "signature": "<select value={imageInput} onChange={(e) => setImageInput(e.target.value as typeof imageInput) } >",
+      "count": 1
+    },
+    {
+      "file": "ModelProfileDialog.tsx",
+      "rule": "native-checkbox",
+      "line": 278,
+      "signature": "<input type=\"checkbox\" checked={makeDefault} onChange={(e) => setMakeDefault(e.target.checked)} />",
+      "count": 1
+    },
+    {
+      "file": "ModelServiceDialogs.tsx",
+      "rule": "native-dialog",
+      "line": 194,
+      "signature": "<dialog ref={dialog} className=\"model-custom-dialog\" data-testid=\"model-service-dialog\" aria-labelledby={titleId} onCancel={(e) => { e.preventDefault(); if (!busy) onCancel(); }} >",
+      "count": 1
+    },
+    {
+      "file": "ModelServiceDialogs.tsx",
+      "rule": "native-select",
+      "line": 255,
+      "signature": "<select value={vertexAuth} onChange={(e) => { setVertexAuth(e.target.value as typeof vertexAuth); setKeyReady(false); }} >",
+      "count": 1
+    },
+    {
+      "file": "ModelServiceDialogs.tsx",
+      "rule": "native-select",
+      "line": 334,
+      "signature": "<select value={credential} onChange={(e) => setCredential(e.target.value as typeof credential) } >",
+      "count": 1
+    },
+    {
+      "file": "ModelServiceDialogs.tsx",
+      "rule": "native-dialog",
+      "line": 566,
+      "signature": "<dialog className=\"model-custom-dialog\" ref={dialog} aria-labelledby={title} onCancel={(e) => { e.preventDefault(); if (!busy) close(); }} >",
+      "count": 1
+    },
+    {
+      "file": "ModelServiceDialogs.tsx",
+      "rule": "native-select",
+      "line": 649,
+      "signature": "<select value={protocol} data-testid=\"model-setup-protocol\" onChange={(e) => { setToolImageInput(false); setProtocol(e.target.value as typeof protocol); setLevels([]); }} >",
+      "count": 1
+    },
+    {
+      "file": "ModelServiceDialogs.tsx",
+      "rule": "native-select",
+      "line": 668,
+      "signature": "<select value={dialect} onChange={(e) => { setDialect(e.target.value); setLevels([]); }} >",
+      "count": 1
+    },
+    {
+      "file": "ModelServiceDialogs.tsx",
+      "rule": "native-checkbox",
+      "line": 748,
+      "signature": "<input type=\"checkbox\" checked={levels.includes(level)} onChange={(e) => setLevels((current) => e.target.checked ? [...current, level] : current.filter((x) => x !== level), ) } />",
+      "count": 1
+    },
+    {
+      "file": "ModelServiceDialogs.tsx",
+      "rule": "native-select",
+      "line": 766,
+      "signature": "<select value={imageInput} onChange={(e) => setImageInput(e.target.value as typeof imageInput) } >",
+      "count": 1
+    },
+    {
+      "file": "nav-polish.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "nav-polish.css",
+      "count": 1
+    },
+    {
+      "file": "nav-polish.css",
+      "rule": "hardcoded-color",
+      "line": 8,
+      "signature": "--nav-selected: light-dark(#e9ecef, var(--workbench-selected)) :: #e9ecef",
+      "count": 1
+    },
+    {
+      "file": "nav-polish.css",
+      "rule": "magic-z-index",
+      "line": 190,
+      "signature": "z-index: 2",
+      "count": 1
+    },
+    {
+      "file": "nav-polish.css",
+      "rule": "magic-z-index",
+      "line": 251,
+      "signature": "z-index: 20",
+      "count": 1
+    },
+    {
+      "file": "parts.tsx",
+      "rule": "inline-svg",
+      "line": 231,
+      "signature": "<svg className={className} width={size} height={size} viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" strokeWidth=\"1.65\" strokeLinecap=\"round\" strokeLinejoin=\"round\" aria-hidden=\"true\" > {icons[n]} </svg>",
+      "count": 1
+    },
+    {
+      "file": "parts.tsx",
+      "rule": "inline-svg",
+      "line": 250,
+      "signature": "<svg viewBox=\"0 0 28 28\" fill=\"none\"> <path d=\"m11.5 7-7 7 7 7m5-14 7 7-7 7m-.4-13-4.3 12\" stroke=\"currentColor\" strokeWidth=\"2.1\" strokeLinecap=\"round\" strokeLinejoin=\"round\" /> </svg>",
+      "count": 1
+    },
+    {
+      "file": "parts.tsx",
+      "rule": "native-dialog",
+      "line": 343,
+      "signature": "<dialog className=\"desktop-dialog\" data-dialog-size={size} ref={ref} aria-labelledby={headingId} aria-describedby={description ? descriptionId : undefined} onCancel={(e) => { e.preventDefault(); (onEscape ?? close)(); }} onPointerDown={(e) => { outsidePress.current = e.button === 0 && isBackdrop(e); }} onClick={(e) => { if (outsidePress.current && isBackdrop(e)) close(); outsidePress.current = false; }} >",
+      "count": 1
+    },
+    {
+      "file": "parts.tsx",
+      "rule": "native-details",
+      "line": 393,
+      "signature": "<details className=\"activity subagent-feedback\" data-testid=\"subagent-feedback\" data-feedback={item.feedback || undefined} onToggle={(e) => setOpen(e.currentTarget.open)} >",
+      "count": 1
+    },
+    {
+      "file": "parts.tsx",
+      "rule": "native-details",
+      "line": 455,
+      "signature": "<details className={\"activity message-activity\" + (item.error ? \" error\" : \"\")} data-tool-state={item.activity?.state} >",
+      "count": 1
+    },
+    {
+      "file": "parts.tsx",
+      "rule": "native-details",
+      "line": 688,
+      "signature": "<details className=\"approval-card-details\">",
+      "count": 1
+    },
+    {
+      "file": "PluginMarketplace.tsx",
+      "rule": "native-select",
+      "line": 50,
+      "signature": "<select aria-label={st(\"市场来源\")} value={kind} disabled={pending} onChange={(event) => { setKind(event.target.value as PluginCatalogKind); setAddress(\"\"); }} >",
+      "count": 1
+    },
+    {
+      "file": "protected-key-field.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "protected-key-field.css",
+      "count": 1
+    },
+    {
+      "file": "protected-key-field.css",
+      "rule": "hardcoded-color",
+      "line": 8,
+      "signature": "border: 1px solid var(--model-control, #d6d6d9) :: #d6d6d9",
+      "count": 1
+    },
+    {
+      "file": "protected-key-field.css",
+      "rule": "hardcoded-color",
+      "line": 10,
+      "signature": "background: var(--model-paper, #fff) :: #fff",
+      "count": 1
+    },
+    {
+      "file": "protected-key-field.css",
+      "rule": "hardcoded-color",
+      "line": 20,
+      "signature": "color: var(--model-muted, #777) :: #777",
+      "count": 1
+    },
+    {
+      "file": "protected-key-field.css",
+      "rule": "hardcoded-color",
+      "line": 27,
+      "signature": "color: var(--text-danger, #a03737) :: #a03737",
+      "count": 1
+    },
+    {
+      "file": "review-polish.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "review-polish.css",
+      "count": 1
+    },
+    {
+      "file": "rich.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "rich.css",
+      "count": 1
+    },
+    {
+      "file": "rich.tsx",
+      "rule": "inline-svg",
+      "line": 95,
+      "signature": "<svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" strokeWidth=\"1.6\" aria-hidden=\"true\" > {state === \"copied\" ? ( <path d=\"m4 12 5 5 11-11\" /> ) : ( <> <rect x=\"8\" y=\"8\" width=\"12\" height=\"12\" rx=\"2\" /> <path d=\"M15 5V4H4v11h1\" /> </> )} </svg>",
+      "count": 1
+    },
+    {
+      "file": "right-workspace.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "right-workspace.css",
+      "count": 1
+    },
+    {
+      "file": "right-workspace.css",
+      "rule": "hardcoded-color",
+      "line": 50,
+      "signature": "background: rgb(12 17 25 / 27%) :: rgb(12 17 25 / 27%)",
+      "count": 1
+    },
+    {
+      "file": "right-workspace.css",
+      "rule": "hardcoded-color",
+      "line": 222,
+      "signature": "box-shadow: 0 5px 14px rgb(12 17 25 / 4%) :: rgb(12 17 25 / 4%)",
+      "count": 1
+    },
+    {
+      "file": "right-workspace.css",
+      "rule": "hardcoded-color",
+      "line": 594,
+      "signature": "border-color: #2788ef66 :: #2788ef66",
+      "count": 1
+    },
+    {
+      "file": "right-workspace.css",
+      "rule": "hardcoded-color",
+      "line": 594,
+      "signature": "background: #2788ef21 :: #2788ef21",
+      "count": 1
+    },
+    {
+      "file": "right-workspace.css",
+      "rule": "hardcoded-color",
+      "line": 595,
+      "signature": "color: #2788ef :: #2788ef",
+      "count": 1
+    },
+    {
+      "file": "right-workspace.css",
+      "rule": "hardcoded-color",
+      "line": 597,
+      "signature": "color: #168450 :: #168450",
+      "count": 1
+    },
+    {
+      "file": "right-workspace.css",
+      "rule": "hardcoded-color",
+      "line": 600,
+      "signature": "background: color-mix(in srgb,#2788ef 14%,transparent) :: #2788ef",
+      "count": 1
+    },
+    {
+      "file": "right-workspace.css",
+      "rule": "hardcoded-color",
+      "line": 601,
+      "signature": "border: 1px solid #2788ef66 :: #2788ef66",
+      "count": 1
+    },
+    {
+      "file": "RightWorkspace.tsx",
+      "rule": "native-dialog",
+      "line": 840,
+      "signature": "<dialog ref={container} className=\"right-workspace\" aria-label={t(\"右侧工作区\", \"Right workspace\", \"右側工作區\")} data-testid=\"right-workspace\" data-expanded={open && workspace.expanded ? true : undefined} inert={drawerOpen && workspace.expanded} onCancel={(e) => { e.preventDefault(); close(); }} onClick={(e) => { if (!modal || e.target !== e.currentTarget) return; const r = e.currentTarget.getBoundingClientRect(); if ( e.clientX < r.left || e.clientX >= r.right || e.clientY < r.top || e.clientY >= r.bottom ) close(); }} >",
+      "count": 1
+    },
+    {
+      "file": "sent-browser-annotations.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "sent-browser-annotations.css",
+      "count": 1
+    },
+    {
+      "file": "sent-browser-annotations.css",
+      "rule": "magic-z-index",
+      "line": 37,
+      "signature": "z-index: 28",
+      "count": 1
+    },
+    {
+      "file": "SentBrowserAnnotations.tsx",
+      "rule": "inline-svg",
+      "line": 96,
+      "signature": "<svg aria-hidden=\"true\" width=\"13\" height=\"13\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" strokeWidth=\"1.2\" strokeLinecap=\"round\" strokeLinejoin=\"round\" > <path d=\"M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H8l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z\" /> <path d=\"M5 5.5h6M5 8h4\" /> </svg>",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "settings-pane.css",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "hardcoded-color",
+      "line": 22,
+      "signature": "--settings-page-fill: light-dark(#ffffff, #181818) :: #ffffff",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "hardcoded-color",
+      "line": 22,
+      "signature": "--settings-page-fill: light-dark(#ffffff, #181818) :: #181818",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "hardcoded-color",
+      "line": 23,
+      "signature": "--settings-rail-fill: light-dark(#f7f7f7, #202020) :: #f7f7f7",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "hardcoded-color",
+      "line": 23,
+      "signature": "--settings-rail-fill: light-dark(#f7f7f7, #202020) :: #202020",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "hardcoded-color",
+      "line": 24,
+      "signature": "--settings-hover-fill: light-dark(#f0f0f0, #292929) :: #f0f0f0",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "hardcoded-color",
+      "line": 24,
+      "signature": "--settings-hover-fill: light-dark(#f0f0f0, #292929) :: #292929",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "hardcoded-color",
+      "line": 25,
+      "signature": "--settings-selected-fill: light-dark(#eaeaea, #303030) :: #eaeaea",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "hardcoded-color",
+      "line": 25,
+      "signature": "--settings-selected-fill: light-dark(#eaeaea, #303030) :: #303030",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "hardcoded-color",
+      "line": 26,
+      "signature": "--settings-row-line: light-dark(#e8e8e8, #353535) :: #e8e8e8",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "hardcoded-color",
+      "line": 26,
+      "signature": "--settings-row-line: light-dark(#e8e8e8, #353535) :: #353535",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "hardcoded-color",
+      "line": 27,
+      "signature": "--settings-row-ink: light-dark(#1a1a1a, #f0f0f0) :: #1a1a1a",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "hardcoded-color",
+      "line": 27,
+      "signature": "--settings-row-ink: light-dark(#1a1a1a, #f0f0f0) :: #f0f0f0",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "hardcoded-color",
+      "line": 28,
+      "signature": "--settings-row-muted: light-dark(#646464, #aaaaaa) :: #646464",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "hardcoded-color",
+      "line": 28,
+      "signature": "--settings-row-muted: light-dark(#646464, #aaaaaa) :: #aaaaaa",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "hardcoded-color",
+      "line": 29,
+      "signature": "--settings-control-fill: light-dark(#f5f5f5, #272727) :: #f5f5f5",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "hardcoded-color",
+      "line": 29,
+      "signature": "--settings-control-fill: light-dark(#f5f5f5, #272727) :: #272727",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "hardcoded-color",
+      "line": 30,
+      "signature": "--settings-divider: light-dark(#efefef, #303030) :: #efefef",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "hardcoded-color",
+      "line": 30,
+      "signature": "--settings-divider: light-dark(#efefef, #303030) :: #303030",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "hardcoded-color",
+      "line": 435,
+      "signature": "background: #fff :: #fff",
+      "count": 1
+    },
+    {
+      "file": "settings-pane.css",
+      "rule": "hardcoded-color",
+      "line": 436,
+      "signature": "box-shadow: 0 1px 3px #0002 :: #0002",
+      "count": 1
+    },
+    {
+      "file": "SettingsArchives.tsx",
+      "rule": "native-select",
+      "line": 217,
+      "signature": "<select id=\"settings-archive-project\" className=\"cba-settings-select\" data-testid=\"settings-archive-project\" value={project?.id ?? \"\"} disabled={!!action} onChange={(event) => setSelected(event.target.value)} >",
+      "count": 1
+    },
+    {
+      "file": "SettingsPane.tsx",
+      "rule": "inline-svg",
+      "line": 87,
+      "signature": "<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" strokeWidth=\"1.65\" strokeLinecap=\"round\" strokeLinejoin=\"round\" aria-hidden=\"true\" > {icon === \"plug\" ? ( <path d=\"M9 7V3m6 4V3M6 7h12m-2 0v4a4 4 0 0 1-8 0V7m4 8v6\" /> ) : icon === \"rules\" ? ( <> <path d=\"M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z\" /> <path d=\"M14 3v5h5M9 13h6M9 17h4\" /> </> ) : ( <> <rect x=\"3\" y=\"4\" width=\"18\" height=\"5\" rx=\"1\" /> <path d=\"M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9m-9 4h4\" /> </> )} </svg>",
+      "count": 1
+    },
+    {
+      "file": "SettingsPane.tsx",
+      "rule": "native-select",
+      "line": 505,
+      "signature": "<select className=\"cba-settings-select\" title={tr( sendKeyLabel(preferences.sendKey ?? \"enter\", mac), )} id=\"settings-send-key\" data-testid=\"settings-send-key\" value={preferences.sendKey ?? \"enter\"} onChange={(event) => { const choice = sendKeys.find( (value) => value === event.target.value, ); if (choice) onPreferences({ sendKey: choice }); }} >",
+      "count": 1
+    },
+    {
+      "file": "SettingsPane.tsx",
+      "rule": "native-select",
+      "line": 534,
+      "signature": "<select className=\"cba-settings-select\" id=\"settings-follow-up\" data-testid=\"settings-follow-up\" value={preferences.followUp ?? \"steer\"} onChange={(event) => { const value = event.target.value; if (value === \"queue\" || value === \"steer\") onPreferences({ followUp: value }); }} >",
+      "count": 1
+    },
+    {
+      "file": "SettingsPane.tsx",
+      "rule": "native-checkbox",
+      "line": 568,
+      "signature": "<input id=\"settings-background-notifications\" className=\"cba-settings-switch\" data-testid=\"settings-background-notifications\" type=\"checkbox\" aria-describedby=\"settings-notification-description\" checked={backgroundNotifications.enabled} aria-busy={backgroundNotifications.saving || undefined} aria-disabled={notificationUnavailable || undefined} onClick={(event) => { if (notificationUnavailable) event.preventDefault(); }} onChange={(event) => { if (!notificationUnavailable) backgroundNotifications.change(event.target.checked); }} />",
+      "count": 1
+    },
+    {
+      "file": "SettingsPane.tsx",
+      "rule": "native-details",
+      "line": 602,
+      "signature": "<details className=\"cba-settings-advanced\">",
+      "count": 1
+    },
+    {
+      "file": "SettingsPane.tsx",
+      "rule": "native-checkbox",
+      "line": 742,
+      "signature": "<input id=\"settings-context-usage\" className=\"cba-settings-switch\" data-testid=\"settings-context-usage\" type=\"checkbox\" checked={preferences.showContext !== false} onChange={(event) => onPreferences({ showContext: event.target.checked }) } />",
+      "count": 1
+    },
+    {
+      "file": "SettingsWorkspaces.tsx",
+      "rule": "native-details",
+      "line": 100,
+      "signature": "<details className=\"cba-settings-advanced\">",
+      "count": 1
+    },
+    {
+      "file": "SkillsPanel.tsx",
+      "rule": "native-checkbox",
+      "line": 292,
+      "signature": "<input type=\"checkbox\" role=\"switch\" className=\"cba-settings-switch clew-skill-action\" checked={s.enabled} aria-label={switchLabel} disabled={pending || !data.version} onChange={(event) => setEnabled(event.currentTarget.checked) } />",
+      "count": 1
+    },
+    {
+      "file": "style.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "style.css",
+      "count": 1
+    },
+    {
+      "file": "style.css",
+      "rule": "magic-z-index",
+      "line": 119,
+      "signature": "z-index: 4",
+      "count": 2
+    },
+    {
+      "file": "style.css",
+      "rule": "hardcoded-color",
+      "line": 169,
+      "signature": "box-shadow: 0 2px 7px #00000009 :: #00000009",
+      "count": 1
+    },
+    {
+      "file": "style.css",
+      "rule": "magic-z-index",
+      "line": 802,
+      "signature": "z-index: 7",
+      "count": 1
+    },
+    {
+      "file": "style.css",
+      "rule": "hardcoded-color",
+      "line": 824,
+      "signature": "box-shadow: 0 20px 80px #0003 :: #0003",
+      "count": 1
+    },
+    {
+      "file": "style.css",
+      "rule": "hardcoded-color",
+      "line": 830,
+      "signature": "background: #1115 :: #1115",
+      "count": 1
+    },
+    {
+      "file": "style.css",
+      "rule": "magic-z-index",
+      "line": 835,
+      "signature": "z-index: 1",
+      "count": 2
+    },
+    {
+      "file": "style.css",
+      "rule": "magic-z-index",
+      "line": 940,
+      "signature": "z-index: 6",
+      "count": 1
+    },
+    {
+      "file": "style.css",
+      "rule": "magic-z-index",
+      "line": 946,
+      "signature": "z-index: 3",
+      "count": 2
+    },
+    {
+      "file": "style.css",
+      "rule": "hardcoded-color",
+      "line": 947,
+      "signature": "background: #0004 :: #0004",
+      "count": 1
+    },
+    {
+      "file": "style.css",
+      "rule": "hardcoded-color",
+      "line": 955,
+      "signature": "box-shadow: -10px 0 30px #0002 :: #0002",
+      "count": 1
+    },
+    {
+      "file": "style.css",
+      "rule": "magic-z-index",
+      "line": 1196,
+      "signature": "z-index: 2",
+      "count": 1
+    },
+    {
+      "file": "usage.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "usage.css",
+      "count": 1
+    },
+    {
+      "file": "windows-chrome.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "windows-chrome.css",
+      "count": 1
+    },
+    {
+      "file": "WorkbenchNav.tsx",
+      "rule": "inline-svg",
+      "line": 313,
+      "signature": "<svg viewBox=\"0 0 16 16\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" strokeWidth=\"1.45\" strokeLinecap=\"round\" strokeLinejoin=\"round\" aria-hidden=\"true\" > {needsApproval ? ( <> <path d=\"M8 1.7 14.3 8 8 14.3 1.7 8 8 1.7Z\" /> <path d=\"M8 5v3.5m0 2.2h.01\" /> </> ) : ( <path d=\"M8 2.5a5.5 5.5 0 1 1-5.5 5.5\" /> )} </svg>",
+      "count": 1
+    },
+    {
+      "file": "workspace-files.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "workspace-files.css",
+      "count": 1
+    },
+    {
+      "file": "workspace-polish.css",
+      "rule": "legacy-css",
+      "line": 1,
+      "signature": "workspace-polish.css",
+      "count": 1
+    },
+    {
+      "file": "workspace-polish.css",
+      "rule": "hardcoded-color",
+      "line": 14,
+      "signature": "--dock-edge: light-dark(#e3e6eb, #363c47) :: #e3e6eb",
+      "count": 1
+    },
+    {
+      "file": "workspace-polish.css",
+      "rule": "hardcoded-color",
+      "line": 14,
+      "signature": "--dock-edge: light-dark(#e3e6eb, #363c47) :: #363c47",
+      "count": 1
+    },
+    {
+      "file": "workspace-polish.css",
+      "rule": "hardcoded-color",
+      "line": 15,
+      "signature": "--queue-paper: light-dark(#f4f4f4, #29292b) :: #f4f4f4",
+      "count": 1
+    },
+    {
+      "file": "workspace-polish.css",
+      "rule": "hardcoded-color",
+      "line": 15,
+      "signature": "--queue-paper: light-dark(#f4f4f4, #29292b) :: #29292b",
+      "count": 1
+    },
+    {
+      "file": "workspace-polish.css",
+      "rule": "hardcoded-color",
+      "line": 16,
+      "signature": "--queue-edge: light-dark(#e2e2e4, #424244) :: #e2e2e4",
+      "count": 1
+    },
+    {
+      "file": "workspace-polish.css",
+      "rule": "hardcoded-color",
+      "line": 16,
+      "signature": "--queue-edge: light-dark(#e2e2e4, #424244) :: #424244",
+      "count": 1
+    },
+    {
+      "file": "workspace-polish.css",
+      "rule": "hardcoded-color",
+      "line": 445,
+      "signature": "box-shadow: 0 2px 8px light-dark(#1822350d, #00000036) :: #1822350d",
+      "count": 1
+    },
+    {
+      "file": "workspace-polish.css",
+      "rule": "hardcoded-color",
+      "line": 445,
+      "signature": "box-shadow: 0 2px 8px light-dark(#1822350d, #00000036) :: #00000036",
+      "count": 1
+    },
+    {
+      "file": "workspace-polish.css",
+      "rule": "hardcoded-color",
+      "line": 473,
+      "signature": "color: light-dark(#747982, #a9b0bc) :: #747982",
+      "count": 1
+    },
+    {
+      "file": "workspace-polish.css",
+      "rule": "hardcoded-color",
+      "line": 473,
+      "signature": "color: light-dark(#747982, #a9b0bc) :: #a9b0bc",
+      "count": 1
+    },
+    {
+      "file": "workspace-polish.css",
+      "rule": "magic-z-index",
+      "line": 546,
+      "signature": "z-index: 6",
+      "count": 1
+    }
+  ],
+  "visualizations": [
+    {
+      "file": "ContextMeter.tsx",
+      "rule": "inline-svg",
+      "line": 51,
+      "signature": "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" aria-hidden=\"true\" > <circle cx=\"10\" cy=\"10\" r=\"7\" stroke=\"#e4e4e7\" strokeWidth=\"2\" /> <circle cx=\"10\" cy=\"10\" r=\"7\" stroke=\"#85858d\" strokeWidth=\"2\" pathLength=\"100\" strokeDasharray={`${percent} 100`} strokeLinecap=\"round\" transform=\"rotate(-90 10 10)\" /> </svg>",
+      "count": 1,
+      "reason": "ConversationContextGauge renders measured sample.tokens / sample.capacity as a progress ring, not an icon. Keep this exact graphic only; colors remain migration debt."
+    }
+  ]
+}

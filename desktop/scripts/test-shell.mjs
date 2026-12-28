@@ -31,6 +31,8 @@ process.exit(
       "dist/tests/background-notifications.test.cjs",
       "dist/tests/user-images-main.test.cjs",
       "dist/tests/image-drafts.test.cjs",
+      "test/ui-boundaries.test.mjs",
+      "test/ui-foundation.test.mjs",
       "test/desktop-type-boundary.test.mjs",
       "test/credential-input.test.mjs",
       "test/plugin-settings.test.mjs",

@@ -1,4 +1,5 @@
 import { context } from "esbuild";
+import { rendererStyles } from "./renderer-styles.mjs";
 import { createServer } from "node:http";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -55,6 +56,8 @@ const builds = await Promise.all([
   context({
     ...base,
     entryPoints: [source("src/renderer/index.tsx")],
+    plugins: [rendererStyles()],
+    define: { __CLEW_UI_KIT__: "true" },
     outfile: path.join(preview, "build/app.js"),
   }),
   context({

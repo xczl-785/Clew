@@ -1,0 +1,98 @@
+/* Equivalent to @import "tailwindcss" without global Preflight. During migration
+   a reset would alter untouched business pages. Each ui/ component sets its own
+   base styles. Important utilities outrank the temporary unlayered legacy CSS. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source("../") important;
+@import "./tokens.css";
+
+@theme inline {
+  --color-*: initial;
+  --color-canvas: var(--ui-canvas);
+  --color-raised: var(--ui-raised);
+  --color-rail: var(--ui-rail);
+  --color-surface: var(--ui-surface);
+  --color-primary: var(--ui-primary);
+  --color-muted: var(--ui-muted);
+  --color-subtle: var(--ui-subtle);
+  --color-control: var(--ui-control);
+  --color-hover: var(--ui-hover);
+  --color-active: var(--ui-active);
+  --color-message: var(--ui-message);
+  --color-action: var(--ui-action);
+  --color-action-foreground: var(--ui-action-foreground);
+  --color-accent: var(--ui-accent);
+  --color-focus: var(--ui-focus);
+  --color-positive: var(--ui-positive);
+  --color-warn: var(--ui-warn);
+  --color-warn-tint: var(--ui-warn-tint);
+  --color-warn-edge: var(--ui-warn-edge);
+  --color-danger: var(--ui-danger);
+  --color-danger-tint: var(--ui-danger-tint);
+  --color-diff-add: var(--ui-diff-add);
+  --color-diff-del: var(--ui-diff-del);
+  --color-scrim: var(--ui-scrim);
+  --color-scroll-thumb: var(--ui-scroll-thumb);
+  --color-selection: var(--ui-selection);
+  --color-workbench-shell: var(--ui-workbench-shell);
+  --color-workbench-conversation: var(--ui-workbench-conversation);
+  --color-workbench-review: var(--ui-workbench-review);
+  --color-workbench-rule: var(--ui-workbench-rule);
+  --color-workbench-text: var(--ui-workbench-text);
+  --color-workbench-muted: var(--ui-workbench-muted);
+  --color-workbench-icon: var(--ui-workbench-icon);
+  --color-workbench-hover: var(--ui-workbench-hover);
+  --color-workbench-selected: var(--ui-workbench-selected);
+  --color-workbench-focus: var(--ui-workbench-focus);
+  --color-positive-tint: var(--ui-positive-tint);
+  --color-ring-accent: var(--ui-focus);
+  --font-sans: var(--ui-font-sans);
+  --font-mono: var(--ui-font-mono);
+  --spacing: var(--ui-spacing);
+  --text-xs: var(--ui-text-xs);
+  --text-xs--line-height: var(--ui-leading-xs);
+  --text-sm: var(--ui-text-sm);
+  --text-sm--line-height: var(--ui-leading-sm);
+  --text-base: var(--ui-text-base);
+  --text-base--line-height: var(--ui-leading-base);
+  --text-lg: var(--ui-text-lg);
+  --text-lg--line-height: var(--ui-leading-lg);
+  --text-xl: var(--ui-text-xl);
+  --text-xl--line-height: var(--ui-leading-xl);
+  --radius-control: var(--ui-radius-control);
+  --radius-panel: var(--ui-radius-panel);
+  --radius-composer: var(--ui-radius-composer);
+  --shadow-float: var(--ui-shadow-float);
+  --shadow-dialog: var(--ui-shadow-dialog);
+  --spacing-control-sm: var(--ui-control-sm);
+  --spacing-control-md: var(--ui-control-md);
+  --spacing-control-lg: var(--ui-control-lg);
+}
+
+@utility z-base {
+  z-index: var(--ui-z-base);
+}
+@utility z-sticky {
+  z-index: var(--ui-z-sticky);
+}
+@utility z-drawer {
+  z-index: var(--ui-z-drawer);
+}
+@utility z-dropdown {
+  z-index: var(--ui-z-dropdown);
+}
+@utility z-popover {
+  z-index: var(--ui-z-popover);
+}
+@utility z-modal {
+  z-index: var(--ui-z-modal);
+}
+@utility z-tooltip {
+  z-index: var(--ui-z-tooltip);
+}
+@utility z-toast {
+  z-index: var(--ui-z-toast);
+}
+@utility ring-accent {
+  --tw-ring-color: var(--ui-focus);
+}

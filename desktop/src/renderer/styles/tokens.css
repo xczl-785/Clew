@@ -1,0 +1,77 @@
+/* Single semantic palette. No legacy aliases; existing pages retain their old tokens until migration. */
+:root {
+  --ui-canvas: light-dark(#fcfcfd, #1b1d21);
+  --ui-raised: light-dark(#ffffff, #24272d);
+  --ui-rail: light-dark(#f3f4f6, #202329);
+  --ui-surface: light-dark(#f7f8fa, #22252a);
+  --ui-primary: light-dark(#1d2026, #e6eaf0);
+  --ui-muted: light-dark(#5c6470, #a9b0bc);
+  --ui-subtle: light-dark(#dce0e6, #363c47);
+  --ui-control: light-dark(#c1c8d3, #5a6371);
+  --ui-hover: light-dark(#ebedf1, #2b3039);
+  --ui-active: light-dark(#e6eaf0, #2e3541);
+  --ui-message: light-dark(#eef0f4, #2a2e36);
+  --ui-action: light-dark(#242831, #e6eaf0);
+  --ui-action-foreground: light-dark(#ffffff, #202329);
+  --ui-accent: light-dark(#24558f, #a2ccff);
+  --ui-focus: light-dark(#2259c9, #8cb7ff);
+  --ui-positive: light-dark(#246842, #a0dcb3);
+  --ui-warn: light-dark(#714809, #f5c576);
+  --ui-warn-tint: light-dark(#fff4da, #332918);
+  --ui-warn-edge: light-dark(#dfc48e, #665334);
+  --ui-danger: light-dark(#a52435, #ffa3ae);
+  --ui-danger-tint: light-dark(#fcebed, #351f25);
+  --ui-diff-add: light-dark(#eaf5ed, #23352b);
+  --ui-diff-del: light-dark(#f9edf0, #3a292e);
+  --ui-scrim: light-dark(#17223430, #06080c64);
+  --ui-scroll-thumb: light-dark(#929ba756, #bac7d25c);
+  --ui-selection: light-dark(#d6e8fc, #3a536d);
+  --ui-workbench-shell: light-dark(#f7f9fc, #23262d);
+  --ui-workbench-conversation: light-dark(#ffffff, #1b1d22);
+  --ui-workbench-review: light-dark(#f8f9fb, #242830);
+  --ui-workbench-rule: light-dark(#e4e7ec, #383e48);
+  --ui-workbench-text: light-dark(#1d232e, #e9edf2);
+  --ui-workbench-muted: light-dark(#555f6f, #b0bac8);
+  --ui-workbench-icon: light-dark(#4b5463, #b6bfcc);
+  --ui-workbench-hover: light-dark(#edf0f4, #303540);
+  --ui-workbench-selected: light-dark(#e4e9f0, #394250);
+  --ui-workbench-focus: light-dark(#356ecc, #92baff);
+  --ui-positive-tint: light-dark(#eaf5ed, #23352b);
+  --ui-font-sans:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  --ui-font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+  --ui-text-xs: 12px;
+  --ui-text-sm: 13px;
+  --ui-text-base: 14px;
+  --ui-text-lg: 16px;
+  --ui-text-xl: 20px;
+  --ui-leading-xs: 18px;
+  --ui-leading-sm: 20px;
+  --ui-leading-base: 22px;
+  --ui-leading-lg: 24px;
+  --ui-leading-xl: 28px;
+  --ui-spacing: 4px;
+  --ui-radius-control: 7px;
+  --ui-radius-panel: 12px;
+  --ui-radius-composer: 15px;
+  --ui-shadow-float: 0 6px 24px light-dark(#18223516, #00000048);
+  --ui-shadow-dialog: 0 16px 54px light-dark(#18223522, #00000050);
+  --ui-control-sm: 28px;
+  --ui-control-md: 32px;
+  --ui-control-lg: 40px;
+  --ui-z-base: 0;
+  --ui-z-sticky: 10;
+  --ui-z-drawer: 20;
+  --ui-z-dropdown: 30;
+  --ui-z-popover: 40;
+  --ui-z-modal: 50;
+  --ui-z-tooltip: 60;
+  --ui-z-toast: 70;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
