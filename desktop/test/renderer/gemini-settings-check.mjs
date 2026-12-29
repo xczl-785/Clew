@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
+import { rendererStyles } from "../../scripts/renderer-styles.mjs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs/promises";
@@ -11,10 +12,11 @@ const result = await build({
   stdin: {
     resolveDir: here,
     loader: "tsx",
-    contents: `import React from 'react'; import {createRoot} from 'react-dom/client'; import {ModelManagement} from './ModelManagement'; import {applyLanguage} from './i18n'; import './style.css'; window.setLanguage=(locale)=>applyLanguage({preference:locale,locale,source:'configured',version:'1',writable:true}); const root=createRoot(document.getElementById('root')); window.renderFixture=(serviceId)=>root.render(<ModelManagement key={serviceId||'default'} embedded close={()=>{}} initialServiceId={serviceId} accepted={()=>{}}/>);`,
+    contents: `import React from 'react'; import {createRoot} from 'react-dom/client'; import {ModelManagement} from './ModelManagement'; import {applyLanguage} from './i18n'; import './styles/index.css'; window.setLanguage=(locale)=>applyLanguage({preference:locale,locale,source:'configured',version:'1',writable:true}); const root=createRoot(document.getElementById('root')); window.renderFixture=(serviceId)=>root.render(<ModelManagement key={serviceId||'default'} embedded close={()=>{}} initialServiceId={serviceId} accepted={()=>{}}/>);`,
   },
   bundle: true,
   jsx: "automatic",
+  plugins: [rendererStyles()],
   outdir: "out",
   write: false,
 });
@@ -305,8 +307,8 @@ try {
   );
   await vertex.getByRole("button", { name: "连接", exact: true }).click();
   assert.equal(
-    await serviceDialog.getByLabel("认证方式").inputValue(),
-    "google_adc",
+    await serviceDialog.getByRole("combobox", { name: "认证方式" }).innerText(),
+    "Google ADC",
   );
   assert.equal(
     await serviceDialog.getByLabel("位置", { exact: true }).inputValue(),
@@ -412,7 +414,8 @@ try {
     .getByRole("button", { name: "取消", exact: true })
     .click();
   await vertex.getByRole("button", { name: "连接", exact: true }).click();
-  await serviceDialog.getByLabel("认证方式").selectOption("protected");
+  await serviceDialog.getByRole("combobox", { name: "认证方式" }).click();
+  await page.getByRole("option", { name: "API Key", exact: true }).click();
   await serviceDialog.getByLabel("接入名称").fill("Vertex Key fixture");
   assert.equal(await serviceDialog.getByLabel("资源项目 ID").count(), 0);
   assert.equal(

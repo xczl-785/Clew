@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { observeConfirmations } from "./confirmation.mjs";
 import { readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { createServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
@@ -20,6 +21,32 @@ const legacyName = "Existing SDK Model";
 const customName = "Fixture Custom";
 const extraName = "Second Custom Model";
 let app, page;
+const sdkRequests = [],
+  sdkErrors = [];
+// The current contract refreshes stale SDK catalogs on entry and on explicit
+// Refresh, without a confirmation. Keep credentials and requests synthetic.
+const sdkServer = createServer((req, res) => {
+  try {
+    assert.equal(req.method, "GET");
+    assert.equal(req.url, "/v1/models");
+    assert.equal(req.headers.authorization, "Bearer not-a-real-provider-key");
+    sdkRequests.push(req.url);
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify({
+        object: "list",
+        data: [
+          { id: "sdk-catalog-fixture", object: "model", owned_by: "fixture" },
+        ],
+      }),
+    );
+  } catch (error) {
+    sdkErrors.push(String(error));
+    res.statusCode = 400;
+    res.end("{}");
+  }
+});
+await new Promise((resolve) => sdkServer.listen(0, "127.0.0.1", resolve));
 try {
   const configPath = path.join(f.home, ".clew", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
@@ -27,7 +54,7 @@ try {
   config.models.services["sdk-fixture"] = {
     backend: "openai_sdk",
     display_name: sdkName,
-    base_url: config.models.services.qa.base_url,
+    base_url: `http://127.0.0.1:${sdkServer.address().port}/v1`,
     auth: { type: "bearer_env", variable: "CLEW_QA_ONLY_SYNTHETIC_KEY" },
   };
   config.models.profiles["legacy-manual"] = {
@@ -88,14 +115,22 @@ try {
     .waitFor();
   assert.equal(await sdk.getByText("手动管理模型", { exact: true }).count(), 0);
   assert.equal(
-    await sdk
-      .getByRole("button", { name: /^添加模型|^编辑模型|^测试模型/ })
-      .count(),
+    await sdk.getByRole("button", { name: /^添加模型|^测试模型/ }).count(),
     0,
   );
+  await sdk
+    .getByRole("button", { name: "编辑模型：" + legacyName, exact: true })
+    .waitFor();
+  // A directory read is not a generation request. On view entry, stale
+  // catalog data refreshes asynchronously; the old profile remains visible.
+  await sdk.getByText("sdk-catalog-fixture", { exact: true }).waitFor();
+  assert(sdkRequests.length >= 1);
   const refresh = sdk.getByRole("button", { name: "刷新模型：" + sdkName });
+  const beforeRefresh = sdkRequests.length;
   await refresh.click();
-  await settings.getByText("已取消，未提交更改。", { exact: true }).waitFor();
+  await settings.getByText("模型列表已刷新。", { exact: true }).waitFor();
+  assert.equal(sdkRequests.length, beforeRefresh + 1);
+  assert.deepEqual(sdkErrors, []);
   assert.equal(
     await settings
       .getByRole("combobox", { name: "默认模型", exact: true })
@@ -113,7 +148,10 @@ try {
   const add = page.getByRole("dialog", { name: "添加模型", exact: true });
   await add.getByLabel("模型 ID", { exact: true }).fill("custom-second");
   await add.getByLabel("显示名称（可选）", { exact: true }).fill(extraName);
-  await add.getByRole("combobox").selectOption("chat_completions");
+  await add.getByRole("combobox", { name: "协议", exact: true }).click();
+  await page
+    .getByRole("option", { name: "Chat Completions", exact: true })
+    .click();
   await add.getByRole("button", { name: "保存模型", exact: true }).click();
   await add.waitFor({ state: "hidden" });
   const extra = custom
@@ -145,11 +183,25 @@ try {
   await by("composer-start-profile")
     .getByRole("option", { name: legacyName, exact: true })
     .click();
+  await page.waitForFunction(
+    (name) =>
+      document
+        .querySelector('[data-testid="composer-model"]')
+        ?.textContent.includes(name),
+    legacyName,
+  );
   assert.match(await by("composer-model").innerText(), new RegExp(legacyName));
   await by("composer-model").click();
   await by("composer-start-profile")
     .getByRole("option", { name: edited, exact: true })
     .click();
+  await page.waitForFunction(
+    (name) =>
+      document
+        .querySelector('[data-testid="composer-model"]')
+        ?.textContent.includes(name),
+    edited,
+  );
   assert.match(await by("composer-model").innerText(), new RegExp(edited));
   const saved = JSON.parse(await readFile(configPath, "utf8"));
   assert.equal(saved.models.default_profile, config.models.default_profile);
@@ -172,6 +224,8 @@ try {
   try {
     if (app) await app.close();
   } finally {
+    sdkServer.closeAllConnections();
+    await new Promise((resolve) => sdkServer.close(resolve));
     await f.clean();
   }
 }

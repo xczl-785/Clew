@@ -1,5 +1,13 @@
 import { useEffect, useState } from "react";
 import { applyLanguage, useI18n, useLanguage } from "./i18n";
+import {
+  Button,
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from "./ui";
 export function LanguageSettings() {
   const t = useI18n(),
     language = useLanguage();
@@ -76,30 +84,48 @@ export function LanguageSettings() {
             </p>
           </div>
           <div className="cba-settings-row-control">
-            <select
-              id="settings-language"
-              data-testid="settings-language"
-              className="cba-settings-select"
+            <Select
               disabled={busy || !language.writable}
               value={language.preference}
-              onChange={(e) => void change(e.target.value)}
+              onValueChange={(value) => void change(value)}
             >
-              <option value="auto">
-                {t("跟随系统", "Follow system", "跟隨系統")}
-              </option>
-              <option value="zh-Hans">简体中文</option>
-              <option value="zh-Hant">繁體中文</option>
-              <option value="en">English</option>
-            </select>
+              <SelectTrigger
+                id="settings-language"
+                data-testid="settings-language"
+                data-value={language.preference}
+                className="cba-settings-select"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="auto" data-value="auto">
+                  {t("跟随系统", "Follow system", "跟隨系統")}
+                </SelectItem>
+                <SelectItem value="zh-Hans" data-value="zh-Hans">
+                  简体中文
+                </SelectItem>
+                <SelectItem value="zh-Hant" data-value="zh-Hant">
+                  繁體中文
+                </SelectItem>
+                <SelectItem value="en" data-value="en">
+                  English
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </div>
       </div>
       {error && (
         <div role="alert" className="cba-settings-error">
           <p>{error}</p>
-          <button type="button" disabled={busy} onClick={() => void reload()}>
+          <Button
+            className="cba-settings-secondary"
+            type="button"
+            disabled={busy}
+            onClick={() => void reload()}
+          >
             {t("重新读取", "Reload", "重新讀取")}
-          </button>
+          </Button>
         </div>
       )}
     </section>

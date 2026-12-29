@@ -1,6 +1,54 @@
-import { ChevronRight, Reply, Terminal, Layers } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CodeXml,
+  Ellipsis,
+  File,
+  FileDiff,
+  Folder,
+  FolderOpen,
+  GitBranch,
+  Globe,
+  Image,
+  Layers,
+  ListTree,
+  Lock,
+  LogOut,
+  Maximize,
+  MessageSquare,
+  Minimize,
+  Monitor,
+  Moon,
+  PanelLeft,
+  PanelRight,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Reply,
+  Search,
+  Settings,
+  ShieldAlert,
+  ShieldCheck,
+  ShieldQuestion,
+  Square,
+  SquarePen,
+  Sun,
+  Terminal,
+  Trash2,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import {
   Button,
+  Dialog as UiDialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
   IconButton,
   Disclosure,
   DisclosureTrigger,
@@ -11,7 +59,7 @@ import type { PeerLink } from "./peer-transcript";
 import { windowsPathSpelling } from "../path-spelling";
 import { tr, useI18n } from "./i18n";
 import { useExecutionText } from "./execution-copy";
-import React, { memo, useId, useLayoutEffect, useRef, useState } from "react";
+import React, { memo, useRef, useState } from "react";
 import type { Item, Approval } from "./session";
 import { Rich, CopyText } from "./rich";
 import {
@@ -25,7 +73,6 @@ import { toolPresentation } from "./activity";
 import { decodeBrowserAnnotations } from "./browser-annotation-delivery";
 import { SentBrowserAnnotations } from "./SentBrowserAnnotations";
 import type { TurnReview } from "./TurnReview";
-import "./dialogs-polish.css";
 import {
   ActivityDetails,
   elapsedLabel,
@@ -74,158 +121,48 @@ export type IconName =
   | "screen"
   | "release"
   | "reply";
-const icons: Record<IconName, React.ReactNode> = {
-  trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6" />,
-  comment: (
-    <>
-      <path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" />
-      <path d="M7 9h10M7 13h6" />
-    </>
-  ),
-  image: (
-    <>
-      <rect x="3" y="3" width="18" height="18" rx="3" />
-      <circle cx="8" cy="8" r="1.5" />
-      <path d="m3 16 5-5 4 4 3-3 6 6" />
-    </>
-  ),
-  "file-tree": (
-    <>
-      <path d="M5 4v13a1 1 0 0 0 1 1h4M5 8h5M5 13h5" />
-      <path d="M14 8h6m-6 5h4m-4 5h6" />
-    </>
-  ),
-  "right-side": (
-    <>
-      <rect x="3" y="4" width="18" height="16" rx="3" />
-      <path d="M15 4v16" />
-    </>
-  ),
-  expand: <path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4" />,
-  collapse: <path d="M4 8h4V4m12 4h-4V4M4 16h4v4m12-4h-4v4" />,
-  side: (
-    <>
-      <rect x="3" y="4" width="18" height="16" rx="3" />
-      <path d="M9 4v16" />
-    </>
-  ),
-  pencil: <path d="m4 15-1 6 6-1L21 8l-5-5L4 15Zm9-9 5 5" />,
-  compose: (
-    <>
-      <path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6" />
-      <path d="m10 14 1-4 8-8 3 3-8 8z" />
-    </>
-  ),
-  folder: (
-    <path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
-  ),
-  "folder-open": (
-    <path d="M3 18V5a1 1 0 0 1 1-1h6l2 3h7a1 1 0 0 1 1 1v3M3 18l2.3-6.3a1 1 0 0 1 .9-.7h14.4a1 1 0 0 1 1 1.4l-2.2 6a2 2 0 0 1-1.9 1.6H5a2 2 0 0 1-2-2Z" />
-  ),
-  search: (
-    <>
-      <circle cx="10.5" cy="10.5" r="6.5" />
-      <path d="m16 16 5 5" />
-    </>
-  ),
-  settings: (
-    <>
-      <path d="m9 4 1-2h4l1 2 2 1 2-.2 2 3-1 2v3l1 2-2 3-2-.2-2 1-1 2h-4l-1-2-2-1-2 .2-2-3 1-2v-3l-1-2 2-3 2 .2z" />
-      <circle cx="12" cy="11.5" r="3" />
-    </>
-  ),
-  plus: <path d="M12 5v14M5 12h14" />,
-  down: <path d="m7 10 5 5 5-5" />,
-  right: <path d="m10 6 6 6-6 6" />,
-  diff: (
-    <>
-      <rect x="3" y="4" width="18" height="16" rx="3" />
-      <path d="M14 4v16M6 10h5M8.5 7.5v5M16 11h3" />
-    </>
-  ),
-  send: <path d="M12 19V5m-6 6 6-6 6 6" />,
-  stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
-  refresh: (
-    <>
-      <path d="M20 9a8 8 0 1 0 .2 6M20 4v5h-5" />
-    </>
-  ),
-  back: <path d="m13 5-7 7 7 7M7 12h13" />,
-  forward: <path d="m11 5 7 7-7 7M17 12H4" />,
-  globe: (
-    <>
-      <circle cx="12" cy="12" r="9" />
-      <ellipse cx="12" cy="12" rx="4" ry="9" />
-      <path d="M3 12h18" />
-    </>
-  ),
-  branch: (
-    <>
-      <circle cx="6" cy="5" r="2" />
-      <circle cx="17" cy="7" r="2" />
-      <circle cx="6" cy="19" r="2" />
-      <path d="M6 7v10m0-3c7 0 11-1 11-5" />
-    </>
-  ),
-  file: (
-    <>
-      <path d="M5 3h9l5 5v13H5zM14 3v6h5" />
-    </>
-  ),
-  close: <path d="m6 6 12 12M18 6 6 18" />,
-  terminal: (
-    <>
-      <path d="m5 6 6 6-6 6m8 0h6" />
-    </>
-  ),
-  check: <path d="m4 12 5 5 11-11" />,
-  lock: (
-    <>
-      <rect x="5" y="10" width="14" height="11" rx="2" />
-      <path d="M8 10V7a4 4 0 0 1 8 0v3" />
-    </>
-  ),
-  "permission-ask": (
-    <path d="M12 22s7-3.3 7-9V5l-7-3-7 3v8c0 5.7 7 9 7 9Zm-2-12a2 2 0 1 1 3 1.7c-.7.4-1 1-1 1.8m0 3h.01" />
-  ),
-  "permission-auto": (
-    <path d="M12 22s7-3.3 7-9V5l-7-3-7 3v8c0 5.7 7 9 7 9Zm-3-10 2 2 4-4" />
-  ),
-  "permission-full": (
-    <path d="M12 22s7-3.3 7-9V5l-7-3-7 3v8c0 5.7 7 9 7 9Zm0-15v6m0 3h.01" />
-  ),
-  more: (
-    <>
-      <circle cx="5" cy="12" r="1" />
-      <circle cx="12" cy="12" r="1" />
-      <circle cx="19" cy="12" r="1" />
-    </>
-  ),
-  arrow: <path d="m7 17 10-10M7 7h10v10" />,
-  layers: (
-    <>
-      <path d="m3 8 9-5 9 5-9 5Zm0 5 9 5 9-5" />
-    </>
-  ),
-  sun: (
-    <>
-      <circle cx="12" cy="12" r="4" />
-      <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2" />
-    </>
-  ),
-  moon: <path d="M20 14A8 8 0 0 1 10 4a8.5 8.5 0 1 0 10 10Z" />,
-  screen: (
-    <>
-      <rect x="3" y="4" width="18" height="13" rx="2" />
-      <path d="M12 17v3m-5 1h10" />
-    </>
-  ),
-  release: (
-    <>
-      <path d="M10 4H5v16h5m6-13 5 5-5 5M9 12h12" />
-    </>
-  ),
-  reply: <path d="m8 5-5 6 5 5m-5-5h10c5 0 7 3 7 7" />,
+const icons: Record<IconName, LucideIcon> = {
+  trash: Trash2,
+  comment: MessageSquare,
+  image: Image,
+  "file-tree": ListTree,
+  "right-side": PanelRight,
+  expand: Maximize,
+  collapse: Minimize,
+  side: PanelLeft,
+  pencil: Pencil,
+  compose: SquarePen,
+  folder: Folder,
+  "folder-open": FolderOpen,
+  search: Search,
+  settings: Settings,
+  plus: Plus,
+  down: ChevronDown,
+  right: ChevronRight,
+  diff: FileDiff,
+  send: ArrowUp,
+  stop: Square,
+  refresh: RefreshCw,
+  back: ArrowLeft,
+  forward: ArrowRight,
+  globe: Globe,
+  branch: GitBranch,
+  file: File,
+  close: X,
+  terminal: Terminal,
+  check: Check,
+  lock: Lock,
+  "permission-ask": ShieldQuestion,
+  "permission-auto": ShieldCheck,
+  "permission-full": ShieldAlert,
+  more: Ellipsis,
+  arrow: ArrowUpRight,
+  layers: Layers,
+  sun: Sun,
+  moon: Moon,
+  screen: Monitor,
+  release: LogOut,
+  reply: Reply,
 };
 export function Icon({
   n,
@@ -236,35 +173,26 @@ export function Icon({
   size?: number;
   className?: string;
 }) {
+  const Glyph = icons[n];
   return (
-    <svg
+    <Glyph
       className={className}
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.65"
-      strokeLinecap="round"
-      strokeLinejoin="round"
+      size={size}
+      strokeWidth={1.65}
       aria-hidden="true"
-    >
-      {icons[n]}
-    </svg>
+    />
   );
 }
 export function Mark({ large = false }: { large?: boolean }) {
   return (
-    <span aria-hidden="true" className={"mark" + (large ? " mark-large" : "")}>
-      <svg viewBox="0 0 28 28" fill="none">
-        <path
-          d="m11.5 7-7 7 7 7m5-14 7 7-7 7m-.4-13-4.3 12"
-          stroke="currentColor"
-          strokeWidth="2.1"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
+    <span
+      aria-hidden="true"
+      className={cn(
+        "mark inline-grid size-[25px] place-items-center rounded-control border border-solid border-control bg-canvas text-primary",
+        large && "mark-large size-[46px] rounded-panel shadow-float",
+      )}
+    >
+      <CodeXml size={large ? 32 : 20} strokeWidth={2.1} />
     </span>
   );
 }
@@ -315,73 +243,73 @@ export function Dialog({
   description?: string;
   onEscape?: () => void;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
+  const previous = useRef(document.activeElement);
+  const content = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
-  const outsidePress = useRef(false);
-  const headingId = useId();
-  const descriptionId = useId();
-  useLayoutEffect(() => {
-    const d = ref.current;
-    if (!d || d.open) return;
-    const previous = document.activeElement;
-    d.showModal();
-    const first = d.querySelector<HTMLElement>(
-      "[data-dialog-focus], .search-box input:not(:disabled), .name-form input:not(:disabled)",
-    );
-    (first ?? title.current)?.focus({ preventScroll: true });
-    return () => {
-      d.close();
-      if (
-        document.activeElement === document.body &&
-        previous instanceof HTMLElement &&
-        previous.isConnected &&
-        !d.contains(previous)
-      )
-        previous.focus({ preventScroll: true });
-    };
-  }, []);
-  const isBackdrop = (e: React.MouseEvent<HTMLDialogElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    return (
-      e.target === e.currentTarget &&
-      (e.clientX < r.left ||
-        e.clientX > r.right ||
-        e.clientY < r.top ||
-        e.clientY > r.bottom)
-    );
-  };
   return (
-    <dialog
-      className="desktop-dialog"
-      data-dialog-size={size}
-      ref={ref}
-      aria-labelledby={headingId}
-      aria-describedby={description ? descriptionId : undefined}
-      onCancel={(e) => {
-        e.preventDefault();
-        (onEscape ?? close)();
-      }}
-      onPointerDown={(e) => {
-        outsidePress.current = e.button === 0 && isBackdrop(e);
-      }}
-      onClick={(e) => {
-        if (outsidePress.current && isBackdrop(e)) close();
-        outsidePress.current = false;
-      }}
-    >
-      <header className="dialog-title">
-        <div className="desktop-dialog-heading">
-          <h2 id={headingId} ref={title} tabIndex={-1}>
-            {label}
-          </h2>
-          {description && <p id={descriptionId}>{description}</p>}
+    <UiDialog open onOpenChange={(open) => !open && close()}>
+      <DialogContent
+        ref={content}
+        className={cn(
+          "desktop-dialog flex max-h-[min(745px,calc(100dvh-48px))] w-[calc(100vw-32px)] flex-col overflow-hidden rounded-[14px] p-0 max-[570px]:w-[calc(100vw-24px)] max-[570px]:max-h-[calc(100dvh-26px)]",
+          size === "compact"
+            ? "max-w-[440px]"
+            : size === "wide"
+              ? "max-w-[620px]"
+              : "max-w-[510px]",
+        )}
+        data-dialog-size={size}
+        hideClose
+        {...(!description ? { "aria-describedby": undefined } : {})}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          const first = content.current?.querySelector<HTMLElement>(
+            "[data-dialog-focus], .search-box input:not(:disabled), .name-form input:not(:disabled)",
+          );
+          (first ?? title.current)?.focus({ preventScroll: true });
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (
+            previous.current instanceof HTMLElement &&
+            previous.current.isConnected
+          )
+            previous.current.focus({ preventScroll: true });
+        }}
+        onEscapeKeyDown={
+          onEscape
+            ? (event) => {
+                event.preventDefault();
+                onEscape();
+              }
+            : undefined
+        }
+      >
+        <header className="dialog-title flex min-h-14 shrink-0 items-start gap-3 border-b border-subtle bg-canvas px-6 py-3 max-[570px]:px-[15px]">
+          <div className="desktop-dialog-heading min-w-0 flex-auto self-center">
+            <DialogTitle
+              ref={title}
+              tabIndex={-1}
+              className="m-0 p-0 text-base leading-6 wrap-anywhere outline-none"
+            >
+              {label}
+            </DialogTitle>
+            {description && (
+              <DialogDescription className="mt-1 mb-0 text-xs">
+                {description}
+              </DialogDescription>
+            )}
+          </div>
+          <IB n="close" label={tr("关闭")} onClick={close} />
+        </header>
+        <div className="desktop-dialog-body min-h-0 min-w-0 flex-auto overflow-auto overscroll-contain px-6 pb-5 pt-3 max-[570px]:px-[15px]">
+          {children}
         </div>
-        <IB n="close" label={tr("关闭")} onClick={close} />
-      </header>
-      <div className="desktop-dialog-body">{children}</div>
-    </dialog>
+      </DialogContent>
+    </UiDialog>
   );
 }
+
 function SubagentFeedback({
   item,
   transcript,
@@ -610,7 +538,10 @@ function HostScope({ value }: { value: unknown }) {
   const t = useI18n();
   const { readwrite, network, unrestricted } = approvalHostScope(value);
   return (
-    <section className="approval-scope" data-testid="approval-host-scope">
+    <section
+      className="approval-scope [&_p]:my-[3px] [&_p]:text-muted [&_ul]:my-1 [&_ul]:ps-5 [&_pre]:[unicode-bidi:plaintext] [&_pre]:[font-variant-ligatures:none]"
+      data-testid="approval-host-scope"
+    >
       <h4>{tx("宿主权限范围")}</h4>
       {network || unrestricted || readwrite.length > 0 ? (
         <>
@@ -623,7 +554,7 @@ function HostScope({ value }: { value: unknown }) {
           )}
           {readwrite.length > 0 && (
             <>
-              <div className="approval-scope-label">
+              <div className="approval-scope-label mt-[7px] mb-[3px] font-semibold">
                 {tx("可读写路径")}（{readwrite.length}）
               </div>
               <pre aria-label={tx("可读写路径")}>
@@ -667,24 +598,28 @@ export function ApprovalCard({
   const tx = useExecutionText();
   return (
     <section
-      className="approval approval-card"
+      className="approval approval-card min-w-0 rounded-xl border border-s-[3px] border-solid border-warn-edge border-s-warn bg-raised px-3 py-2 text-sm max-[550px]:px-2 [@media(520px_<=_width_<=_750px)_and_(max-height:550px)]:[.review-on_&]:grid [@media(520px_<=_width_<=_750px)_and_(max-height:550px)]:[.review-on_&]:grid-cols-[minmax(0,1fr)_auto] [@media(520px_<=_width_<=_750px)_and_(max-height:550px)]:[.review-on_&]:gap-x-3"
       role={role}
       aria-label={label ?? tx("待审批的操作")}
       aria-busy={busy}
     >
-      <div className="approval-content">
-        <div className="approval-heading">
-          <h3>
-            <span className="approval-mark">
+      <div className="approval-content min-w-0 [@media(520px_<=_width_<=_750px)_and_(max-height:550px)]:[.review-on_&]:max-h-[calc(min(140px,27dvh)-14px)] [@media(520px_<=_width_<=_750px)_and_(max-height:550px)]:[.review-on_&]:overflow-y-auto">
+        <div className="approval-heading flex items-start gap-2 [@media(520px_<=_width_<=_750px)_and_(max-height:550px)]:[.review-on_&]:sticky [@media(520px_<=_width_<=_750px)_and_(max-height:550px)]:[.review-on_&]:top-0 [@media(520px_<=_width_<=_750px)_and_(max-height:550px)]:[.review-on_&]:bg-raised [@media(520px_<=_width_<=_750px)_and_(max-height:550px)]:[.review-on_&]:z-sticky">
+          <h3 className="m-0 flex min-w-0 flex-auto items-start gap-2 text-sm font-semibold leading-6 wrap-anywhere">
+            <span className="approval-mark grid size-6 shrink-0 place-items-center rounded-md bg-warn-tint text-warn">
               <Icon n="lock" size={16} />
             </span>
             <bdi dir="auto">{title}</bdi>
           </h3>
-          <span className="approval-waiting">{tx("待审批")}</span>
+          <span className="approval-waiting mt-[3px] whitespace-nowrap text-xs leading-[18px] text-warn">
+            {tx("待审批")}
+          </span>
         </div>
         {children}
       </div>
-      <div className="approval-actions">{actions}</div>
+      <div className="approval-actions mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-subtle pt-1 [&>button]:min-h-8 [&>button]:whitespace-nowrap [@media(max-height:550px)]:[&>button]:min-h-7 [@media(520px_<=_width_<=_750px)_and_(max-height:550px)]:[.review-on_&]:self-end [@media(520px_<=_width_<=_750px)_and_(max-height:550px)]:[.review-on_&]:flex-nowrap [@media(520px_<=_width_<=_750px)_and_(max-height:550px)]:[.review-on_&]:border-t-0">
+        {actions}
+      </div>
     </section>
   );
 }
@@ -707,39 +642,43 @@ export function Ask({
       busy={disabled}
       actions={
         <>
-          <button
+          <Button
             type="button"
             disabled={disabled}
             data-testid="approve-once"
             onClick={() => answer("once")}
           >
             {tx("允许一次")}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             disabled={disabled}
             data-testid="approve-deny"
             onClick={() => answer("deny")}
           >
             {tx("拒绝")}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             disabled={disabled}
             onClick={() => answer("abort")}
+            variant="ghost"
             className="plain"
           >
             {tx("结束本轮")}
-          </button>
+          </Button>
         </>
       }
     >
-      <p className="approval-tool">
+      <p className="approval-tool m-0 mt-0.5 mb-1 ps-8 text-xs leading-[18px] text-muted [&>code]:text-primary">
         {tx("工具：")}
         <code dir="ltr">{a.tool}</code>
       </p>
       {context.rights.length > 0 && (
-        <ul className="approval-rights" aria-label={tx("请求的权限")}>
+        <ul
+          className="approval-rights my-1 flex list-none flex-wrap gap-x-2 gap-y-1 p-0 [&>li]:rounded-md [&>li]:bg-warn-tint [&>li]:px-1.5 [&>li]:py-0.5 [&>li]:text-xs"
+          aria-label={tx("请求的权限")}
+        >
           {context.rights.map((right) => (
             <li key={right}>{right}</li>
           ))}
@@ -747,20 +686,30 @@ export function Ask({
       )}
       {a.reason && (
         <p
-          className="approval-reason"
+          className="approval-reason my-1 max-h-[min(14vh,90px)] overflow-y-auto whitespace-pre-wrap text-xs text-muted [&>strong]:font-semibold [&>strong]:text-primary"
           tabIndex={a.reason.length > 220 ? 0 : undefined}
         >
           <strong>{tx("原因：")}</strong>
           {a.reason}
         </p>
       )}
-      <details className="approval-card-details">
-        <summary>
-          <Icon n="right" size={12} />
-          {tx("操作详情")}
-        </summary>
-        <div
-          className="approval-card-detail-body"
+      <Disclosure className="approval-card-details group max-h-none overflow-visible">
+        <DisclosureTrigger asChild>
+          <Button
+            variant="ghost"
+            type="button"
+            className="flex min-h-7 w-fit items-center gap-1 rounded-md border-0 bg-transparent p-0 text-xs text-muted"
+          >
+            <ChevronRight
+              size={12}
+              className="group-data-[state=open]:rotate-90"
+              aria-hidden="true"
+            />
+            {tx("操作详情")}
+          </Button>
+        </DisclosureTrigger>
+        <DisclosureContent
+          className="approval-card-detail-body min-w-0 max-h-[min(18vh,145px)] overflow-auto overscroll-contain px-px py-[3px] [&_section+section]:mt-[7px] [&_h4]:mt-0 [&_h4]:mb-1 [&_h4]:text-xs [&_h4]:font-semibold [&_h4]:text-muted [&_pre]:m-0 [&_pre]:max-w-full [&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:border-solid [&_pre]:border-subtle [&_pre]:bg-canvas [&_pre]:px-2 [&_pre]:py-1.5"
           tabIndex={0}
           aria-label={tx("操作详情正文")}
         >
@@ -784,8 +733,8 @@ export function Ask({
               </section>
             ) : null,
           )}
-        </div>
-      </details>
+        </DisclosureContent>
+      </Disclosure>
     </ApprovalCard>
   );
 }

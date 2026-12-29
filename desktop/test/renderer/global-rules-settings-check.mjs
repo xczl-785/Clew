@@ -23,7 +23,8 @@ try {
     const rules = {
       ordinary: {
         path: "/fixture/.clew/AGENTS.md",
-        content: "# 工程方式\n\n- 改动前核对现状。\n- 用真实结果确认行为。\n",
+        content:
+          "# 工程方式\n\n- 改动前核对现状。\n- 用真实结果确认行为。\n\n|规则|状态|\n|---|---|\n|**证据**|`ready`|\n",
         version: "1",
       },
       override: null,
@@ -45,6 +46,8 @@ try {
         ui = value;
       },
       onBeforeClose: () => () => {},
+      onBrowserPreview: () => () => {},
+      peerInbox: async () => ({ items: [], hasMore: false }),
       onFrame: () => () => {},
       openSession: async () => {
         unexpected.push("openSession");
@@ -77,11 +80,25 @@ try {
   const category = (name) =>
     settingsPage.getByRole("tab", { name, exact: true });
   await page.setViewportSize({ width: 1240, height: 820 });
-  await category("工作区与目录").click();
-  const rules = settingsPage.getByRole("region", { name: "全局 AGENTS.md" });
+  await category("全局指令").click();
+  const rules = settingsPage.locator(
+    "#cba-settings-panel-rules .cba-global-rules",
+  );
   const editor = rules.getByRole("textbox", { name: "全局规则正文" });
-  const save = rules.getByRole("button", { name: "保存规则" });
-  const status = rules.getByRole("status");
+  const save = rules.getByRole("button", { name: "保存", exact: true });
+  const badge = rules.locator(".cba-global-rules-badge");
+  const status = rules.locator(".cba-global-rules-status");
+  const mode = rules.getByTestId("global-rules-mode-toggle");
+  const textValue = () =>
+    editor
+      .locator(".cm-line")
+      .evaluateAll((lines) => lines.map((line) => line.textContent).join("\n"));
+  const setText = async (text) => {
+    await editor.focus();
+    await editor.press("ControlOrMeta+a");
+    if (text) await page.keyboard.insertText(text);
+    else await editor.press("Backspace");
+  };
   const screenshot = async (name) => {
     if (process.env.CLEW_GLOBAL_RULES_EVIDENCE) {
       await rules.screenshot({
@@ -91,11 +108,39 @@ try {
     }
   };
   await rules.getByText("/fixture/.clew/AGENTS.md", { exact: true }).waitFor();
-  assert.match(await editor.inputValue(), /改动前核对现状/);
-  assert.equal(await save.isDisabled(), true);
-  const rulesDraft = (await editor.inputValue()) + "- 保存后只由下一轮读取。\n";
-  await editor.fill(rulesDraft);
-  await status.getByText("有未保存的修改").waitFor();
+  assert.equal(
+    await mode.getAttribute("aria-pressed"),
+    "true",
+    "default live preview",
+  );
+  await editor.locator(".cm-md-h1").waitFor();
+  await editor.locator(".cm-md-table").waitFor();
+  await screenshot("settings-rules-wide-light-preview");
+  assert.equal(await save.count(), 0, "clean text cannot be saved again");
+  await mode.click();
+  assert.equal(await mode.getAttribute("aria-pressed"), "false");
+  assert.equal(await editor.locator(".cm-md-table").count(), 0);
+  const initial = await page.evaluate(
+    () => window.settingsRouteFixture.rules.ordinary.content,
+  );
+  assert.equal(
+    await textValue(),
+    initial,
+    "source view preserves every marker and line",
+  );
+  // The real selection toolbar applies Markdown and keeps the editor focused.
+  await editor.focus();
+  await editor.press("ControlOrMeta+a");
+  const format = rules.getByRole("toolbar", { name: "Markdown 格式" });
+  await format.getByRole("button", { name: "B", exact: true }).waitFor();
+  await format.getByRole("button", { name: "B", exact: true }).click();
+  assert.equal(await textValue(), "**" + initial + "**");
+  assert(await editor.evaluate((node) => node === document.activeElement));
+  await editor.press("ControlOrMeta+z");
+  assert.equal(await textValue(), initial);
+  const rulesDraft = initial + "- 保存后只由下一轮读取。\n";
+  await setText(rulesDraft);
+  await badge.getByText("未保存", { exact: true }).waitFor();
   await screenshot("settings-rules-wide-light-draft");
   await page.evaluate(() => {
     window.settingsRouteFixture.rules.saveFailure = true;
@@ -105,7 +150,7 @@ try {
     .getByRole("alert")
     .getByText(/未能保存/)
     .waitFor();
-  assert.equal(await editor.inputValue(), rulesDraft);
+  assert.equal(await textValue(), rulesDraft);
   assert.equal(await save.isEnabled(), true);
   await screenshot("settings-rules-wide-light-write-failed");
   await page.evaluate(() => {
@@ -119,15 +164,21 @@ try {
     .getByRole("alert")
     .getByText(/在外部变更/)
     .waitFor();
-  assert.equal(await editor.inputValue(), rulesDraft);
+  assert.equal(await textValue(), rulesDraft);
   assert.equal(await save.isDisabled(), true);
   await rules.getByRole("button", { name: "重新读取（保留草稿）" }).click();
   await rules.getByText("查看磁盘上的最新版", { exact: true }).click();
   await rules.getByText("# 磁盘上的新版本", { exact: true }).waitFor();
-  assert.equal(await editor.inputValue(), rulesDraft);
+  assert.equal(await textValue(), rulesDraft);
   await save.click();
-  await status.getByText("已保存，下轮读取。").waitFor();
-  assert.equal(await save.isDisabled(), true);
+  await status.getByText("已保存，下轮生效。").waitFor();
+  assert.equal(await save.count(), 0);
+  assert.equal(
+    await page.evaluate(
+      () => window.settingsRouteFixture.rules.ordinary.content,
+    ),
+    rulesDraft,
+  );
   await screenshot("settings-rules-wide-light-saved");
 
   await page.evaluate(() => {
@@ -137,7 +188,7 @@ try {
       version: "9",
     };
   });
-  await editor.fill("保留草稿，不写入另一文件");
+  await setText("保留草稿，不写入另一文件");
   await save.click();
   await rules
     .getByRole("alert")
@@ -148,47 +199,70 @@ try {
     .getByRole("alert")
     .getByText(/生效文件已切换/)
     .waitFor();
-  assert.equal(await editor.inputValue(), "保留草稿，不写入另一文件");
+  assert.equal(await textValue(), "保留草稿，不写入另一文件");
   assert.equal(await save.isDisabled(), true);
   await rules.getByRole("button", { name: "丢弃草稿并载入当前文件" }).click();
-  assert.equal(await editor.inputValue(), "# 覆盖文件");
-  await editor.fill("");
+  assert.equal(await textValue(), "# 覆盖文件");
+  await setText("");
   await save.click();
-  await status.getByText(/下轮按上方文件/).waitFor();
+  await status.getByText(/下轮按当前文件读取/).waitFor();
   await rules.getByText("/fixture/.clew/AGENTS.md", { exact: true }).waitFor();
-  assert.equal(await editor.inputValue(), rulesDraft);
+  assert.equal(await textValue(), rulesDraft);
 
   await page.setViewportSize({ width: 680, height: 510 });
-  await category("桌面外观").click();
+  await category("外观").click();
   await settingsPage.getByRole("button", { name: "深色", exact: true }).click();
   assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
-  await category("工作区与目录").click();
+  await category("全局指令").click();
   await rules.getByText("/fixture/.clew/AGENTS.md", { exact: true }).waitFor();
+  await mode.click();
+  assert.equal(await mode.getAttribute("aria-pressed"), "false");
   const longDraft =
     rulesDraft + "long-line-".repeat(65) + "\n" + "\n继续编辑。".repeat(25);
-  await editor.fill(longDraft);
-  await status.getByText("有未保存的修改").waitFor();
-  const layout = await editor.evaluate((node) => ({
-    noLineOverflow: node.scrollWidth <= node.clientWidth + 1,
-    hasBodyScroll: node.scrollHeight > node.clientHeight,
-    fillsCard: node.clientWidth >= node.parentElement.clientWidth - 36,
-    monospaced: getComputedStyle(node).fontFamily.includes("monospace"),
-  }));
+  await setText(longDraft);
+  await badge.getByText("未保存", { exact: true }).waitFor();
+  const layout = await editor.evaluate((node) => {
+    const scroller = node.closest(".cm-scroller");
+    const host = node.closest(".cba-md-editor-host");
+    return {
+      noLineOverflow: scroller.scrollWidth <= scroller.clientWidth + 1,
+      hasBodyScroll: scroller.scrollHeight > scroller.clientHeight,
+      fillsCard: scroller.clientWidth >= host.clientWidth - 36,
+      monospaced: getComputedStyle(node).fontFamily.includes("monospace"),
+    };
+  });
   assert.deepEqual(layout, {
     noLineOverflow: true,
     hasBodyScroll: true,
     fillsCard: true,
     monospaced: true,
   });
-  await editor.evaluate((node) => (node.scrollTop = 0));
+  await editor.evaluate((node) => (node.closest(".cm-scroller").scrollTop = 0));
   await screenshot("settings-rules-narrow-dark-draft");
-  await editor.fill("x".repeat(32 * 1024 + 1));
+  await setText("x".repeat(32 * 1024 + 1));
   await rules
     .getByRole("alert")
     .getByText(/最多 32 KiB/)
     .waitFor();
   assert.equal(await save.isDisabled(), true);
 
+  assert.equal(
+    await rules.getByRole("button", { name: "取消", exact: true }).isEnabled(),
+    true,
+  );
+  await rules.getByRole("button", { name: "取消", exact: true }).click();
+  // CodeMirror virtualizes a huge invalid draft; the short restored document
+  // is laid out again after the controlled value transaction.
+  await page.waitForFunction(
+    (expected) =>
+      Array.from(
+        document.querySelectorAll("#cba-global-rules-text .cm-line"),
+        (line) => line.textContent,
+      ).join("\n") === expected,
+    rulesDraft,
+  );
+  assert.equal(await textValue(), rulesDraft);
+  assert.equal(await save.count(), 0);
   assert.deepEqual(
     await page.evaluate(() => window.settingsRouteFixture.unexpected),
     [],

@@ -144,8 +144,14 @@ async function recordedUsage() {
     await waitText(metrics, "17");
     await waitText(metrics, "31");
   }
-  await waitText(usage(), /不代表.*费用.*余额.*额度/);
-  await waitText(usage(), /可在输入框旁查看最近估算.*不计入此处的累计用量/);
+  await waitText(usage(), /不含费用估算/);
+  const estimate = by("composer-context-measurement");
+  if (await estimate.count())
+    assert.match(
+      await estimate.textContent(),
+      /最近一次模型输入估算.*不是会话累计用量/,
+    );
+  assert.doesNotMatch(await p.innerText(), /估算输入/);
   assert(!(await p.innerText()).includes("TOOLARGONLYCANARY"));
 }
 const timeline = () => page.getByLabel("会话记录", { exact: true });
@@ -309,7 +315,7 @@ try {
   await shot("find-second-result-narrow-dark");
   await find.fill("read_file");
   await countMatches(1);
-  await active.locator("summary").click();
+  await active.getByRole("button").first().click();
   const expandedTool = active.locator(".message-activity-body");
   await expandedTool.waitFor();
   assert.match(await expandedTool.innerText(), new RegExp(navToolArgMarker));

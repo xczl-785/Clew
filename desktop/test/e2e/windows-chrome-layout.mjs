@@ -396,6 +396,18 @@ try {
     .evaluate((d) => d.showModal());
   assert.notEqual(await drag("#root", "::before"), "drag");
   await page.locator("dialog:not(.right-workspace)").evaluate((d) => d.close());
+  // Radix portals are outside the React root; the native drag strip must still
+  // yield to a modal surface in document.body.
+  await page.evaluate(() => {
+    const portal = document.createElement("div");
+    portal.dataset.ui = "dialog-content";
+    portal.dataset.state = "open";
+    document.body.append(portal);
+  });
+  assert.notEqual(await drag("#root", "::before"), "drag");
+  await page
+    .locator('[data-ui="dialog-content"]')
+    .evaluate((portal) => portal.remove());
 
   await page.setViewportSize({ width: 680, height: 510 });
   await setOverlay({ visible: true });

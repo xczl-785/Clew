@@ -39,17 +39,13 @@ let acceptDelete = false;
 
 function data(op, more = {}) {
   return JSON.parse(
-    execFileSync(
-      path.join(desktop, "resources/bin/clew"),
-      ["desktop-data"],
-      {
-        env: f.env,
-        cwd: f.repo,
-        input: JSON.stringify({ op, repo: f.repo, ...more }),
-        encoding: "utf8",
-        timeout: 10000,
-      },
-    ),
+    execFileSync(path.join(desktop, "resources/bin/clew"), ["desktop-data"], {
+      env: f.env,
+      cwd: f.repo,
+      input: JSON.stringify({ op, repo: f.repo, ...more }),
+      encoding: "utf8",
+      timeout: 10000,
+    }),
   );
 }
 
@@ -113,10 +109,26 @@ async function start() {
   });
 }
 
+async function selectArchiveProject(value) {
+  const trigger = by("settings-archive-project");
+  await trigger.click();
+  await page
+    .getByRole("option")
+    .and(page.locator(`[data-value=${JSON.stringify(value)}]`))
+    .click();
+  await page.waitForFunction(
+    (value) =>
+      document
+        .querySelector('[data-testid="settings-archive-project"]')
+        ?.getAttribute("data-value") === value,
+    value,
+  );
+}
+
 async function archives(projectId) {
   await by("settings").click();
   await page.locator('[aria-controls="cba-settings-panel-archives"]').click();
-  if (projectId) await by("settings-archive-project").selectOption(projectId);
+  if (projectId) await selectArchiveProject(projectId);
 }
 
 async function register(folder) {
@@ -335,7 +347,7 @@ try {
   );
   await by("settings-page").waitFor();
   await page.locator('[aria-controls="cba-settings-panel-archives"]').click();
-  await by("settings-archive-project").selectOption(projectId);
+  await selectArchiveProject(projectId);
   await notice("此工作区没有已归档会话。").waitFor();
   await by("settings-back").click();
   await by("settings-page").waitFor({ state: "hidden" });
@@ -397,7 +409,7 @@ try {
           .length === size,
       n,
     );
-  assert.equal(await filter.inputValue(), "");
+  assert.equal(await filter.getAttribute("data-value"), "");
   await count(45);
   assert.deepEqual(await list.getByRole("heading").allTextContents(), [
     path.basename(other),
@@ -466,10 +478,10 @@ try {
   await search.fill("ｑａｌａｔｅ");
   await list.getByText(bulk[46].title, { exact: true }).waitFor();
   await count(1);
-  await filter.selectOption(otherId);
+  await selectArchiveProject(otherId);
   await notice("没有匹配的归档标题。").waitFor();
   assert.equal(await search.inputValue(), "ｑａｌａｔｅ");
-  await filter.selectOption("");
+  await selectArchiveProject("");
   await list.getByText(bulk[46].title, { exact: true }).waitFor();
   await search.fill("");
   await count(45);
@@ -477,13 +489,13 @@ try {
   // A legitimately returned old page must not overwrite another filter,
   // even when IPC completion is deliberately reordered after the Rust read.
   await app.evaluate((_, id) => (globalThis.qaHoldArchive = id), projectId);
-  await filter.selectOption(projectId);
+  await selectArchiveProject(projectId);
   for (let i = 0; i < 100; i++) {
     if (await app.evaluate(() => !!globalThis.qaArchiveRelease)) break;
     await page.waitForTimeout(30);
   }
   assert(await app.evaluate(() => !!globalThis.qaArchiveRelease));
-  await filter.selectOption(otherId);
+  await selectArchiveProject(otherId);
   await list.getByText(peer[0].title, { exact: true }).waitFor();
   await app.evaluate(() => {
     globalThis.qaArchiveRelease();
@@ -499,11 +511,11 @@ try {
   // A broken directory is not interpreted as all repositories being empty.
   // It was registered above; invalidate only the disposable fixture.
   await rename(unavailable, unavailable + "-moved");
-  await filter.selectOption("");
+  await selectArchiveProject("");
   await notice("部分归档无法读取，结果可能不完整。").waitFor();
   await list.getByText(peer[0].title, { exact: true }).waitFor();
   await shot("07-archive-partial");
-  await filter.selectOption(otherId);
+  await selectArchiveProject(otherId);
   await count(2);
   await search.fill(peer[1].title);
   const toDelete = list

@@ -3,12 +3,14 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
+import { rendererStyles } from "../../scripts/renderer-styles.mjs";
 
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const { outputFiles } = await build({
   stdin: {
     contents: `import { createRoot } from "react-dom/client";
 import { ModelManagement } from "./src/renderer/ModelManagement";
+import "./src/renderer/styles/index.css";
 createRoot(document.getElementById("root")).render(
   <ModelManagement embedded close={() => {}} accepted={() => {}} />,
 );`,
@@ -19,6 +21,7 @@ createRoot(document.getElementById("root")).render(
   write: false,
   bundle: true,
   jsx: "automatic",
+  plugins: [rendererStyles()],
 });
 const service = {
   id: "existing-custom",
@@ -66,7 +69,7 @@ try {
     route.request().url() === origin + "/"
       ? route.fulfill({
           contentType: "text/html",
-          body: '<!doctype html><meta charset="utf-8"><div id="root"></div>',
+          body: '<!doctype html><meta charset="utf-8"><style>html,body,#root{min-height:100vh;margin:0}*{box-sizing:border-box}</style><div id="root"></div>',
         })
       : route.abort(),
   );
@@ -178,15 +181,32 @@ try {
       return result.state;
     };
     let lastKeyStatus = { ready: true, hasValue: false };
+    window.keyPositions = [];
+    window.fieldId = "";
+    window.focusedField = "";
+
     window.clew = {
       desktopSources: async () => [],
-      protectedKeyMount: async (_project, _version, draft) => {
+      protectedKeyMount: async (_project, _version, draft, fieldId) => {
+        window.fieldId = fieldId;
         const status = await window.testMount(draft);
         lastKeyStatus = status;
         return status;
       },
       protectedKeyStatus: async () => lastKeyStatus,
-      protectedKeyPosition: async () => {},
+      protectedKeyPosition: async (_fieldId, bounds) => {
+        window.keyPositions.push(bounds);
+      },
+      protectedKeyFocus: async (fieldId) => {
+        window.focusedField = fieldId;
+      },
+      onProtectedKeyTab: (listener) => {
+        window.keyTab = listener;
+        return () => {
+          if (window.keyTab === listener) window.keyTab = undefined;
+        };
+      },
+
       protectedKeyUnmount: async () => {},
       modelSettings: () => window.testSettings(),
       modelServiceAction: (_project, version, action) =>
@@ -232,6 +252,23 @@ try {
   };
 
   await open();
+  const keySlot = dialog.locator("[data-protected-key-field]");
+  await keySlot.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await keySlot.filter({ hasText: "sk-..." }).waitFor();
+  assert.equal(await dialog.locator('input[type="password"]').count(), 0);
+  await page.waitForFunction(() => window.keyPositions.at(-1)?.width > 0);
+  const protocolTrigger = dialog.getByTestId("model-setup-protocol");
+  await protocolTrigger.click();
+  await page.getByRole("option", { name: "Responses", exact: true }).waitFor();
+  await page.waitForFunction(() => window.keyPositions.at(-1) === null);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => window.keyPositions.at(-1)?.width > 0);
+  await keySlot.focus();
+  await page.waitForFunction(() => window.focusedField === window.fieldId);
+  await page.evaluate(() =>
+    window.keyTab({ fieldId: window.fieldId, backward: true }),
+  );
+  assert(await checkbox.evaluate((el) => el === document.activeElement));
   assert.equal(await checkbox.isChecked(), false);
   await dialog.getByText(/与用户图片输入分开/).waitFor();
   assert.equal((await submit()).toolImageInput, undefined);
@@ -248,16 +285,20 @@ try {
   await dialog.getByTestId("model-setup-model-id").fill("another-model");
   assert.equal(await checkbox.isChecked(), false);
   await checkbox.check();
-  await dialog
-    .getByTestId("model-setup-protocol")
-    .selectOption("chat_completions");
+  await dialog.getByTestId("model-setup-protocol").click();
+  await page
+    .getByRole("option", { name: "Chat Completions", exact: true })
+    .click();
   await checkbox.waitFor({ state: "hidden" });
   const chat = await submit();
   assert.equal(chat.protocol, "chat_completions");
   assert.equal(chat.toolImageInput, undefined);
   await open();
   const protocol = dialog.getByTestId("model-setup-protocol");
-  await protocol.selectOption("anthropic_messages", { timeout: 1000 });
+  await protocol.click();
+  await page
+    .getByRole("option", { name: "Anthropic Messages", exact: true })
+    .click();
   await checkbox.waitFor({ state: "visible" });
   assert.equal(await checkbox.isChecked(), false);
   assert.equal(
@@ -277,8 +318,10 @@ try {
     .click();
   const customProfile = page.getByTestId("model-profile-form");
   assert.equal(
-    await customProfile.getByLabel("协议", { exact: true }).inputValue(),
-    "anthropic_messages",
+    await customProfile
+      .getByRole("combobox", { name: "协议", exact: true })
+      .innerText(),
+    "Anthropic Messages",
   );
   const reopenedImages = customProfile.getByRole("checkbox", {
     name: "允许工具回图",
@@ -299,6 +342,7 @@ try {
     .getByRole("textbox", { name: "接入名称" })
     .fill("Official fixture");
   assert.equal(await connect.getByTestId("model-setup-endpoint").count(), 0);
+
   await connect.getByTestId("model-service-save").click();
   await connect.waitFor({ state: "hidden" });
   assert.deepEqual(keyMounts.at(-1), { backend: "anthropic_sdk" });
@@ -316,11 +360,16 @@ try {
     .getByRole("button", { name: /编辑模型：claude-catalog-fixture/ })
     .click();
   const fixed = page.getByTestId("model-profile-form");
-  const fixedProtocol = fixed.getByLabel("协议", { exact: true });
-  assert.equal(await fixedProtocol.inputValue(), "anthropic_messages");
-  assert.deepEqual(await fixedProtocol.locator("option").allTextContents(), [
+  const fixedProtocol = fixed.getByRole("combobox", {
+    name: "协议",
+    exact: true,
+  });
+  assert.equal(await fixedProtocol.innerText(), "Anthropic Messages");
+  await fixedProtocol.click();
+  assert.deepEqual(await page.getByRole("option").allTextContents(), [
     "Anthropic Messages",
   ]);
+  await page.keyboard.press("Escape");
   assert.equal(
     await fixed.getByRole("checkbox", { name: "允许工具回图" }).count(),
     0,

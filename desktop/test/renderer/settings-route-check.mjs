@@ -32,12 +32,20 @@ try {
     let defaultProfile = "origin-model";
     let effort = "low";
     let saved = { drafts: {}, theme: "system" };
+    let shown = true;
+    let language = {
+      preference: "zh-Hans",
+      locale: "zh-Hans",
+      source: "fixture",
+      version: "1",
+      writable: true,
+    };
     const refs = {
       settings: [],
       models: [],
       permissions: [],
-      defaults: [],
-      efforts: [],
+      profiles: [],
+      languages: [],
       open: [],
       sends: [],
       releases: [],
@@ -54,10 +62,16 @@ try {
           backend: "custom",
           credentialStatus: "not_required",
           displayName: "Configured route model",
+          visible: shown,
+          contextWindowTokens: 65536,
+          maxOutputTokens: 4096,
         },
         {
           id: "other-model",
           model: "Another fixture",
+          visible: true,
+          contextWindowTokens: 65536,
+          maxOutputTokens: 4096,
           service: "fixture",
           backend: "custom",
           credentialStatus: "not_required",
@@ -81,6 +95,12 @@ try {
         },
       ],
       defaultProfile,
+      workingModel: {
+        profile: "origin-model",
+        model: "Isolation fixture",
+        name: "Configured route model",
+        reasoning: { mode: "service_default" },
+      },
       permission,
       providers: [
         {
@@ -93,6 +113,31 @@ try {
     });
     window.settingsRouteFixture = { refs, thread, projectId: project.id };
     window.clew = {
+      onBrowserPreview: () => () => {},
+      pluginsSettings: async () => ({ version: "1", items: [] }),
+      pluginsExternalUpdateStatus: async () => [],
+      mcpSettings: async () => ({ version: "1", servers: [] }),
+      peerInbox: async () => ({ items: [], hasMore: false }),
+      messageActions: async () => [],
+      language: async () => language,
+      setLanguage: async (value, version) => {
+        refs.languages.push({ value, version });
+        if (version !== language.version) throw Error("version_conflict");
+        language = {
+          ...language,
+          preference: value,
+          locale: value === "auto" ? "zh-Hans" : value,
+          version: String(Number(language.version) + 1),
+        };
+        return language;
+      },
+      setBackgroundNotifications: async (enabled) => {
+        saved = { ...saved, backgroundNotifications: enabled };
+      },
+      desktopSources: async () => ({
+        sharedConfig: "/fixture/config.json",
+        desktopState: "/fixture/desktop.json",
+      }),
       projects: async () => [project],
       catalogRevision: async () => ({ catalog: "steady", project: "steady" }),
       threads: async () => ({
@@ -130,19 +175,16 @@ try {
         settingsVersion++;
         return settings();
       },
-      setProfile: async (id, profile, version) => {
-        refs.defaults.push({ id, profile, version });
+      modelProfileAction: async (id, version, action) => {
+        refs.profiles.push({ id, version, action });
         if (version !== String(settingsVersion))
           throw Error("version_conflict");
-        defaultProfile = profile;
-        settingsVersion++;
-        return settings();
-      },
-      setReasoning: async (id, profile, selected, version) => {
-        refs.efforts.push({ id, profile, selected, version });
-        if (version !== String(settingsVersion))
-          throw Error("version_conflict");
-        effort = selected;
+        if (
+          action.profileId !== "origin-model" ||
+          action.action !== "visibility"
+        )
+          throw Error("unexpected_profile_action");
+        shown = action.visible;
         settingsVersion++;
         return settings();
       },
@@ -198,6 +240,8 @@ try {
   await page.getByRole("complementary", { name: "改动审阅" }).waitFor();
   await entry.click();
   await settingsPage.waitFor();
+  await active("通用");
+  await category("模型与接入").click();
   await active("模型与接入");
   assert.equal(
     await page.getByRole("dialog", { name: "设置", exact: true }).count(),
@@ -205,6 +249,12 @@ try {
   );
   assert.equal(await by("settings-manage-models").count(), 0);
   await by("model-management").waitFor();
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector("#cba-settings-tab-mcp")
+        ?.getAttribute("aria-disabled") !== "true",
+  );
   assert.equal(
     await categoryList().getAttribute("aria-orientation"),
     "vertical",
@@ -231,8 +281,8 @@ try {
     await categoryList().getByRole("tab").first().getAttribute("aria-selected"),
     "true",
   );
-  await category("桌面外观").click();
-  await active("桌面外观");
+  await category("外观").click();
+  await active("外观");
   await settingsPage.getByRole("button", { name: "深色", exact: true }).click();
   assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
   assert.equal(
@@ -247,7 +297,7 @@ try {
     await composer.evaluate((n) => document.activeElement === n),
     false,
   );
-  await category("桌面外观").focus();
+  await category("外观").focus();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Control+f");
   assert.equal(await by("thread-find-input").count(), 0);
@@ -267,12 +317,19 @@ try {
   await composer.focus();
   await page.keyboard.press("Control+,");
   await settingsPage.waitFor();
+  await active("通用");
+  await category("模型与接入").click();
   await active("模型与接入");
-  await by("settings-default-model").waitFor();
-  assert.equal(await by("settings-default-model").inputValue(), "origin-model");
+  const visibleModel = () =>
+    page.getByRole("switch", {
+      name: "在模型选择中显示 Configured route model",
+      exact: true,
+    });
+  await visibleModel().waitFor();
+  assert.equal(await visibleModel().getAttribute("aria-checked"), "true");
   await page.setViewportSize({ width: 680, height: 510 });
-  await category("权限与执行").click();
-  await active("权限与执行");
+  await category("权限与安全").click();
+  await active("权限与安全");
   assert.equal(
     await categoryList().getAttribute("aria-orientation"),
     "horizontal",
@@ -298,82 +355,155 @@ try {
       hasPanelScroller: !!scroller && scroller !== document.documentElement,
     };
   });
+  if (!compact.navAbovePanel)
+    console.error(
+      await page.evaluate(() =>
+        Object.fromEntries(
+          [
+            ".cba-settings-page",
+            ".cba-settings-navigation",
+            ".cba-settings-tablist",
+            ".cba-settings-main",
+            ".cba-settings-content",
+            '[role="tabpanel"]:not([hidden])',
+          ].map((selector) => {
+            const el = document.querySelector(selector),
+              style = getComputedStyle(el);
+            return [
+              selector,
+              {
+                rect: el.getBoundingClientRect().toJSON(),
+                grid: style.gridTemplateColumns,
+                rows: style.gridTemplateRows,
+                scroll: el.scrollTop,
+                padding: style.padding,
+                display: style.display,
+              },
+            ];
+          }),
+        ),
+      ),
+    );
   assert.deepEqual(compact, {
     navAbovePanel: true,
     docFits: true,
     contentFits: true,
     hasPanelScroller: true,
   });
-  await category("权限与执行").focus();
+  await category("权限与安全").focus();
   await page.keyboard.press("ArrowLeft");
   await page.waitForFunction(
-    () => !document.activeElement.textContent.includes("权限与执行"),
+    () => !document.activeElement.textContent.includes("权限与安全"),
   );
   await page.keyboard.press("ArrowRight");
-  await active("权限与执行");
-  await settingsPage
-    .getByRole("region", { name: "共享默认权限", exact: true })
-    .waitFor();
+  await active("权限与安全");
   const scope = settingsPage.getByRole("region", {
-    name: "共享默认权限",
+    name: "默认权限模式",
     exact: true,
   });
-  await scope.getByText(/只影响新建会话/).waitFor();
-  const permission = scope.getByRole("combobox", { name: "默认权限" });
-  await permission.waitFor();
-  assert.equal(await permission.inputValue(), "ask");
-  await permission.selectOption("auto");
+  await scope.getByText(/决定新建会话/).waitFor();
+  const mode = (value) => by("settings-permission-" + value);
+  assert.equal(await mode("ask").getAttribute("aria-checked"), "true");
+  await mode("auto").click();
+  await mode("auto").and(page.locator('[aria-checked="true"]')).waitFor();
+  await mode("full_access").click();
   await page.waitForFunction(
-    () =>
-      document.querySelector(
-        '[data-testid="settings-page"] select:not(:disabled)',
-      )?.value === "auto" ||
-      window.settingsRouteFixture.refs.permissions.length > 0,
+    () => window.settingsRouteFixture.refs.permissions.length === 2,
   );
-  await page.waitForFunction(() =>
-    [
-      ...document.querySelectorAll('[role="tabpanel"]:not([hidden]) select'),
-    ].some((el) => !el.disabled && el.value === "auto"),
-  );
-  await permission.selectOption("full_access");
-  await page.waitForFunction(
-    () =>
-      window.settingsRouteFixture.refs.permissions.length === 2 &&
-      [
-        ...document.querySelectorAll('[role="tabpanel"]:not([hidden]) select'),
-      ].some((el) => !el.disabled && el.value === "auto"),
-  );
-  const permissionCalls = await page.evaluate(() => {
-    const { refs, projectId } = window.settingsRouteFixture;
-    return { actions: refs.permissions, projectId };
-  });
+  await mode("auto")
+    .and(page.locator('[aria-checked="true"]:not(:disabled)'))
+    .waitFor();
+  const permissionCalls = await page.evaluate(() => ({
+    actions: window.settingsRouteFixture.refs.permissions,
+    projectId: window.settingsRouteFixture.projectId,
+  }));
   assert.deepEqual(permissionCalls.actions, [
     { id: permissionCalls.projectId, mode: "auto", version: "12" },
     { id: permissionCalls.projectId, mode: "full_access", version: "13" },
   ]);
-  // The Model panel was already mounted at v12. The successful permission
-  // write takes it to v13; the canceled higher tier must not advance it.
+  // The still-mounted model-management surface must consume the new config revision.
+  // Current model settings manage visibility rather than the removed shared default/effort select.
   await category("模型与接入").click();
   await active("模型与接入");
-  await by("settings-default-model").selectOption("other-model");
-  await by("settings-reasoning").waitFor();
-  await by("settings-reasoning").selectOption("high");
-  await settingsPage
-    .getByText("已更新此配置的思考等级", { exact: false })
+  await visibleModel().click();
+  await visibleModel()
+    .and(page.locator('[aria-checked="false"]:not(:disabled)'))
     .waitFor();
-  const cas = await page.evaluate(() => window.settingsRouteFixture.refs);
-  assert.deepEqual(cas.defaults, [
-    { id: permissionCalls.projectId, profile: "other-model", version: "13" },
-  ]);
-  assert.deepEqual(cas.efforts, [
+  await visibleModel().click();
+  await visibleModel()
+    .and(page.locator('[aria-checked="true"]:not(:disabled)'))
+    .waitFor();
+  const profileCalls = await page.evaluate(
+    () => window.settingsRouteFixture.refs.profiles,
+  );
+  assert.deepEqual(profileCalls, [
     {
       id: permissionCalls.projectId,
-      profile: "other-model",
-      selected: "high",
+      version: "13",
+      action: {
+        profileId: "origin-model",
+        action: "visibility",
+        visible: false,
+      },
+    },
+    {
+      id: permissionCalls.projectId,
       version: "14",
+      action: {
+        profileId: "origin-model",
+        action: "visibility",
+        visible: true,
+      },
     },
   ]);
-  assert.equal(await by("settings-reasoning").inputValue(), "high");
+  // Exercise the current settings-only inputs, Radix values and real locale rerender.
+  await category("通用").click();
+  await active("通用");
+  const choose = async (id, value) => {
+    const trigger = by(id);
+    await trigger.click();
+    await page
+      .getByRole("option")
+      .and(page.locator(`[data-value=${JSON.stringify(value)}]`))
+      .click();
+    await trigger
+      .and(page.locator(`[data-value=${JSON.stringify(value)}]`))
+      .waitFor();
+  };
+  await choose("settings-send-key", "modifier");
+  await choose("settings-follow-up", "queue");
+  const notifications = by("settings-background-notifications");
+  await notifications.click();
+  await notifications.and(page.locator('[aria-checked="true"]')).waitFor();
+  await page.getByText("快捷键一览", { exact: true }).click();
+  await page.getByRole("table").waitFor();
+  await page.getByText("本地数据与配置路径", { exact: true }).click();
+  await by("settings-path-shared-config").waitFor();
+  assert.equal(
+    await by("settings-path-shared-config").innerText(),
+    "/fixture/config.json",
+  );
+  await choose("settings-language", "en");
+  await page.getByRole("tab", { name: "General", exact: true }).waitFor();
+  await choose("settings-language", "zh-Hant");
+  await page.getByRole("tab", { name: "一般", exact: true }).waitFor();
+  await choose("settings-language", "zh-Hans");
+  assert.equal(await page.locator("html").getAttribute("lang"), "zh-Hans");
+  await category("外观").click();
+  await active("外观");
+  const context = by("settings-context-usage");
+  await context.click();
+  await context.and(page.locator('[aria-checked="false"]')).waitFor();
+  await by("settings-ui-font").fill("18");
+  await by("settings-code-font").fill("16");
+  await by("settings-diff-preview").waitFor();
+  assert.equal(
+    await by("settings-diff-preview").evaluate(
+      (el) => getComputedStyle(el).fontSize,
+    ),
+    "16px",
+  );
+  await by("settings-font-reset").click();
   await by("settings-back").click();
   await settingsPage.waitFor({ state: "hidden" });
   await page.waitForFunction(
@@ -383,8 +513,12 @@ try {
   await noSend();
   assert.deepEqual(errors, []);
   console.log(
-    "PASS narrow layout, mock permission CAS advances mounted models (cancel does not), explicit back, and no conversation requests",
+    "PASS narrow layout, mock permission CAS advances mounted profile controls (cancel does not), true settings primitives, locale/typing preferences, explicit back, and no conversation requests",
   );
+} catch (error) {
+  console.error(await page.locator("body").innerText());
+  console.error(errors);
+  throw error;
 } finally {
   await browser.close();
 }

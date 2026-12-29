@@ -1,10 +1,10 @@
+import { Button, Input } from "./ui";
 import { settingsText as st } from "./settings-locales";
 import { tr, useLanguage } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { accountCredentialProblem } from "../model-credential";
 import { Dialog } from "./parts";
 import { ManageSiwcUsage } from "./rich";
-import "./model-management.css";
 import { ChatgptAccountPanel } from "./ChatgptAccountPanel";
 import { modelAccessFeedback } from "./model-access-feedback";
 import { serviceCondition } from "./model-service-condition";
@@ -366,7 +366,7 @@ export function ModelManagement({
         provider={provider}
         status={
           <>
-            <span className="model-badge">
+            <span className="model-badge rounded-[5px] border border-subtle bg-raised px-[5px] py-px text-[10px] leading-[1.55] text-muted">
               {service && (service.authKind !== "none" || custom)
                 ? authLabel()[service.authKind]
                 : provider?.authKind === "google_adc"
@@ -374,19 +374,25 @@ export function ModelManagement({
                   : "API Key"}
             </span>
             {connectionLabel ? (
-              <span className="model-badge">{connectionLabel}</span>
+              <span className="model-badge rounded-[5px] border border-subtle bg-raised px-[5px] py-px text-[10px] leading-[1.55] text-muted">
+                {connectionLabel}
+              </span>
             ) : null}
             {service?.visible === false ? (
-              <span className="model-badge">{st("已隐藏")}</span>
+              <span className="model-badge rounded-[5px] border border-subtle bg-raised px-[5px] py-px text-[10px] leading-[1.55] text-muted">
+                {st("已隐藏")}
+              </span>
             ) : null}
           </>
         }
         actions={
           <>
             {!account && (
-              <button
+              <Button
                 type="button"
-                className={service ? "plain" : "secondary"}
+                variant={service ? "ghost" : "secondary"}
+                size="sm"
+                className={service ? "plain text-muted" : "secondary"}
                 aria-haspopup="dialog"
                 onClick={() =>
                   openServiceDialog(
@@ -397,49 +403,62 @@ export function ModelManagement({
                 }
               >
                 {st(service ? "编辑" : "连接")}
-              </button>
+              </Button>
             )}
             {service && (
-              <button
-                className="plain model-disconnect"
+              <Button
+                variant="ghost"
+                size="sm"
+                className="plain model-disconnect text-danger hover:bg-danger-tint"
                 type="button"
                 onClick={() => void action(service, "disconnect")}
               >
                 {st("断开")}
-              </button>
+              </Button>
             )}
           </>
         }
       >
         {service?.vertex ? (
-          <p className="model-service-note">
+          <p className="model-service-note mt-[5px] mb-0 flex flex-wrap items-center gap-x-2 gap-y-1 wrap-anywhere text-xs text-muted">
             {st("资源项目 ID")}: {service.vertex.project} · {st("位置")}:{" "}
             {service.vertex.location}
           </p>
         ) : null}
         {serviceLoading ? (
-          <p className="model-service-note" role="status">
+          <p
+            className="model-service-note mt-[5px] mb-0 flex flex-wrap items-center gap-x-2 gap-y-1 wrap-anywhere text-xs text-muted"
+            role="status"
+          >
             {st("正在读取模型列表…")}
           </p>
         ) : null}
         {ready && service && catalogError && !serviceLoading ? (
-          <div className="model-service-note">
-            <span className="model-error" role="status">
+          <div className="model-service-note mt-[5px] mb-0 flex flex-wrap items-center gap-x-2 gap-y-1 wrap-anywhere text-xs text-muted">
+            <span
+              className="model-error wrap-anywhere text-sm text-danger"
+              role="status"
+            >
               {catalogError}
             </span>
             {!custom && !account && service.catalogAvailable !== false ? (
-              <button
-                className="plain"
+              <Button
+                variant="ghost"
+                size="sm"
+                className="plain text-muted hover:text-primary"
                 type="button"
                 onClick={() => void action(service, "refresh")}
               >
                 {st("重试")}
-              </button>
+              </Button>
             ) : null}
           </div>
         ) : null}
         {!ready && catalogError ? (
-          <p className="model-service-note model-error" role="status">
+          <p
+            className="model-service-note model-error mt-[5px] mb-0 wrap-anywhere text-xs text-danger"
+            role="status"
+          >
             {catalogError}
           </p>
         ) : null}
@@ -476,55 +495,66 @@ export function ModelManagement({
   });
   const body = (
     <div
-      className="model-management model-settings-stack"
+      className="model-management model-settings-stack @container/models-panel grid min-w-0 gap-4 text-primary [&_h3]:m-0 [&_h4]:m-0"
       data-testid="model-management"
       aria-busy={busy || undefined}
     >
       {!embedded && fromSettings ? (
-        <button
+        <Button
           type="button"
-          className="plain model-back"
+          variant="ghost"
+          size="sm"
+          className="plain model-back -ms-2 justify-self-start text-muted"
           disabled={busy}
           onClick={close}
         >
           {st("‹ 返回设置")}
-        </button>
+        </Button>
       ) : null}
       <Feedback notice={notice} />
       {notice?.manageUsage && <ManageSiwcUsage />}
       {!snapshot ? (
-        <section className="model-card">
+        <section className="model-card rounded-[11px] border border-subtle bg-raised p-5 [&_.model-actions]:mt-3 [&_p]:m-0">
           <p role="status">
             {busy ? st("正在读取模型与接入…") : st("暂时无法读取模型配置。")}
           </p>
           {!busy ? (
-            <button
-              className="plain"
+            <Button
+              variant="ghost"
+              size="sm"
+              className="plain text-muted hover:text-primary"
               type="button"
               onClick={() => void reload()}
             >
               {st("重新读取")}
-            </button>
+            </Button>
           ) : null}
         </section>
       ) : (
         <>
           {snapshot.status === "invalid" ? (
-            <section className="model-card">
-              <p className="model-error" role="alert">
+            <section className="model-card rounded-[11px] border border-subtle bg-raised p-5 [&_.model-actions]:mt-3 [&_p]:m-0">
+              <p
+                className="model-error wrap-anywhere text-sm text-danger"
+                role="alert"
+              >
                 {st("当前配置无法读取，不会用空白文件覆盖它。")}
               </p>
-              <div className="model-actions">
-                <button
-                  className="plain"
+              <div className="model-actions flex flex-wrap items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="plain text-muted hover:text-primary"
                   type="button"
                   disabled={busy}
                   onClick={() => void reload()}
                 >
                   {st("重新读取")}
-                </button>
+                </Button>
                 {snapshot.canRestore ? (
-                  <button
+                  <Button
+                    variant="secondary"
+                    size="sm"
                     className="secondary"
                     type="button"
                     data-testid="model-setup-restore"
@@ -541,13 +571,13 @@ export function ModelManagement({
                     }
                   >
                     {st("恢复最近有效配置")}
-                  </button>
+                  </Button>
                 ) : null}
               </div>
             </section>
           ) : null}
           <div
-            className="model-section-switcher"
+            className="model-section-switcher flex w-fit flex-wrap gap-[5px] rounded-[10px] border border-subtle bg-surface p-1"
             role="group"
             aria-label={st("模型与服务分类")}
           >
@@ -557,26 +587,28 @@ export function ModelManagement({
                 ["services", st("服务")],
               ] as const
             ).map(([id, label]) => (
-              <button
+              <Button
                 type="button"
                 key={id}
+                variant="ghost"
+                className="h-auto rounded-control px-3 py-[7px] text-muted aria-pressed:border-subtle aria-pressed:bg-raised aria-pressed:font-semibold aria-pressed:text-primary"
                 aria-pressed={section === id}
                 onClick={() => {
                   setSection(id);
                 }}
               >
                 {label}
-              </button>
+              </Button>
             ))}
           </div>
           <section
-            className="model-visibility"
+            className="model-visibility grid min-w-0 gap-3.5 [&[hidden]]:hidden"
             aria-label={st("模型")}
             hidden={section !== "models"}
           >
-            <input
+            <Input
               type="search"
-              className="model-visibility-search"
+              className="model-visibility-search h-[38px] w-full rounded-lg bg-raised px-3"
               aria-label={st("搜索模型")}
               placeholder={st("搜索模型…")}
               value={query}
@@ -633,7 +665,10 @@ export function ModelManagement({
               />
             ))}
             {!groups.length ? (
-              <p className="model-visibility-empty" role="status">
+              <p
+                className="model-visibility-empty m-0 text-sm text-muted"
+                role="status"
+              >
                 {words.length
                   ? st("没有匹配的模型。")
                   : st("接入服务后，可用模型会显示在这里。")}
@@ -641,11 +676,11 @@ export function ModelManagement({
             ) : null}
           </section>
           <fieldset
-            className="model-configuration"
+            className="model-configuration m-0 block min-w-0 border-0 p-0"
             disabled={busy || !canManage}
           >
             <section
-              className="model-services"
+              className="model-services grid gap-4 [&[hidden]]:hidden"
               aria-label={st("服务")}
               hidden={section !== "services"}
             >
@@ -659,7 +694,7 @@ export function ModelManagement({
               />
               {serviceGroups.available.length > 0 && (
                 <section
-                  className="model-service-list"
+                  className="model-service-list grid gap-[7px] [&>h3]:mt-3.5 [&>h3]:mb-[3px] [&>h3]:text-sm [&>h3]:font-semibold [&>h3]:text-muted [&>h3:first-child]:mt-0"
                   aria-label={st("已配置的服务")}
                 >
                   <h3>{st("已配置的服务")}</h3>
@@ -668,21 +703,26 @@ export function ModelManagement({
               )}
               {serviceGroups.attention.length > 0 && (
                 <section
-                  className="model-service-list"
+                  className="model-service-list grid gap-[7px] [&>h3]:mt-3.5 [&>h3]:mb-[3px] [&>h3]:text-sm [&>h3]:font-semibold [&>h3]:text-muted [&>h3:first-child]:mt-0"
                   aria-label={st("需要处理")}
                 >
                   <h3>{st("需要处理")}</h3>
                   {serviceGroups.attention.map((s) => row(s))}
                 </section>
               )}
-              <section className="model-service-list" aria-label={st("可连接")}>
+              <section
+                className="model-service-list grid gap-[7px] [&>h3]:mt-3.5 [&>h3]:mb-[3px] [&>h3]:text-sm [&>h3]:font-semibold [&>h3]:text-muted [&>h3:first-child]:mt-0"
+                aria-label={st("可连接")}
+              >
                 <h3>{st("可连接")}</h3>
                 {snapshot.providers
                   .filter((p) => p.backend !== "custom" && p.backend !== "siwc")
                   .map((p) => row(undefined, p))}
               </section>
               <div className="model-service-custom">
-                <button
+                <Button
+                  variant="secondary"
+                  size="sm"
                   className="secondary"
                   type="button"
                   ref={addButton}
@@ -691,7 +731,7 @@ export function ModelManagement({
                   onClick={() => setAddingCustom(true)}
                 >
                   {st("添加自定义服务")}
-                </button>
+                </Button>
               </div>
             </section>
           </fieldset>

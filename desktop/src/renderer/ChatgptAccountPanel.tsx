@@ -1,3 +1,4 @@
+import { Button } from "./ui";
 import { settingsText as st } from "./settings-locales";
 import { useI18n } from "./i18n";
 import { useEffect, useRef, useState } from "react";
@@ -80,7 +81,10 @@ export function ChatgptAccountPanel({
     }
   }
   return (
-    <section className="model-card" aria-label={st("ChatGPT 账号")}>
+    <section
+      className="model-card rounded-[11px] border border-subtle bg-raised p-5 [&_.model-actions]:mt-3 [&_p]:m-0"
+      aria-label={st("ChatGPT 账号")}
+    >
       <h3>{st("ChatGPT 账号")}</h3>
       <p>
         {t(
@@ -106,18 +110,21 @@ export function ChatgptAccountPanel({
               "等待系統瀏覽器授權…",
             )}
           </p>
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="sm"
             onClick={() => void window.clew.cancelChatgptLogin(attempt)}
           >
             {t("取消登录", "Cancel sign-in", "取消登入")}
-          </button>
+          </Button>
         </>
       ) : (
-        <div className="model-actions">
-          <button
+        <div className="model-actions flex flex-wrap items-center gap-2">
+          <Button
             type="button"
-            className="secondary"
+            variant="secondary"
+            size="sm"
             onClick={() => void login()}
           >
             {t(
@@ -125,19 +132,21 @@ export function ChatgptAccountPanel({
               "Sign in with ChatGPT",
               "使用 ChatGPT 登入",
             )}
-          </button>
+          </Button>
           {snapshot.services
             .filter((s) => s.backend === "siwc" && s.authKind === "account")
             .map((s) => (
-              <button
+              <Button
                 key={s.id}
                 type="button"
-                className="plain"
+                variant="ghost"
+                size="sm"
+                className="plain text-muted hover:text-primary"
                 onClick={() => void login(s.id)}
               >
                 {t("重新授权", "Reauthorize", "重新授權")}{" "}
                 {s.displayName || s.id}
-              </button>
+              </Button>
             ))}
         </div>
       )}

@@ -1,5 +1,6 @@
+import { Button, Input, Checkbox } from "./ui";
 import { settingsText as st } from "./settings-locales";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ModelSetupDraft, ModelServiceDraft } from "../shared";
 import { ProtectedKeyField } from "./ProtectedKeyField";
 import {
@@ -21,6 +22,8 @@ import {
   Feedback,
   AdditionalToolsControl,
   ToolImageInputControl,
+  ModelEditorDialog,
+  ModelFieldSelect,
 } from "./model-management-support";
 import { CustomCatalog } from "./ModelCatalog";
 
@@ -55,8 +58,6 @@ export function ServiceDialog({
     candidate: NonNullable<Service["catalogModels"]>[number],
   ) => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null),
-    titleId = useId();
   const [name, setName] = useState(service?.displayName ?? "");
   const [baseUrl, setBaseUrl] = useState(
     service?.baseUrl ?? provider?.baseUrl ?? "",
@@ -114,13 +115,6 @@ export function ServiceDialog({
   const heading = service
     ? `${st("编辑")} ${serviceName(service, snapshot.providers)}`
     : `${st("连接")} ${provider!.label.replace(/ SDK$/, "")}`;
-  useLayoutEffect(() => {
-    const node = dialog.current;
-    if (node && !node.open) node.showModal();
-    return () => {
-      if (node?.open) node.close();
-    };
-  }, []);
   useEffect(() => {
     if (dirty || conflict) return;
     setVersion(snapshot.version);
@@ -191,34 +185,35 @@ export function ServiceDialog({
       onSaved({ serviceId: savedServiceId, snapshot: savedSnapshot });
   }
   return (
-    <dialog
-      ref={dialog}
-      className="model-custom-dialog"
-      data-testid="model-service-dialog"
-      aria-labelledby={titleId}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy) onCancel();
-      }}
+    <ModelEditorDialog
+      heading={heading}
+      busy={busy}
+      close={onCancel}
+      testId="model-service-dialog"
     >
-      <header>
-        <h3 id={titleId}>{heading}</h3>
-      </header>
       <form
+        className="flex min-h-0 flex-col"
         data-testid="model-service-form"
         onSubmit={(e) => {
           e.preventDefault();
           void save();
         }}
-        onChangeCapture={changed}
+        onChangeCapture={(event) => {
+          // Radix's form proxy emits on controlled state sync, not just user edits.
+          if ((event.target as HTMLElement).dataset.ui === "input") changed();
+        }}
       >
-        <div className="model-custom-dialog-body">
-          <fieldset className="model-configuration" disabled={busy || retired}>
+        <div className="model-custom-dialog-body min-h-0 overflow-auto overscroll-contain px-4 pb-3">
+          <fieldset
+            className="model-configuration m-0 block min-w-0 border-0 p-0"
+            disabled={busy || retired}
+          >
             {simple ? (
               <>
-                <label className="model-field">
+                <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
                   {st("接入名称")}
-                  <input
+                  <Input
+                    className="h-[38px] bg-raised px-2.5 disabled:bg-surface"
                     autoComplete="off"
                     maxLength={512}
                     value={name}
@@ -227,53 +222,63 @@ export function ServiceDialog({
                   />
                 </label>
                 {duplicateName && (
-                  <p className="model-help" role="status">
+                  <p
+                    className="model-help mt-[9px] mb-0 wrap-anywhere text-xs leading-[1.8] text-muted"
+                    role="status"
+                  >
                     {st("已有同名接入，保存不会覆盖它。")}
                   </p>
                 )}
                 {!isVertexAdc && !needsKey && !showKey && (
-                  <button
+                  <Button
                     type="button"
-                    className="plain"
+                    variant="ghost"
+                    size="sm"
+                    className="plain text-muted hover:text-primary"
                     onClick={() => {
                       setCredential("key");
                       changed();
                     }}
                   >
                     {st("更换密钥")}
-                  </button>
+                  </Button>
                 )}
               </>
             ) : (
-              <p className="model-help">
+              <p className="model-help mt-[9px] mb-0 wrap-anywhere text-xs leading-[1.8] text-muted">
                 {serviceName(service!, snapshot.providers)}
               </p>
             )}
             {isVertex && !service ? (
-              <label className="model-field">
+              <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
                 {st("认证方式")}
-                <select
+                <ModelFieldSelect
+                  label={st("认证方式")}
                   value={vertexAuth}
-                  onChange={(e) => {
-                    setVertexAuth(e.target.value as typeof vertexAuth);
+                  disabled={busy || retired}
+                  choices={[
+                    { value: "google_adc", label: "Google ADC" },
+                    { value: "protected", label: "API Key" },
+                  ]}
+                  onValueChange={(value) => {
+                    changed();
+                    setVertexAuth(value as typeof vertexAuth);
                     setKeyReady(false);
                   }}
-                >
-                  <option value="google_adc">Google ADC</option>
-                  <option value="protected">API Key</option>
-                </select>
+                />
               </label>
             ) : null}
             {isVertex && !isVertexAdc ? (
-              <p className="model-help">
+              <p className="model-help mt-[9px] mb-0 wrap-anywhere text-xs leading-[1.8] text-muted">
                 {st("使用 Google Cloud Console 中绑定服务账号的 API Key。")}
               </p>
             ) : null}
             {isVertexAdc ? (
               <>
-                <label className="model-field">
+                <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
                   {st("资源项目 ID")}
-                  <input
+                  <Input
+                    className="h-[38px] bg-raised px-2.5 disabled:bg-surface"
                     required
                     maxLength={128}
                     value={vertexProject}
@@ -281,9 +286,10 @@ export function ServiceDialog({
                     autoComplete="off"
                   />
                 </label>
-                <label className="model-field">
+                <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
                   {st("位置")}
-                  <input
+                  <Input
+                    className="h-[38px] bg-raised px-2.5 disabled:bg-surface"
                     required
                     maxLength={128}
                     value={vertexLocation}
@@ -291,8 +297,10 @@ export function ServiceDialog({
                     autoComplete="off"
                   />
                 </label>
-                <p className="model-help">{st("使用本机标准 Google ADC。")}</p>
-                <p className="model-help">
+                <p className="model-help mt-[9px] mb-0 wrap-anywhere text-xs leading-[1.8] text-muted">
+                  {st("使用本机标准 Google ADC。")}
+                </p>
+                <p className="model-help mt-[9px] mb-0 wrap-anywhere text-xs leading-[1.8] text-muted">
                   {st(
                     "本机需要先配置应用默认凭据。如果使用 gcloud，可在终端运行：",
                   )}{" "}
@@ -302,9 +310,10 @@ export function ServiceDialog({
             ) : null}
             {!simple ? (
               <>
-                <label className="model-field">
+                <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
                   {st("API 端点")}
-                  <input
+                  <Input
+                    className="h-[38px] bg-raised px-2.5 disabled:bg-surface"
                     type="url"
                     required
                     autoComplete="off"
@@ -324,26 +333,31 @@ export function ServiceDialog({
                   <AdditionalToolsControl
                     enabled={additionalTools}
                     onChange={(enabled) => {
+                      changed();
                       setAdditionalTools(enabled);
                       setAdditionalToolsEdited(true);
                     }}
                   />
                 ) : null}
-                <label className="model-field">
+                <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
                   {st("凭据")}
-                  <select
+                  <ModelFieldSelect
+                    label={st("凭据")}
                     value={credential}
-                    onChange={(e) =>
-                      setCredential(e.target.value as typeof credential)
-                    }
-                  >
-                    <option value="keep">{st("保留已有凭据")}</option>
-                    <option value="key">{st("设置 API Key")}</option>
-                  </select>
+                    disabled={busy || retired}
+                    choices={[
+                      { value: "keep", label: st("保留已有凭据") },
+                      { value: "key", label: st("设置 API Key") },
+                    ]}
+                    onValueChange={(value) => {
+                      changed();
+                      setCredential(value as typeof credential);
+                    }}
+                  />
                 </label>
                 {credential === "keep" &&
                 service?.authKind === "environment" ? (
-                  <p className="model-help">
+                  <p className="model-help mt-[9px] mb-0 wrap-anywhere text-xs leading-[1.8] text-muted">
                     {st(
                       "保留已有环境变量凭据。若需替换，请选择「设置 API Key」。",
                     )}
@@ -352,7 +366,7 @@ export function ServiceDialog({
               </>
             ) : null}
             {showKey ? (
-              <div className="model-field">
+              <div className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
                 <span>API Key</span>
                 <ProtectedKeyField
                   api={window.clew}
@@ -385,12 +399,17 @@ export function ServiceDialog({
             />
           ) : null}
         </div>
-        <footer>
+        <footer className="shrink-0 border-t border-subtle px-4 py-3 [&_.model-actions]:justify-end [&_.model-actions]:m-0 [&_.model-feedback]:mb-2 [&_.model-feedback]:max-h-[100px] [&_.model-feedback]:overflow-auto">
           <Feedback notice={feedback} />
           {conflict ? (
-            <div className="model-shared-warning" role="alert">
+            <div
+              className="model-shared-warning my-3.5 rounded-lg bg-warn-tint px-3.5 py-3 text-xs leading-[1.8] text-warn [&>button]:mt-2"
+              role="alert"
+            >
               <p>{st("服务配置已在其他客户端更新，草稿仍保留。")}</p>
-              <button
+              <Button
+                variant="secondary"
+                size="sm"
                 className="secondary"
                 type="button"
                 disabled={busy}
@@ -436,13 +455,15 @@ export function ServiceDialog({
                 }}
               >
                 {st("读取最新配置并保留草稿")}
-              </button>
+              </Button>
             </div>
           ) : null}
-          <div className="model-actions">
+          <div className="model-actions flex flex-wrap items-center gap-2">
             {onToggleVisibility && service ? (
-              <button
-                className="plain"
+              <Button
+                variant="ghost"
+                size="sm"
+                className="plain text-muted hover:text-primary"
                 type="button"
                 disabled={busy || retired}
                 onClick={onToggleVisibility}
@@ -450,27 +471,32 @@ export function ServiceDialog({
                 {service.visible === false
                   ? st("显示此服务")
                   : st("隐藏此服务")}
-              </button>
+              </Button>
             ) : null}
             {onQuery && (
-              <button
+              <Button
                 type="button"
-                className="plain"
+                variant="ghost"
+                size="sm"
+                className="plain text-muted hover:text-primary"
                 disabled={busy || retired || dirty || conflict}
                 onClick={onQuery}
               >
                 {st("查询模型")}
-              </button>
+              </Button>
             )}
-            <button
+            <Button
               type="button"
+              variant="secondary"
+              size="sm"
               className="secondary"
               disabled={busy}
               onClick={onCancel}
             >
               {st("取消")}
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="primary"
               className="primary"
               type="submit"
               data-testid="model-service-save"
@@ -483,11 +509,11 @@ export function ServiceDialog({
                   : service
                     ? st("保存连接设置")
                     : st("连接服务")}
-            </button>
+            </Button>
           </div>
         </footer>
       </form>
-    </dialog>
+    </ModelEditorDialog>
   );
 }
 
@@ -506,8 +532,6 @@ export function CustomServiceDialog({
   reload: () => Promise<Snapshot | undefined>;
   close: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null),
-    title = useId();
   const [version, setVersion] = useState(snapshot.version);
   const [name, setName] = useState(""),
     [url, setUrl] = useState(""),
@@ -528,13 +552,6 @@ export function CustomServiceDialog({
   const [additionalTools, setAdditionalTools] = useState(false);
   const keyMissing = keyRequired && !keyReady;
   const endpointReady = keyEndpointReady(url);
-  useLayoutEffect(() => {
-    const node = dialog.current;
-    if (node && !node.open) node.showModal();
-    return () => {
-      if (node?.open) node.close();
-    };
-  }, []);
   const offered =
     protocol === "responses" ? responsesLevels : (chatReasoning[dialect] ?? []);
   const draft = (): ModelSetupDraft => ({
@@ -563,21 +580,14 @@ export function CustomServiceDialog({
     return true;
   }
   return (
-    <dialog
-      className="model-custom-dialog"
-      ref={dialog}
-      aria-labelledby={title}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy) close();
-      }}
-    >
-      <header>
-        <h3 id={title}>{st("添加自定义服务")}</h3>
-      </header>
+    <ModelEditorDialog heading={st("添加自定义服务")} busy={busy} close={close}>
       <form
+        className="flex min-h-0 flex-col"
         data-testid="model-setup-form"
-        onChange={() => setFeedback(undefined)}
+        onChange={(event) => {
+          if ((event.target as HTMLElement).dataset.ui === "input")
+            setFeedback(undefined);
+        }}
         onSubmit={async (e) => {
           e.preventDefault();
           if (busy || conflict || keyMissing) return;
@@ -599,11 +609,15 @@ export function CustomServiceDialog({
           if (result.ok) close();
         }}
       >
-        <div className="model-custom-dialog-body">
-          <fieldset className="model-configuration" disabled={busy}>
-            <label className="model-field">
+        <div className="model-custom-dialog-body min-h-0 overflow-auto overscroll-contain px-4 pb-3">
+          <fieldset
+            className="model-configuration m-0 block min-w-0 border-0 p-0"
+            disabled={busy}
+          >
+            <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
               {st("名称")}
-              <input
+              <Input
+                className="h-[38px] bg-raised px-2.5 disabled:bg-surface"
                 required
                 value={name}
                 maxLength={160}
@@ -615,13 +629,17 @@ export function CustomServiceDialog({
               snapshot.services.some(
                 (item) => item.displayName?.trim() === name.trim(),
               ) && (
-                <p className="model-help" role="status">
+                <p
+                  className="model-help mt-[9px] mb-0 wrap-anywhere text-xs leading-[1.8] text-muted"
+                  role="status"
+                >
                   {st("已有同名接入，保存不会覆盖它。")}
                 </p>
               )}
-            <label className="model-field">
+            <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
               {st("API 端点")}
-              <input
+              <Input
+                className="h-[38px] bg-raised px-2.5 disabled:bg-surface"
                 required
                 type="url"
                 value={url}
@@ -639,51 +657,64 @@ export function CustomServiceDialog({
             {!model.trim() || protocol !== "anthropic_messages" ? (
               <AdditionalToolsControl
                 enabled={additionalTools}
-                onChange={setAdditionalTools}
+                onChange={(enabled) => {
+                  setFeedback(undefined);
+                  setAdditionalTools(enabled);
+                }}
               />
             ) : null}
             {model.trim() && (
-              <div className="model-form-grid">
-                <label className="model-field">
+              <div className="model-form-grid grid grid-cols-2 gap-x-3.5 @max-[510px]/models-panel:grid-cols-1">
+                <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
                   {st("协议")}
-                  <select
+                  <ModelFieldSelect
+                    label={st("协议")}
                     value={protocol}
-                    data-testid="model-setup-protocol"
-                    onChange={(e) => {
+                    disabled={busy}
+                    testId="model-setup-protocol"
+                    choices={customProtocols.map((value) => ({
+                      value,
+                      label: protocolNames[value],
+                    }))}
+                    onValueChange={(value) => {
+                      setFeedback(undefined);
                       setToolImageInput(false);
-                      setProtocol(e.target.value as typeof protocol);
+                      setProtocol(value as typeof protocol);
                       setLevels([]);
                     }}
-                  >
-                    {customProtocols.map((value) => (
-                      <option value={value} key={value}>
-                        {protocolNames[value]}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </label>
                 {protocol === "chat_completions" ? (
-                  <label className="model-field">
+                  <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
                     {st("方言")}
-                    <select
-                      value={dialect}
-                      onChange={(e) => {
-                        setDialect(e.target.value);
+                    <ModelFieldSelect
+                      label={st("方言")}
+                      value={dialect || "general"}
+                      disabled={busy}
+                      choices={[
+                        {
+                          value: "general",
+                          label: st("通用 Chat Completions"),
+                        },
+                        ...Object.keys(chatReasoning).map((value) => ({
+                          value,
+                          label: value,
+                        })),
+                      ]}
+                      onValueChange={(value) => {
+                        setFeedback(undefined);
+                        setDialect(value === "general" ? "" : value);
                         setLevels([]);
                       }}
-                    >
-                      <option value="">{st("通用 Chat Completions")}</option>
-                      {Object.keys(chatReasoning).map((d) => (
-                        <option key={d}>{d}</option>
-                      ))}
-                    </select>
+                    />
                   </label>
                 ) : null}
               </div>
             )}
-            <label className="model-field">
+            <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
               {st("模型 ID（可选）")}
-              <input
+              <Input
+                className="h-[38px] bg-raised px-2.5 disabled:bg-surface"
                 value={model}
                 maxLength={256}
                 data-testid="model-setup-model-id"
@@ -697,10 +728,13 @@ export function CustomServiceDialog({
               <ToolImageInputControl
                 protocol={protocol}
                 enabled={toolImageInput}
-                onChange={setToolImageInput}
+                onChange={(enabled) => {
+                  setFeedback(undefined);
+                  setToolImageInput(enabled);
+                }}
               />
             ) : null}
-            <div className="model-field">
+            <div className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
               <span>API Key</span>
               {endpointReady ? (
                 <ProtectedKeyField
@@ -715,68 +749,85 @@ export function CustomServiceDialog({
                   }}
                 />
               ) : (
-                <div className="protected-key-field" aria-disabled="true">
-                  <span className="protected-key-placeholder">
+                <div
+                  className="protected-key-field relative box-border h-[38.6px] min-h-[38.6px] w-full max-w-[1200px] overflow-hidden rounded-control border border-control bg-raised"
+                  aria-disabled="true"
+                >
+                  <span className="protected-key-placeholder block truncate px-2.5 py-2 font-sans text-sm leading-5 text-muted">
                     {st("填写有效 API 端点后可输入")}
                   </span>
                 </div>
               )}
               {keyMissing ? (
-                <div className="model-key-reset" role="status">
+                <div
+                  className="model-key-reset grid gap-[3px] leading-[1.6] [&>button]:justify-self-start [&>button]:px-0"
+                  role="status"
+                >
                   <span>
                     {st(
                       "原草稿密钥已清除。请重新输入 API Key，或明确选择不使用。",
                     )}
                   </span>
-                  <button
-                    className="plain"
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="plain text-muted hover:text-primary"
                     type="button"
                     disabled={busy}
                     onClick={() => setKeyRequired(false)}
                   >
                     {st("不使用 API Key")}
-                  </button>
+                  </Button>
                 </div>
               ) : null}
             </div>
             {model.trim() && (
               <>
-                <fieldset className="custom-reasoning-levels">
+                <fieldset className="custom-reasoning-levels m-0 flex min-w-0 flex-wrap gap-x-3.5 gap-y-[3px] rounded-control border border-subtle px-3 py-1 text-xs text-muted [&_.model-check]:my-2">
                   <legend>{st("声明服务支持的思考等级（可选）")}</legend>
                   {offered.map((level) => (
-                    <label className="model-check" key={level}>
-                      <input
-                        type="checkbox"
+                    <label
+                      className="model-check my-[15px] flex items-center gap-2 text-xs text-muted"
+                      key={level}
+                    >
+                      <Checkbox
+                        disabled={busy}
                         checked={levels.includes(level)}
-                        onChange={(e) =>
+                        onCheckedChange={(checked) => {
+                          setFeedback(undefined);
                           setLevels((current) =>
-                            e.target.checked
+                            checked === true
                               ? [...current, level]
                               : current.filter((x) => x !== level),
-                          )
-                        }
+                          );
+                        }}
                       />
                       {level}
                     </label>
                   ))}
                 </fieldset>
-                <div className="model-form-grid">
-                  <label className="model-field">
+                <div className="model-form-grid grid grid-cols-2 gap-x-3.5 @max-[510px]/models-panel:grid-cols-1">
+                  <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
                     {st("图片输入")}
-                    <select
+                    <ModelFieldSelect
+                      label={st("图片输入")}
                       value={imageInput}
-                      onChange={(e) =>
-                        setImageInput(e.target.value as typeof imageInput)
-                      }
-                    >
-                      <option value="auto">{st("自动")}</option>
-                      <option value="enabled">{st("开启")}</option>
-                      <option value="disabled">{st("关闭")}</option>
-                    </select>
+                      disabled={busy}
+                      choices={[
+                        { value: "auto", label: st("自动") },
+                        { value: "enabled", label: st("开启") },
+                        { value: "disabled", label: st("关闭") },
+                      ]}
+                      onValueChange={(value) => {
+                        setFeedback(undefined);
+                        setImageInput(value as typeof imageInput);
+                      }}
+                    />
                   </label>
-                  <label className="model-field">
+                  <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
                     {st("上下文窗口（tokens，可选）")}
-                    <input
+                    <Input
+                      className="h-[38px] bg-raised px-2.5 disabled:bg-surface"
                       type="number"
                       min="2"
                       step="1"
@@ -784,9 +835,10 @@ export function CustomServiceDialog({
                       onChange={(e) => setContext(e.target.value)}
                     />
                   </label>
-                  <label className="model-field">
+                  <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
                     {st("最大输出（tokens，可选）")}
-                    <input
+                    <Input
+                      className="h-[38px] bg-raised px-2.5 disabled:bg-surface"
                       type="number"
                       min="1"
                       step="1"
@@ -799,12 +851,14 @@ export function CustomServiceDialog({
             )}
           </fieldset>
         </div>
-        <footer>
+        <footer className="shrink-0 border-t border-subtle px-4 py-3 [&_.model-actions]:justify-end [&_.model-actions]:m-0 [&_.model-feedback]:mb-2 [&_.model-feedback]:max-h-[100px] [&_.model-feedback]:overflow-auto">
           <Feedback notice={feedback} />
           {conflict ? (
-            <div className="model-shared-warning">
-              <button
+            <div className="model-shared-warning my-3.5 rounded-lg bg-warn-tint px-3.5 py-3 text-xs leading-[1.8] text-warn [&>button]:mt-2">
+              <Button
                 type="button"
+                variant="secondary"
+                size="sm"
                 className="secondary"
                 disabled={busy}
                 onClick={async () => {
@@ -824,12 +878,14 @@ export function CustomServiceDialog({
                 }}
               >
                 {st("读取最新配置并保留草稿")}
-              </button>
+              </Button>
             </div>
           ) : null}
-          <div className="model-actions">
-            <button
-              className="plain"
+          <div className="model-actions flex flex-wrap items-center gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="plain text-muted hover:text-primary"
               type="button"
               disabled={busy || conflict || keyMissing || !url || !model}
               onClick={async () => {
@@ -848,27 +904,30 @@ export function CustomServiceDialog({
               }}
             >
               {st("检查草稿连接")}
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
               className="secondary"
               type="button"
               disabled={busy}
               onClick={close}
             >
               {st("取消")}
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="primary"
               className="primary"
               type="submit"
               data-testid="model-setup-save"
               disabled={busy || conflict || keyMissing}
             >
               {busy ? st("处理中…") : st("添加服务")}
-            </button>
+            </Button>
           </div>
         </footer>
       </form>
-    </dialog>
+    </ModelEditorDialog>
   );
 }
 

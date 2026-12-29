@@ -1,5 +1,6 @@
+import { Button, Input, Checkbox } from "./ui";
 import { settingsText as st } from "./settings-locales";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type { ModelProtocolId, ModelSetupDraft } from "../shared";
 import {
   type Snapshot,
@@ -16,6 +17,8 @@ import {
   serviceName,
   Feedback,
   ToolImageInputControl,
+  ModelEditorDialog,
+  ModelFieldSelect,
 } from "./model-management-support";
 
 export function ModelProfileDialog({
@@ -39,8 +42,6 @@ export function ModelProfileDialog({
   reload: () => Promise<Snapshot | undefined>;
   close: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null),
-    title = useId();
   const [version, setVersion] = useState(snapshot.version);
   const [model, setModel] = useState(profile?.model ?? candidate?.id ?? "");
   const [name, setName] = useState(
@@ -91,29 +92,19 @@ export function ModelProfileDialog({
   const [feedback, setFeedback] = useState<Notice>();
   const [conflict, setConflict] = useState(false),
     [retired, setRetired] = useState(false);
-  useLayoutEffect(() => {
-    const node = dialog.current;
-    if (node && !node.open) node.showModal();
-    return () => {
-      if (node?.open) node.close();
-    };
-  }, []);
   return (
-    <dialog
-      ref={dialog}
-      className="model-custom-dialog"
-      aria-labelledby={title}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) close();
-      }}
+    <ModelEditorDialog
+      heading={profile ? st("编辑模型") : st("添加模型")}
+      busy={busy}
+      close={close}
     >
-      <header>
-        <h3 id={title}>{profile ? st("编辑模型") : st("添加模型")}</h3>
-      </header>
       <form
+        className="flex min-h-0 flex-col"
         data-testid="model-profile-form"
-        onChange={() => setFeedback(undefined)}
+        onChange={(event) => {
+          if ((event.target as HTMLElement).dataset.ui === "input")
+            setFeedback(undefined);
+        }}
         onSubmit={async (event) => {
           event.preventDefault();
           if (busy || conflict || retired) return;
@@ -149,15 +140,19 @@ export function ModelProfileDialog({
           if (result.ok) close();
         }}
       >
-        <div className="model-custom-dialog-body">
-          <fieldset className="model-configuration" disabled={busy || retired}>
-            <p className="model-help">
+        <div className="model-custom-dialog-body min-h-0 overflow-auto overscroll-contain px-4 pb-3">
+          <fieldset
+            className="model-configuration m-0 block min-w-0 border-0 p-0"
+            disabled={busy || retired}
+          >
+            <p className="model-help mt-[9px] mb-0 wrap-anywhere text-xs leading-[1.8] text-muted">
               {serviceName(service, snapshot.providers)}
               {" " + st("· 手动模型配置。保存不会测试连接。")}
             </p>
-            <label className="model-field">
+            <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
               {st("模型 ID")}
-              <input
+              <Input
+                className="h-[38px] bg-raised px-2.5 disabled:bg-surface"
                 required
                 maxLength={256}
                 value={model}
@@ -168,39 +163,42 @@ export function ModelProfileDialog({
                 }}
               />
             </label>
-            <label className="model-field">
+            <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
               {st("显示名称（可选）")}
-              <input
+              <Input
+                className="h-[38px] bg-raised px-2.5 disabled:bg-surface"
                 maxLength={160}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
             </label>
-            <label className="model-field">
+            <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
               {st("协议")}
-              <select
-                aria-label={st("协议")}
+              <ModelFieldSelect
+                label={st("协议")}
                 value={protocol}
-                onChange={(e) => {
+                disabled={busy || retired}
+                choices={[
+                  ...(provider?.protocolAutomatic
+                    ? [{ value: "auto", label: st("自动（优先 Responses）") }]
+                    : []),
+                  ...protocols.map((value) => ({
+                    value,
+                    label: protocolNames[value],
+                  })),
+                ]}
+                onValueChange={(value) => {
+                  setFeedback(undefined);
                   setToolImageInput(false);
                   setToolImageInputEdited(false);
-                  setProtocol(e.target.value as typeof protocol);
+                  setProtocol(value as typeof protocol);
                   setLevels([]);
                   setLevelsEdited(false);
                 }}
-              >
-                {provider?.protocolAutomatic ? (
-                  <option value="auto">{st("自动（优先 Responses）")}</option>
-                ) : null}
-                {protocols.map((value) => (
-                  <option value={value} key={value}>
-                    {protocolNames[value]}
-                  </option>
-                ))}
-              </select>
+              />
             </label>
             {protocol === "auto" && profile?.protocolChoice === "auto" ? (
-              <p className="model-help">
+              <p className="model-help mt-[9px] mb-0 wrap-anywhere text-xs leading-[1.8] text-muted">
                 {st("当前协议")}：
                 {profile.protocol === "responses"
                   ? "Responses"
@@ -208,17 +206,21 @@ export function ModelProfileDialog({
               </p>
             ) : null}
             {service.backend === "custom" && protocol === "responses" ? (
-              <fieldset className="custom-reasoning-levels">
+              <fieldset className="custom-reasoning-levels m-0 flex min-w-0 flex-wrap gap-x-3.5 gap-y-[3px] rounded-control border border-subtle px-3 py-1 text-xs text-muted [&_.model-check]:my-2">
                 <legend>{st("声明模型支持的思考等级（可选）")}</legend>
                 {responsesLevels.map((level) => (
-                  <label className="model-check" key={level}>
-                    <input
-                      type="checkbox"
+                  <label
+                    className="model-check my-[15px] flex items-center gap-2 text-xs text-muted"
+                    key={level}
+                  >
+                    <Checkbox
+                      disabled={busy || retired}
                       checked={levels.includes(level)}
-                      onChange={(e) => {
+                      onCheckedChange={(checked) => {
+                        setFeedback(undefined);
                         setLevelsEdited(true);
                         setLevels((current) =>
-                          e.target.checked
+                          checked === true
                             ? [...current, level]
                             : current.filter((item) => item !== level),
                         );
@@ -229,23 +231,28 @@ export function ModelProfileDialog({
                 ))}
               </fieldset>
             ) : null}
-            <div className="model-form-grid">
-              <label className="model-field">
+            <div className="model-form-grid grid grid-cols-2 gap-x-3.5 @max-[510px]/models-panel:grid-cols-1">
+              <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
                 {st("图片输入")}
-                <select
+                <ModelFieldSelect
+                  label={st("图片输入")}
                   value={imageInput}
-                  onChange={(e) =>
-                    setImageInput(e.target.value as typeof imageInput)
-                  }
-                >
-                  <option value="auto">{st("自动")}</option>
-                  <option value="enabled">{st("开启")}</option>
-                  <option value="disabled">{st("关闭")}</option>
-                </select>
+                  disabled={busy || retired}
+                  choices={[
+                    { value: "auto", label: st("自动") },
+                    { value: "enabled", label: st("开启") },
+                    { value: "disabled", label: st("关闭") },
+                  ]}
+                  onValueChange={(value) => {
+                    setFeedback(undefined);
+                    setImageInput(value as typeof imageInput);
+                  }}
+                />
               </label>
-              <label className="model-field">
+              <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
                 {st("上下文窗口（tokens，可选）")}
-                <input
+                <Input
+                  className="h-[38px] bg-raised px-2.5 disabled:bg-surface"
                   type="number"
                   min="2"
                   step="1"
@@ -253,9 +260,10 @@ export function ModelProfileDialog({
                   onChange={(e) => setContext(e.target.value)}
                 />
               </label>
-              <label className="model-field">
+              <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
                 {st("最大输出（tokens，可选）")}
-                <input
+                <Input
+                  className="h-[38px] bg-raised px-2.5 disabled:bg-surface"
                   type="number"
                   min="1"
                   step="1"
@@ -269,26 +277,32 @@ export function ModelProfileDialog({
                 protocol={protocol}
                 enabled={toolImageInput}
                 onChange={(enabled) => {
+                  setFeedback(undefined);
                   setToolImageInput(enabled);
                   setToolImageInputEdited(true);
                 }}
               />
             ) : null}
-            <label className="model-check">
-              <input
-                type="checkbox"
+            <label className="model-check my-[15px] flex items-center gap-2 text-xs text-muted">
+              <Checkbox
+                disabled={busy || retired}
                 checked={makeDefault}
-                onChange={(e) => setMakeDefault(e.target.checked)}
+                onCheckedChange={(checked) => {
+                  setFeedback(undefined);
+                  setMakeDefault(checked === true);
+                }}
               />
               {st("设为共享默认模型")}
             </label>
           </fieldset>
         </div>
-        <footer>
+        <footer className="shrink-0 border-t border-subtle px-4 py-3 [&_.model-actions]:justify-end [&_.model-actions]:m-0 [&_.model-feedback]:mb-2 [&_.model-feedback]:max-h-[100px] [&_.model-feedback]:overflow-auto">
           <Feedback notice={feedback} />
           {conflict ? (
-            <div className="model-shared-warning">
-              <button
+            <div className="model-shared-warning my-3.5 rounded-lg bg-warn-tint px-3.5 py-3 text-xs leading-[1.8] text-warn [&>button]:mt-2">
+              <Button
+                variant="secondary"
+                size="sm"
                 className="secondary"
                 type="button"
                 disabled={busy}
@@ -327,28 +341,31 @@ export function ModelProfileDialog({
                 }}
               >
                 {st("读取最新配置并保留草稿")}
-              </button>
+              </Button>
             </div>
           ) : null}
-          <div className="model-actions">
-            <button
+          <div className="model-actions flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
               className="secondary"
               type="button"
               disabled={busy}
               onClick={close}
             >
               {st("取消")}
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="primary"
               className="primary"
               type="submit"
               disabled={busy || conflict || retired}
             >
               {busy ? st("处理中…") : st("保存模型")}
-            </button>
+            </Button>
           </div>
         </footer>
       </form>
-    </dialog>
+    </ModelEditorDialog>
   );
 }

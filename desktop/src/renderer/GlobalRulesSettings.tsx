@@ -4,7 +4,20 @@ import { useI18n } from "./i18n";
 import { MarkdownRulesEditor } from "./MarkdownRulesEditor";
 import { copyFromGesture } from "./rich";
 import { formatDisplayPath } from "./SettingsWorkspaces";
-import "./global-rules-settings.css";
+import { Check, Copy, Eye, EyeOff } from "lucide-react";
+import {
+  Badge,
+  Button,
+  Card,
+  Disclosure,
+  DisclosureContent,
+  DisclosureTrigger,
+  IconButton,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "./ui";
 
 export function GlobalRulesSettings() {
   const t = useI18n();
@@ -17,7 +30,9 @@ export function GlobalRulesSettings() {
   const [otherSource, setOtherSource] = useState<GlobalRuleFile>();
   const [mode, setMode] = useState<"preview" | "source">("preview");
   const [copied, setCopied] = useState(false);
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
   const dirty = file !== undefined && file.content !== draft;
   const inputId = "cba-global-rules-text";
 
@@ -161,12 +176,15 @@ export function GlobalRulesSettings() {
 
   return (
     <section
-      className="cba-settings-area cba-global-rules"
+      className="cba-settings-area cba-global-rules grid min-h-0 min-w-0 grid-rows-[auto_minmax(14rem,1fr)_auto] gap-[9px]"
       aria-labelledby="cba-global-rules-title"
       aria-busy={busy || undefined}
     >
       <div className="cba-settings-group-head">
-        <p id="cba-global-rules-title">
+        <p
+          id="cba-global-rules-title"
+          className="mt-[3px] mb-0 text-sm text-muted"
+        >
           {t(
             "对本机所有项目生效，保存后自下一轮对话起生效。",
             "Applies to all projects on this computer, starting from the next turn.",
@@ -174,15 +192,15 @@ export function GlobalRulesSettings() {
           )}
         </p>
       </div>
-      <div className="cba-settings-card cba-global-rules-editor">
+      <Card className="cba-settings-card cba-global-rules-editor grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-2.5 rounded-[11px] bg-canvas px-4 py-3.5 [.cba-settings-page_&.cba-global-rules-editor]:gap-2.5 [.cba-settings-page_&.cba-global-rules-editor]:py-3.5">
         {file && (
           <>
-            <label htmlFor={inputId} className="cba-settings-sr">
+            <label htmlFor={inputId} className="cba-settings-sr sr-only">
               {t("全局规则正文", "Global rule text", "全域規則正文")}
             </label>
-            <div className="cba-global-rules-meta">
-              <span
-                className="cba-global-rules-badge"
+            <div className="cba-global-rules-meta flex min-w-0 items-center gap-2">
+              <Badge
+                className="cba-global-rules-badge shrink-0 border-subtle bg-surface px-[7px] py-0.5 text-[11px] font-medium text-muted data-[active=true]:text-primary"
                 role="status"
                 data-active={!dirty && file.active ? "true" : "false"}
               >
@@ -193,114 +211,94 @@ export function GlobalRulesSettings() {
                     : file.exists
                       ? t("内容为空", "Empty", "內容為空")
                       : t("保存时新建", "Created on save", "儲存時建立")}
-              </span>
-              <code className="cba-settings-path" title={displayPath}>
+              </Badge>
+              <code
+                className="cba-settings-path min-w-0 flex-[1_1_auto] truncate text-xs text-muted select-text"
+                title={displayPath}
+              >
                 {displayPath}
               </code>
-              <div className="cba-global-rules-meta-actions">
-                <button
-                  type="button"
-                  className="cba-global-rules-icon-btn"
-                  data-testid="settings-copy-global-rules"
-                  data-copied={copied ? "true" : "false"}
-                  data-tooltip={
-                    copied
-                      ? t("已复制", "Copied", "已複製")
-                      : t("复制路径", "Copy path", "複製路徑")
-                  }
-                  aria-label={t(
-                    "复制全局 AGENTS.md 路径",
-                    "Copy global AGENTS.md path",
-                    "複製全域 AGENTS.md 路徑",
-                  )}
-                  onClick={() => void copyPath(displayPath)}
-                >
-                  {copied ? (
-                    <svg
-                      width="15"
-                      height="15"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="M20 6 9 17l-5-5" />
-                    </svg>
-                  ) : (
-                    <svg
-                      width="15"
-                      height="15"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.75"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <rect x="9" y="9" width="13" height="13" rx="2" />
-                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                    </svg>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  className="cba-global-rules-icon-btn"
-                  data-testid="global-rules-mode-toggle"
-                  aria-pressed={mode === "preview"}
-                  data-tooltip={
-                    mode === "preview"
-                      ? t("切换为源代码", "View source", "切換為原始碼")
-                      : t("切换为实时预览", "Live preview", "切換為即時預覽")
-                  }
-                  aria-label={
-                    mode === "preview"
-                      ? t("切换为源代码", "View source", "切換為原始碼")
-                      : t("切换为实时预览", "Live preview", "切換為即時預覽")
-                  }
-                  onClick={() =>
-                    setMode((prev) =>
-                      prev === "preview" ? "source" : "preview",
-                    )
-                  }
-                >
-                  {mode === "preview" ? (
-                    <svg
-                      width="15"
-                      height="15"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.75"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
-                      <circle cx="12" cy="12" r="3" />
-                    </svg>
-                  ) : (
-                    <svg
-                      width="15"
-                      height="15"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.75"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
-                      <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
-                      <path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
-                      <line x1="2" y1="2" x2="22" y2="22" />
-                    </svg>
-                  )}
-                </button>
+              <div className="cba-global-rules-meta-actions inline-flex shrink-0 items-center gap-1">
+                <TooltipProvider delayDuration={120}>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <IconButton
+                        size="sm"
+                        type="button"
+                        className="cba-global-rules-icon-btn size-7 rounded-[6px] border-0 text-muted hover:text-primary focus-visible:text-primary data-[copied=true]:text-primary"
+                        data-testid="settings-copy-global-rules"
+                        data-copied={copied ? "true" : "false"}
+                        data-tooltip={
+                          copied
+                            ? t("已复制", "Copied", "已複製")
+                            : t("复制路径", "Copy path", "複製路徑")
+                        }
+                        aria-label={t(
+                          "复制全局 AGENTS.md 路径",
+                          "Copy global AGENTS.md path",
+                          "複製全域 AGENTS.md 路徑",
+                        )}
+                        onClick={() => void copyPath(displayPath)}
+                      >
+                        {copied ? (
+                          <Check size={15} aria-hidden="true" />
+                        ) : (
+                          <Copy size={15} aria-hidden="true" />
+                        )}
+                      </IconButton>
+                    </TooltipTrigger>
+                    <TooltipContent side="top" align="end">
+                      {copied
+                        ? t("已复制", "Copied", "已複製")
+                        : t("复制路径", "Copy path", "複製路徑")}
+                    </TooltipContent>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <IconButton
+                        size="sm"
+                        type="button"
+                        className="cba-global-rules-icon-btn size-7 rounded-[6px] border-0 text-muted hover:text-primary focus-visible:text-primary aria-pressed:text-primary"
+                        data-testid="global-rules-mode-toggle"
+                        aria-pressed={mode === "preview"}
+                        data-tooltip={
+                          mode === "preview"
+                            ? t("切换为源代码", "View source", "切換為原始碼")
+                            : t(
+                                "切换为实时预览",
+                                "Live preview",
+                                "切換為即時預覽",
+                              )
+                        }
+                        aria-label={
+                          mode === "preview"
+                            ? t("切换为源代码", "View source", "切換為原始碼")
+                            : t(
+                                "切换为实时预览",
+                                "Live preview",
+                                "切換為即時預覽",
+                              )
+                        }
+                        onClick={() =>
+                          setMode((prev) =>
+                            prev === "preview" ? "source" : "preview",
+                          )
+                        }
+                      >
+                        {mode === "preview" ? (
+                          <Eye size={15} aria-hidden="true" />
+                        ) : (
+                          <EyeOff size={15} aria-hidden="true" />
+                        )}
+                      </IconButton>
+                    </TooltipTrigger>
+                    <TooltipContent side="top" align="end">
+                      {mode === "preview"
+                        ? t("切换为源代码", "View source", "切換為原始碼")
+                        : t("切换为实时预览", "Live preview", "切換為即時預覽")}
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
               </div>
             </div>
             <MarkdownRulesEditor
@@ -322,9 +320,12 @@ export function GlobalRulesSettings() {
             />
           </>
         )}
-      </div>
-      <div className="cba-global-rules-footer">
-        <p role="status" className="cba-global-rules-status">
+      </Card>
+      <div className="cba-global-rules-footer flex min-h-8 flex-wrap-reverse items-center justify-between gap-x-3 gap-y-1.5 px-0.5">
+        <p
+          role="status"
+          className="cba-global-rules-status m-0 flex-[1_1_content] text-xs text-muted"
+        >
           {busy
             ? t("正在处理…", "Working…", "處理中…")
             : notice === "saved"
@@ -341,11 +342,12 @@ export function GlobalRulesSettings() {
                   )
                 : null}
         </p>
-        <div className="cba-global-rules-actions">
+        <div className="cba-global-rules-actions ms-auto flex flex-wrap gap-1.5">
           {(needsReload || !file) && (
-            <button
+            <Button
               type="button"
-              className="cba-settings-secondary"
+              variant="secondary"
+              className="cba-settings-secondary h-[30px] px-2.5 text-sm"
               disabled={busy}
               onClick={() => void reload()}
             >
@@ -356,34 +358,36 @@ export function GlobalRulesSettings() {
                     "重新讀取（保留草稿）",
                   )
                 : t("重新读取", "Reload", "重新讀取")}
-            </button>
+            </Button>
           )}
           {file && dirty && (
             <>
-              <button
+              <Button
                 type="button"
-                className="cba-settings-secondary"
+                variant="secondary"
+                className="cba-settings-secondary h-[30px] px-2.5 text-sm"
                 disabled={busy}
                 onClick={cancel}
               >
                 {t("取消", "Cancel", "取消")}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
-                className="cba-settings-secondary cba-global-rules-save"
+                variant="primary"
+                className="cba-settings-secondary cba-global-rules-save h-[30px] px-2.5 text-sm [.cba-settings-page_&.cba-global-rules-save]:bg-action [.cba-settings-page_&.cba-global-rules-save]:text-action-foreground [.cba-settings-page_&.cba-global-rules-save]:hover:bg-action/90"
                 disabled={busy || !valid || needsReload || Boolean(otherSource)}
                 onClick={() => void save()}
               >
                 {t("保存", "Save", "儲存")}
-              </button>
+              </Button>
             </>
           )}
         </div>
       </div>
       {(!valid || problem || (notice === "reloaded" && dirty)) && (
-        <div className="cba-global-rules-feedback">
+        <div className="cba-global-rules-feedback grid justify-items-start gap-1.5 border-0 border-t border-solid border-subtle pt-2 text-sm">
           {!valid && (
-            <p className="cba-settings-error" role="alert">
+            <p className="cba-settings-error m-0 text-danger" role="alert">
               {t(
                 "最多 32 KiB，不含空字符。",
                 "Maximum 32 KiB, without NUL.",
@@ -392,14 +396,15 @@ export function GlobalRulesSettings() {
             </p>
           )}
           {problem && (
-            <p className="cba-settings-error" role="alert">
+            <p className="cba-settings-error m-0 text-danger" role="alert">
               {errorText()}
             </p>
           )}
           {otherSource && (
-            <button
+            <Button
               type="button"
-              className="cba-settings-secondary"
+              variant="secondary"
+              className="cba-settings-secondary h-[30px] px-2.5 text-sm"
               disabled={busy}
               onClick={() => useFile(otherSource)}
             >
@@ -408,19 +413,23 @@ export function GlobalRulesSettings() {
                 "Discard draft and load current file",
                 "捨棄草稿並載入目前檔案",
               )}
-            </button>
+            </Button>
           )}
           {notice === "reloaded" && dirty && file && (
-            <details>
-              <summary>
+            <Disclosure className="min-w-0 max-w-full">
+              <DisclosureTrigger className="min-h-7 w-fit gap-2 px-1 py-0.5 text-sm font-normal text-primary">
                 {t(
                   "查看磁盘上的最新版",
                   "View the latest saved text",
                   "檢視磁碟上的最新版本",
                 )}
-              </summary>
-              <pre>{file.content}</pre>
-            </details>
+              </DisclosureTrigger>
+              <DisclosureContent className="max-w-full p-0">
+                <pre className="max-h-64 max-w-full overflow-auto whitespace-pre-wrap font-mono text-xs leading-[1.6] text-primary [overflow-wrap:anywhere] code-scaled:text-[length:var(--desktop-code-font)]">
+                  {file.content}
+                </pre>
+              </DisclosureContent>
+            </Disclosure>
           )}
         </div>
       )}

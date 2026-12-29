@@ -18,10 +18,62 @@ import {
   uiFont,
 } from "../desktop-preferences";
 import { GlobalRulesSettings } from "./GlobalRulesSettings";
-import { Icon } from "./parts";
+import {
+  Settings,
+  Sun,
+  Moon,
+  Monitor,
+  FileText,
+  Layers,
+  Plug,
+  Lock,
+  Archive,
+  ArrowLeft,
+  ChevronRight,
+} from "lucide-react";
+import {
+  Button,
+  Input,
+  Switch,
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+  Disclosure,
+  DisclosureTrigger,
+  DisclosureContent,
+  cn,
+} from "./ui";
 import { settingsShortcuts } from "./settings-search";
 import { ConfigurationSources } from "./SettingsWorkspaces";
-import "./settings-pane.css";
+// Common settings row/card layout is owned by the route. Embedded panes keep
+// these semantic hooks; their controls use the shared UI primitives.
+const settingsLayout = [
+  "[&_.cba-settings-area]:grid [&_.cba-settings-area]:min-w-0 [&_.cba-settings-area]:gap-[9px] [&_.cba-settings-section-panel>.cba-settings-area+.cba-settings-area]:mt-2",
+  "[&_.cba-settings-card]:grid [&_.cba-settings-card]:min-w-0 [&_.cba-settings-card:not(.cba-global-rules-editor)]:gap-2 [&_.cba-settings-card]:rounded-[11px] [&_.cba-settings-card]:border [&_.cba-settings-card]:border-solid [&_.cba-settings-card]:border-subtle [&_.cba-settings-card:not(.cba-global-rules-editor)]:bg-raised [&_.cba-settings-card:not(.cba-global-rules-editor)]:p-4 [&_.cba-settings-card.cba-settings-group]:gap-0 [&_.cba-settings-card.cba-settings-group]:p-0",
+  "[&_.cba-settings-card_h3]:m-0 [&_.cba-settings-card_h3]:text-base [&_.cba-settings-card_h3]:font-[550] [&_.cba-settings-group-head_h3]:m-0 [&_.cba-settings-group-head_h3]:text-base [&_.cba-settings-group-head_h3]:font-[550] [&_.cba-settings-group-head_p]:mt-[3px] [&_.cba-settings-group-head_p]:mb-0 [&_.cba-settings-group-head_p]:text-sm [&_.cba-settings-group-head_p]:text-muted",
+  "[&_.cba-settings-card_p]:m-0 [&_.cba-settings-card_p]:text-sm [&_.cba-settings-card_p]:text-muted [&_.cba-settings-footnote]:m-0 [&_.cba-settings-footnote]:text-sm [&_.cba-settings-footnote]:text-muted [&_.cba-settings-area>p]:m-0 [&_.cba-settings-area>p]:text-sm [&_.cba-settings-area>p]:text-muted",
+  "[&_.cba-settings-row]:grid [&_.cba-settings-row]:min-h-12 [&_.cba-settings-row]:min-w-0 [&_.cba-settings-row:not(.cba-settings-path-row)]:grid-cols-[minmax(0,1fr)_minmax(0,max-content)] [&_.cba-settings-row]:items-center [&_.cba-settings-row:not(.cba-settings-path-row)]:gap-3.5 [&_.cba-settings-row]:px-4 [&_.cba-settings-row:not(.cba-settings-permission-option)]:py-2 [&_.cba-settings-row+.cba-settings-row]:border-t [&_.cba-settings-row+.cba-settings-row]:border-solid [&_.cba-settings-row+.cba-settings-row]:border-subtle",
+  "[&_.cba-settings-row-copy]:min-w-0 [&_.cba-settings-row-copy]:wrap-anywhere [&_.cba-settings-row-title]:block [&_.cba-settings-row-title]:text-base [&_.cba-settings-row-title]:font-[535] [&_.cba-settings-row-title]:text-primary [&_.cba-settings-card_.cba-settings-row-description]:mt-0.5 [&_.cba-settings-card_.cba-settings-row-description]:block [&_.cba-settings-card_.cba-settings-row-description]:text-xs [&_.cba-settings-card_.cba-settings-row-description]:leading-[1.45] [&_.cba-settings-card_.cba-settings-row-description]:text-muted",
+  "[&_.cba-settings-row-control]:flex [&_.cba-settings-row-control]:max-w-full [&_.cba-settings-row-control]:min-w-0 [&_.cba-settings-row-control]:justify-end [&_.cba-settings-row-control]:justify-self-end [&_.cba-settings-row-control:has(>.cba-settings-select)]:max-w-[min(230px,100%)] [&_.cba-settings-row-value]:text-sm [&_.cba-settings-row-value]:text-muted",
+  "[&_.cba-settings-secondary]:h-auto [&_.cba-settings-secondary]:min-h-[30px] [&_.cba-settings-secondary]:max-w-full [&_.cba-settings-secondary]:justify-self-start [&_.cba-settings-secondary]:rounded-control [&_.cba-settings-secondary]:border-subtle [&_.cba-settings-secondary]:bg-surface [&_.cba-settings-secondary]:px-2.5 [&_.cba-settings-secondary]:py-1 [&_.cba-settings-secondary]:font-normal [&_.cba-settings-secondary]:text-primary [&_.cba-settings-secondary:hover]:bg-active",
+  "[&_.cba-settings-select]:h-auto [&_.cba-settings-row-control>.cba-settings-select]:min-h-[30px] [&_.cba-settings-select]:max-w-full [&_.cba-settings-select]:border-subtle [&_.cba-settings-select]:bg-surface [&_.cba-settings-select]:px-[9px] [&_.cba-settings-select]:py-1 [&_.cba-settings-select]:text-primary [&_.cba-settings-select>span]:truncate",
+  "[&_.cba-settings-error]:grid [&_.cba-settings-error]:gap-[5px] [&_.cba-settings-error]:text-danger [&_.cba-settings-error>p]:m-0 [&_.cba-settings-error>p]:text-danger [&_p.cba-settings-error]:text-danger [&_.cba-settings-empty]:m-0 [&_.cba-settings-empty]:px-4 [&_.cba-settings-empty]:py-[18px] [&_.cba-settings-empty]:text-center [&_.cba-settings-empty]:text-sm [&_.cba-settings-empty]:leading-normal [&_.cba-settings-empty]:text-muted [&_.cba-settings-empty]:wrap-anywhere",
+  "[&_.cba-settings-heading-with-action]:flex [&_.cba-settings-heading-with-action]:flex-wrap [&_.cba-settings-heading-with-action]:items-center [&_.cba-settings-heading-with-action]:justify-between [&_.cba-settings-heading-with-action]:gap-x-4 [&_.cba-settings-heading-with-action]:gap-y-2",
+  "[@media(max-width:470px)]:[&_.cba-settings-row:has(.cba-settings-select,.cba-settings-themes)]:grid-cols-1 [@media(max-width:470px)]:[&_.cba-settings-row:has(.cba-settings-select,.cba-settings-themes)]:gap-1.5 [@media(max-width:470px)]:[&_.cba-settings-row-control:has(.cba-settings-select,.cba-settings-themes)]:justify-self-start",
+  "ui-scaled:[&_.cba-settings-card_:is(p,label)]:text-[length:var(--desktop-ui-font)] ui-scaled:[&_.cba-settings-card_:is(p,label)]:leading-[1.55] ui-scaled:[&_:is(.cba-settings-facts>div,.cba-settings-shortcut-row,.cba-settings-filter_input,.cba-settings-footnote)]:text-[length:var(--desktop-ui-font)] ui-scaled:[&_:is(.cba-settings-facts>div,.cba-settings-shortcut-row,.cba-settings-filter_input,.cba-settings-footnote)]:leading-[1.55]",
+].join(" ");
+const themeGlyph = { sun: Sun, moon: Moon, screen: Monitor };
+const navGlyph = {
+  settings: Settings,
+  sun: Sun,
+  rules: FileText,
+  layers: Layers,
+  plug: Plug,
+  lock: Lock,
+  archive: Archive,
+};
 
 const sections = [
   { id: "general", title: "通用", icon: "settings" },
@@ -81,35 +133,8 @@ function SettingsNavIcon({
 }: {
   icon: (typeof sections)[number]["icon"];
 }) {
-  if (icon !== "archive" && icon !== "plug" && icon !== "rules")
-    return <Icon n={icon} size={16} />;
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.65"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {icon === "plug" ? (
-        <path d="M9 7V3m6 4V3M6 7h12m-2 0v4a4 4 0 0 1-8 0V7m4 8v6" />
-      ) : icon === "rules" ? (
-        <>
-          <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
-          <path d="M14 3v5h5M9 13h6M9 17h4" />
-        </>
-      ) : (
-        <>
-          <rect x="3" y="4" width="18" height="5" rx="1" />
-          <path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9m-9 4h4" />
-        </>
-      )}
-    </svg>
-  );
+  const Glyph = navGlyph[icon];
+  return <Glyph size={16} aria-hidden="true" />;
 }
 
 function SettingRow({
@@ -158,18 +183,20 @@ function FontSizeControl({
   const [draft, setDraft] = useState(String(value));
   useEffect(() => setDraft(String(value)), [value]);
   return (
-    <span className="cba-settings-stepper">
-      <button
+    <span className="cba-settings-stepper inline-flex items-center gap-1">
+      <Button
         type="button"
-        className="cba-settings-step-btn"
+        variant="secondary"
+        className="cba-settings-step-btn size-7 rounded-md border-subtle bg-surface p-0 text-[15px] leading-none hover:bg-active disabled:opacity-40"
         aria-label={tr("减小字号")}
         disabled={value <= range.min}
         onClick={() => change(Math.max(range.min, value - 1))}
       >
         −
-      </button>
-      <span className="cba-settings-number">
-        <input
+      </Button>
+      <span className="cba-settings-number inline-flex items-center gap-[7px] text-xs text-muted">
+        <Input
+          className="h-7 w-16 rounded-md border-subtle bg-surface px-[5px] py-[3px] text-center text-xs tabular-nums [&::-webkit-inner-spin-button]:opacity-0 hover:[&::-webkit-inner-spin-button]:opacity-100 focus:[&::-webkit-inner-spin-button]:opacity-100"
           id={id}
           type="number"
           data-testid={id}
@@ -192,15 +219,16 @@ function FontSizeControl({
         />
         <span aria-hidden="true">px</span>
       </span>
-      <button
+      <Button
         type="button"
-        className="cba-settings-step-btn"
+        variant="secondary"
+        className="cba-settings-step-btn size-7 rounded-md border-subtle bg-surface p-0 text-[15px] leading-none hover:bg-active disabled:opacity-40"
         aria-label={tr("增大字号")}
         disabled={value >= range.max}
         onClick={() => change(Math.min(range.max, value + 1))}
       >
         +
-      </button>
+      </Button>
     </span>
   );
 }
@@ -208,12 +236,12 @@ function FontSizeControl({
 // Static sample: show both typography and the live palette without reading a project.
 function AppearancePreview() {
   return (
-    <div className="cba-settings-font-preview">
-      <span className="cba-settings-preview-caption">
+    <div className="cba-settings-font-preview @container/cba-settings-preview grid min-w-0 overflow-hidden rounded-b-[10px] border-0 border-t border-solid border-subtle bg-surface text-[length:var(--desktop-ui-font,14px)]">
+      <span className="cba-settings-preview-caption px-4 py-1 text-muted wrap-anywhere">
         {tr("对话正文与代码预览")}
       </span>
       <code
-        className="cba-settings-preview-diff"
+        className="cba-settings-preview-diff grid min-w-0 grid-cols-2 border-0 border-t border-solid border-subtle bg-canvas text-[length:var(--desktop-code-font,12px)] leading-[1.4] text-primary @max-[420px]/cba-settings-preview:grid-cols-1"
         data-testid="settings-diff-preview"
         dir="ltr"
       >
@@ -222,63 +250,65 @@ function AppearancePreview() {
           const change = before ? "removed" : "added";
           return (
             <span
-              className="cba-settings-preview-side"
+              className="cba-settings-preview-side grid min-w-0 [&+.cba-settings-preview-side]:border-s [&+.cba-settings-preview-side]:border-solid [&+.cba-settings-preview-side]:border-subtle @max-[420px]/cba-settings-preview:[&+.cba-settings-preview-side]:border-s-0 @max-[420px]/cba-settings-preview:[&+.cba-settings-preview-side]:border-t"
               data-diff-side={side}
               key={side}
               role="group"
               aria-label={before ? tr("修改前") : tr("修改后")}
             >
-              <span className="cba-settings-preview-line">
+              <span className="cba-settings-preview-line grid min-w-0 grid-cols-[3ch_minmax(0,1fr)] items-baseline gap-[0.75ch] border-0 border-s-2 border-solid border-transparent px-2.5 [&>:last-child]:whitespace-pre-wrap [&>:last-child]:wrap-anywhere data-[diff-change=removed]:border-danger data-[diff-change=removed]:bg-diff-del data-[diff-change=added]:border-positive data-[diff-change=added]:bg-diff-add data-[diff-change=removed]:[&_.cba-settings-preview-gutter]:text-danger data-[diff-change=added]:[&_.cba-settings-preview-gutter]:text-positive">
                 <span
-                  className="cba-settings-preview-gutter"
+                  className="cba-settings-preview-gutter whitespace-nowrap text-end text-muted"
                   aria-hidden="true"
                 >
                   1
                 </span>
                 <span>
-                  <span className="cba-settings-preview-keyword">const</span>
+                  <span className="cba-settings-preview-keyword text-accent">
+                    const
+                  </span>
                   {" policy = {"}
                 </span>
               </span>
               <span
-                className="cba-settings-preview-line"
+                className="cba-settings-preview-line grid min-w-0 grid-cols-[3ch_minmax(0,1fr)] items-baseline gap-[0.75ch] border-0 border-s-2 border-solid border-transparent px-2.5 [&>:last-child]:whitespace-pre-wrap [&>:last-child]:wrap-anywhere data-[diff-change=removed]:border-danger data-[diff-change=removed]:bg-diff-del data-[diff-change=added]:border-positive data-[diff-change=added]:bg-diff-add data-[diff-change=removed]:[&_.cba-settings-preview-gutter]:text-danger data-[diff-change=added]:[&_.cba-settings-preview-gutter]:text-positive"
                 data-diff-change={change}
               >
                 <span
-                  className="cba-settings-preview-gutter"
+                  className="cba-settings-preview-gutter whitespace-nowrap text-end text-muted"
                   aria-hidden="true"
                 >
                   {before ? "2 −" : "2 +"}
                 </span>
                 <span>
                   {"  retries: "}
-                  <span className="cba-settings-preview-number">
+                  <span className="cba-settings-preview-number text-warn">
                     {before ? "1" : "3"}
                   </span>
                   {","}
                 </span>
               </span>
               <span
-                className="cba-settings-preview-line"
+                className="cba-settings-preview-line grid min-w-0 grid-cols-[3ch_minmax(0,1fr)] items-baseline gap-[0.75ch] border-0 border-s-2 border-solid border-transparent px-2.5 [&>:last-child]:whitespace-pre-wrap [&>:last-child]:wrap-anywhere data-[diff-change=removed]:border-danger data-[diff-change=removed]:bg-diff-del data-[diff-change=added]:border-positive data-[diff-change=added]:bg-diff-add data-[diff-change=removed]:[&_.cba-settings-preview-gutter]:text-danger data-[diff-change=added]:[&_.cba-settings-preview-gutter]:text-positive"
                 data-diff-change={change}
               >
                 <span
-                  className="cba-settings-preview-gutter"
+                  className="cba-settings-preview-gutter whitespace-nowrap text-end text-muted"
                   aria-hidden="true"
                 >
                   {before ? "3 −" : "3 +"}
                 </span>
                 <span>
                   {"  delayMs: "}
-                  <span className="cba-settings-preview-number">
+                  <span className="cba-settings-preview-number text-warn">
                     {before ? "500" : "750"}
                   </span>
                   {","}
                 </span>
               </span>
-              <span className="cba-settings-preview-line">
+              <span className="cba-settings-preview-line grid min-w-0 grid-cols-[3ch_minmax(0,1fr)] items-baseline gap-[0.75ch] border-0 border-s-2 border-solid border-transparent px-2.5 [&>:last-child]:whitespace-pre-wrap [&>:last-child]:wrap-anywhere data-[diff-change=removed]:border-danger data-[diff-change=removed]:bg-diff-del data-[diff-change=added]:border-positive data-[diff-change=added]:bg-diff-add data-[diff-change=removed]:[&_.cba-settings-preview-gutter]:text-danger data-[diff-change=added]:[&_.cba-settings-preview-gutter]:text-positive">
                 <span
-                  className="cba-settings-preview-gutter"
+                  className="cba-settings-preview-gutter whitespace-nowrap text-end text-muted"
                   aria-hidden="true"
                 >
                   4
@@ -400,7 +430,10 @@ export function SettingsPane({
     const selected = section === id;
     return (
       <section
-        className="cba-settings-section-panel"
+        className={cn(
+          "cba-settings-section-panel group/panel grid min-w-0 gap-4 focus-visible:outline-none [&[hidden]]:hidden",
+          id === "rules" && "h-full grid-rows-[auto_1fr]",
+        )}
         role="tabpanel"
         id={"cba-settings-panel-" + id}
         aria-labelledby={"cba-settings-tab-" + id}
@@ -409,8 +442,14 @@ export function SettingsPane({
         tabIndex={selected ? 0 : -1}
       >
         {!customHeader && (
-          <header className="cba-settings-section-head">
-            <h2 tabIndex={-1}>
+          <header className="cba-settings-section-head mb-2 [@media(max-width:680px)]:mb-[3px]">
+            <h2
+              className={cn(
+                "m-0 text-[21px] leading-[1.35] focus:outline-none group-focus-visible/panel:inline-block group-focus-visible/panel:rounded group-focus-visible/panel:outline-2 group-focus-visible/panel:outline-focus group-focus-visible/panel:outline-offset-4 [@media(max-width:680px)]:text-xl",
+                id === "models" ? "font-[650]" : "font-[565]",
+              )}
+              tabIndex={-1}
+            >
               {tr(sections.find((item) => item.id === id)?.title ?? "")}
             </h2>
           </header>
@@ -422,40 +461,49 @@ export function SettingsPane({
 
   return (
     <section
-      className="cba-settings-page"
+      className={cn(
+        "cba-settings-page absolute inset-0 isolate grid min-h-0 grid-cols-[clamp(210px,24.5vw,320px)_minmax(0,1fr)] bg-raised text-primary [@media(max-width:680px)]:grid-cols-1 [@media(max-width:680px)]:grid-rows-[auto_minmax(0,1fr)] win-inset:top-[max(48px,var(--cba-caption-bottom))] [:root[data-cba-window-chrome=inline]:not(:has(dialog[open],[data-ui=dialog-content][data-state=open]))_&]:before:absolute [:root[data-cba-window-chrome=inline]:not(:has(dialog[open],[data-ui=dialog-content][data-state=open]))_&]:before:inset-[0_calc(var(--cba-caption-right)+4px)_auto_0] [:root[data-cba-window-chrome=inline]:not(:has(dialog[open],[data-ui=dialog-content][data-state=open]))_&]:before:h-3 [:root[data-cba-window-chrome=inline]:not(:has(dialog[open],[data-ui=dialog-content][data-state=open]))_&]:before:content-[''] [:root[data-cba-window-chrome=inline]:not(:has(dialog[open],[data-ui=dialog-content][data-state=open]))_&]:before:[app-region:drag]",
+        settingsLayout,
+      )}
       data-testid="settings-page"
       aria-labelledby="cba-settings-title"
     >
-      <aside className="cba-settings-navigation" aria-label={tr("设置导航")}>
-        <button
+      <aside
+        className="cba-settings-navigation flex min-h-0 min-w-0 flex-col overflow-auto border-0 border-r border-solid border-subtle bg-rail px-2.5 pt-7 pb-4 [scrollbar-width:thin] [@media(max-width:680px)]:border-r-0 [@media(max-width:680px)]:border-b [@media(max-width:680px)]:px-3 [@media(max-width:680px)]:pt-2 [@media(max-width:680px)]:pb-0"
+        aria-label={tr("设置导航")}
+      >
+        <Button
           type="button"
-          className="cba-settings-return"
+          variant="ghost"
+          className="cba-settings-return mb-2 h-auto min-h-[30px] justify-start gap-2 self-start rounded-md px-[9px] py-1 text-sm font-normal text-muted hover:text-primary [@media(max-width:680px)]:mb-1"
           data-testid="settings-back"
           disabled={closeDisabled}
           onClick={close}
         >
-          <Icon n="back" size={16} />
+          <ArrowLeft size={16} aria-hidden="true" />
           {tr("返回 Clew Desktop")}
-        </button>
+        </Button>
         {browserActivity}
         <h1
           id="cba-settings-title"
-          className="cba-settings-sr"
+          className="cba-settings-sr sr-only"
           ref={heading}
           tabIndex={-1}
         >
           {tr("设置")}
         </h1>
         <div
-          className="cba-settings-tablist"
+          className="cba-settings-tablist grid gap-px [@media(max-width:680px)]:-mx-0.5 [@media(max-width:680px)]:-mt-0.5 [@media(max-width:680px)]:flex [@media(max-width:680px)]:gap-0.5 [@media(max-width:680px)]:overflow-auto [@media(max-width:680px)]:px-0.5 [@media(max-width:680px)]:pt-[3px] [@media(max-width:680px)]:pb-1.5 [scrollbar-width:thin]"
           role="tablist"
           aria-label={tr("设置分类")}
           aria-orientation={compact ? "horizontal" : "vertical"}
           onKeyDown={navigateTabs}
         >
           {sections.map((item) => (
-            <button
+            <Button
               key={item.id}
+              variant="ghost"
+              className="h-auto min-h-[30px] min-w-0 justify-start gap-[9px] rounded-md border-0 px-[9px] py-1 text-left text-sm font-normal text-muted hover:text-primary aria-selected:bg-active aria-selected:font-medium aria-selected:text-primary aria-disabled:cursor-default aria-disabled:opacity-55 [&>svg]:shrink-0 [@media(max-width:680px)]:shrink-0 [@media(max-width:680px)]:gap-1.5 [@media(max-width:680px)]:px-1.5 [@media(max-width:680px)]:[&>svg]:size-3.5"
               type="button"
               role="tab"
               id={"cba-settings-tab-" + item.id}
@@ -471,16 +519,16 @@ export function SettingsPane({
             >
               <SettingsNavIcon icon={item.icon} />
               <span>{item.id === "mcp" ? st(item.title) : tr(item.title)}</span>
-            </button>
+            </Button>
           ))}
         </div>
       </aside>
       <div
-        className="cba-settings-main"
+        className="cba-settings-main min-h-0 min-w-0 overflow-auto [scrollbar-width:thin]"
         ref={main}
         data-testid="settings-scroll"
       >
-        <div className="cba-settings-content">
+        <div className="cba-settings-content mx-auto w-[min(100%,768px)] px-5 pt-14 pb-12 win-inline:pt-[max(56px,var(--cba-caption-bottom))] [@media(max-width:680px)]:px-4 [@media(max-width:680px)]:pt-[22px] [@media(max-width:680px)]:pb-8 [@media(max-width:680px)]:win-inline:pt-[22px] has-[>[id=cba-settings-panel-rules]:not([hidden])]:h-full">
           {panel("models", modelContent)}
           {panel("mcp", section === "mcp" ? mcpContent : null, true)}
           {panel(
@@ -502,27 +550,36 @@ export function SettingsPane({
                       "选择按 Enter 直接发送，或使用组合键发送消息。",
                     )}
                   >
-                    <select
-                      className="cba-settings-select"
-                      title={tr(
-                        sendKeyLabel(preferences.sendKey ?? "enter", mac),
-                      )}
-                      id="settings-send-key"
-                      data-testid="settings-send-key"
+                    <Select
                       value={preferences.sendKey ?? "enter"}
-                      onChange={(event) => {
-                        const choice = sendKeys.find(
-                          (value) => value === event.target.value,
-                        );
+                      onValueChange={(value) => {
+                        const choice = sendKeys.find((key) => key === value);
                         if (choice) onPreferences({ sendKey: choice });
                       }}
                     >
-                      {sendKeys.map((choice) => (
-                        <option key={choice} value={choice}>
-                          {tr(sendKeyLabel(choice, mac))}
-                        </option>
-                      ))}
-                    </select>
+                      <SelectTrigger
+                        className="cba-settings-select"
+                        title={tr(
+                          sendKeyLabel(preferences.sendKey ?? "enter", mac),
+                        )}
+                        id="settings-send-key"
+                        data-testid="settings-send-key"
+                        data-value={preferences.sendKey ?? "enter"}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {sendKeys.map((choice) => (
+                          <SelectItem
+                            key={choice}
+                            value={choice}
+                            data-value={choice}
+                          >
+                            {tr(sendKeyLabel(choice, mac))}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </SettingRow>
                   <SettingRow
                     title={tr("回复期间发送消息")}
@@ -531,20 +588,30 @@ export function SettingsPane({
                       "当 Agent 正在执行时，新消息是立即插话引导，还是排队等本轮结束。",
                     )}
                   >
-                    <select
-                      className="cba-settings-select"
-                      id="settings-follow-up"
-                      data-testid="settings-follow-up"
+                    <Select
                       value={preferences.followUp ?? "steer"}
-                      onChange={(event) => {
-                        const value = event.target.value;
+                      onValueChange={(value) => {
                         if (value === "queue" || value === "steer")
                           onPreferences({ followUp: value });
                       }}
                     >
-                      <option value="steer">{tr("立即插话引导")}</option>
-                      <option value="queue">{tr("排队等本轮结束")}</option>
-                    </select>
+                      <SelectTrigger
+                        className="cba-settings-select"
+                        id="settings-follow-up"
+                        data-testid="settings-follow-up"
+                        data-value={preferences.followUp ?? "steer"}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="steer" data-value="steer">
+                          {tr("立即插话引导")}
+                        </SelectItem>
+                        <SelectItem value="queue" data-value="queue">
+                          {tr("排队等本轮结束")}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
                   </SettingRow>
                 </div>
               </section>
@@ -565,21 +632,17 @@ export function SettingsPane({
                       </span>
                     }
                   >
-                    <input
+                    <Switch
                       id="settings-background-notifications"
                       className="cba-settings-switch"
                       data-testid="settings-background-notifications"
-                      type="checkbox"
                       aria-describedby="settings-notification-description"
                       checked={backgroundNotifications.enabled}
                       aria-busy={backgroundNotifications.saving || undefined}
                       aria-disabled={notificationUnavailable || undefined}
-                      onClick={(event) => {
-                        if (notificationUnavailable) event.preventDefault();
-                      }}
-                      onChange={(event) => {
+                      onCheckedChange={(checked) => {
                         if (!notificationUnavailable)
-                          backgroundNotifications.change(event.target.checked);
+                          backgroundNotifications.change(checked);
                       }}
                     />
                   </SettingRow>
@@ -599,50 +662,65 @@ export function SettingsPane({
                 className="cba-settings-area"
                 aria-labelledby="settings-shortcuts-title"
               >
-                <details className="cba-settings-advanced">
-                  <summary id="settings-shortcuts-title">
-                    {tr("快捷键一览")}
-                  </summary>
-                  <div className="cba-settings-shortcut-results">
-                    <table className="cba-settings-shortcuts">
-                      <thead>
-                        <tr>
-                          <th scope="col">{tr("命令")}</th>
-                          <th scope="col">{tr("快捷键")}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {shortcuts.map(({ command, explanation, bindings }) => (
-                          <tr
-                            className="cba-settings-shortcut-row"
-                            key={command}
-                          >
-                            <th scope="row">
-                              {command}
-                              <small>{explanation}</small>
-                            </th>
-                            <td>
-                              <div className="cba-settings-keybindings">
-                                {bindings.map((keys) => (
-                                  <kbd
-                                    key={keys.join("+")}
-                                    title={keys.join(" + ")}
-                                  >
-                                    {keys
-                                      .map((key) =>
-                                        mac && key === "Shift" ? "⇧" : key,
-                                      )
-                                      .join(mac ? "" : " + ")}
-                                  </kbd>
-                                ))}
-                              </div>
-                            </td>
+                <Disclosure className="cba-settings-advanced grid gap-[9px]">
+                  <DisclosureTrigger id="settings-shortcuts-title" asChild>
+                    <Button
+                      variant="ghost"
+                      className="group w-fit justify-start gap-1.5 px-0 text-sm font-medium text-muted hover:text-primary"
+                    >
+                      <ChevronRight
+                        size={15}
+                        aria-hidden="true"
+                        className="group-data-[state=open]:rotate-90"
+                      />
+                      {tr("快捷键一览")}
+                    </Button>
+                  </DisclosureTrigger>
+                  <DisclosureContent className="p-0">
+                    <div className="cba-settings-shortcut-results min-w-0 rounded-[11px] border border-solid border-subtle">
+                      <table className="cba-settings-shortcuts w-full table-fixed border-separate border-spacing-0 text-left text-sm [&_:is(th,td)]:px-4 [&_:is(th,td)]:py-2 [&_:is(th,td)]:align-middle [&_thead_th]:bg-surface [&_thead_th]:font-medium [&_thead_th]:text-muted [&_thead_th:first-child]:w-1/2 [&_thead_th:first-child]:rounded-ss-[10px] [&_thead_th:last-child]:rounded-se-[10px]">
+                        <thead>
+                          <tr>
+                            <th scope="col">{tr("命令")}</th>
+                            <th scope="col">{tr("快捷键")}</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </details>
+                        </thead>
+                        <tbody>
+                          {shortcuts.map(
+                            ({ command, explanation, bindings }) => (
+                              <tr
+                                className="cba-settings-shortcut-row [&_:is(th,td)]:border-0 [&_:is(th,td)]:border-t [&_:is(th,td)]:border-solid [&_:is(th,td)]:border-subtle [&_th]:font-medium [&_th]:wrap-anywhere [&_th_small]:block [&_th_small]:text-xs [&_th_small]:text-muted"
+                                key={command}
+                              >
+                                <th scope="row">
+                                  {command}
+                                  <small>{explanation}</small>
+                                </th>
+                                <td>
+                                  <div className="cba-settings-keybindings flex flex-col flex-wrap items-start gap-[5px]">
+                                    {bindings.map((keys) => (
+                                      <kbd
+                                        className="m-0 min-w-[23px] rounded-full bg-active px-[7px] py-px text-center text-xs whitespace-nowrap text-primary"
+                                        key={keys.join("+")}
+                                        title={keys.join(" + ")}
+                                      >
+                                        {keys
+                                          .map((key) =>
+                                            mac && key === "Shift" ? "⇧" : key,
+                                          )
+                                          .join(mac ? "" : " + ")}
+                                      </kbd>
+                                    ))}
+                                  </div>
+                                </td>
+                              </tr>
+                            ),
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </DisclosureContent>
+                </Disclosure>
               </section>
               <ConfigurationSources />
             </>,
@@ -660,20 +738,25 @@ export function SettingsPane({
                   description={tr("选择浅色、深色，或跟随系统外观。")}
                 >
                   <div
-                    className="cba-settings-themes"
+                    className="cba-settings-themes flex flex-wrap justify-end gap-0.5"
                     role="group"
                     aria-label={tr("主题")}
                   >
                     {themes.map((choice) => (
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        className="h-auto min-h-7 gap-1 rounded-md px-[7px] py-[3px] text-xs font-normal text-muted aria-pressed:bg-active aria-pressed:font-medium aria-pressed:text-primary"
                         key={choice.id}
                         aria-pressed={theme === choice.id}
                         onClick={() => onTheme(choice.id)}
                       >
-                        <Icon n={choice.icon} size={14} />
+                        {(() => {
+                          const Glyph = themeGlyph[choice.icon];
+                          return <Glyph size={14} aria-hidden="true" />;
+                        })()}
                         {tr(choice.label)}
-                      </button>
+                      </Button>
                     ))}
                   </div>
                 </SettingRow>
@@ -685,7 +768,7 @@ export function SettingsPane({
               >
                 <div className="cba-settings-group-head cba-settings-heading-with-action">
                   <h3 id="settings-font-title">{tr("字号")}</h3>
-                  <button
+                  <Button
                     type="button"
                     className="cba-settings-secondary"
                     data-testid="settings-font-reset"
@@ -697,7 +780,7 @@ export function SettingsPane({
                     }
                   >
                     {tr("恢复默认字号")}
-                  </button>
+                  </Button>
                 </div>
                 <div className="cba-settings-card cba-settings-group">
                   <SettingRow
@@ -739,14 +822,13 @@ export function SettingsPane({
                     input="settings-context-usage"
                     description={tr("在输入框旁显示当前上下文占用比例。")}
                   >
-                    <input
+                    <Switch
                       id="settings-context-usage"
                       className="cba-settings-switch"
                       data-testid="settings-context-usage"
-                      type="checkbox"
                       checked={preferences.showContext !== false}
-                      onChange={(event) =>
-                        onPreferences({ showContext: event.target.checked })
+                      onCheckedChange={(showContext) =>
+                        onPreferences({ showContext })
                       }
                     />
                   </SettingRow>
@@ -772,11 +854,11 @@ export function SettingsPane({
                   </p>
                 </div>
                 {!project ? (
-                  <div className="cba-settings-card cba-settings-permission-empty">
+                  <div className="cba-settings-card cba-settings-permission-empty justify-items-start gap-2.5">
                     <p>
                       {tr("打开一个项目文件夹后，即可查看并调整默认权限。")}
                     </p>
-                    <button
+                    <Button
                       type="button"
                       className="cba-settings-secondary"
                       data-testid="settings-open-workspace"
@@ -784,7 +866,7 @@ export function SettingsPane({
                       onClick={onOpenWorkspace}
                     >
                       {openingWorkspace ? tr("正在打开…") : tr("打开文件夹…")}
-                    </button>
+                    </Button>
                     {workspaceOpenProblem && (
                       <p className="cba-settings-error" role="alert">
                         {workspaceOpenProblem}
@@ -800,12 +882,13 @@ export function SettingsPane({
                     {permissions.map((choice) => {
                       const active = permission === choice.mode;
                       return (
-                        <button
+                        <Button
                           key={choice.mode}
                           type="button"
                           role="radio"
                           aria-checked={active}
-                          className="cba-settings-row cba-settings-permission-option"
+                          variant="ghost"
+                          className="cba-settings-row cba-settings-permission-option h-auto w-full justify-start rounded-none border-0 bg-transparent px-4 py-3 text-left whitespace-normal hover:bg-hover aria-checked:bg-surface"
                           data-testid={`settings-permission-${choice.mode}`}
                           disabled={permissionBusy}
                           onClick={() => {
@@ -821,10 +904,10 @@ export function SettingsPane({
                             </span>
                           </span>
                           <span
-                            className="cba-settings-radio-dot"
+                            className="cba-settings-radio-dot inline-grid size-4 shrink-0 box-border place-items-center rounded-full border-[1.5px] border-solid border-muted [button[aria-checked=true]_&]:border-[5px] [button[aria-checked=true]_&]:border-primary"
                             aria-hidden="true"
                           />
-                        </button>
+                        </Button>
                       );
                     })}
                   </div>
@@ -838,14 +921,14 @@ export function SettingsPane({
                 {permissionError ? (
                   <div className="cba-settings-error" role="alert">
                     <p>{permissionError}</p>
-                    <button
+                    <Button
                       type="button"
                       className="cba-settings-secondary"
                       disabled={permissionBusy}
                       onClick={retryPermission}
                     >
                       {tr("重新读取")}
-                    </button>
+                    </Button>
                   </div>
                 ) : null}
               </section>

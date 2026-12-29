@@ -14,12 +14,12 @@ const browser = await chromium.launch({
 });
 const out = process.env.CLEW_RENDERER_OUTPUT;
 if (out) await mkdir(out, { recursive: true });
+const errors = [];
+const page = await browser.newPage({
+  viewport: { width: 1264, height: 860 },
+});
 try {
-  const page = await browser.newPage({
-    viewport: { width: 1264, height: 860 },
-  });
   page.setDefaultTimeout(8000);
-  const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.addInitScript(() => {
     const project = { id: "p", name: "Isolated settings", path: "/isolated" };
@@ -103,6 +103,11 @@ try {
       diagnosticCount: 0,
     });
     window.clew = {
+      onBrowserPreview: () => () => {},
+      peerInbox: async () => ({ items: [], hasMore: false }),
+      messageActions: async () => [],
+      pluginsSettings: async () => ({ version: "1", items: [] }),
+      pluginsExternalUpdateStatus: async () => [],
       projects: async () => [project],
       catalogRevision: async () => ({ catalog: "1", project: "1" }),
       threads: async () => ({
@@ -274,13 +279,22 @@ try {
   if (out) await page.screenshot({ path: out + "/account-fixture.png" });
   await by("settings-back").click();
   await settings("mcp");
+  await page.getByRole("tab", { name: "MCP 服务", exact: true }).click();
+  await page.getByText(/当前会话运行状态/).click();
   await page.getByText("mcp__fixture__lookup", { exact: true }).waitFor();
-  await page.getByText(/不等于模型此刻上下文/).waitFor();
+  await page
+    .getByText(/当前会话已连接 MCP 服务并更新工具目录/)
+    .first()
+    .waitFor();
   if (out) await page.screenshot({ path: out + "/mcp-session.png" });
   assert.deepEqual(errors, []);
   console.log(
     "C renderer: exact skill toggle/readback, clear references, live refresh/adoption failure, automatic budget, account cancel and MCP runtime directory passed.",
   );
+} catch (error) {
+  console.error(await page.locator("body").innerText());
+  console.error(errors);
+  throw error;
 } finally {
   await browser.close();
 }

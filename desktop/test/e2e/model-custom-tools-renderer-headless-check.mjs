@@ -3,12 +3,14 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
+import { rendererStyles } from "../../scripts/renderer-styles.mjs";
 
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const { outputFiles } = await build({
   stdin: {
     contents: `import { createRoot } from "react-dom/client";
 import { ModelManagement } from "./src/renderer/ModelManagement";
+import "./src/renderer/styles/index.css";
 createRoot(document.getElementById("root")).render(
   <ModelManagement embedded close={() => {}} accepted={() => {}} />,
 );`,
@@ -19,6 +21,7 @@ createRoot(document.getElementById("root")).render(
   write: false,
   bundle: true,
   jsx: "automatic",
+  plugins: [rendererStyles()],
 });
 const service = {
   id: "existing-custom",
@@ -55,7 +58,7 @@ try {
     route.request().url() === origin + "/"
       ? route.fulfill({
           contentType: "text/html",
-          body: '<!doctype html><meta charset="utf-8"><div id="root"></div>',
+          body: '<!doctype html><meta charset="utf-8"><style>html,body,#root{min-height:100vh;margin:0}*{box-sizing:border-box}</style><div id="root"></div>',
         })
       : route.abort(),
   );
@@ -126,9 +129,10 @@ try {
     await checkbox(dialog).check();
     if (kind === "profile") {
       await dialog.getByTestId("model-setup-model-id").fill("synthetic");
-      await dialog
-        .getByTestId("model-setup-protocol")
-        .selectOption("responses");
+      await dialog.getByTestId("model-setup-protocol").click();
+      await page
+        .getByRole("option", { name: "Responses", exact: true })
+        .click();
     }
     await dialog.locator("button[type=submit]").click();
     await dialog.waitFor({ state: "hidden" });

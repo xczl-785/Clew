@@ -5,12 +5,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
+import { rendererStyles } from "../../scripts/renderer-styles.mjs";
 
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const { outputFiles } = await build({
   stdin: {
     contents: `import { createRoot } from "react-dom/client";
 import { ModelManagement } from "./src/renderer/ModelManagement";
+import "./src/renderer/styles/index.css";
 createRoot(document.getElementById("root")).render(
   <ModelManagement embedded close={() => {}} accepted={() => {}} />,
 );`,
@@ -22,6 +24,7 @@ createRoot(document.getElementById("root")).render(
   write: false,
   bundle: true,
   jsx: "automatic",
+  plugins: [rendererStyles()],
   logLevel: "silent",
 });
 

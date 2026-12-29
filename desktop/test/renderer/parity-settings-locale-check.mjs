@@ -6,17 +6,18 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
+import { rendererStyles } from "../../scripts/renderer-styles.mjs";
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const baseline = process.env.CLEW_LOCALE_BASELINE === "1";
 const bundle = await build({
   stdin: {
     contents: `
 import React,{useState} from 'react'; import{createRoot}from'react-dom/client';
-import{ModelManagement}from'./src/renderer/ModelManagement';import{McpSettingsPane}from'./src/renderer/McpSettingsPane';
-import{applyLanguage}from'./src/renderer/i18n';import{settingsCatalog}from'./src/renderer/settings-locales';window.settingsCatalog=settingsCatalog;import'./src/renderer/style.css';import'./src/renderer/settings-pane.css';
+import{ModelManagement}from'./src/renderer/ModelManagement';import{McpSettingsPane}from'./src/renderer/McpSettingsPane';import{SettingsPane}from'./src/renderer/SettingsPane';
+import{applyLanguage}from'./src/renderer/i18n';import{settingsCatalog}from'./src/renderer/settings-locales';window.settingsCatalog=settingsCatalog;import'./src/renderer/styles/index.css';import'./src/renderer/style.css';
 window.setTestLanguage=locale=>applyLanguage({preference:locale,locale,source:'settings',version:'fixture',writable:true});
 window.setTestLanguage('en');
-function App(){const [surface,setSurface]=useState('model');window.setTestSurface=setSurface;return <section className='cba-settings-page' style={{gridTemplateColumns:'minmax(0,1fr)'}}><div className='cba-settings-main'><div className='cba-settings-content'><section className='cba-settings-section-panel' id={'cba-settings-panel-'+(surface==='model'?'models':'mcp')}>{surface==='model'?<ModelManagement projectId='p' embedded close={()=>{}} accepted={()=>{}}/>:<McpSettingsPane projectId='p' sessionId='s' onWriting={()=>{}}/>}</section></div></div></section>}
+function App(){const [surface,setSurface]=useState('model');window.setTestSurface=setSurface;return <SettingsPane section={surface==='model'?'models':'mcp'} onSection={()=>{}} close={()=>{}} closeDisabled={false} switchDisabled={false} modelContent={<ModelManagement projectId='p' embedded close={()=>{}} accepted={()=>{}}/>} mcpContent={<McpSettingsPane projectId='p' sessionId='s' onWriting={()=>{}}/>} theme='system' onTheme={()=>{}} projects={[]} openingWorkspace={false} workspaceOpenProblem='' onOpenWorkspace={()=>{}} onRenameProject={()=>{}} permissionBusy={false} permissionError='' onPermission={()=>{}} retryPermission={()=>{}} preferences={{}} onPreferences={()=>{}} backgroundNotifications={{available:false,enabled:false,saving:false,problem:'',change:()=>{}}} archiveContent={null}/>;}
 createRoot(document.getElementById('root')).render(<App/>);`,
     resolveDir: desktop,
     sourcefile: "locale-fixture.tsx",
@@ -29,6 +30,7 @@ createRoot(document.getElementById('root')).render(<App/>);`,
   jsx: "automatic",
   plugins: baseline
     ? [
+        rendererStyles(),
         {
           name: "baseline-owned-components",
           setup(b) {
@@ -53,7 +55,7 @@ createRoot(document.getElementById('root')).render(<App/>);`,
           },
         },
       ]
-    : [],
+    : [rendererStyles()],
 });
 const browser = await chromium.launch({
   headless: true,
@@ -169,7 +171,13 @@ try {
     );
   }
   await page.getByText("中文模型", { exact: true }).waitFor();
-  assert.equal(await page.getByText("中文服务", { exact: true }).count(), 1);
+  assert.equal(
+    await page
+      .getByText("中文服务", { exact: true })
+      .filter({ visible: true })
+      .count(),
+    1,
+  );
   await page
     .getByRole("button", { name: /Use automatic budget.*中文模型/ })
     .waitFor();
@@ -178,11 +186,14 @@ try {
     name: "Edit model",
     exact: true,
   });
-  assert.equal(
-    await profileDialog.getByLabel(/^Image input/).inputValue(),
-    "enabled",
-  );
-  await profileDialog.getByLabel(/^Image input/).selectOption("disabled");
+  const profileImage = profileDialog.getByRole("combobox", {
+    name: "Image input",
+    exact: true,
+  });
+  assert.equal(await profileImage.innerText(), "Enabled");
+  await profileImage.click();
+  await page.getByRole("option", { name: "Disabled", exact: true }).click();
+  assert.equal(await profileImage.innerText(), "Disabled");
   await page.keyboard.press("Escape");
   await page
     .getByRole("group", { name: "Models and services" })
@@ -196,14 +207,18 @@ try {
   await dialog.waitFor();
   await dialog.getByLabel("Name", { exact: true }).fill("用户原始名称");
   await dialog.getByTestId("model-setup-model-id").fill("gemini 4 neon");
-  const imageInput = dialog.getByLabel(/^Image input/);
-  assert.equal(await imageInput.inputValue(), "auto");
-  assert.deepEqual(await imageInput.locator("option").allTextContents(), [
+  const imageInput = dialog.getByRole("combobox", {
+    name: "Image input",
+    exact: true,
+  });
+  assert.equal(await imageInput.innerText(), "Auto");
+  await imageInput.click();
+  assert.deepEqual(await page.getByRole("option").allTextContents(), [
     "Auto",
     "Enabled",
     "Disabled",
   ]);
-  await imageInput.selectOption("enabled");
+  await page.getByRole("option", { name: "Enabled", exact: true }).click();
   await dialog.getByTestId("model-setup-protocol").waitFor();
   assert.match(
     await dialog.getByTestId("model-setup-protocol").locator("..").innerText(),
@@ -221,26 +236,31 @@ try {
   await page.evaluate(() => window.setTestLanguage("zh-Hant"));
   const traditional = page.getByRole("dialog", { name: "新增自訂服務" });
   await traditional.waitFor();
-  assert.equal(
-    await traditional.getByLabel(/^圖片輸入/).inputValue(),
-    "enabled",
-  );
-  assert.deepEqual(
-    await traditional
-      .getByLabel(/^圖片輸入/)
-      .locator("option")
-      .allTextContents(),
-    ["自動", "開啟", "關閉"],
-  );
+  const hantImage = traditional.getByRole("combobox", {
+    name: "圖片輸入",
+    exact: true,
+  });
+  assert.equal(await hantImage.innerText(), "開啟");
+  await hantImage.click();
+  assert.deepEqual(await page.getByRole("option").allTextContents(), [
+    "自動",
+    "開啟",
+    "關閉",
+  ]);
+  await page.keyboard.press("Escape");
+  await page.getByRole("listbox").waitFor({ state: "detached" });
   await page.evaluate(() => window.setTestLanguage("zh-Hans"));
   const simplified = page.getByRole("dialog", { name: "添加自定义服务" });
-  assert.deepEqual(
-    await simplified
-      .getByLabel(/^图片输入/)
-      .locator("option")
-      .allTextContents(),
-    ["自动", "开启", "关闭"],
-  );
+  await simplified
+    .getByRole("combobox", { name: "图片输入", exact: true })
+    .click();
+  assert.deepEqual(await page.getByRole("option").allTextContents(), [
+    "自动",
+    "开启",
+    "关闭",
+  ]);
+  await page.keyboard.press("Escape");
+  await page.getByRole("listbox").waitFor({ state: "detached" });
   await page.evaluate(() => window.setTestLanguage("zh-Hant"));
   assert.equal(
     await traditional.getByLabel("名稱", { exact: true }).inputValue(),
@@ -274,6 +294,7 @@ try {
   await page
     .getByRole("heading", { name: "MCP servers", exact: true })
     .waitFor();
+  await page.getByText(/Current session runtime status/).click();
   await page.getByText("mcp__fixture__raw_tool", { exact: true }).waitFor();
   await page
     .getByText(

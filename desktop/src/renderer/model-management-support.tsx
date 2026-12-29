@@ -1,5 +1,16 @@
+import {
+  Checkbox,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  Select,
+  SelectValue,
+  SelectTrigger,
+  SelectContent,
+  SelectItem,
+} from "./ui";
 import { settingsText as st } from "./settings-locales";
-import { useId } from "react";
+import { useId, useRef, type ReactNode } from "react";
 import type { ModelProtocolId, ModelSetup, ModelSetupDraft } from "../shared";
 import { launchableCredential } from "../model-credential";
 import { modelAccessFeedback } from "./model-access-feedback";
@@ -136,7 +147,7 @@ export function Feedback({ notice }: { notice?: Notice }) {
   return notice ? (
     <p
       data-testid="model-setup-notice"
-      className={`model-feedback ${notice.kind === "error" ? "model-error" : "model-notice"}`}
+      className={`model-feedback m-0 rounded-lg border border-subtle bg-surface px-3 py-2.5 text-sm leading-[1.6] wrap-anywhere ${notice.kind === "error" ? "model-error text-danger" : "model-notice text-primary"}`}
       role={notice.kind === "error" ? "alert" : "status"}
     >
       {notice.text}
@@ -154,16 +165,18 @@ export function AdditionalToolsControl({
   const helpId = useId();
   return (
     <>
-      <label className="model-check">
-        <input
-          type="checkbox"
+      <label className="model-check my-[15px] flex items-center gap-2 text-xs text-muted">
+        <Checkbox
           aria-describedby={helpId}
           checked={enabled}
-          onChange={(event) => onChange(event.target.checked)}
+          onCheckedChange={(value) => onChange(value === true)}
         />
         {st("启用增量工具声明")}
       </label>
-      <p id={helpId} className="model-help">
+      <p
+        id={helpId}
+        className="model-help mt-[9px] mb-0 wrap-anywhere text-xs leading-[1.8] text-muted"
+      >
         {st(
           "仅确认端点支持 Responses 增量工具声明时开启，否则中途新增工具可能报错或失效。",
         )}
@@ -184,16 +197,18 @@ export function ToolImageInputControl({
   const help = useId();
   return (
     <>
-      <label className="model-check">
-        <input
-          type="checkbox"
+      <label className="model-check my-[15px] flex items-center gap-2 text-xs text-muted">
+        <Checkbox
           checked={enabled}
           aria-describedby={help}
-          onChange={(e) => onChange(e.target.checked)}
+          onCheckedChange={(value) => onChange(value === true)}
         />
         {st("允许工具回图")}
       </label>
-      <p id={help} className="model-help">
+      <p
+        id={help}
+        className="model-help mt-[9px] mb-0 wrap-anywhere text-xs leading-[1.8] text-muted"
+      >
         {st(
           protocol === "anthropic_messages"
             ? "仅在确认此 Anthropic Messages 模型支持工具返回图片时启用。与用户图片输入分开。"
@@ -201,5 +216,88 @@ export function ToolImageInputControl({
         )}
       </p>
     </>
+  );
+}
+
+/** Model editors share a capped, scrollable standard dialog and keep Save/Cancel in view. */
+export function ModelEditorDialog({
+  heading,
+  busy,
+  close,
+  children,
+  testId,
+}: {
+  heading: string;
+  busy: boolean;
+  close: () => void;
+  children: ReactNode;
+  testId?: string;
+}) {
+  const origin = useRef(document.activeElement as HTMLElement | null);
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
+      }}
+    >
+      <DialogContent
+        className="model-custom-dialog @container/models-panel box-border flex w-[min(560px,calc(100vw-24px))] max-h-[calc(100dvh-24px)] max-w-none min-h-0 flex-col overflow-hidden rounded-[13px] bg-raised p-0 text-primary"
+        data-testid={testId}
+        hideClose
+        aria-describedby={undefined}
+        onEscapeKeyDown={(event) => {
+          if (busy) event.preventDefault();
+        }}
+        onPointerDownOutside={(event) => event.preventDefault()}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (origin.current?.isConnected)
+            origin.current.focus({ preventScroll: true });
+        }}
+      >
+        <header className="shrink-0 border-b border-subtle px-4 py-3">
+          <DialogTitle className="m-0 p-0 text-lg font-semibold">
+            {heading}
+          </DialogTitle>
+        </header>
+        {children}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function ModelFieldSelect({
+  label,
+  value,
+  choices,
+  disabled,
+  testId,
+  onValueChange,
+}: {
+  label: string;
+  value: string;
+  choices: readonly { value: string; label: string }[];
+  disabled?: boolean;
+  testId?: string;
+  onValueChange: (value: string) => void;
+}) {
+  return (
+    <Select value={value} disabled={disabled} onValueChange={onValueChange}>
+      <SelectTrigger
+        className="h-[38px] w-full bg-raised px-2.5"
+        aria-label={label}
+        data-testid={testId}
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {choices.map((choice) => (
+          <SelectItem value={choice.value} key={choice.value}>
+            {choice.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }

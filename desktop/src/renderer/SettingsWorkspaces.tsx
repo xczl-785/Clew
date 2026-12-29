@@ -2,6 +2,8 @@ import { tr, useI18n } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import type { DesktopSources, Project } from "../shared";
 import { copyFromGesture } from "./rich";
+import { ChevronRight } from "lucide-react";
+import { Button, Disclosure, DisclosureTrigger, DisclosureContent } from "./ui";
 
 export function formatDisplayPath(raw: string): string {
   if (raw.startsWith("\\\\?\\UNC\\")) return "\\\\" + raw.slice(8);
@@ -36,17 +38,17 @@ export function CopyPath({
   }
   return (
     <>
-      <button
+      <Button
         type="button"
-        className="cba-settings-secondary cba-settings-copy-path"
+        className="cba-settings-secondary cba-settings-copy-path min-w-[68px]"
         data-testid={id}
         aria-label={label}
         title={status ? tr(status) : label}
         onClick={() => void copy()}
       >
         {status === "已复制" ? tr("已复制") : tr("复制路径")}
-      </button>
-      <span className="cba-settings-sr" role="status">
+      </Button>
+      <span className="cba-settings-sr sr-only" role="status">
         {tr(status)}
       </span>
     </>
@@ -93,69 +95,84 @@ export function ConfigurationSources() {
   ];
   return (
     <section
-      className="cba-settings-area cba-settings-locations"
+      className="cba-settings-area cba-settings-locations @container/cba-settings-locations"
       aria-labelledby="settings-config-sources-title"
       data-testid="settings-config-sources"
     >
-      <details className="cba-settings-advanced">
-        <summary id="settings-config-sources-title">
-          {tr("本地数据与配置路径")}
-        </summary>
-        <div className="cba-settings-card cba-settings-group cba-settings-source-list">
-          {paths.map(({ id, title, description, path }) => (
-            <dl className="cba-settings-row cba-settings-path-row" key={id}>
-              <dt className="cba-settings-row-copy">
-                <span className="cba-settings-row-title">{tr(title)}</span>
-                <span className="cba-settings-row-description">
-                  {tr(description)}
-                </span>
-              </dt>
-              <dd className="cba-settings-path-value">
-                {path ? (
-                  <>
-                    <code
-                      className="cba-settings-path"
+      <Disclosure className="cba-settings-advanced grid gap-[9px]">
+        <DisclosureTrigger asChild id="settings-config-sources-title">
+          <Button
+            variant="ghost"
+            className="group w-fit justify-start gap-1.5 px-0 text-sm font-medium text-muted hover:text-primary"
+          >
+            <ChevronRight
+              aria-hidden="true"
+              size={15}
+              className="group-data-[state=open]:rotate-90"
+            />
+            {tr("本地数据与配置路径")}
+          </Button>
+        </DisclosureTrigger>
+        <DisclosureContent className="p-0">
+          <div className="cba-settings-card cba-settings-group cba-settings-source-list [&_:is(dl,dd)]:m-0 [&_:is(dl,dd)]:min-w-0">
+            {paths.map(({ id, title, description, path }) => (
+              <dl
+                className="cba-settings-row cba-settings-path-row grid-cols-[minmax(0,37%)_minmax(0,1fr)] gap-x-4 @max-[660px]/cba-settings-locations:grid-cols-1 @max-[660px]/cba-settings-locations:gap-y-[5px]"
+                key={id}
+              >
+                <dt className="cba-settings-row-copy">
+                  <span className="cba-settings-row-title">{tr(title)}</span>
+                  <span className="cba-settings-row-description">
+                    {tr(description)}
+                  </span>
+                </dt>
+                <dd className="cba-settings-path-value grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 text-right @max-[660px]/cba-settings-locations:text-left @max-[280px]/cba-settings-locations:grid-cols-1 [&_button]:min-h-7 [&_button]:px-2 [&_button]:py-[3px] [&_button]:whitespace-nowrap">
+                  {path ? (
+                    <>
+                      <code
+                        className="cba-settings-path m-0 block min-w-0 select-text text-left font-mono text-[length:var(--desktop-code-font,12px)] leading-[1.45] text-muted wrap-anywhere"
+                        data-testid={`settings-path-${id}`}
+                      >
+                        {path}
+                      </code>
+                      <CopyPath
+                        path={path}
+                        label={t(
+                          `复制${title}路径`,
+                          `Copy ${tr(title)} path`,
+                          `複製${tr(title)}路徑`,
+                        )}
+                        id={`settings-copy-${id}`}
+                      />
+                    </>
+                  ) : (
+                    <span
+                      className="cba-settings-row-value"
                       data-testid={`settings-path-${id}`}
                     >
-                      {path}
-                    </code>
-                    <CopyPath
-                      path={path}
-                      label={t(
-                        `复制${title}路径`,
-                        `Copy ${tr(title)} path`,
-                        `複製${tr(title)}路徑`,
-                      )}
-                      id={`settings-copy-${id}`}
-                    />
-                  </>
-                ) : (
-                  <span
-                    className="cba-settings-row-value"
-                    data-testid={`settings-path-${id}`}
-                  >
-                    {result === undefined
-                      ? tr("正在读取位置…")
-                      : tr("路径未报告")}
-                  </span>
-                )}
-              </dd>
-            </dl>
-          ))}
-        </div>
-        {result === null && (
-          <div className="cba-settings-error" role="alert">
-            <p>{tr("未能读取配置位置。")}</p>
-            <button
-              type="button"
-              className="cba-settings-secondary"
-              onClick={() => setRetry((attempt) => attempt + 1)}
-            >
-              {tr("重新读取")}
-            </button>
+                      {result === undefined
+                        ? tr("正在读取位置…")
+                        : tr("路径未报告")}
+                    </span>
+                  )}
+                </dd>
+              </dl>
+            ))}
           </div>
-        )}
-      </details>
+          {result === null && (
+            <div className="cba-settings-error" role="alert">
+              <p>{tr("未能读取配置位置。")}</p>
+              <Button
+                type="button"
+                className="cba-settings-secondary"
+                onClick={() => setRetry((attempt) => attempt + 1)}
+              >
+                {tr("重新读取")}
+              </Button>
+            </div>
+          )}
+        </DisclosureContent>
+      </Disclosure>
     </section>
   );
 }
@@ -192,7 +209,7 @@ export function SettingsWorkspaces({
   return (
     <>
       <section
-        className="cba-settings-area cba-settings-locations"
+        className="cba-settings-area cba-settings-locations @container/cba-settings-locations"
         aria-labelledby="cba-settings-folder"
       >
         <div className="cba-settings-group-head cba-settings-heading-with-action">
@@ -200,7 +217,7 @@ export function SettingsWorkspaces({
             <h3 id="cba-settings-folder">{tr("已登记的文件夹")}</h3>
             <p>{tr("改名只影响本机显示，不会重命名实际目录。")}</p>
           </div>
-          <button
+          <Button
             type="button"
             className="cba-settings-secondary"
             data-testid="settings-open-workspace"
@@ -209,7 +226,7 @@ export function SettingsWorkspaces({
             onClick={open}
           >
             {opening ? tr("正在打开…") : tr("打开文件夹…")}
-          </button>
+          </Button>
         </div>
         {openProblem && (
           <div className="cba-settings-error" role="alert">
@@ -219,14 +236,14 @@ export function SettingsWorkspaces({
         {projects.length > 0 ? (
           <>
             <ul
-              className="cba-settings-card cba-settings-group cba-settings-workspace-list"
+              className="cba-settings-card cba-settings-group cba-settings-workspace-list m-0 list-none"
               data-testid="settings-workspace-list"
             >
               {projects.map((project) => {
                 const current = currentId === project.id;
                 return (
                   <li
-                    className="cba-settings-row cba-settings-path-row cba-settings-workspace-row"
+                    className="cba-settings-row cba-settings-path-row cba-settings-workspace-row grid-cols-[minmax(0,37%)_minmax(0,1fr)] gap-x-4 @max-[660px]/cba-settings-locations:grid-cols-1 @max-[660px]/cba-settings-locations:gap-y-[5px]"
                     key={project.id}
                     data-testid="settings-workspace-row"
                     data-project-id={project.id}
@@ -237,19 +254,19 @@ export function SettingsWorkspaces({
                         {project.name}
                       </strong>
                       {current && (
-                        <span className="cba-settings-current">
+                        <span className="cba-settings-current text-xs text-muted">
                           {tr("当前工作区")}
                         </span>
                       )}
                     </div>
-                    <div className="cba-settings-path-value">
+                    <div className="cba-settings-path-value grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 text-right @max-[660px]/cba-settings-locations:text-left @max-[280px]/cba-settings-locations:grid-cols-1 [&_button]:min-h-7 [&_button]:px-2 [&_button]:py-[3px] [&_button]:whitespace-nowrap">
                       <code
-                        className="cba-settings-path"
+                        className="cba-settings-path m-0 block min-w-0 select-text text-left font-mono text-[length:var(--desktop-code-font,12px)] leading-[1.45] text-muted wrap-anywhere"
                         data-testid="settings-workspace-path"
                       >
                         {formatDisplayPath(project.path)}
                       </code>
-                      <div className="cba-settings-workspace-actions">
+                      <div className="cba-settings-workspace-actions flex min-w-[118px] items-center justify-end gap-1.5 @max-[280px]/cba-settings-locations:flex-wrap @max-[280px]/cba-settings-locations:justify-start">
                         <CopyPath
                           path={project.path}
                           label={t(
@@ -260,7 +277,7 @@ export function SettingsWorkspaces({
                           id="settings-copy-workspace-path"
                         />
                         {current && (
-                          <button
+                          <Button
                             type="button"
                             className="cba-settings-secondary"
                             data-testid="project-rename"
@@ -270,7 +287,7 @@ export function SettingsWorkspaces({
                             onClick={rename}
                           >
                             {tr("改名")}
-                          </button>
+                          </Button>
                         )}
                       </div>
                     </div>

@@ -1,3 +1,11 @@
+import {
+  Button,
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from "./ui";
 import { tr, useI18n } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import type {
@@ -192,15 +200,15 @@ export function SettingsArchives({
 
   return (
     <section
-      className="cba-settings-area cba-settings-archives"
+      className="cba-settings-area cba-settings-archives @container/cba-settings-archives"
       aria-labelledby="cba-settings-archive"
       aria-busy={busy || !!action || undefined}
     >
-      <h3 id="cba-settings-archive" className="cba-settings-sr">
+      <h3 id="cba-settings-archive" className="cba-settings-sr sr-only">
         {tr("归档管理")}
       </h3>
-      <div className="cba-settings-card cba-settings-archive-panel">
-        <div className="cba-settings-archive-toolbar">
+      <div className="cba-settings-card cba-settings-group cba-settings-archive-panel">
+        <div className="cba-settings-archive-toolbar grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(114px,34%)] items-center gap-2 border-0 border-b border-solid border-subtle px-3 py-[11px] @max-[405px]/cba-settings-archives:grid-cols-1">
           <SettingsFilter
             id="settings-archive-search"
             label={tr("搜索归档标题")}
@@ -211,26 +219,44 @@ export function SettingsArchives({
             onChange={setQuery}
             inputRef={input}
           />
-          <label className="cba-settings-sr" htmlFor="settings-archive-project">
+          <label
+            className="cba-settings-sr sr-only"
+            htmlFor="settings-archive-project"
+          >
             {tr("筛选工作区")}
           </label>
-          <select
-            id="settings-archive-project"
-            className="cba-settings-select"
-            data-testid="settings-archive-project"
-            value={project?.id ?? ""}
+          <Select
+            value={project ? `project:${project.id}` : "all"}
             disabled={!!action}
-            onChange={(event) => setSelected(event.target.value)}
+            onValueChange={(value) =>
+              setSelected(value === "all" ? "" : value.slice("project:".length))
+            }
           >
-            <option value="">{tr("所有工作区")}</option>
-            {projects.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              id="settings-archive-project"
+              className="cba-settings-select min-h-[34px] w-full"
+              data-testid="settings-archive-project"
+              data-value={project?.id ?? ""}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all" data-value="">
+                {tr("所有工作区")}
+              </SelectItem>
+              {projects.map((item) => (
+                <SelectItem
+                  key={item.id}
+                  value={`project:${item.id}`}
+                  data-value={item.id}
+                >
+                  {item.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
-        <div className="cba-settings-archive-body">
+        <div className="cba-settings-archive-body grid min-w-0 gap-2 px-3 pt-2.5 pb-3">
           {busy && <p role="status">{tr("正在读取归档…")}</p>}
           {actionError && (
             <p className="cba-settings-error" role="alert">
@@ -246,14 +272,14 @@ export function SettingsArchives({
                     : "部分归档无法读取，结果可能不完整。",
                 )}
               </p>
-              <button
+              <Button
                 type="button"
                 className="cba-settings-secondary"
                 disabled={!!action}
                 onClick={() => refresh()}
               >
                 {tr("重新读取")}
-              </button>
+              </Button>
             </div>
           )}
           {notice && <p role="status">{tr(notice)}</p>}
@@ -278,7 +304,7 @@ export function SettingsArchives({
             )}
           {groups.size > 0 && (
             <div
-              className="cba-settings-archive-groups"
+              className="cba-settings-archive-groups grid min-w-0 gap-3.5 [&_h4]:mt-0.5 [&_h4]:mb-2 [&_h4]:text-base [&_h4]:font-semibold [&_h4]:text-primary [&_h4]:wrap-anywhere"
               data-testid="settings-archive-list"
             >
               {[...groups].map(([p, rows]) => (
@@ -287,7 +313,7 @@ export function SettingsArchives({
                   aria-labelledby={"settings-archive-group-" + p.id}
                 >
                   <h4 id={"settings-archive-group-" + p.id}>{p.name}</h4>
-                  <ul className="cba-settings-archive-list">
+                  <ul className="cba-settings-archive-list m-0 grid list-none gap-2 p-0 [&_li]:grid [&_li]:min-w-0 [&_li]:grid-cols-[minmax(0,1fr)_auto] [&_li]:items-center [&_li]:gap-2.5 [&_li]:rounded-panel [&_li]:border [&_li]:border-solid [&_li]:border-subtle [&_li]:px-4 [&_li]:py-2 [&_strong]:block [&_strong]:text-base [&_strong]:font-[550] [&_strong]:wrap-anywhere [&_small]:block [&_small]:text-xs [&_small]:text-muted @max-[405px]/cba-settings-archives:[&_li]:grid-cols-1">
                     {rows.map((row) => (
                       <li key={row.id}>
                         <div>
@@ -306,17 +332,18 @@ export function SettingsArchives({
                               </small>
                             )}
                         </div>
-                        <div className="cba-settings-archive-actions">
-                          <button
+                        <div className="cba-settings-archive-actions flex items-center gap-[7px] [&_button.cba-settings-secondary]:min-h-7 [&_button.cba-settings-secondary]:rounded-lg [&_button.cba-settings-secondary]:border-transparent @max-[405px]/cba-settings-archives:flex-wrap">
+                          <Button
                             type="button"
                             data-testid="settings-archive-open"
-                            className="cba-settings-secondary cba-settings-archive-open"
+                            variant="ghost"
+                            className="cba-settings-secondary cba-settings-archive-open bg-transparent hover:bg-surface"
                             disabled={!!action}
                             onClick={() => open(p, row)}
                           >
                             {tr("打开")}
-                          </button>
-                          <button
+                          </Button>
+                          <Button
                             type="button"
                             data-testid="settings-archive-restore"
                             className="cba-settings-secondary"
@@ -326,8 +353,8 @@ export function SettingsArchives({
                             {action?.key === archiveKey(row) && action.restoring
                               ? tr("正在恢复…")
                               : tr("恢复")}
-                          </button>
-                          <button
+                          </Button>
+                          <Button
                             type="button"
                             data-testid="settings-archive-delete"
                             className="cba-settings-secondary"
@@ -335,7 +362,7 @@ export function SettingsArchives({
                             onClick={() => void changeArchive(row, false)}
                           >
                             {tr("永久删除…")}
-                          </button>
+                          </Button>
                         </div>
                       </li>
                     ))}
@@ -345,7 +372,7 @@ export function SettingsArchives({
             </div>
           )}
           {current?.next && (
-            <button
+            <Button
               type="button"
               data-testid="settings-archive-next"
               className="cba-settings-secondary"
@@ -355,7 +382,7 @@ export function SettingsArchives({
               }
             >
               {tr("加载更多")}
-            </button>
+            </Button>
           )}
         </div>
       </div>

@@ -3,12 +3,14 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
+import { rendererStyles } from "../../scripts/renderer-styles.mjs";
 
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const { outputFiles } = await build({
   stdin: {
     contents: `import { createRoot } from "react-dom/client";
 import { ModelManagement } from "./src/renderer/ModelManagement";
+import "./src/renderer/styles/index.css";
 createRoot(document.getElementById("root")).render(
   <ModelManagement embedded close={() => {}} accepted={() => {}} />,
 );`,
@@ -19,6 +21,7 @@ createRoot(document.getElementById("root")).render(
   write: false,
   bundle: true,
   jsx: "automatic",
+  plugins: [rendererStyles()],
 });
 const service = {
   id: "sdk-fixture",
@@ -73,7 +76,7 @@ try {
     route.request().url() === origin + "/"
       ? route.fulfill({
           contentType: "text/html",
-          body: '<!doctype html><meta charset="utf-8"><div id="root"></div>',
+          body: '<!doctype html><meta charset="utf-8"><style>html,body,#root{min-height:100vh;margin:0}*{box-sizing:border-box}</style><div id="root"></div>',
         })
       : route.abort(),
   );
@@ -122,9 +125,13 @@ try {
   const edit = page.getByRole("button", { name: /编辑模型：/ });
   await edit.click();
   const form = page.getByTestId("model-profile-form");
-  const choice = form.getByLabel("协议", { exact: true });
-  assert.equal(await choice.inputValue(), "chat_completions");
-  await choice.selectOption("auto");
+  const choice = form.getByRole("combobox", { name: "协议", exact: true });
+  assert.equal(await choice.innerText(), "Chat Completions");
+  await choice.focus();
+  await choice.press("Space");
+  await page
+    .getByRole("option", { name: "自动（优先 Responses）", exact: true })
+    .click();
   await form.locator("button[type=submit]").click();
   await form.waitFor({ state: "hidden" });
   assert.deepEqual(
@@ -132,7 +139,7 @@ try {
     [[profile.id, "auto"]],
   );
   await edit.click();
-  assert.equal(await choice.inputValue(), "auto");
+  assert.equal(await choice.innerText(), "自动（优先 Responses）");
   await form.getByText("当前协议：Responses", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log(

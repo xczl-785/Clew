@@ -1,7 +1,6 @@
 import { useLanguage } from "./i18n";
 import { settingsText as st } from "./settings-locales";
 import React, { useEffect, useRef, useState } from "react";
-import "./protected-key-field.css";
 
 export type ProtectedKeyDraft = {
   serviceId?: string;
@@ -105,7 +104,8 @@ export function ProtectedKeyField({
       if (
         !target.isConnected ||
         document.visibilityState !== "visible" ||
-        blocked.current
+        blocked.current ||
+        document.querySelector('[data-ui="select-content"][data-state="open"]')
       )
         return null;
       const rect = target.getBoundingClientRect();
@@ -230,6 +230,27 @@ export function ProtectedKeyField({
     });
     const observer = new ResizeObserver(schedule);
     observer.observe(target);
+    // Radix panels are in DOM portals, below the native credential view.
+    // Revoke the native rectangle immediately when the top overlay changes.
+    const topOverlay = () =>
+      [
+        ...document.querySelectorAll(
+          '[data-ui="dialog-content"][data-state="open"], [data-ui="select-content"][data-state="open"]',
+        ),
+      ].at(-1);
+    let previousOverlay = topOverlay();
+    const overlayObserver = new MutationObserver(() => {
+      const next = topOverlay();
+      if (next === previousOverlay) return;
+      previousOverlay = next;
+      schedule();
+    });
+    overlayObserver.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["data-state"],
+    });
     document.addEventListener("scroll", schedule, true);
     document.addEventListener("visibilitychange", schedule);
     window.addEventListener("resize", schedule);
@@ -260,6 +281,7 @@ export function ProtectedKeyField({
       clearInterval(interval);
       cancelAnimationFrame(raf);
       observer.disconnect();
+      overlayObserver.disconnect();
       themeObserver.disconnect();
       document.removeEventListener("scroll", schedule, true);
       document.removeEventListener("visibilitychange", schedule);
@@ -273,7 +295,7 @@ export function ProtectedKeyField({
   return (
     <div
       ref={element}
-      className="protected-key-field"
+      className="protected-key-field group/key relative box-border h-[38.6px] min-h-[38.6px] w-full max-w-[1200px] overflow-hidden rounded-control border border-control bg-raised outline-none"
       data-state={state}
       data-protected-key-field="true"
       role="group"
@@ -286,7 +308,10 @@ export function ProtectedKeyField({
           void api.protectedKeyFocus?.(mountedId.current).catch(() => {});
       }}
     >
-      <span className="protected-key-placeholder" aria-live="polite">
+      <span
+        className="protected-key-placeholder block truncate px-2.5 py-2 font-sans text-sm leading-5 text-muted group-data-[state=failed]/key:text-xs group-data-[state=failed]/key:text-danger"
+        aria-live="polite"
+      >
         {disabled
           ? st("保存中…")
           : state === "failed"

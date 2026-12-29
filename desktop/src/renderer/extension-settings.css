@@ -7,7 +7,7 @@
   margin: 0;
 }
 .clew-extension-settings > header p {
-  color: var(--settings-row-muted);
+  color: var(--ui-muted);
   margin: 5px 0 0;
 }
 .clew-extension-tabs,
@@ -18,8 +18,8 @@
   width: fit-content;
   max-width: 100%;
   padding: 4px;
-  border: 1px solid var(--settings-row-line);
-  background: var(--settings-control-fill);
+  border: 1px solid var(--ui-subtle);
+  background: var(--ui-surface);
   border-radius: 10px;
 }
 .clew-extension-tabs button,
@@ -28,15 +28,15 @@
   background: none;
   border-radius: 6px;
   white-space: nowrap;
-  color: var(--settings-row-muted);
+  color: var(--ui-muted);
   padding: 6px 12px;
 }
 .clew-extension-tabs button[aria-selected="true"],
 .clew-plugin-filters button[aria-pressed="true"] {
-  color: var(--settings-row-ink);
-  background: var(--settings-page-fill);
+  color: var(--ui-primary);
+  background: var(--ui-raised);
   box-shadow: 0 1px 2px
-    color-mix(in srgb, var(--settings-row-ink) 15%, transparent);
+    color-mix(in srgb, var(--ui-primary) 15%, transparent);
 }
 .clew-plugin-toolbar,
 .clew-plugin-detail-top,
@@ -91,7 +91,7 @@
   font-weight: 575;
 }
 .clew-plugin-list-description {
-  color: var(--settings-row-muted);
+  color: var(--ui-muted);
   font: var(--desk-secondary-font);
 }
 .clew-plugin-row {
@@ -104,7 +104,7 @@
 }
 .clew-plugin-row:hover,
 .clew-plugin-row:focus-within {
-  background: var(--settings-hover-fill);
+  background: var(--ui-hover);
 }
 .clew-plugin-row .clew-plugin-title {
   flex-wrap: nowrap;
@@ -116,7 +116,7 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  color: var(--settings-row-muted);
+  color: var(--ui-muted);
   font-size: 11px;
   line-height: 1.3;
 }
@@ -133,8 +133,8 @@
   display: inline-grid;
   place-items: center;
   border-radius: 9px;
-  background: var(--settings-control-fill);
-  color: var(--settings-row-ink);
+  background: var(--ui-surface);
+  color: var(--ui-primary);
 }
 .clew-plugin-title {
   flex-wrap: wrap;
@@ -148,8 +148,8 @@
   gap: 5px;
   border-radius: 999px;
   padding: 3px 7px;
-  color: var(--settings-row-muted);
-  background: var(--settings-control-fill);
+  color: var(--ui-muted);
+  background: var(--ui-surface);
   font-size: 11px;
   line-height: 1.15;
 }
@@ -198,14 +198,14 @@
   cursor: pointer;
 }
 .clew-plugin-update-badge:hover:not(:disabled) {
-  background: var(--settings-hover-fill);
+  background: var(--ui-hover);
 }
 .clew-plugin-catalog-card:hover:not(:disabled),
 .clew-plugin-catalog-card:focus-within {
-  background: var(--settings-hover-fill);
+  background: var(--ui-hover);
 }
 .clew-plugin-muted {
-  color: var(--settings-row-muted);
+  color: var(--ui-muted);
 }
 .clew-plugin-action-trigger,
 .clew-plugin-catalog-add {
@@ -217,13 +217,13 @@
   border: 0;
   background: transparent;
   border-radius: var(--desk-radius);
-  color: var(--settings-row-muted);
+  color: var(--ui-muted);
 }
 .clew-plugin-action-trigger:hover:not(:disabled),
 .clew-plugin-action-trigger[aria-expanded="true"],
 .clew-plugin-catalog-card:hover:not(:disabled) .clew-plugin-catalog-add {
-  background: var(--settings-selected-fill);
-  color: var(--settings-row-ink);
+  background: var(--ui-active);
+  color: var(--ui-primary);
 }
 .clew-plugin-action-trigger-label {
   display: inline-flex;
@@ -236,9 +236,9 @@
   position: fixed;
   z-index: 20;
   padding: var(--desk-4);
-  background: var(--settings-page-fill);
-  color: var(--settings-row-ink);
-  border: 1px solid var(--settings-row-line);
+  background: var(--ui-raised);
+  color: var(--ui-primary);
+  border: 1px solid var(--ui-subtle);
   border-radius: 12px;
   box-shadow: var(--shadow-float);
 }
@@ -255,13 +255,13 @@
 }
 .clew-plugin-action-menu button:focus,
 .clew-plugin-action-menu button:hover:not(:disabled) {
-  background: var(--settings-hover-fill);
+  background: var(--ui-hover);
 }
 .clew-plugin-action-menu button:disabled {
   opacity: 0.55;
 }
 .clew-plugin-menu-danger [role="separator"] {
-  border-top: 1px solid var(--settings-row-line);
+  border-top: 1px solid var(--ui-subtle);
   margin: var(--desk-4) var(--desk-4);
 }
 .clew-plugin-menu-danger button {
@@ -409,8 +409,8 @@
   border-radius: 50%;
   width: var(--desk-24);
   height: var(--desk-24);
-  color: var(--settings-row-muted);
-  background: var(--settings-control-fill);
+  color: var(--ui-muted);
+  background: var(--ui-surface);
   font: var(--desk-secondary-font);
   font-weight: 600;
 }
@@ -448,7 +448,7 @@
   padding: var(--desk-4) var(--desk-8);
   overflow-wrap: anywhere;
   border-radius: var(--desk-radius);
-  background: var(--settings-control-fill);
+  background: var(--ui-surface);
 }
 .clew-plugin-guide-command code {
   min-width: 0;
@@ -488,7 +488,7 @@
   gap: var(--desk-8);
 }
 .clew-plugin-external-fact dt {
-  color: var(--settings-row-muted);
+  color: var(--ui-muted);
 }
 .clew-plugin-external-fact dd {
   display: grid;
@@ -497,7 +497,7 @@
   user-select: text;
 }
 .clew-plugin-external-fact + .clew-plugin-external-fact {
-  border-top: 1px solid var(--settings-row-line);
+  border-top: 1px solid var(--ui-subtle);
   padding-top: var(--desk-8);
 }
 .clew-plugin-external-input,
@@ -508,9 +508,9 @@
 .clew-plugin-external-url input {
   min-width: 0;
   padding: var(--desk-8);
-  border: 1px solid var(--settings-row-line);
-  background: var(--settings-page-fill);
-  color: var(--settings-row-ink);
+  border: 1px solid var(--ui-subtle);
+  background: var(--ui-raised);
+  color: var(--ui-primary);
   border-radius: var(--desk-radius);
 }
 .clew-plugin-external-empty {
@@ -533,7 +533,7 @@
   overflow-wrap: anywhere;
 }
 .clew-plugin-external-tools small {
-  color: var(--settings-row-muted);
+  color: var(--ui-muted);
 }
 .clew-plugin-tool-tokens {
   list-style: none;
@@ -559,7 +559,7 @@
   margin-top: var(--desk-4);
 }
 .clew-plugin-portable-diff small {
-  color: var(--settings-row-muted);
+  color: var(--ui-muted);
 }
 
 .clew-plugin-external-fact summary {
@@ -570,7 +570,7 @@
 .clew-plugin-full-origin {
   display: block;
   margin-top: var(--desk-4);
-  color: var(--settings-row-muted);
+  color: var(--ui-muted);
 }
 
 /* Commit actions share one visual weight across plugin details and review flows. */
@@ -609,9 +609,9 @@
     .clew-plugin-external-panes
   )
   .cba-settings-primary:disabled {
-  border-color: var(--settings-row-line);
-  background: var(--settings-control-fill);
-  color: var(--settings-row-muted);
+  border-color: var(--ui-subtle);
+  background: var(--ui-surface);
+  color: var(--ui-muted);
   cursor: default;
 }
 .cba-settings-page
@@ -626,7 +626,7 @@
   cursor: progress;
 }
 .clew-plugin-inline-result {
-  color: var(--settings-row-muted);
+  color: var(--ui-muted);
   margin-block: var(--desk-4) 0;
 }
 .clew-plugin-inline-result.warning {
@@ -657,10 +657,10 @@
   gap: var(--desk-8);
   align-items: center;
   padding: var(--desk-12);
-  color: var(--settings-row-muted);
+  color: var(--ui-muted);
 }
 .clew-plugin-list-empty p {
-  color: var(--settings-row-ink);
+  color: var(--ui-primary);
   font-weight: 600;
 }
 .clew-plugin-list-receipt {
@@ -694,7 +694,7 @@
 .clew-skills-settings .ext-notice {
   margin: 0;
   opacity: 1;
-  color: var(--settings-row-muted);
+  color: var(--ui-muted);
   font: var(--desk-secondary-font);
 }
 .clew-skills-settings .ext-notice.ext-warning {
@@ -726,8 +726,8 @@
 .clew-skills-settings .clew-skill-tags > span {
   padding: 2px var(--desk-8);
   border-radius: var(--desk-radius);
-  background: var(--settings-control-fill);
-  color: var(--settings-row-muted);
+  background: var(--ui-surface);
+  color: var(--ui-muted);
   font: var(--desk-secondary-font);
 }
 .clew-skills-settings .clew-skill-action {
@@ -775,7 +775,7 @@
 }
 
 .clew-plugin-technical {
-  color: var(--settings-row-muted);
+  color: var(--ui-muted);
   font: var(--desk-secondary-font);
 }
 

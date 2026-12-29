@@ -28,7 +28,7 @@ import { markdown } from "@codemirror/lang-markdown";
 import { GFM } from "@lezer/markdown";
 import { tags } from "@lezer/highlight";
 import { useI18n } from "./i18n";
-import "./markdown-rules-editor.css";
+import { Button } from "./ui";
 
 function selectionIntersects(
   state: EditorState,
@@ -228,9 +228,7 @@ function buildLivePreviewDecorations(state: EditorState): DecorationSet {
         );
         if (!selectionIntersects(state, from, to)) {
           node.node.getChildren("EmphasisMark").forEach((mark) => {
-            decorations.push(
-              Decoration.replace({}).range(mark.from, mark.to),
-            );
+            decorations.push(Decoration.replace({}).range(mark.from, mark.to));
           });
         }
         return;
@@ -242,9 +240,7 @@ function buildLivePreviewDecorations(state: EditorState): DecorationSet {
         );
         if (!selectionIntersects(state, from, to)) {
           node.node.getChildren("EmphasisMark").forEach((mark) => {
-            decorations.push(
-              Decoration.replace({}).range(mark.from, mark.to),
-            );
+            decorations.push(Decoration.replace({}).range(mark.from, mark.to));
           });
         }
         return;
@@ -256,9 +252,7 @@ function buildLivePreviewDecorations(state: EditorState): DecorationSet {
         );
         if (!selectionIntersects(state, from, to)) {
           node.node.getChildren("StrikethroughMark").forEach((mark) => {
-            decorations.push(
-              Decoration.replace({}).range(mark.from, mark.to),
-            );
+            decorations.push(Decoration.replace({}).range(mark.from, mark.to));
           });
         }
         return;
@@ -270,9 +264,7 @@ function buildLivePreviewDecorations(state: EditorState): DecorationSet {
         );
         if (!selectionIntersects(state, from, to)) {
           node.node.getChildren("CodeMark").forEach((mark) => {
-            decorations.push(
-              Decoration.replace({}).range(mark.from, mark.to),
-            );
+            decorations.push(Decoration.replace({}).range(mark.from, mark.to));
           });
         }
         return;
@@ -358,21 +350,21 @@ const livePreviewField = StateField.define<DecorationSet>({
 });
 
 const markdownHighlightStyle = HighlightStyle.define([
-  { tag: tags.heading, fontWeight: "650", color: "var(--settings-row-ink)" },
+  { tag: tags.heading, fontWeight: "650", color: "var(--ui-primary)" },
   { tag: tags.strong, fontWeight: "650" },
   { tag: tags.emphasis, fontStyle: "italic" },
   { tag: tags.strikethrough, textDecoration: "line-through" },
   {
     tag: tags.monospace,
-    fontFamily: "var(--mono, monospace)",
-    color: "var(--settings-row-ink)",
+    fontFamily: "var(--ui-font-mono)",
+    color: "var(--ui-primary)",
   },
   {
     tag: [tags.processingInstruction, tags.punctuation, tags.meta],
-    color: "var(--settings-row-muted)",
+    color: "var(--ui-muted)",
   },
-  { tag: tags.comment, color: "var(--settings-row-muted)" },
-  { tag: tags.link, color: "var(--accent-text, var(--settings-row-ink))" },
+  { tag: tags.comment, color: "var(--ui-muted)" },
+  { tag: tags.link, color: "var(--ui-accent)" },
 ]);
 
 function toggleWrap(view: EditorView, marker: string): boolean {
@@ -593,62 +585,101 @@ export function MarkdownRulesEditor({
 
   return (
     <div
-      className="cba-md-editor-shell"
+      className="cba-md-editor-shell relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[8px] border border-solid border-subtle bg-surface transition-colors duration-[120ms] focus-within:border-focus focus-within:ring-1 focus-within:ring-focus group/editor"
       data-mode={mode}
       data-disabled={disabled ? "true" : "false"}
     >
       {hasSelection && !disabled && (
         <div
-          className="cba-md-format-bar"
+          className="cba-md-format-bar flex shrink-0 items-center gap-0.5 border-0 border-b border-solid border-subtle bg-canvas px-2 py-[5px]"
           role="toolbar"
-          aria-label={t("Markdown 格式", "Markdown formatting", "Markdown 格式")}
+          aria-label={t(
+            "Markdown 格式",
+            "Markdown formatting",
+            "Markdown 格式",
+          )}
           onMouseDown={(e) => e.preventDefault()}
         >
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
+            className="h-6 min-w-7 rounded-[5px] border-0 px-[7px] text-xs leading-none text-muted hover:text-primary"
             title={t("标题", "Heading", "標題")}
             onClick={() => runFormat((v) => toggleLinePrefix(v, "## "))}
           >
             H2
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
+            className="h-6 min-w-7 rounded-[5px] border-0 px-[7px] text-xs leading-none text-muted hover:text-primary"
             title={t("加粗 (Ctrl+B)", "Bold (Ctrl+B)", "粗體 (Ctrl+B)")}
             onClick={() => runFormat((v) => toggleWrap(v, "**"))}
           >
             <strong>B</strong>
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
+            className="h-6 min-w-7 rounded-[5px] border-0 px-[7px] text-xs leading-none text-muted hover:text-primary"
             title={t("斜体 (Ctrl+I)", "Italic (Ctrl+I)", "斜體 (Ctrl+I)")}
             onClick={() => runFormat((v) => toggleWrap(v, "*"))}
           >
             <em>I</em>
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            title={t("行内代码 (Ctrl+`)", "Inline code (Ctrl+`)", "行內程式碼 (Ctrl+`)")}
+            variant="ghost"
+            size="sm"
+            className="h-6 min-w-7 rounded-[5px] border-0 px-[7px] text-xs leading-none text-muted hover:text-primary"
+            title={t(
+              "行内代码 (Ctrl+`)",
+              "Inline code (Ctrl+`)",
+              "行內程式碼 (Ctrl+`)",
+            )}
             onClick={() => runFormat((v) => toggleWrap(v, "`"))}
           >
             {"</>"}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
+            className="h-6 min-w-7 rounded-[5px] border-0 px-[7px] text-xs leading-none text-muted hover:text-primary"
             title={t("无序列表", "Bullet list", "項目符號清單")}
             onClick={() => runFormat((v) => toggleLinePrefix(v, "- "))}
           >
             •
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
+            className="h-6 min-w-7 rounded-[5px] border-0 px-[7px] text-xs leading-none text-muted hover:text-primary"
             title={t("引用", "Blockquote", "引用")}
             onClick={() => runFormat((v) => toggleLinePrefix(v, "> "))}
           >
             “
-          </button>
+          </Button>
         </div>
       )}
-      <div className="cba-md-editor-host" ref={hostRef} />
+      <div
+        className="cba-md-editor-host min-h-0 min-w-0 flex-1 [&_.cm-editor]:h-full [&_.cm-editor]:min-h-0 [&_.cm-editor]:max-h-none [&_.cm-editor]:bg-transparent [&_.cm-editor]:font-sans [&_.cm-editor]:text-base [&_.cm-editor]:text-primary ui-scaled:[&_.cm-editor]:text-[length:var(--desktop-ui-font)] [.cba-md-editor-shell[data-mode=source]_&_.cm-editor]:font-mono [.cba-md-editor-shell[data-mode=source]_&_.cm-editor]:text-sm code-scaled:[.cba-md-editor-shell[data-mode=source]_&_.cm-editor]:text-[length:var(--desktop-code-font)]
+        [&_.cm-scroller]:overflow-auto [&_.cm-scroller]:px-4 [&_.cm-scroller]:py-3.5 [&_.cm-scroller]:leading-[1.65] [&_.cm-scroller]:[font-family:inherit] [&_.cm-scroller]:[scrollbar-width:thin] [&_.cm-focused]:outline-none [&_.cm-content]:p-0 [&_.cm-content]:caret-primary [&_.cm-line]:px-0 [&_.cm-line]:py-px [&_.cm-placeholder]:text-muted [&_.cm-placeholder]:opacity-80
+        [&_.cm-md-h]:pt-2 [&_.cm-md-h]:pb-[3px] [&_.cm-md-h]:font-[650] [&_.cm-md-h]:leading-[1.35] [&_.cm-md-h1]:text-[1.45em] [&_.cm-md-h2]:text-[1.25em] [&_.cm-md-h3]:text-[1.1em] [&_.cm-md-strong]:font-[650] [&_.cm-md-em]:italic [&_.cm-md-strike]:line-through [&_.cm-md-strike]:opacity-70
+        [&_.cm-md-inline-code]:rounded-[4px] [&_.cm-md-inline-code]:bg-active [&_.cm-md-inline-code]:px-[5px] [&_.cm-md-inline-code]:py-px [&_.cm-md-inline-code]:font-mono [&_.cm-md-inline-code]:text-[0.9em]
+        [&_.cm-md-bullet]:inline-block [&_.cm-md-bullet]:w-[1em] [&_.cm-md-bullet]:font-semibold [&_.cm-md-bullet]:text-muted
+        [&_.cm-md-quote-line]:border-0 [&_.cm-md-quote-line]:border-s-[3px] [&_.cm-md-quote-line]:border-solid [&_.cm-md-quote-line]:border-subtle [&_.cm-md-quote-line]:ps-3 [&_.cm-md-quote-line]:text-muted
+        [&_.cm-md-codeblock-line]:bg-active/50 [&_.cm-md-codeblock-line]:px-2.5 [&_.cm-md-codeblock-line]:font-mono [&_.cm-md-codeblock-line]:text-[12.5px] code-scaled:[&_.cm-md-codeblock-line]:text-[length:var(--desktop-code-font)]
+        [&_.cm-md-comment]:font-mono [&_.cm-md-comment]:text-[0.88em] [&_.cm-md-comment]:text-muted [&_.cm-md-hr]:my-2.5 [&_.cm-md-hr]:h-px [&_.cm-md-hr]:bg-subtle
+        [&_.cm-md-table-wrap]:my-2 [&_.cm-md-table-wrap]:cursor-text [&_.cm-md-table-wrap]:overflow-x-auto [&_.cm-md-table]:w-full [&_.cm-md-table]:border-collapse [&_.cm-md-table]:text-sm
+        [&_.cm-md-table_:is(th,td)]:border-0 [&_.cm-md-table_:is(th,td)]:border-b [&_.cm-md-table_:is(th,td)]:border-solid [&_.cm-md-table_:is(th,td)]:border-subtle [&_.cm-md-table_:is(th,td)]:px-2.5 [&_.cm-md-table_:is(th,td)]:py-[7px] [&_.cm-md-table_:is(th,td)]:text-left [&_.cm-md-table_:is(th,td)]:align-top
+        [&_.cm-md-table_th]:border-b-[1.5px] [&_.cm-md-table_th]:font-semibold [&_.cm-md-table_th]:text-primary [&_.cm-md-table_code]:rounded-[4px] [&_.cm-md-table_code]:bg-active [&_.cm-md-table_code]:px-1 [&_.cm-md-table_code]:py-px [&_.cm-md-table_code]:font-mono [&_.cm-md-table_code]:text-[0.9em]"
+        ref={hostRef}
+      />
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { workbenchLayout } from "./workbench-layout";
-import { IconButton } from "./ui";
+import { Button, IconButton } from "./ui";
 import { windowsPathSpelling } from "../path-spelling";
 import { canClaimPeerThread } from "./peer-thread-admission.ts";
 import { ForkDialog } from "./ConversationFork";
@@ -169,7 +169,7 @@ const notificationNavigationBlockers = [
   '[data-find-open="true"]',
   ".ext-candidate-card",
   ".review-note",
-  ".approval-card-details[open]",
+  '.approval-card-details[data-state="open"]',
   '[data-testid="composer-add"][aria-busy="true"]',
 ].join(",");
 const cssTheme = (theme: ShellUI["theme"]) => {
@@ -3624,7 +3624,7 @@ export function App() {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["open", "data-find-open", "aria-busy"],
+      attributeFilter: ["open", "data-state", "data-find-open", "aria-busy"],
     });
     document.addEventListener("compositionend", schedule);
     document.addEventListener("focusout", schedule);
@@ -3711,6 +3711,7 @@ export function App() {
     <div
       className={
         workbenchLayout +
+        " data-[settings-background=true]:invisible" +
         (nav ? " nav-on" : "") +
         (rightOpen && !rightModal && !rightExpanded ? " review-on" : "")
       }
@@ -4443,17 +4444,17 @@ export function App() {
           )}
           close={() => setArchiveConfirmation(null)}
         >
-          <footer className="nav-meta-actions">
-            <button
+          <footer className="nav-meta-actions flex flex-wrap items-center justify-end gap-2">
+            <Button
               type="button"
               data-dialog-focus
               onClick={() => setArchiveConfirmation(null)}
             >
               {tr("取消")}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="primary"
+              variant="primary"
               onClick={() => {
                 const { projectId, threadId } = archiveConfirmation;
                 setArchiveConfirmation(null);
@@ -4466,7 +4467,7 @@ export function App() {
               }}
             >
               {tr("停止并归档")}
-            </button>
+            </Button>
           </footer>
         </Dialog>
       )}
