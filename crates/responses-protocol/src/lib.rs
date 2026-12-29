@@ -8,6 +8,8 @@
 mod failure;
 mod mode;
 mod session;
+mod wire_json;
+pub use wire_json::parse_wire_json;
 pub use failure::ServiceFailure;
 pub use mode::{Mode, validate_complete_response};
 pub use session::{ContentPreview, ProcessPreview, Session};
@@ -19,5 +21,8 @@ pub enum Error {
     IncompleteToolIdentity(&'static str),
     MalformedToolArguments(&'static str),
     MissingTerminal,
+    DuplicateToolCallId,
+    Refusal,
+    InputOverflow,
     ServiceFailure(ServiceFailure),
 }

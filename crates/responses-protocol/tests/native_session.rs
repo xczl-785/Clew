@@ -105,9 +105,9 @@ fn finalized_item_mismatch_identifies_only_known_fields_without_values() {
             "encrypted_content",
         ),
         (
-            json!({"type":"message","id":"m","role":"assistant","content":[{"type":"output_text","text":"private-before"}]}),
-            json!({"type":"message","id":"m","role":"assistant","phase":null,"content":[{"type":"output_text","text":"private-before"}]}),
-            "phase_presence",
+            json!({"type":"message","id":"m","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"private-before"}]}),
+            json!({"type":"message","id":"m","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"private-before"}]}),
+            "phase_value",
         ),
         (
             json!({"type":"message","id":"m","role":"assistant","content":[{"type":"output_text","text":"private-before"}]}),

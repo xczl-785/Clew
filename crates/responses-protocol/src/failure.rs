@@ -43,11 +43,18 @@ impl ServiceFailure {
             .then(|| error["type"].as_str().filter(|kind| !kind.is_empty()))
             .flatten();
         let codes = [code, error_type];
-        if codes
-            .iter()
-            .flatten()
-            .any(|code| matches!(*code, "insufficient_quota" | "billing_hard_limit_reached"))
-        {
+        if codes.iter().flatten().any(|code| {
+            matches!(
+                *code,
+                "insufficient_quota"
+                    | "billing_hard_limit_reached"
+                    | "credit_balance_exhausted"
+                    | "organization_spend_limit_exceeded"
+                    | "project_spend_limit_exceeded"
+                    | "api_key_spend_limit_exceeded"
+                    | "organization_usage_limit_exceeded"
+            )
+        }) {
             return Some(Self::QuotaExhausted);
         }
         if codes.iter().flatten().any(|code| {
@@ -71,5 +78,24 @@ impl ServiceFailure {
                 .as_str()
                 .is_some_and(|message| !message.is_empty()))
         .then_some(Self::Unknown)
+    }
+}
+
+#[test]
+fn permanent_quotas_override_a_generic_rate_limit() {
+    for code in [
+        "insufficient_quota",
+        "billing_hard_limit_reached",
+        "credit_balance_exhausted",
+        "organization_spend_limit_exceeded",
+        "project_spend_limit_exceeded",
+        "api_key_spend_limit_exceeded",
+        "organization_usage_limit_exceeded",
+    ] {
+        let failure = serde_json::json!({"code":"rate_limit_exceeded","type":code});
+        assert_eq!(
+            ServiceFailure::from_error_object(&failure),
+            Some(ServiceFailure::QuotaExhausted)
+        );
     }
 }

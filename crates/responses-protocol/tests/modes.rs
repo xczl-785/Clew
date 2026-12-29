@@ -38,18 +38,18 @@ fn empty_terminal_is_reconstructed_only_in_native_mode() {
     assert_eq!(run(Mode::Native, &data).unwrap()["output"], json!([call()]));
 }
 #[test]
-fn native_reasoning_and_queued_events_never_enable_off_thinking() {
-    let reasoning =
-        json!({"type":"reasoning","id":"reason","summary":[],"encrypted_content":"opaque"});
-    for data in [
-        vec![terminal(json!([reasoning]))],
-        vec![
-            json!({"type":"response.queued","response":{"id":"reply"}}),
-            terminal(json!([call()])),
-        ],
-    ] {
-        assert!(run(Mode::ResponsesOff, &data).is_err());
-        assert!(run(Mode::Native, &data).is_ok());
+fn queued_is_transport_status_and_does_not_enable_reasoning() {
+    let reasoning = [terminal(
+        json!([{"type":"reasoning","id":"reason","summary":[],"encrypted_content":"opaque"}]),
+    )];
+    assert!(run(Mode::ResponsesOff, &reasoning).is_err());
+    assert!(run(Mode::Native, &reasoning).is_ok());
+    let queued = [
+        json!({"type":"response.queued","response":{"id":"reply"}}),
+        terminal(json!([call()])),
+    ];
+    for mode in [Mode::Native, Mode::ResponsesOff] {
+        assert!(run(mode, &queued).is_ok());
     }
 }
 
@@ -140,4 +140,242 @@ fn no_stream_mode_accepts_a_success_envelope_with_failure_details() {
             assert!(!format!("{error:?}").contains("private-failure-details"));
         }
     }
+}
+
+fn message(phase: &str) -> Value {
+    json!({"type":"message","role":"assistant","id":"m","phase":phase,"content":[{"type":"output_text","text":"A"}]})
+}
+
+fn start(item: Value) -> Value {
+    json!({"type":"response.output_item.added","output_index":0,"item":item})
+}
+
+fn done(item: Value) -> Value {
+    json!({"type":"response.output_item.done","output_index":0,"item":item})
+}
+
+#[test]
+fn initial_phase_is_provisional_but_two_finalized_phases_must_agree() {
+    for mode in [Mode::Native, Mode::ResponsesOff] {
+        for (early, confirmed) in [
+            ("commentary", "final_answer"),
+            ("final_answer", "commentary"),
+            ("final_answer", "partial_answer"),
+        ] {
+            let initial = start(message(early));
+            let mut final_item = message(confirmed);
+            let finished = done(final_item.clone());
+            final_item["content"][0]["annotations"] = json!([]);
+            final_item["content"][0]["logprobs"] = json!([]);
+            let mut session = Session::new(mode);
+            for frame in [initial.clone(), finished.clone()] {
+                session.push(&frame.to_string()).unwrap();
+            }
+            let expected = if confirmed == "final_answer" { "A" } else { "" };
+            assert_eq!(
+                session.content_preview(),
+                responses_protocol::ContentPreview::Text(expected.to_owned())
+            );
+            assert_eq!(
+                session.process_preview().is_empty(),
+                confirmed == "final_answer"
+            );
+            let value = session
+                .push(&terminal(json!([final_item])).to_string())
+                .unwrap()
+                .unwrap();
+            assert_eq!(value["output"][0], final_item);
+            assert_eq!(
+                session.content_preview(),
+                responses_protocol::ContentPreview::Text(expected.to_owned())
+            );
+            assert_eq!(
+                session.process_preview().is_empty(),
+                confirmed == "final_answer"
+            );
+
+            // A terminal is independent only if it actually carries these items.
+            let tool = json!({"type":"response.output_item.done","output_index":1,"item":call()});
+            assert!(
+                run(
+                    mode,
+                    &[
+                        initial.clone(),
+                        finished.clone(),
+                        tool.clone(),
+                        terminal(json!([]))
+                    ]
+                )
+                .is_err()
+            );
+            assert!(
+                run(
+                    mode,
+                    &[
+                        initial.clone(),
+                        finished.clone(),
+                        tool,
+                        terminal(json!([final_item, call()]))
+                    ]
+                )
+                .is_ok()
+            );
+            assert!(run(mode, &[finished, terminal(json!([message(early), call()]))]).is_err());
+        }
+    }
+}
+
+#[test]
+fn omitted_phase_and_null_never_erase_a_known_phase() {
+    for mode in [Mode::Native, Mode::ResponsesOff] {
+        let mut absent = message("final_answer");
+        absent.as_object_mut().unwrap().remove("phase");
+        let mut explicit_null = absent.clone();
+        explicit_null["phase"] = Value::Null;
+        for item in [absent.clone(), explicit_null.clone()] {
+            for (initial, finished, last, phase) in [
+                (
+                    message("commentary"),
+                    item.clone(),
+                    absent.clone(),
+                    "commentary",
+                ),
+                (
+                    message("commentary"),
+                    item.clone(),
+                    message("final_answer"),
+                    "final_answer",
+                ),
+                (
+                    message("commentary"),
+                    message("final_answer"),
+                    item.clone(),
+                    "final_answer",
+                ),
+            ] {
+                let reply = run(
+                    mode,
+                    &[start(initial), done(finished), terminal(json!([last]))],
+                )
+                .unwrap();
+                assert_eq!(reply["output"][0]["phase"], phase);
+            }
+        }
+        assert_eq!(
+            run(mode, &[done(absent), terminal(json!([explicit_null]))]).unwrap()["output"][0],
+            explicit_null
+        );
+    }
+}
+
+#[test]
+fn refusal_or_contradictory_presentation_never_arms_a_tool_batch() {
+    for mode in [Mode::Native, Mode::ResponsesOff] {
+        let mut refused = message("final_answer");
+        refused["content"] = json!([{"type":"refusal","refusal":"private"}]);
+        let text = message("final_answer");
+        assert!(matches!(
+            run(mode, &[terminal(json!([refused, call()]))]),
+            Err(responses_protocol::Error::Refusal)
+        ));
+        for early in [
+            start(refused.clone()),
+            done(refused.clone()),
+            json!({"type":"response.refusal.delta","output_index":0,"content_index":0,"item_id":"m","delta":"private"}),
+            json!({"type":"response.content_part.added","output_index":0,"content_index":0,"item_id":"m","part":{"refusal":"private"}}),
+            json!({"type":"response.content_part.done","output_index":0,"content_index":0,"item_id":"m","part":{"type":"output_text","text":"private"}}),
+        ] {
+            let error = run(mode, &[early, terminal(json!([text, call()]))]).unwrap_err();
+            assert!(!format!("{error:?}").contains("private"));
+        }
+    }
+}
+
+#[test]
+fn reject_ambiguous_calls_but_accept_equivalent_local_namespaces() {
+    for mode in [Mode::Native, Mode::ResponsesOff] {
+        let item = call();
+        for key in ["name", "id", "namespace", "call_id"] {
+            let mut bad = item.clone();
+            bad[key] = json!("other");
+            for event in [start(bad.clone()), done(bad)] {
+                assert!(
+                    run(mode, &[event, terminal(json!([item]))]).is_err(),
+                    "{mode:?} {key}"
+                );
+            }
+        }
+        let mut explicit = item.clone();
+        explicit["namespace"] = json!("functions");
+        for (before, after) in [(item.clone(), explicit.clone()), (explicit, item.clone())] {
+            assert_eq!(
+                run(mode, &[done(before), terminal(json!([after]))]).unwrap()["output"][0],
+                after
+            );
+        }
+        let mut id_conflict = start(item.clone());
+        id_conflict["item_id"] = json!("other");
+        assert!(run(mode, &[id_conflict, terminal(json!([item]))]).is_err());
+        assert!(
+            run(
+                mode,
+                &[
+                    done(item.clone()),
+                    start(item.clone()),
+                    terminal(json!([item]))
+                ]
+            )
+            .is_err()
+        );
+        let mut args = item.clone();
+        args["arguments"] = json!(r#"{"id":1,"\u0069d":2}"#);
+        assert!(matches!(
+            run(mode, &[terminal(json!([args]))]),
+            Err(responses_protocol::Error::MalformedToolArguments(_))
+        ));
+        assert!(
+            Session::new(mode)
+                .push(r#"{"type":"response.queued","type":"response.in_progress"}"#)
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn overflow_requires_matching_identity_and_no_generation_or_metering() {
+    let failure = json!({"type":"response.failed","response":{"id":"reply","status":"failed","error":{"code":"context_length_exceeded"}}});
+    let shell = start(json!({"type":"message","id":"m","role":"assistant","content":[]}));
+    for mode in [Mode::Native, Mode::ResponsesOff] {
+        assert!(matches!(
+            run(mode, &[shell.clone(), failure.clone()]),
+            Err(responses_protocol::Error::InputOverflow)
+        ));
+        for first in [
+            start(call()),
+            start(message("commentary")),
+            json!({"type":"response.queued","response":{"id":"other"}}),
+            json!({"type":"response.output_text.delta","output_index":0,"item_id":"m","content_index":0,"delta":"abc"}),
+        ] {
+            let result = run(mode, &[first, failure.clone()]);
+            assert!(
+                result.is_err() && !matches!(result, Err(responses_protocol::Error::InputOverflow))
+            );
+        }
+        let mut measured = failure.clone();
+        measured["response"]["usage"] = json!({"output_tokens_details":{"reasoning_tokens":1}});
+        assert!(!matches!(
+            run(mode, &[measured]),
+            Err(responses_protocol::Error::InputOverflow)
+        ));
+    }
+    assert!(matches!(
+        run(
+            Mode::Native,
+            &[
+                start(json!({"type":"reasoning","id":"r","encrypted_content":"opaque"})),
+                failure
+            ]
+        ),
+        Err(responses_protocol::Error::ServiceFailure(_))
+    ));
 }

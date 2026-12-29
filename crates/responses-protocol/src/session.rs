@@ -15,10 +15,25 @@ struct PartialItem {
     text: BTreeMap<u64, String>,
     done_text: BTreeMap<u64, String>,
     item_id: Option<String>,
+    refused: bool,
+    text_finalized: std::collections::BTreeSet<u64>,
     summary: BTreeMap<u64, String>,
     done_summary: BTreeMap<u64, String>,
     reasoning: BTreeMap<u64, String>,
     done_reasoning: BTreeMap<u64, String>,
+}
+
+fn progress(phase: Option<&str>) -> bool {
+    matches!(phase, Some("commentary" | "partial_answer"))
+}
+
+impl PartialItem {
+    fn phase(&self) -> Option<&str> {
+        self.done
+            .as_ref()
+            .and_then(|v| v["phase"].as_str())
+            .or_else(|| self.item.as_ref().and_then(|v| v["phase"].as_str()))
+    }
 }
 
 /// Display-only projection; it grants no authority to execute tools or commit an answer.
@@ -40,6 +55,7 @@ pub struct Session {
     items: BTreeMap<u64, PartialItem>,
     response_id: Option<String>,
     completed: bool,
+    generated: bool,
     completed_preview: Option<ContentPreview>,
     completed_process_preview: Option<Vec<ProcessPreview>>,
 }
@@ -52,12 +68,10 @@ impl Session {
             .iter()
             .filter_map(|(output_index, partial)| {
                 let item = partial.done.as_ref().or(partial.item.as_ref());
-                let commentary = partial
-                    .item
-                    .iter()
-                    .chain(partial.done.iter())
-                    .any(|item| item["type"] == "message" && item["phase"] == "commentary");
-                if !commentary || item.is_none_or(|item| item["role"] != "assistant") {
+                if !progress(partial.phase())
+                    || item
+                        .is_none_or(|item| item["role"] != "assistant" || item["type"] != "message")
+                {
                     return None;
                 }
                 let mut parts = BTreeMap::new();
@@ -92,6 +106,7 @@ impl Session {
             items: BTreeMap::new(),
             response_id: None,
             completed: false,
+            generated: false,
             completed_preview: None,
             completed_process_preview: None,
         }
@@ -101,46 +116,45 @@ impl Session {
             return Err(invalid("Responses event after completed response"));
         }
         let event: Value =
-            serde_json::from_str(data).map_err(|_| invalid("invalid Responses event JSON"))?;
+            crate::parse_wire_json(data).map_err(|_| invalid("invalid Responses event JSON"))?;
+        self.generated |= generated_output(&event);
+        if matches!(
+            event["type"].as_str(),
+            Some("response.failed" | "response.completed")
+        ) && let Some(id) = event["response"].get("id")
+        {
+            let id = id
+                .as_str()
+                .filter(|id| !id.trim().is_empty())
+                .ok_or_else(|| invalid("invalid Responses response identity"))?;
+            self.check_response_id(id)?;
+        }
         if let Some(failure) = ServiceFailure::from_stream_event(&event) {
-            if event["type"] == "response.failed"
-                && let Some(id) = event["response"].get("id")
+            if !matches!(
+                failure,
+                ServiceFailure::QuotaExhausted | ServiceFailure::Authentication
+            ) && !self.generated
+                && overflow(&event)
             {
-                let id = id
-                    .as_str()
-                    .filter(|id| !id.is_empty())
-                    .ok_or_else(|| invalid("invalid Responses failed response identity"))?;
-                self.check_response_id(id)?;
+                return Err(Error::InputOverflow);
             }
             return Err(Error::ServiceFailure(failure));
         }
-        let mut response = self.push_event(&event)?;
-        // Off providers may omit phase in their terminal snapshot. Preserve an
-        // explicit earlier commentary tag so adapters cannot promote it to final.
-        if self.mode == Mode::ResponsesOff
-            && let Some(output) = response
-                .as_mut()
-                .and_then(|value| value["output"].as_array_mut())
+        if !self.generated
+            && overflow(&event)
+            && (event["type"] == "response.error"
+                || (event["type"] == "response.completed"
+                    && event["response"]["status"] == "failed"))
         {
-            for (index, item) in output.iter_mut().enumerate() {
-                let known_commentary = self.items.get(&(index as u64)).is_some_and(|partial| {
-                    partial
-                        .item
-                        .iter()
-                        .chain(partial.done.iter())
-                        .any(|earlier| earlier["phase"] == "commentary")
-                });
-                if item["type"] == "message" && known_commentary {
-                    item["phase"] = Value::String("commentary".to_owned());
-                }
-            }
+            return Err(Error::InputOverflow);
         }
+        let response = self.push_event(&event)?;
         if response.is_some() {
             self.completed = true;
             self.completed_preview = response.as_ref().map(|response| {
                 preview_output(
                     response["output"].as_array().expect("validated output"),
-                    &self.items,
+                    self.mode,
                 )
             });
             self.completed_process_preview = response.as_ref().map(|response| {
@@ -149,7 +163,7 @@ impl Session {
                     .iter()
                     .enumerate()
                     .filter_map(|(index, item)| {
-                        if item["type"] != "message" || item["phase"] != "commentary" {
+                        if item["type"] != "message" || !progress(item["phase"].as_str()) {
                             return None;
                         }
                         let text = item["content"]
@@ -189,12 +203,7 @@ impl Session {
         let mut text = String::new();
         for partial in self.items.values() {
             let item = partial.done.as_ref().or(partial.item.as_ref());
-            if item.is_some_and(|item| item["type"] != "message" || item["phase"] == "commentary")
-                || partial
-                    .item
-                    .as_ref()
-                    .is_some_and(|item| item["phase"] == "commentary")
-            {
+            if item.is_some_and(|item| item["type"] != "message") || progress(partial.phase()) {
                 continue;
             }
             let mut parts = BTreeMap::new();
@@ -232,8 +241,6 @@ impl Session {
         let kind = event["type"]
             .as_str()
             .ok_or_else(|| invalid("Responses event lacks type"))?;
-        // The legacy Off dialect ignores presentation metadata and reasoning is
-        // unsupported even if a terminal would otherwise contain usable tools.
         if self.mode == Mode::ResponsesOff {
             if kind.starts_with("response.reasoning") {
                 return Err(invalid("reasoning state is unsupported in Responses-Off"));
@@ -241,7 +248,12 @@ impl Session {
             if matches!(
                 kind,
                 "response.content_part.added" | "response.content_part.done"
-            ) {
+            ) && event["item_id"].is_null()
+                && event["item"].is_null()
+                && !refusal(&event["part"])
+                && (event["output_index"].is_null() || event["content_index"].is_null())
+                && (kind.ends_with(".added") || event["part"]["text"].is_null())
+            {
                 return Ok(None);
             }
         }
@@ -257,41 +269,54 @@ impl Session {
             }
             return Ok(None);
         }
-        if self.mode == Mode::Native && event.get("output_index").is_some() {
+        if event.get("output_index").is_some() {
             let target = self.items.entry(index(event, "output_index")?).or_default();
-            let id = event
-                .get("item_id")
-                .or_else(|| event.get("item").and_then(|v| v.get("id")))
-                .and_then(Value::as_str)
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| {
-                    if kind.starts_with("response.function_call_arguments.")
-                        || event["item"]["type"] == "function_call"
-                    {
-                        Error::IncompleteToolIdentity(
-                            "native Responses event lacks tool item identity",
-                        )
-                    } else {
-                        invalid("native Responses event lacks output item identity")
-                    }
-                })?;
-            if target
-                .item_id
-                .as_deref()
-                .is_some_and(|previous| previous != id)
-            {
-                return Err(invalid(
-                    "native Responses stream changed output item identity",
-                ));
+            let explicit = event.get("item_id").filter(|v| !v.is_null());
+            let embedded = event["item"].get("id").filter(|v| !v.is_null());
+            if explicit.zip(embedded).is_some_and(|(a, b)| a != b) {
+                return Err(invalid("conflicting streamed item identities"));
             }
-            target.item_id = Some(id.to_owned());
+            let id = explicit.or(embedded);
+            if self.mode == Mode::Native || id.is_some() {
+                let id = id
+                    .and_then(Value::as_str)
+                    .filter(|v| !v.trim().is_empty())
+                    .ok_or_else(|| {
+                        if kind.starts_with("response.function_call_arguments.")
+                            || event["item"]["type"] == "function_call"
+                        {
+                            Error::IncompleteToolIdentity(
+                                "native Responses event lacks tool item identity",
+                            )
+                        } else {
+                            invalid("native Responses event lacks output item identity")
+                        }
+                    })?;
+                if target
+                    .item_id
+                    .as_deref()
+                    .is_some_and(|previous| previous != id)
+                {
+                    return Err(invalid(
+                        "native Responses stream changed output item identity",
+                    ));
+                }
+                target.item_id = Some(id.to_owned());
+            }
         }
         match kind {
-            "response.created" | "response.in_progress" | "response.queued"
-                if kind != "response.queued" || self.mode == Mode::Native =>
-            {
-                if let Some(id) = event["response"]["id"].as_str() {
-                    self.check_response_id(id)?;
+            "response.created" | "response.in_progress" | "response.queued" => {
+                if !event["response"].is_null() && !event["response"].is_object() {
+                    return Err(invalid("invalid Responses header"));
+                }
+                for id in [&event["response"]["id"], &event["response_id"]] {
+                    if !id.is_null() {
+                        self.check_response_id(
+                            id.as_str()
+                                .filter(|s| !s.trim().is_empty())
+                                .ok_or_else(|| invalid("invalid response identity"))?,
+                        )?;
+                    }
                 }
             }
             "response.output_item.added" => {
@@ -299,7 +324,7 @@ impl Session {
                 let item = &event["item"];
                 self.mode.check_item(item).map_err(Error::Invalid)?;
                 let target = self.items.entry(index).or_default();
-                if self.mode == Mode::Native && target.done.is_some() {
+                if target.done.is_some() {
                     return Err(invalid(
                         "native Responses item was reopened after completion",
                     ));
@@ -307,6 +332,9 @@ impl Session {
                 if target.item.is_some() {
                     return Err(invalid("duplicate output_item.added index"));
                 }
+                target.refused |= item["content"]
+                    .as_array()
+                    .is_some_and(|parts| parts.iter().any(refusal));
                 target.item = Some(item.clone());
             }
             "response.output_item.done" => {
@@ -326,6 +354,21 @@ impl Session {
                     .push_str(event["delta"].as_str().ok_or_else(|| {
                         Error::MalformedToolArguments("function arguments delta is not text")
                     })?);
+            }
+            "response.refusal.delta" | "response.refusal.done" => {
+                let _ = index(event, "content_index")?;
+                let value = if kind.ends_with(".delta") {
+                    &event["delta"]
+                } else {
+                    &event["refusal"]
+                };
+                if !value.is_string() {
+                    return Err(invalid("invalid refusal text"));
+                }
+                self.items
+                    .entry(index(event, "output_index")?)
+                    .or_default()
+                    .refused = true;
             }
             "response.output_text.delta" => {
                 let target = self.items.entry(index(event, "output_index")?).or_default();
@@ -355,19 +398,16 @@ impl Session {
             }
             "response.output_text.done" => {
                 let target = self.items.entry(index(event, "output_index")?).or_default();
-                if target
-                    .done_text
-                    .insert(
-                        index(event, "content_index")?,
-                        event["text"]
-                            .as_str()
-                            .ok_or_else(|| invalid("completed text is not text"))?
-                            .to_owned(),
-                    )
-                    .is_some()
+                let key = index(event, "content_index")?;
+                let text = event["text"]
+                    .as_str()
+                    .ok_or_else(|| invalid("completed text is not text"))?;
+                if !target.text_finalized.insert(key)
+                    || target.done_text.get(&key).is_some_and(|s| s != text)
                 {
-                    return Err(invalid("duplicate output text done"));
+                    return Err(invalid("duplicate or contradictory output text done"));
                 }
+                target.done_text.insert(key, text.to_owned());
             }
             "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
                 let target = self.items.entry(index(event, "output_index")?).or_default();
@@ -432,27 +472,45 @@ impl Session {
             "response.failed" | "response.incomplete" | "error" => {
                 return Err(invalid(format!("model service returned {kind}")));
             }
-            // These carry duplicate presentation/status metadata, not model history.
             "response.content_part.added" | "response.content_part.done" => {
                 let part = &event["part"];
-                if !matches!(
-                    part["type"].as_str(),
-                    Some("output_text" | "reasoning_text")
-                ) || !part["text"].is_string()
+                let off = self.mode == Mode::ResponsesOff;
+                if off
+                    && (part.is_null()
+                        || part.is_object()
+                            && part["type"].is_null()
+                            && part["text"].is_null()
+                            && part["refusal"].is_null())
                 {
-                    return Err(invalid("unsupported native Responses content part"));
+                    return Ok(None);
                 }
+                let key = index(event, "content_index")?;
+                let target = self.items.entry(index(event, "output_index")?).or_default();
+                if refusal(part) {
+                    if !part["refusal"].is_string()
+                        || !part["text"].is_null()
+                        || (!part["type"].is_null() && part["type"] != "refusal")
+                    {
+                        return Err(invalid("invalid refusal part"));
+                    }
+                    target.refused = true;
+                    return Ok(None);
+                }
+                let done = match part["type"].as_str() {
+                    Some("output_text") => &mut target.done_text,
+                    Some("reasoning_text") => &mut target.done_reasoning,
+                    None if off && part["type"].is_null() => &mut target.done_text,
+                    _ => return Err(invalid("unsupported Responses content part")),
+                };
+                if off && part["text"].is_null() {
+                    return Ok(None);
+                }
+                let text = part["text"]
+                    .as_str()
+                    .ok_or_else(|| invalid("invalid content text"))?;
                 if kind.ends_with(".done") {
-                    let target = self.items.entry(index(event, "output_index")?).or_default();
-                    let key = index(event, "content_index")?;
-                    let text = part["text"].as_str().unwrap();
-                    let done = if part["type"] == "output_text" {
-                        &mut target.done_text
-                    } else {
-                        &mut target.done_reasoning
-                    };
                     if done.get(&key).is_some_and(|previous| previous != text) {
-                        return Err(invalid("contradictory native Responses text finalization"));
+                        return Err(invalid("contradictory Responses text finalization"));
                     }
                     done.insert(key, text.to_owned());
                 }
@@ -481,7 +539,8 @@ impl Session {
         let output = response["output"]
             .as_array()
             .ok_or_else(|| invalid("completed response lacks output array"))?;
-        if self.mode == Mode::Native && output.is_empty() && !self.items.is_empty() {
+        let recovered = self.mode == Mode::Native && output.is_empty() && !self.items.is_empty();
+        if recovered {
             let mut collected = Vec::with_capacity(self.items.len());
             for (expected, (index, item)) in self.items.iter().enumerate() {
                 if *index != expected as u64 {
@@ -499,6 +558,8 @@ impl Session {
             .as_array_mut()
             .ok_or_else(|| invalid("completed response lacks complete output array"))?;
         self.mode.check_output(output).map_err(Error::Invalid)?;
+        let recovered_batch =
+            recovered && output.iter().any(|item| item["type"] == "function_call");
         for (index, partial) in &self.items {
             let item = usize::try_from(*index)
                 .ok()
@@ -510,6 +571,33 @@ impl Session {
                 .is_some_and(|id| item["id"] != id)
             {
                 return Err(invalid("completed native Responses item changed identity"));
+            }
+            if item["type"] == "message" {
+                let added = partial.item.as_ref().and_then(|i| i["phase"].as_str());
+                let done = partial.done.as_ref().and_then(|i| i["phase"].as_str());
+                let terminal = item["phase"].as_str();
+                if recovered_batch && added.zip(done).is_some_and(|(a, b)| a != b) {
+                    return Err(invalid(
+                        "phase revision requires independent terminal for recovered tool batch",
+                    ));
+                }
+                if done.zip(terminal).is_some_and(|(a, b)| a != b) {
+                    return Err(invalid(
+                        "completed output changed finalized native item: phase_value",
+                    ));
+                }
+                if terminal.is_none()
+                    && let Some(phase) = done.or(added)
+                {
+                    item["phase"] = Value::String(phase.to_owned());
+                }
+            }
+            if partial.refused
+                && !item["content"]
+                    .as_array()
+                    .is_some_and(|parts| parts.iter().any(refusal))
+            {
+                return Err(invalid("completed output contradicts streamed refusal"));
             }
             if let Some(added) = &partial.item {
                 self.mode.check_added(added, item).map_err(Error::Invalid)?;
@@ -607,31 +695,92 @@ impl Session {
                 }
             }
         }
+        crate::mode::check_sample(self.mode, output)?;
         Ok(response)
     }
 }
+
+fn refusal(part: &Value) -> bool {
+    part["type"] == "refusal" || !part["refusal"].is_null()
+}
+
+fn overflow(event: &Value) -> bool {
+    let detail = match event["type"].as_str() {
+        Some("response.failed" | "response.completed") => &event["response"]["error"],
+        Some("error" | "response.error") if !event["error"].is_null() => &event["error"],
+        Some("error" | "response.error") => event,
+        _ => return false,
+    };
+    matches!(
+        detail["code"].as_str(),
+        Some("context_length_exceeded" | "context_window_exceeded")
+    )
+}
+
+fn generated_output(event: &Value) -> bool {
+    fn nonempty(value: &Value) -> bool {
+        value.as_str().is_some_and(|text| !text.is_empty())
+    }
+    fn generated_part(part: &Value) -> bool {
+        ["text", "refusal", "encrypted_content"]
+            .iter()
+            .any(|field| nonempty(&part[*field]))
+    }
+    fn generated_item(item: &Value) -> bool {
+        match item["type"].as_str() {
+            Some("message" | "reasoning") => {
+                nonempty(&item["encrypted_content"])
+                    || ["summary", "content"].iter().any(|key| {
+                        item[*key]
+                            .as_array()
+                            .is_some_and(|parts| parts.iter().any(generated_part))
+                    })
+            }
+            _ => ["id", "call_id", "name", "arguments"]
+                .iter()
+                .any(|key| nonempty(&item[*key])),
+        }
+    }
+    let usage = event["response"]
+        .get("usage")
+        .filter(|v| !v.is_null())
+        .unwrap_or(&event["usage"]);
+    [
+        &usage["output_tokens"],
+        &usage["output_tokens_details"]["reasoning_tokens"],
+    ]
+    .iter()
+    .any(|v| v.as_u64().is_some_and(|n| n > 0))
+        || generated_item(&event["item"])
+        || generated_part(&event["part"])
+        || generated_part(event)
+        || nonempty(&event["delta"])
+        || nonempty(&event["arguments"])
+        || event["response"]["output"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(generated_item))
+}
+
 fn index(event: &Value, key: &str) -> Result<u64, Error> {
     event[key]
         .as_u64()
         .ok_or_else(|| invalid(format!("Responses event lacks {key}")))
 }
 
-fn preview_output(output: &[Value], partials: &BTreeMap<u64, PartialItem>) -> ContentPreview {
+fn preview_output(output: &[Value], mode: Mode) -> ContentPreview {
     if output.iter().any(|item| item["type"] == "function_call") {
         return ContentPreview::ToolCalls;
     }
+    let phased = mode == Mode::Native
+        && output
+            .iter()
+            .any(|item| item["type"] == "message" && item["phase"].is_string());
     let mut text = String::new();
-    for (index, item) in output.iter().enumerate() {
-        // Off terminal metadata may omit a phase known from earlier events.
-        // Keep that exclusion in the display projection without changing admission.
-        let known_commentary = partials.get(&(index as u64)).is_some_and(|partial| {
-            partial
-                .item
-                .iter()
-                .chain(partial.done.iter())
-                .any(|item| item["phase"] == "commentary")
-        });
-        if item["type"] != "message" || item["phase"] == "commentary" || known_commentary {
+    for item in output {
+        if item["type"] != "message"
+            || progress(item["phase"].as_str())
+            || phased && item["phase"] != "final_answer"
+        {
             continue;
         }
         if let Some(parts) = item["content"].as_array() {

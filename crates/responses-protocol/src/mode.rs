@@ -13,6 +13,27 @@ pub enum Mode {
 impl Mode {
     pub(crate) fn check_item(self, item: &Value) -> Result<(), String> {
         let kind = item["type"].as_str();
+        if kind == Some("function_call")
+            && !item["namespace"].is_null()
+            && item["namespace"] != "functions"
+        {
+            return Err("unsupported Responses tool namespace".into());
+        }
+        if kind == Some("message")
+            && !item["phase"].is_null()
+            && !matches!(
+                item["phase"].as_str(),
+                Some("commentary" | "partial_answer" | "final_answer")
+            )
+        {
+            return Err("invalid Responses message phase".into());
+        }
+        if item
+            .get("status")
+            .is_some_and(|status| !matches!(status.as_str(), Some("completed" | "in_progress")))
+        {
+            return Err("unsupported output item status".into());
+        }
         match self {
             Self::Native if matches!(kind, Some("reasoning" | "message" | "function_call")) => {
                 Ok(())
@@ -30,11 +51,6 @@ impl Mode {
                 {
                     return Err("reasoning signatures cannot be preserved in Responses-Off".into());
                 }
-                if item.get("status").is_some_and(|status| {
-                    !matches!(status.as_str(), Some("completed" | "in_progress"))
-                }) {
-                    return Err("unsupported output item status".into());
-                }
                 if !matches!(kind, Some("function_call" | "message")) {
                     return Err("unsupported Responses-Off output item".into());
                 }
@@ -45,10 +61,9 @@ impl Mode {
     pub(crate) fn check_output(self, output: &[Value]) -> Result<(), String> {
         for item in output {
             self.check_item(item)?;
-            if self == Self::ResponsesOff
-                && item
-                    .get("status")
-                    .is_some_and(|status| status.as_str() != Some("completed"))
+            if item
+                .get("status")
+                .is_some_and(|status| status.as_str() != Some("completed"))
             {
                 return Err("completed response contains an unfinished output item".into());
             }
@@ -56,19 +71,11 @@ impl Mode {
         Ok(())
     }
     pub(crate) fn check_added(self, added: &Value, final_item: &Value) -> Result<(), String> {
-        let keys: &[&str] = match self {
-            Self::ResponsesOff => &["type", "id", "call_id", "name"],
-            Self::Native => &[
-                "type",
-                "id",
-                "call_id",
-                "name",
-                "namespace",
-                "role",
-                "phase",
-            ],
-        };
-        check_fields(added, final_item, keys)
+        check_fields(
+            added,
+            final_item,
+            &["type", "id", "call_id", "name", "role"],
+        )
     }
     pub(crate) fn reconcile_done(self, done: &Value, final_item: &mut Value) -> Result<(), String> {
         if self == Self::Native && done["type"] == "reasoning" && final_item["type"] == "reasoning"
@@ -105,6 +112,48 @@ impl Mode {
             *final_item = canonical;
             return Ok(());
         }
+        if done["type"] == "message" && final_item["type"] == "message" && done != final_item {
+            // Phase was reconciled independently. Preserve the terminal metadata
+            // verbatim, treating only empty display arrays as absent for comparison.
+            let before = comparable_message(done);
+            let after = comparable_message(final_item);
+            return match self {
+                Self::Native if before != after => Err(format!(
+                    "completed output changed finalized native item: {}",
+                    finalized_item_difference(&before, &after)
+                )),
+                Self::Native => Ok(()),
+                Self::ResponsesOff => check_fields(
+                    &before,
+                    &after,
+                    &[
+                        "type",
+                        "id",
+                        "call_id",
+                        "name",
+                        "arguments",
+                        "role",
+                        "content",
+                    ],
+                ),
+            };
+        }
+        if self == Self::Native
+            && done["type"] == "function_call"
+            && final_item["type"] == "function_call"
+            && done != final_item
+        {
+            // Both snapshots already passed the local functions namespace check.
+            let mut canonical = done.clone();
+            if let Some(namespace) = final_item.get("namespace") {
+                canonical["namespace"] = namespace.clone();
+            } else {
+                canonical.as_object_mut().unwrap().remove("namespace");
+            }
+            if canonical == *final_item {
+                return Ok(());
+            }
+        }
         match self {
             Self::Native if done != final_item => Err(format!(
                 "completed output changed finalized native item: {}",
@@ -126,6 +175,23 @@ impl Mode {
             ),
         }
     }
+}
+
+fn comparable_message(item: &Value) -> Value {
+    let mut value = item.clone();
+    value.as_object_mut().unwrap().remove("phase");
+    if let Some(parts) = value["content"].as_array_mut() {
+        for part in parts {
+            if part["type"] == "output_text" {
+                for field in ["annotations", "logprobs"] {
+                    if part[field].as_array().is_some_and(Vec::is_empty) {
+                        part.as_object_mut().unwrap().remove(field);
+                    }
+                }
+            }
+        }
+    }
+    value
 }
 
 // Diagnostics only: rejection stays strict and no provider value or unknown key
@@ -202,7 +268,7 @@ pub(crate) fn check_header(response: &Value) -> Result<&str, String> {
     }
     response["id"]
         .as_str()
-        .filter(|id| !id.is_empty())
+        .filter(|id| !id.trim().is_empty())
         .ok_or_else(|| "completed response lacks id".into())
 }
 /// Validate a complete non-streaming provider body, without inventing SSE events.
@@ -212,5 +278,44 @@ pub fn validate_complete_response(mode: Mode, response: &Value) -> Result<(), Er
     let output = response["output"]
         .as_array()
         .ok_or_else(|| Error::Invalid("completed response lacks output array".into()))?;
-    mode.check_output(output).map_err(Error::Invalid)
+    mode.check_output(output).map_err(Error::Invalid)?;
+    check_sample(mode, output)
+}
+
+/// Called for new samples only. Old history is admitted separately by the host.
+pub(crate) fn check_sample(mode: Mode, output: &[Value]) -> Result<(), Error> {
+    let mut ids = std::collections::HashSet::new();
+    let mut calls = std::collections::HashSet::new();
+    for item in output {
+        let tool = item["type"] == "function_call";
+        if tool {
+            if let Some(id) = item["call_id"].as_str()
+                && !calls.insert(id)
+            {
+                return Err(Error::DuplicateToolCallId);
+            }
+            let raw = item["arguments"]
+                .as_str()
+                .ok_or(Error::MalformedToolArguments("missing Responses arguments"))?;
+            crate::parse_wire_json(raw)
+                .map_err(|_| Error::MalformedToolArguments("malformed Responses arguments"))?;
+        }
+        if mode == Mode::ResponsesOff && !item["id"].is_null() {
+            let id = item["id"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| Error::Invalid("invalid Responses output identity".into()))?;
+            if !ids.insert(id) {
+                return Err(Error::Invalid("duplicate Responses output identity".into()));
+            }
+        }
+        if item["type"] == "message"
+            && item["content"]
+                .as_array()
+                .is_some_and(|parts| parts.iter().any(|part| part["type"] == "refusal"))
+        {
+            return Err(Error::Refusal);
+        }
+    }
+    Ok(())
 }
