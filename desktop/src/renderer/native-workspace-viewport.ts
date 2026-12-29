@@ -26,7 +26,11 @@ export function useNativeWorkspaceViewport(
       const blocked =
         !node.isConnected ||
         !!node.closest("[inert], [hidden]") ||
-        [...document.querySelectorAll("dialog[open]")].some((d) => d !== panel);
+        [
+          ...document.querySelectorAll(
+            'dialog[open], [data-ui="dialog-content"][data-state="open"]',
+          ),
+        ].some((d) => d !== panel);
       const bounds =
         !blocked && r.width > 1 && r.height > 1
           ? { x: r.x, y: r.y, width: r.width, height: r.height }
@@ -49,7 +53,7 @@ export function useNativeWorkspaceViewport(
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ["open", "hidden", "inert"],
+      attributeFilter: ["open", "hidden", "inert", "data-state"],
     });
     window.addEventListener("resize", repaint);
     update();

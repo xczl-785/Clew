@@ -17,7 +17,9 @@ const browser = await chromium.launch({
 const page = await browser.newPage({ viewport: { width: 1330, height: 870 } });
 page.setDefaultTimeout(6000);
 const checks = [];
+const errors = [];
 try {
+  page.on("pageerror", (e) => errors.push(e.message));
   await page.addInitScript(() => {
     const project = { id: "origin", path: "/fixture/root", name: "原工作区" };
     const linked = {
@@ -37,25 +39,45 @@ try {
       permission = "ask",
       defaultProfile = pendingOnly ? null : "standard",
       effort = "low",
-      explicitAvailable = true;
+      explicitAvailable = true,
+      holdNext = false,
+      finishHeld;
     const calls = {
       opens: [],
       sends: [],
       settings: 0,
       permissions: [],
       efforts: [],
+      selections: [],
       chooser: 0,
     };
     const sessions = new Map();
     const sessionModes = new Map();
+    const sessionModels = new Map();
+    const working = (profile = defaultProfile, reasoning) =>
+      profile
+        ? {
+            profile,
+            model: "Fixture",
+            name: "Fixture · " + profile,
+            reasoning:
+              reasoning ??
+              (profile === "standard"
+                ? { mode: "enabled", effort }
+                : { mode: "service_default" }),
+          }
+        : null;
     const settings = () => ({
       diagnostic: "configured",
       permission,
       defaultProfile,
+      workingModel: working(),
       version: String(configVersion),
       profiles: [
         {
           id: "standard",
+          displayName: "Fixture · standard",
+          serviceLabel: "OpenAI API",
           model: "Fixture",
           service: "service-12345",
           backend: "OpenAI API SDK",
@@ -72,6 +94,7 @@ try {
           ? [
               {
                 id: "chosen",
+                displayName: "Fixture · chosen",
                 model: "Fixture",
                 service: "service-67890",
                 backend: "OpenCode Go",
@@ -133,11 +156,21 @@ try {
       nextConfigConflict: () => {
         forceConflict = true;
       },
+      holdNextTurn: () => {
+        holdNext = true;
+      },
+      finishHeldTurn: () => {
+        finishHeld?.();
+        finishHeld = undefined;
+      },
       removeChoice: () => {
         explicitAvailable = false;
       },
     };
     window.clew = {
+      onBrowserPreview: () => () => {},
+      peerInbox: async () => ({ items: [], hasMore: false }),
+      messageActions: async () => [],
       projects: async () => [project, linked],
       chooseProject: async () => linked,
       threads: async (pid, _start, _limit, archived) => ({
@@ -171,12 +204,37 @@ try {
         await new Promise((resolve) => setTimeout(resolve, 70));
         return settings();
       },
-      modelSettings: async () => ({
-        ...settings(),
-        status: "configured",
-        services: [],
-        providers: [],
-      }),
+      modelSettings: async () => {
+        const snapshot = settings();
+        return {
+          ...snapshot,
+          status: "configured",
+          providers: [],
+          profiles: snapshot.profiles.map((p) => ({
+            ...p,
+            visible: true,
+            service: p.service || "fixture-other",
+            contextWindowTokens: 65536,
+            maxOutputTokens: 4096,
+          })),
+          services: [
+            ...new Set(
+              snapshot.profiles.map((p) => p.service || "fixture-other"),
+            ),
+          ].map((id) => ({
+            id,
+            backend: "openai_sdk",
+            displayName: id,
+            baseUrl: null,
+            authKind: "none",
+            probeAvailable: false,
+            visible: true,
+            reasoningDialect: null,
+            reasoningLevels: [],
+            connected: true,
+          })),
+        };
+      },
       setProfile: async (_p, id, version) => {
         assertFixtureVersion(version);
         defaultProfile = id;
@@ -203,6 +261,7 @@ try {
           forceConflict = false;
           throw Error("stale_permission_mode");
         }
+        permission = mode;
         return { mode };
       },
       sessionPermission: async (sid) => ({
@@ -211,6 +270,57 @@ try {
         autoAvailable: true,
       }),
       threadPermission: async () => ({ mode: "ask" }),
+      setSessionPermission: async (sid, mode) => {
+        calls.permissions.push({ mode });
+        if (mode === "full_access") throw Error("confirmation_cancelled");
+        if (forceConflict) {
+          forceConflict = false;
+          throw Error("stale_permission_mode");
+        }
+        sessionModes.set(sid, mode);
+        permission = mode;
+        return {
+          state: { mode, version: 0, autoAvailable: true },
+          choice: { mode },
+        };
+      },
+      selectModel: async (sid, profile, revision, reasoning) => {
+        calls.selections.push({ sid, profile, revision, reasoning });
+        if (reasoning)
+          calls.efforts.push({
+            profile,
+            value: reasoning.effort,
+            version: revision,
+          });
+        if (forceConflict) {
+          forceConflict = false;
+          configVersion++;
+          throw Error("version_conflict");
+        }
+        assertFixtureVersion(revision);
+        if (profile === "chosen" && !explicitAvailable)
+          return {
+            workingModel: sessionModels.get(sid),
+            problem: "model_selection_restored",
+            replaced: false,
+            remembered: false,
+          };
+        if (reasoning?.effort) effort = reasoning.effort;
+        const model = working(profile, reasoning);
+        sessionModels.set(sid, model);
+        defaultProfile = profile;
+        return {
+          workingModel: model,
+          problem: null,
+          replaced: true,
+          remembered: true,
+        };
+      },
+      release: async (sid) => {
+        sessions.delete(sid);
+        sessionModels.delete(sid);
+        sessionModes.delete(sid);
+      },
       setReasoning: async (_p, profile, value, version) => {
         calls.efforts.push({ profile, value, version });
         if (forceConflict) {
@@ -242,15 +352,17 @@ try {
         const id = "side-" + ++sidSeq,
           thread = tid || "generated-" + sidSeq;
         sessions.set(id, thread);
-        sessionModes.set(id, draftPermission?.mode || "ask");
-        return { id, projectId: pid, threadId: tid };
+        sessionModes.set(id, draftPermission?.mode || permission);
+        const model = working(profile || defaultProfile);
+        sessionModels.set(id, model);
+        return { id, projectId: pid, threadId: tid, workingModel: model };
       },
       send: async (sid, text) => {
         calls.sends.push({ sid, text });
         const thread = sessions.get(sid);
         emit(sid, { type: "turn_started", thread, turn: 1 });
         emit(sid, { type: "input_recorded", turn: 1, thread, content: text });
-        setTimeout(() => {
+        const finish = () => {
           emit(sid, {
             type: "assistant_committed",
             thread,
@@ -263,7 +375,11 @@ try {
             turn: 1,
             outcome: "completed",
           });
-        }, 170);
+        };
+        if (holdNext) {
+          holdNext = false;
+          finishHeld = finish;
+        } else setTimeout(finish, 170);
       },
       reviewFiles: async () => ({
         kind: "not-repo",
@@ -424,6 +540,8 @@ try {
   }
   await by("composer-add").focus();
   await page.keyboard.press("Enter");
+  await waitFocus("composer-images-pick");
+  await page.keyboard.press("ArrowDown");
   await waitFocus("composer-reference");
   await page.keyboard.press("ArrowDown");
   await waitFocus("composer-skills");
@@ -468,13 +586,16 @@ try {
   const choices = by("composer-start-profile");
   const results = by("composer-model-results");
   await waitFocus("composer-model-search");
-  await profileOption("").waitFor();
+  await profileOption("standard").waitFor();
   assert(
     await page
-      .getByRole("listbox", { name: "首次发送时", exact: true })
+      .getByRole("listbox", { name: "选择模型", exact: true })
       .isVisible(),
   );
-  assert.equal(await profileOption("").getAttribute("aria-selected"), "true");
+  assert.equal(
+    await profileOption("standard").getAttribute("aria-selected"),
+    "true",
+  );
   assert.equal(
     await choices
       .getByRole("group", { name: "OpenAI API" })
@@ -499,9 +620,9 @@ try {
         )
     ).slice(0, 3),
     [
-      ["", "使用共享默认"],
       ["standard", "Fixture · standard"],
       ["chosen", "Fixture · chosen"],
+      ["chatgpt-ready", "Ready account fixture"],
     ],
   );
   assert.equal(
@@ -521,11 +642,12 @@ try {
           return bounds.top >= box.top - 1 && bounds.bottom <= box.bottom + 1;
         });
     }),
-    "ordinary desktop height shows the default and two choices completely",
+    "ordinary desktop height shows three choices completely",
   );
-  const unavailable = by("composer-unavailable-trigger");
-  assert.equal(await unavailable.getAttribute("aria-expanded"), "false");
-  assert.match(await unavailable.innerText(), /135/);
+  // Current picker intentionally lists only launchable profiles. Missing credentials
+  // remain excluded rather than exposing a defunct unavailable disclosure.
+  assert.equal(await profileOption("no-secret").count(), 0);
+  assert.equal(await profileOption("tts-unverified-131").count(), 0);
   await page.keyboard.press("Tab");
   await waitFocus("composer-start-profile");
   await page.keyboard.press("End");
@@ -537,71 +659,14 @@ try {
   await page.keyboard.press("Home");
   await page.keyboard.press("Shift+Tab");
   await waitFocus("composer-model-search");
-  // Native regression: disclosure opened and closed just before the user searches.
-  // From the model listbox, the next Tab reveals the disclosure, not a nested scroller.
-  await page.keyboard.press("Tab");
-  await page.keyboard.press("Tab");
-  await waitFocus("composer-unavailable-trigger");
-  await page.keyboard.press("Enter");
-  assert.equal(await unavailable.getAttribute("aria-expanded"), "true");
-  assert.equal(await by("composer-unavailable-profile").count(), 135);
-  const pendingCapacity = await results.evaluate((el) => {
-    const pending = el.querySelector(".compose-choice-unavailable-list");
-    const available = el.querySelector(".compose-choice-list");
-    const children = [...pending.children];
-    el.scrollTop = el.scrollHeight;
-    const r = el.getBoundingClientRect();
-    return {
-      pendingIsScroll: /scroll|auto/.test(getComputedStyle(pending).overflowY),
-      availableIsScroll: /scroll|auto/.test(
-        getComputedStyle(available).overflowY,
-      ),
-      visible: children.filter((e) => {
-        const b = e.getBoundingClientRect();
-        return b.top >= r.top - 1 && b.bottom <= r.bottom + 1;
-      }).length,
-      lastVisible:
-        children.at(-1).getBoundingClientRect().bottom <= r.bottom + 1,
-    };
-  });
-  assert.deepEqual(
-    [
-      pendingCapacity.pendingIsScroll,
-      pendingCapacity.availableIsScroll,
-      pendingCapacity.lastVisible,
-    ],
-    [false, false, true],
-  );
-  assert(
-    pendingCapacity.visible >= 5,
-    "opened group must use the overall menu height",
-  );
-  await unavailable.click();
   await search.fill("环境变量");
   assert.equal(await choices.getByRole("option").count(), 0);
-  assert.equal(await unavailable.getAttribute("aria-expanded"), "true");
-  assert.equal(await by("composer-unavailable-profile").count(), 1);
-  const missing = by("composer-unavailable-profile").and(
-    page.locator('[data-value="no-secret"]'),
-  );
-  await missing.waitFor();
-  assert.match(await missing.innerText(), /缺少所需的环境凭据/);
+  await modelPanel().getByText("没有匹配的可选模型。").waitFor();
   await search.press("Enter");
   assert(await modelPanel().isVisible());
   await search.fill("ChatGPT fixture");
-  assert.equal(
-    await choices
-      .getByRole("group", { name: "ChatGPT fixture" })
-      .getByRole("option")
-      .count(),
-    1,
-  );
   assert.equal(await profileOption("chatgpt-ready").count(), 1);
   assert.equal(await profileOption("chatgpt-needs-login").count(), 0);
-  assert.match(
-    await by("composer-unavailable-profile").innerText(),
-    /ChatGPT 账号需要重新授权/,
-  );
   await search.fill("OpenCode Go");
   assert.equal(await choices.getByRole("group").count(), 1);
   assert.equal(await profileOption("chosen").count(), 1);
@@ -640,7 +705,7 @@ try {
   await waitFocus("composer-input");
   assert.equal(await value(), "较新的输入不能被迟到选择覆盖");
   checks.push(
-    "scoped model search, visibly selected, bounded list, collapsed credential group, Unicode and IME",
+    "scoped model search, visibly selected, bounded list, credential filtering, Unicode and IME",
   );
   if (process.argv.includes("--picker-only")) {
     console.log(`Composer picker passed ${checks.length} checks.`);
@@ -648,7 +713,7 @@ try {
     process.exit(0);
   }
 
-  await selectModel("");
+  await selectModel("standard");
   await by("composer-reasoning").click();
   await page.getByRole("dialog", { name: "思考等级", exact: true }).waitFor();
   assert.equal(
@@ -667,19 +732,15 @@ try {
   await page.waitForFunction(
     () => window.composerFixture.calls.efforts.length === 1,
   );
-  await page.waitForFunction(
-    () =>
-      document
-        .querySelector(
-          '[data-testid="composer-effort-option"][data-value="high"]',
-        )
-        ?.getAttribute("aria-pressed") === "true",
-  );
+  await waitFocus("composer-input");
+  await by("composer-reasoning").click();
+  await effortOption("high").waitFor();
+  assert.equal(await effortOption("high").getAttribute("aria-pressed"), "true");
   await page.evaluate(() => window.composerFixture.nextConfigConflict());
   await effortOption("low").click();
   await page
     .getByRole("alert")
-    .getByText(/会话权限已变化/)
+    .getByText(/模型配置已变化/)
     .waitFor();
   assert.equal(await effortOption("high").getAttribute("aria-pressed"), "true");
   assert.equal((await stats()).efforts.length, 2);
@@ -692,57 +753,22 @@ try {
   assert.equal(await by("composer-effort").count(), 0);
   await dismiss();
 
-  await by("settings").click();
+  // Current settings manage model visibility and provider credentials. The active
+  // working model and reasoning belong to the conversation, not an old shared-default select.
+  await by("composer-model").click();
+  await by("composer-manage-models").click();
   const settingsPage = by("settings-page");
   await settingsPage.waitFor();
-  assert.equal(
-    await settingsPage
-      .getByRole("tab", { name: "模型与接入", exact: true })
-      .getAttribute("aria-selected"),
-    "true",
-  );
-  const sharedSetting = by("settings-default-model");
-  await sharedSetting.waitFor();
-  const highChoice = by("settings-reasoning").locator('[value="high"]');
-  assert.equal(await highChoice.count(), 1);
-  assert.equal(
-    await by("settings-reasoning").locator('[value="legacy-only"]').count(),
-    0,
-  );
-  assert.match(
-    await sharedSetting.locator('[value="no-secret"]').innerText(),
-    /缺凭据/,
-  );
-  await sharedSetting.selectOption("no-secret");
-  await settingsPage.getByText(/设为默认不会补上凭据/).waitFor();
-  assert.equal(await by("settings-reasoning").count(), 0);
-  const beforeSettingsClose = (await stats()).settings;
+  await by("model-management").waitFor();
   await dismiss();
   await settingsPage.waitFor({ state: "hidden" });
-  assert.match(
-    await by("composer-model").innerText(),
-    /Fixture · chosen/,
-    "explicit launch override must survive shared default edits",
-  );
-  assert.equal((await stats()).settings, beforeSettingsClose);
-  await selectModel("");
-  assert.match(await by("composer-model").innerText(), /需要环境变量/);
-  await by("settings").click();
-  await sharedSetting.selectOption("standard");
-  await by("settings-reasoning").waitFor();
-  assert.equal(await by("settings-reasoning").inputValue(), "high");
-  const afterRestore = (await stats()).settings;
-  await dismiss();
-  await settingsPage.waitFor({ state: "hidden" });
+  assert.match(await by("composer-model").innerText(), /Fixture · chosen/);
+  assert.equal(await value(), "较新的输入不能被迟到选择覆盖");
+  await selectModel("standard");
   assert.match(await by("composer-reasoning").innerText(), /思考 高/);
-  assert.equal(
-    (await stats()).settings,
-    afterRestore,
-    "confirmed settings snapshot updates toolbar without a second read",
-  );
   await selectModel("chosen");
   checks.push(
-    "settings distinguish shared model, credential status, and per-profile declared effort",
+    "typed per-profile effort and management handoff preserve working model and draft",
   );
 
   await by("composer-permission").click();
@@ -782,7 +808,7 @@ try {
   await permissionOption("auto").click();
   await page
     .getByRole("alert")
-    .getByText(/共享配置已由其他客户端更新/)
+    .getByText(/会话权限已变化/)
     .waitFor();
   assert.equal(
     await permissionOption("ask").getAttribute("aria-pressed"),
@@ -804,7 +830,17 @@ try {
   await page.waitForFunction(
     () => document.activeElement?.dataset.value === "auto",
   );
-  await by("composer-input").click();
+  // The menu legitimately rises over part of the composer; click an uncovered
+  // point in the textarea rather than Playwright's center underneath the menu.
+  const outsideInput = await by("composer-input").evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    for (let x = box.width - 10; x > 0; x -= 10)
+      if (document.elementFromPoint(box.left + x, box.top + 5) === el)
+        return { x, y: 5 };
+    return null;
+  });
+  assert(outsideInput, "composer retains an uncovered outside-click region");
+  await by("composer-input").click({ position: outsideInput });
   await page
     .getByRole("dialog", { name: "新会话权限", exact: true })
     .waitFor({ state: "hidden" });
@@ -813,15 +849,25 @@ try {
     "versioned shared effort, policy keyboard selection, confirmation cancel and explicit conflict retry",
   );
 
+  const originalDraftRow = await page
+    .locator('.thread-row[aria-current="page"]')
+    .getAttribute("data-testid");
+  assert(originalDraftRow);
   await selectProject("已有工作树");
   await waitFocus("composer-input");
   assert.equal(await value(), "");
   await by("composer-input").fill("子工作区草稿");
   await by("composer-model").click();
   await by("composer-start-profile").waitFor();
-  assert.equal(await profileOption("").getAttribute("aria-selected"), "true");
+  assert.equal(
+    await profileOption("chosen").getAttribute("aria-selected"),
+    "true",
+  );
   await dismiss();
   await selectProject("原工作区");
+  // The composer project action now explicitly creates a fresh draft; the prior
+  // draft remains in its own navigation row and its selection must be preserved.
+  await by(originalDraftRow).click();
   assert.equal(await value(), "较新的输入不能被迟到选择覆盖");
   await by("composer-model").click();
   await by("composer-start-profile").waitFor();
@@ -880,7 +926,7 @@ try {
   await permissionOption("full_access").waitFor();
   await dismiss();
 
-  await selectModel("");
+  await selectModel("standard");
   const searchGeometry = [];
   for (const [width, height, theme] of [
     [1330, 870, "light"],
@@ -903,7 +949,7 @@ try {
       () =>
         document
           .querySelector(
-            '[data-testid="composer-profile-option"][data-value=""]',
+            '[data-testid="composer-profile-option"][data-value="standard"]',
           )
           ?.getAttribute("aria-disabled") !== "true",
     );
@@ -929,6 +975,17 @@ try {
         };
       });
     const result = await readGeometry();
+    const completeRows = await results.evaluate((el) => {
+      const viewport = el.getBoundingClientRect();
+      return [...el.querySelectorAll('[role="option"]')].filter((row) => {
+        const box = row.getBoundingClientRect();
+        return box.top >= viewport.top - 1 && box.bottom <= viewport.bottom + 1;
+      }).length;
+    });
+    assert(
+      completeRows >= 4,
+      "at least four complete selectable rows in the result viewport",
+    );
     assert(
       result.left >= 0 &&
         result.top >= 0 &&
@@ -982,6 +1039,7 @@ try {
       theme,
       searchY: result.searchY,
       listHeight: result.listHeight,
+      completeRows,
       variants,
     });
     await dismiss();
@@ -992,7 +1050,7 @@ try {
     await page.getByRole("button", { name: "切换侧栏", exact: true }).click();
   checks.push(
     "compressed fresh toolbar has clear model and default permission actions",
-    "single model scrollbar and search coordinates remain stable in four layouts",
+    "single model scrollbar, four complete rows and stable search coordinates in four layouts",
   );
 
   await selectModel("chosen");
@@ -1009,18 +1067,33 @@ try {
       }),
     );
   });
-  assert.equal((await stats()).opens.length, 0, "IME Enter must not submit");
+  assert.equal((await stats()).sends.length, 0, "IME Enter must not submit");
+  await page.evaluate(() => window.composerFixture.holdNextTurn());
   await by("composer-input").press("Enter");
+  await by("stop").waitFor();
+  const beforeModelCalls = (await stats()).selections.length;
+  await by("composer-model").click();
+  await modelPanel()
+    .getByText(/本轮结束再切换/)
+    .waitFor();
+  assert.equal(await by("composer-start-profile").count(), 0);
+  assert.equal(await modelPanel().evaluate((el) => el.style.height), "");
+  await dismiss();
+  await by("composer-reasoning").click();
+  await page
+    .getByRole("dialog", { name: "思考等级", exact: true })
+    .getByText(/本轮结束再切换/)
+    .waitFor();
+  assert.equal(await by("composer-effort").count(), 0);
+  assert.equal((await stats()).selections.length, beforeModelCalls);
+  await dismiss();
+  await page.evaluate(() => window.composerFixture.finishHeldTurn());
   await page.getByText("Fixture accepted.", { exact: true }).waitFor();
   const after = await composerBox();
   assert(after && before);
   assert(Math.abs(after.x - before.x) <= 8);
   assert(Math.abs(after.y + after.height - before.y - before.height) <= 8);
-  assert.deepEqual((await stats()).opens[0], {
-    pid: "origin",
-    tid: undefined,
-    profile: "chosen",
-  });
+  assert.equal((await stats()).selections.at(-1).profile, "chosen");
   assert.deepEqual(
     (await stats()).sends.map((o) => o.text),
     ["中文首发"],
@@ -1029,63 +1102,44 @@ try {
     await by("composer-permission").getAttribute("aria-label"),
     /^会话权限/,
   );
+  // Connected idle conversation supports a working-model switch; the running
+  // guard is covered below by the active fixture frame.
   await by("composer-model").click();
-  await page.getByText(/不会立刻替换该连接/).waitFor();
-  assert.equal(await by("composer-start-profile").count(), 0);
-  assert.equal(await modelPanel().evaluate((el) => el.style.height), "");
-  await dismiss();
+  await profileOption("chosen").waitFor();
   assert.equal(
-    await by("composer-reasoning").innerText(),
-    "思考",
-    "live connection must not impersonate the stored shared level",
+    await profileOption("chosen").getAttribute("aria-selected"),
+    "true",
   );
-  await by("composer-reasoning").click();
-  await page.getByText("此会话尚未报告思考配置。", { exact: true }).waitFor();
-  assert.equal(await effortOption("high").count(), 0);
   await dismiss();
   checks.push(
-    "IME gate, first-send anchors, actual launch argument, connected model read scope",
+    "IME gate, first-send anchors, explicit working-model selection, running guard and connected model scope",
   );
 
   await by("thread-saved-origin").click();
   await page.getByText("已保存的消息", { exact: true }).waitFor();
-  await by("composer-model").click();
-  await page
-    .getByRole("listbox", { name: "下次续写时", exact: true })
-    .waitFor();
-  await profileOption("chosen").click();
-  await modelPanel().waitFor({ state: "hidden" });
-  await waitFocus("composer-input");
   await by("composer-input").fill("恢复到原来的一条");
   await page.evaluate(() => window.composerFixture.nextBusy());
-  await by("send").click();
-  await by("writer-conflict").waitFor();
+  await by("composer-model").click();
+  await profileOption("chosen").click();
+  await modelPanel()
+    .getByRole("alert")
+    .getByText(/其他客户端正在使用此会话/)
+    .waitFor();
   assert.equal(await value(), "恢复到原来的一条");
   assert.equal((await stats()).sends.length, 1);
   await page.evaluate(() => window.composerFixture.removeChoice());
-  await by("send").click();
-  await page
+  await profileOption("chosen").click();
+  await modelPanel()
     .getByRole("alert")
-    .getByText(/选择的模型配置已无法打开/)
+    .getByText(/当前对话无法使用所选模型/)
     .waitFor();
   assert.equal(await value(), "恢复到原来的一条");
-  await by("composer-model").click();
-  await modelPanel()
-    .getByRole("status")
-    .getByText(/原选项 chosen 已无法选择/)
-    .waitFor();
-  await profileOption("").click();
+  await profileOption("standard").click();
   await modelPanel().waitFor({ state: "hidden" });
   await by("send").click();
   await page.getByText("Fixture accepted.", { exact: true }).waitFor();
-  const result = await stats();
-  assert.deepEqual(result.opens.slice(1), [
-    { pid: "origin", tid: "saved-origin", profile: "chosen" },
-    { pid: "origin", tid: "saved-origin", profile: "chosen" },
-    { pid: "origin", tid: "saved-origin", profile: undefined },
-  ]);
   assert.deepEqual(
-    result.sends.map((o) => o.text),
+    (await stats()).sends.map((o) => o.text),
     ["中文首发", "恢复到原来的一条"],
   );
   assert.equal(await value(), "");
@@ -1141,6 +1195,33 @@ try {
   ]) {
     await page.setViewportSize({ width, height });
     await page.goto(
+      new URL("../../dist/renderer/index.html", import.meta.url).href,
+    );
+    await by("composer-input").waitFor();
+    await page.evaluate(
+      (theme) => (document.documentElement.dataset.theme = theme),
+      theme,
+    );
+    const navClose = page.getByRole("button", {
+      name: "关闭侧栏",
+      exact: true,
+    });
+    if (await navClose.isVisible()) await navClose.click();
+    await by("composer-model").click();
+    await profileOption("standard").waitFor();
+    const completeRows = await results.evaluate((el) => {
+      const viewport = el.getBoundingClientRect();
+      return [...el.querySelectorAll('[role="option"]')].filter((row) => {
+        const box = row.getBoundingClientRect();
+        return box.top >= viewport.top - 1 && box.bottom <= viewport.bottom + 1;
+      }).length;
+    });
+    assert(
+      completeRows >= 4,
+      `${width}×${height}: four complete launchable choices`,
+    );
+    await dismiss();
+    await page.goto(
       new URL("../../dist/renderer/index.html?density=pending", import.meta.url)
         .href,
     );
@@ -1157,59 +1238,33 @@ try {
     await by("composer-model").click();
     await waitFocus("composer-model-search");
     const beforeSearch = await search.boundingBox();
-    await by("composer-unavailable-trigger").click();
-    await by("composer-unavailable-profile").first().waitFor();
-    assert.equal(
-      await profileOption("").locator("small").innerText(),
-      "未设置",
-    );
-    assert.equal(await choices.getByRole("option").count(), 1);
-    const density = await modelPanel().evaluate((el) => {
-      const viewport = el
-        .querySelector(".compose-model-results")
-        .getBoundingClientRect();
-      const rows = Array.from(
-        el.querySelectorAll('[data-testid="composer-unavailable-profile"]'),
-      );
-      return {
-        complete: rows.filter((row) => {
-          const r = row.getBoundingClientRect();
-          return r.top >= viewport.top - 1 && r.bottom <= viewport.bottom + 1;
-        }).length,
-        height: rows[0].getBoundingClientRect().height,
-        clips: el.scrollTop,
-        scopeCopies: el.innerText.match(/首次发送时/g)?.length || 0,
-        reasons: rows
-          .slice(0, 2)
-          .map((row) => row.querySelector("small").innerText),
-      };
-    });
-    assert(
-      density.complete >= 4,
-      width + "×" + height + ": " + JSON.stringify(density),
-    );
-    assert.equal(density.scopeCopies, 1);
-    assert.equal(density.clips, 0);
-    assert.deepEqual(density.reasons, [
-      "缺少所需的环境凭据",
-      "桌面未能确认凭据",
-    ]);
+    assert.equal(await choices.getByRole("option").count(), 0);
+    await modelPanel()
+      .getByText(/未找到可选模型/)
+      .waitFor();
+    assert.equal(await by("composer-manage-models").isVisible(), true);
     assert.equal((await search.boundingBox()).y, beforeSearch.y);
     await search.fill("TTS fixture 131");
+    await modelPanel()
+      .getByText(/没有匹配的可选模型/)
+      .waitFor();
     assert.equal((await search.boundingBox()).y, beforeSearch.y);
-    assert.equal(await by("composer-unavailable-profile").count(), 1);
+    await search.press("Enter");
+    assert(await modelPanel().isVisible());
+    assert.equal((await stats()).selections.length, 0);
     firstPageDensity.push({
       width,
       height,
       theme,
-      complete: density.complete,
-      rowHeight: density.height,
+      completeRows,
+      noEligible: 0,
     });
     await dismiss();
   }
   checks.push(
-    "no shared default is explicit; each credential reason and at least four complete rows stay readable without moving the search header",
+    "each compact viewport shows four complete eligible rows; empty model set remains explicit, searchable and non-selectable",
   );
+  assert.deepEqual(errors, [], "renderer page errors");
   console.log(
     JSON.stringify({
       passed: true,
@@ -1218,6 +1273,13 @@ try {
       firstPageDensity,
     }),
   );
+} catch (error) {
+  console.error(await page.locator("body").innerText());
+  console.error({
+    focus: await page.evaluate(() => document.activeElement?.outerHTML),
+    errors,
+  });
+  throw error;
 } finally {
   await browser.close();
 }

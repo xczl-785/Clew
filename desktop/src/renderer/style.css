@@ -275,9 +275,6 @@ kbd {
   padding: 0 16px;
   border-bottom: 1px solid var(--line);
 }
-.composer-inner {
-  min-width: 0;
-}
 .primary,
 .settings-body > button,
 .approval-actions > button,
@@ -292,10 +289,6 @@ kbd {
   background: var(--bg);
   font-size: 13px;
   font-weight: 550;
-}
-.composer-inner {
-  width: min(100%, 790px);
-  margin: 0 auto;
 }
 .approval p code,
 .setting-row code {
@@ -327,8 +320,6 @@ kbd {
   background: var(--blue);
 }
 .fact,
-.compose-foot,
-.read-badge,
 .inline-error,
 .pager {
   font-variant-numeric: tabular-nums;
@@ -338,50 +329,6 @@ kbd {
   padding: 3px 5px;
   font-size: 12px;
 }
-.composer-wrap {
-  flex-shrink: 0;
-  padding: 7px clamp(12px, 2.3vw, 30px) 11px;
-  max-height: 62%;
-  overflow: auto;
-}
-.fresh .composer-wrap {
-  margin-bottom: clamp(12px, 23vh, 240px);
-  max-height: 58%;
-}
-.composer-inner {
-  max-width: 724px;
-}
-.composer {
-  border: 1px solid var(--edge);
-  background: var(--bg);
-  border-radius: 17px;
-  box-shadow: var(--shadow);
-  padding: 11px 12px 9px;
-}
-.composer:focus-within {
-  border-color: var(--muted);
-}
-.composer textarea {
-  resize: vertical;
-  max-height: 17vh;
-  min-height: 45px;
-  width: 100%;
-  padding: 2px 4px;
-  border: 0;
-  background: transparent;
-  outline: none;
-  line-height: 1.55;
-}
-.composer textarea:focus-visible {
-  outline: none;
-}
-.composer:has(textarea:focus-visible) {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-.compose-bar,
-.compose-foot,
-.read-badge,
 .approval-actions,
 .pager,
 .themes,
@@ -391,37 +338,6 @@ kbd {
   align-items: center;
   gap: 8px;
 }
-.compose-bar {
-  min-height: 30px;
-}
-.compose-receipt {
-  padding: 6px 10px;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-.compose-receipt .link {
-  margin-inline-start: 10px;
-}
-.local-chip,
-.compose-foot span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.local-chip {
-  color: var(--muted);
-  font-size: 12px;
-  padding: 3px 5px;
-}
-.round {
-  width: 30px;
-  height: 30px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.send,
 .primary,
 .approval-actions > .primary,
 .line-note > .primary {
@@ -429,37 +345,15 @@ kbd {
   border-color: var(--ink);
   color: var(--inv);
 }
-.send:not(:disabled):hover,
 .primary:not(:disabled):hover,
 .approval-actions > .primary:not(:disabled):hover {
-  background: var(--muted);
-}
-.send:disabled,
-.send:disabled:hover {
-  color: var(--muted);
-  background: var(--chip);
-  opacity: 0.8;
-}
-.stop {
-  border: 1px solid var(--edge);
-}
-.compose-foot {
-  justify-content: space-between;
-  color: var(--muted);
-  padding: 6px 5px 0;
-  font-size: 11px;
-}
-.compose-foot .dot {
-  height: 5px;
-  width: 5px;
   background: var(--muted);
 }
 .dot.ready {
   background: var(--green);
 }
 .approval,
-.inline-error,
-.read-badge {
+.inline-error {
   border-radius: 9px;
   margin: 0 0 8px;
   padding: 8px 10px;
@@ -507,14 +401,6 @@ kbd {
   background: var(--del);
   font-size: 12px;
   overflow-wrap: anywhere;
-}
-.read-badge {
-  font-size: 12px;
-  color: var(--muted);
-  background: var(--chip);
-}
-.read-badge .link {
-  margin-left: auto;
 }
 .review-panel {
   display: flex;
@@ -807,23 +693,11 @@ dialog::backdrop {
     width: min(94%, 395px);
     box-shadow: -10px 0 30px #0002;
   }
-  .compose-foot span:last-child {
-    display: none;
-  }
-  .fresh .composer-wrap {
-    margin-bottom: 17vh;
-  }
 }
 @media (max-height: 520px) {
-  .fresh .composer-wrap {
-    margin-bottom: 4vh;
-  }
   .mark-large {
     width: 34px;
     height: 34px;
-  }
-  .composer-wrap {
-    max-height: 70%;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -847,40 +721,6 @@ dialog::backdrop {
 .patch-title > .ib {
   height: 24px;
   width: 24px;
-}
-
-.queued {
-  border: 1px solid var(--line);
-  background: var(--panel);
-  border-radius: 10px;
-  padding: 6px 10px;
-  margin-bottom: 6px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.queued header,
-.queued li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.queued header {
-  justify-content: space-between;
-}
-.queued ol {
-  padding: 0;
-  margin: 2px 0;
-  list-style: none;
-}
-.queued li span {
-  flex: 1;
-  min-width: 0;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.queued li button {
-  font-size: 16px;
 }
 .thread-wrap {
   display: flex;
@@ -998,12 +838,6 @@ dialog::backdrop {
   }
   .review-on .review-body {
     padding: 6px 12px;
-  }
-  .review-on .composer-wrap {
-    max-height: 76%;
-  }
-  .review-on .fresh .composer-wrap {
-    margin-bottom: 6px;
   }
   .review-on .welcome {
     padding: 4px;

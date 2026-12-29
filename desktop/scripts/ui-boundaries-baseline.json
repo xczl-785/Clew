@@ -3,90 +3,6 @@
   "description": "Step 0 cc5adae7 occurrence-level migration debt. Do not add new violations. --prune-baseline removes only resolved allowances; remove each legacy CSS file at its Wave. Only exact, explained data visualizations may remain after Wave 6.",
   "legacy": [
     {
-      "file": "browser-annotation-attachment.css",
-      "rule": "legacy-css",
-      "line": 1,
-      "signature": "browser-annotation-attachment.css",
-      "count": 1
-    },
-    {
-      "file": "browser-annotation-attachment.css",
-      "rule": "magic-z-index",
-      "line": 30,
-      "signature": "z-index: 30",
-      "count": 1
-    },
-    {
-      "file": "browser-annotation-attachment.css",
-      "rule": "hardcoded-color",
-      "line": 77,
-      "signature": "background: #2788ef :: #2788ef",
-      "count": 1
-    },
-    {
-      "file": "BrowserAnnotation.tsx",
-      "rule": "inline-svg",
-      "line": 112,
-      "signature": "<svg aria-hidden=\"true\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" > <path d=\"M3 2l10 6-5 1-2 5z\" /> </svg>",
-      "count": 1
-    },
-    {
-      "file": "composer-choice-popovers.css",
-      "rule": "legacy-css",
-      "line": 1,
-      "signature": "composer-choice-popovers.css",
-      "count": 1
-    },
-    {
-      "file": "composer-toolbar.css",
-      "rule": "legacy-css",
-      "line": 1,
-      "signature": "composer-toolbar.css",
-      "count": 1
-    },
-    {
-      "file": "composer-toolbar.css",
-      "rule": "magic-z-index",
-      "line": 108,
-      "signature": "z-index: 23",
-      "count": 1
-    },
-    {
-      "file": "context-meter.css",
-      "rule": "legacy-css",
-      "line": 1,
-      "signature": "context-meter.css",
-      "count": 1
-    },
-    {
-      "file": "context-meter.css",
-      "rule": "hardcoded-color",
-      "line": 34,
-      "signature": "box-shadow: 0 4px 20px #20233a15 :: #20233a15",
-      "count": 1
-    },
-    {
-      "file": "context-meter.css",
-      "rule": "magic-z-index",
-      "line": 35,
-      "signature": "z-index: 30",
-      "count": 1
-    },
-    {
-      "file": "ContextMeter.tsx",
-      "rule": "hardcoded-color",
-      "line": 58,
-      "signature": "\"#e4e4e7\" :: #e4e4e7",
-      "count": 1
-    },
-    {
-      "file": "ContextMeter.tsx",
-      "rule": "hardcoded-color",
-      "line": 63,
-      "signature": "\"#85858d\" :: #85858d",
-      "count": 1
-    },
-    {
       "file": "desk-visual-tokens.css",
       "rule": "legacy-css",
       "line": 1,
@@ -777,34 +693,6 @@
       "rule": "native-details",
       "line": 414,
       "signature": "<details>",
-      "count": 1
-    },
-    {
-      "file": "image-attachments.css",
-      "rule": "legacy-css",
-      "line": 1,
-      "signature": "image-attachments.css",
-      "count": 1
-    },
-    {
-      "file": "image-attachments.css",
-      "rule": "hardcoded-color",
-      "line": 49,
-      "signature": "box-shadow: 0 1px 3px #0001 :: #0001",
-      "count": 1
-    },
-    {
-      "file": "ImageAttachments.tsx",
-      "rule": "native-dialog",
-      "line": 406,
-      "signature": "<dialog className=\"history-image-viewer\" data-testid=\"history-image-viewer\" ref={dialog} aria-label={t(\"图片查看器\", \"Image viewer\", \"圖片檢視器\")} onCancel={(event) => { event.preventDefault(); dismiss(); }} onPointerDown={(event) => { outsidePress.current = event.button === 0 && isBackdrop(event); }} onPointerCancel={() => { outsidePress.current = false; }} onClick={(event) => { if (outsidePress.current && isBackdrop(event)) dismiss(); outsidePress.current = false; }} onKeyDown={(event) => { // The native dialog owns Escape/Tab and isolates app-level shortcuts. event.stopPropagation(); if ( event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing ) return; if (event.key === \"ArrowLeft\" || event.key === \"ArrowRight\") { event.preventDefault(); move(event.key === \"ArrowLeft\" ? -1 : 1); } }} >",
-      "count": 1
-    },
-    {
-      "file": "ImageAttachments.tsx",
-      "rule": "inline-svg",
-      "line": 456,
-      "signature": "<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" strokeWidth=\"1.7\" strokeLinecap=\"round\" aria-hidden=\"true\" > <path d=\"M6 12h12\" /> </svg>",
       "count": 1
     },
     {
@@ -1583,83 +1471,6 @@
       "line": 1,
       "signature": "workspace-polish.css",
       "count": 1
-    },
-    {
-      "file": "workspace-polish.css",
-      "rule": "hardcoded-color",
-      "line": 14,
-      "signature": "--dock-edge: light-dark(#e3e6eb, #363c47) :: #e3e6eb",
-      "count": 1
-    },
-    {
-      "file": "workspace-polish.css",
-      "rule": "hardcoded-color",
-      "line": 14,
-      "signature": "--dock-edge: light-dark(#e3e6eb, #363c47) :: #363c47",
-      "count": 1
-    },
-    {
-      "file": "workspace-polish.css",
-      "rule": "hardcoded-color",
-      "line": 15,
-      "signature": "--queue-paper: light-dark(#f4f4f4, #29292b) :: #f4f4f4",
-      "count": 1
-    },
-    {
-      "file": "workspace-polish.css",
-      "rule": "hardcoded-color",
-      "line": 15,
-      "signature": "--queue-paper: light-dark(#f4f4f4, #29292b) :: #29292b",
-      "count": 1
-    },
-    {
-      "file": "workspace-polish.css",
-      "rule": "hardcoded-color",
-      "line": 16,
-      "signature": "--queue-edge: light-dark(#e2e2e4, #424244) :: #e2e2e4",
-      "count": 1
-    },
-    {
-      "file": "workspace-polish.css",
-      "rule": "hardcoded-color",
-      "line": 16,
-      "signature": "--queue-edge: light-dark(#e2e2e4, #424244) :: #424244",
-      "count": 1
-    },
-    {
-      "file": "workspace-polish.css",
-      "rule": "hardcoded-color",
-      "line": 445,
-      "signature": "box-shadow: 0 2px 8px light-dark(#1822350d, #00000036) :: #1822350d",
-      "count": 1
-    },
-    {
-      "file": "workspace-polish.css",
-      "rule": "hardcoded-color",
-      "line": 445,
-      "signature": "box-shadow: 0 2px 8px light-dark(#1822350d, #00000036) :: #00000036",
-      "count": 1
-    },
-    {
-      "file": "workspace-polish.css",
-      "rule": "hardcoded-color",
-      "line": 473,
-      "signature": "color: light-dark(#747982, #a9b0bc) :: #747982",
-      "count": 1
-    },
-    {
-      "file": "workspace-polish.css",
-      "rule": "hardcoded-color",
-      "line": 473,
-      "signature": "color: light-dark(#747982, #a9b0bc) :: #a9b0bc",
-      "count": 1
-    },
-    {
-      "file": "workspace-polish.css",
-      "rule": "magic-z-index",
-      "line": 546,
-      "signature": "z-index: 6",
-      "count": 1
     }
   ],
   "visualizations": [
@@ -1667,9 +1478,9 @@
       "file": "ContextMeter.tsx",
       "rule": "inline-svg",
       "line": 51,
-      "signature": "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" aria-hidden=\"true\" > <circle cx=\"10\" cy=\"10\" r=\"7\" stroke=\"#e4e4e7\" strokeWidth=\"2\" /> <circle cx=\"10\" cy=\"10\" r=\"7\" stroke=\"#85858d\" strokeWidth=\"2\" pathLength=\"100\" strokeDasharray={`${percent} 100`} strokeLinecap=\"round\" transform=\"rotate(-90 10 10)\" /> </svg>",
+      "signature": "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" aria-hidden=\"true\" > <circle cx=\"10\" cy=\"10\" r=\"7\" stroke=\"var(--ui-subtle)\" strokeWidth=\"2\" /> <circle cx=\"10\" cy=\"10\" r=\"7\" stroke=\"var(--ui-muted)\" strokeWidth=\"2\" pathLength=\"100\" strokeDasharray={`${percent} 100`} strokeLinecap=\"round\" transform=\"rotate(-90 10 10)\" /> </svg>",
       "count": 1,
-      "reason": "ConversationContextGauge renders measured sample.tokens / sample.capacity as a progress ring, not an icon. Keep this exact graphic only; colors remain migration debt."
+      "reason": "ConversationContextGauge renders measured sample.tokens / sample.capacity as a progress ring, not an icon. Keep this exact graphic only; palette uses semantic tokens."
     }
   ]
 }

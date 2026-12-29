@@ -13,7 +13,8 @@ import {
   accountCredentialProblem,
   launchableCredential,
 } from "../model-credential";
-import { Icon } from "./parts";
+import { Search, Check } from "lucide-react";
+import { Button, Input, cn } from "./ui";
 import {
   modelChoiceLabel,
   modelPickerChoices,
@@ -21,7 +22,10 @@ import {
   type ModelChoice,
 } from "./composer-model-choices";
 import { reasoningLabel } from "./composer-reasoning";
-import "./composer-choice-popovers.css";
+const row =
+  "compose-choice-row grid h-auto min-h-[34px] w-full min-w-0 grid-cols-[minmax(0,1fr)_16px] items-center gap-2 rounded-control px-2 py-[5px] text-left font-normal text-primary whitespace-normal hover:bg-hover aria-disabled:cursor-default aria-pressed:bg-active aria-selected:bg-active [@media(max-height:570px)]:min-h-8";
+const copy =
+  "compose-choice-copy min-w-0 [&>b]:block [&>b]:truncate [&>b]:text-sm [&>b]:font-[550] [&>b]:leading-[18px] [&>small]:block [&>small]:text-xs [&>small]:leading-[18px] [&>small]:text-muted [&>small]:wrap-anywhere";
 
 type Profile = Settings["profiles"][number];
 const PERMISSIONS = [
@@ -172,7 +176,10 @@ export function LaunchModelChoices({
         role="option"
         aria-selected={checked}
         aria-disabled={waiting || undefined}
-        className="compose-choice-row"
+        className={cn(
+          row,
+          "min-h-[31px] cursor-pointer px-1.5 py-1 group-focus/list:data-[at]:bg-hover",
+        )}
         data-at={activeIndex === index || undefined}
         data-testid="composer-profile-option"
         data-value={choice.id}
@@ -180,22 +187,28 @@ export function LaunchModelChoices({
           if (!waiting) onChoose(choice.id);
         }}
       >
-        <span className="compose-choice-copy">
+        <span
+          className={cn(
+            copy,
+            "flex items-baseline gap-2 [&>b]:min-w-0 [&>b]:flex-auto [&>b]:font-medium [&>small]:max-w-[43%] [&>small]:flex-[0_1_auto] [&>small]:truncate [&>small]:text-end [&>small]:text-[11px]",
+          )}
+        >
           <b title={choice.label}>{choice.label}</b>
           {choice.detail && (
             <small title={choice.detail}>{choice.detail}</small>
           )}
         </span>
-        {checked && <Icon n="check" size={15} />}
+        {checked && <Check aria-hidden="true" size={15} />}
       </div>
     );
   };
 
   return (
-    <section className="compose-model-choices">
-      <label className="compose-choice-search">
-        <Icon n="search" size={15} />
-        <input
+    <section className="compose-model-choices flex min-h-0 min-w-0 flex-auto flex-col gap-1">
+      <label className="compose-choice-search flex min-h-[31px] shrink-0 items-center gap-[7px] border-0 border-b border-solid border-subtle bg-transparent px-1.5 text-muted focus-within:border-focus [&>svg]:shrink-0">
+        <Search aria-hidden="true" size={15} />
+        <Input
+          className="h-auto border-0 bg-transparent px-0 py-[3px] text-sm focus-visible:ring-0 focus-visible:ring-offset-0"
           type="search"
           ref={search}
           data-compose-autofocus
@@ -215,17 +228,23 @@ export function LaunchModelChoices({
           onKeyDown={(e) => keys(e, true)}
         />
       </label>
-      <p className="compose-model-scope" id={id + "-scope"}>
+      <p
+        className="compose-model-scope m-0 shrink-0 px-1.5 pb-[3px] text-[11px] leading-[17px] text-muted"
+        id={id + "-scope"}
+      >
         {composerCopy("选择工作模型 · 已在运行的轮不受影响")}
       </p>
       <div
         ref={results}
-        className="compose-model-results"
+        className="compose-model-results flex min-h-0 min-w-0 flex-auto flex-col gap-[3px] overflow-y-auto overscroll-contain [scrollbar-width:thin] [&>*]:shrink-0"
         data-testid="composer-model-results"
       >
         {feedback}
         {loaded && stale && (
-          <p className="compose-choice-stale" role="status">
+          <p
+            className="compose-choice-stale m-0 rounded-control bg-warn-tint px-2 py-[5px] text-xs text-warn wrap-anywhere"
+            role="status"
+          >
             {composerCopy("原选项")}{" "}
             {selectedProfile && <>{modelChoiceLabel(selectedProfile)} </>}
             {composerCopy("已无法选择；可改选其他模型。")}
@@ -239,7 +258,7 @@ export function LaunchModelChoices({
           aria-activedescendant={
             active ? id + "-option-" + activeIndex : undefined
           }
-          className="compose-choice-list"
+          className="compose-choice-list group/list min-w-0 rounded-control empty:hidden focus-visible:outline-2 focus-visible:outline-focus focus-visible:-outline-offset-1"
           data-testid="composer-start-profile"
           tabIndex={items.length ? 0 : -1}
           onKeyDown={(e) => keys(e, false)}
@@ -247,7 +266,7 @@ export function LaunchModelChoices({
           {match.groups.map((group) => (
             <div key={group.key} role="group" aria-label={group.label}>
               <div
-                className="compose-choice-service"
+                className="compose-choice-service truncate px-1.5 pt-1 pb-0.5 text-[11px] text-muted"
                 title={group.label}
                 aria-hidden="true"
               >
@@ -258,7 +277,10 @@ export function LaunchModelChoices({
           ))}
         </div>
         {loaded && !items.length && (
-          <p className="compose-choice-empty" role="status">
+          <p
+            className="compose-choice-empty m-0 px-2 py-[3px] text-xs text-muted"
+            role="status"
+          >
             {needle
               ? composerCopy("没有匹配的可选模型。")
               : composerCopy(
@@ -286,14 +308,15 @@ export function EffortChoices({
   useFocusWhenReady(selected);
   return (
     <div
-      className="compose-effort-options"
+      className="compose-effort-options grid gap-px"
       role="group"
       aria-label={composerCopy("思考等级")}
       data-testid="composer-effort"
       data-compose-arrow-scope
     >
       {options.map((level) => (
-        <button
+        <Button
+          variant="ghost"
           type="button"
           data-compose-menu-item
           data-testid="composer-effort-option"
@@ -301,7 +324,7 @@ export function EffortChoices({
           ref={current === level ? selected : undefined}
           data-compose-autofocus={current === level || undefined}
           aria-pressed={current === level}
-          className="compose-choice-row"
+          className={cn(row, "min-h-[30px] py-[3px]")}
           title={level}
           aria-disabled={waiting || undefined}
           key={level}
@@ -309,11 +332,11 @@ export function EffortChoices({
             if (!waiting && current !== level) onChoose(level);
           }}
         >
-          <span className="compose-choice-copy">
+          <span className={copy}>
             <b>{reasoningLabel(level)}</b>
           </span>
-          {current === level && <Icon n="check" size={15} />}
-        </button>
+          {current === level && <Check aria-hidden="true" size={15} />}
+        </Button>
       ))}
     </div>
   );
@@ -336,14 +359,15 @@ export function PermissionChoices({
   useFocusWhenReady(selected);
   return (
     <div
-      className="compose-permission-options"
+      className="compose-permission-options grid gap-0.5"
       role="group"
       aria-label={title}
       data-testid="composer-default-permission"
       data-compose-arrow-scope
     >
       {PERMISSIONS.map(({ id, title, detail }) => (
-        <button
+        <Button
+          variant="ghost"
           type="button"
           data-compose-menu-item
           data-testid="composer-permission-option"
@@ -354,14 +378,17 @@ export function PermissionChoices({
           aria-disabled={
             waiting || (id === "auto" && !autoAvailable) || undefined
           }
-          className="compose-choice-row"
+          className={cn(
+            row,
+            "min-h-11 data-[value=full_access]:[&_b]:text-warn data-[value=full_access]:aria-[pressed=false]:hover:bg-warn-tint",
+          )}
           key={id}
           onClick={() => {
             if (!waiting && current !== id && (id !== "auto" || autoAvailable))
               onChoose(id);
           }}
         >
-          <span className="compose-choice-copy">
+          <span className={copy}>
             <b>{composerCopy(title)}</b>
             <small>
               {id === "auto" && !autoAvailable
@@ -369,8 +396,8 @@ export function PermissionChoices({
                 : composerCopy(detail)}
             </small>
           </span>
-          {current === id && <Icon n="check" size={15} />}
-        </button>
+          {current === id && <Check aria-hidden="true" size={15} />}
+        </Button>
       ))}
     </div>
   );

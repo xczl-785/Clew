@@ -18,13 +18,22 @@ export const DialogContent = React.forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
     closeLabel?: string;
+    hideClose?: boolean;
+    portalContainer?: HTMLElement;
   }
 >(function DialogContent(
-  { className, children, closeLabel = "关闭", ...props },
+  {
+    className,
+    children,
+    closeLabel = "关闭",
+    hideClose = false,
+    portalContainer,
+    ...props
+  },
   ref,
 ) {
   return (
-    <DialogPrimitive.Portal>
+    <DialogPrimitive.Portal container={portalContainer}>
       <DialogPrimitive.Overlay
         data-ui="dialog-overlay"
         className="fixed inset-0 z-modal bg-scrim"
@@ -42,14 +51,16 @@ export const DialogContent = React.forwardRef<
         <OverlayLayerContext.Provider value="z-modal">
           {children}
         </OverlayLayerContext.Provider>
-        <DialogPrimitive.Close asChild>
-          <IconButton
-            aria-label={closeLabel}
-            className="absolute top-3 right-3"
-          >
-            <X aria-hidden="true" size={16} />
-          </IconButton>
-        </DialogPrimitive.Close>
+        {!hideClose && (
+          <DialogPrimitive.Close asChild>
+            <IconButton
+              aria-label={closeLabel}
+              className="absolute top-3 right-3"
+            >
+              <X aria-hidden="true" size={16} />
+            </IconButton>
+          </DialogPrimitive.Close>
+        )}
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>
   );

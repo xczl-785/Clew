@@ -28,8 +28,12 @@ const option = (name) => {
 const fixtureBin = option("--fixture-sidecar");
 const fixtureModel = option("--model") ?? "gpt-5.4";
 const captureOnly = process.argv.includes("--capture-only");
+const attachmentsOnly = process.argv.includes("--attachments-only");
 const idleImagesOnly = process.argv.includes("--idle-image-capability-only");
-assert(!(captureOnly && idleImagesOnly), "choose one focused fixture");
+assert(
+  [captureOnly, idleImagesOnly, attachmentsOnly].filter(Boolean).length <= 1,
+  "choose one focused fixture",
+);
 assert(
   path.isAbsolute(fixtureBin ?? ""),
   "explicit --fixture-sidecar required",
@@ -167,22 +171,9 @@ async function captureOutput(body) {
     args = { action: "screenshot" };
   } else if (captureStep === 4) {
     assert.equal(receipt.status, "action_issued");
-    // Production pointer marker removes its own DOM element. Wait for the
-    // normal animation to settle, never modify Guest content from the test.
-    await until(
-      () =>
-        app.evaluate(
-          ({ webContents }, url) =>
-            webContents
-              .getAllWebContents()
-              .find((w) => w.getURL() === url)
-              .executeJavaScript(
-                "!document.querySelector('[data-cba-agent-pointer]')",
-              ),
-          guestOrigin + "/",
-        ),
-      "click marker animation finished",
-    );
+    // Screenshot production capture hides the active pointer overlay itself.
+    // The current control session keeps that overlay until pause/end, so do
+    // not wait for its removal while the provider is holding the turn open.
     name = "browser_control";
     args = { action: "screenshot" };
   } else {
@@ -260,6 +251,9 @@ async function captureOutput(body) {
     },
   ];
 }
+const compactPrompt = (
+  await readFile(path.join(desktop, "../src/prompts/compact.md"), "utf8")
+).trim();
 const response = createServer(async (req, res) => {
   try {
     assert.equal(req.socket.remoteAddress, "127.0.0.1");
@@ -296,18 +290,20 @@ const response = createServer(async (req, res) => {
       assert(
         /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(image.image_url),
       );
-    const compact = texts.some((text) =>
-      text.includes("CONTEXT CHECKPOINT COMPACTION"),
+    const compact = texts.some((text) => text === compactPrompt);
+    const title = /Name this code research conversation/.test(
+      JSON.stringify(body),
     );
-    observations.push({
-      number: observations.length + 1,
-      bytes: size,
-      images: images.length,
-      user: texts.at(-1) ?? "",
-      compact,
-      failure,
-    });
-    if (failure) {
+    if (!title)
+      observations.push({
+        number: observations.length + 1,
+        bytes: size,
+        images: images.length,
+        user: texts.at(-1) ?? "",
+        compact,
+        failure,
+      });
+    if (failure && !title) {
       const code = failure;
       failure = null;
       res.writeHead(code, { "Content-Type": "application/json" });
@@ -322,9 +318,11 @@ const response = createServer(async (req, res) => {
       );
       return;
     }
-    const answer = compact
-      ? "Checkpoint: synthetic image test completed. Preserve future user instructions."
-      : `Image fixture response ${observations.length}.`;
+    const answer = title
+      ? JSON.stringify({ title: "Image fixture session" })
+      : compact
+        ? "Checkpoint: synthetic image test completed. Preserve future user instructions."
+        : `Image fixture response ${observations.length}.`;
     let output = [
       {
         id: "message-" + observations.length,
@@ -335,7 +333,9 @@ const response = createServer(async (req, res) => {
       },
     ];
     const capture =
-      texts.at(-1) === captureQuestion ? await captureOutput(body) : null;
+      !title && texts.at(-1) === captureQuestion
+        ? await captureOutput(body)
+        : null;
     if (capture) output = capture;
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     if (!capture)
@@ -713,7 +713,8 @@ async function runAttachmentChecks() {
   assert.equal(
     observations.length,
     firstCount + 2,
-    "history viewing and closing do not sample model",
+    "history viewing and closing do not sample model: " +
+      JSON.stringify(observations),
   );
   assert.equal(await readyImages().count(), 0);
   await firstThumb.click();
@@ -903,7 +904,7 @@ async function runAttachmentChecks() {
   );
   await input().fill("/settings");
   await input().press("Enter");
-  await settingsSection(page, "桌面外观");
+  await settingsSection(page, "外观");
   await settingsSurface(page)
     .getByRole("button", { name: "深色", exact: true })
     .click();
@@ -1145,7 +1146,7 @@ try {
     await runIdleImageCapabilityChecks();
   } else {
     if (!captureOnly) await runAttachmentChecks();
-    await runCapture();
+    if (!attachmentsOnly) await runCapture();
   }
   assert.deepEqual(errors, []);
   await writeFile(
@@ -1168,6 +1169,14 @@ try {
   );
   console.log("EVIDENCE", artifacts);
 } finally {
+  await writeFile(
+    path.join(artifacts, "diagnostics.json"),
+    JSON.stringify(
+      { observations, captureStep, receivedFrames, errors },
+      null,
+      2,
+    ),
+  );
   if (app) {
     await app.close().catch(() => {});
   }

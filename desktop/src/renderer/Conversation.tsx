@@ -1,5 +1,14 @@
-import { Button, IconButton, cn } from "./ui";
-import { Pencil, GitBranch, Search, Folder } from "lucide-react";
+import { Button, IconButton, Textarea, cn } from "./ui";
+import {
+  Pencil,
+  GitBranch,
+  Search,
+  Folder,
+  ArrowUp,
+  Square,
+  X,
+  Lock,
+} from "lucide-react";
 import { peerTranscriptLinks } from "./peer-transcript";
 import { PeerDestination } from "./parts";
 import { PeerWorkspaceApproval } from "./PeerWorkspaceApproval.tsx";
@@ -572,7 +581,7 @@ export function Conversation({
         }
       >
         {m.pendingSteer && !!m.attachments?.length && (
-          <p className="image-note">
+          <p className="image-note mx-4 mt-2 mb-0 text-xs leading-[1.5] text-muted max-[750px]:mx-3">
             {translate(
               `${m.attachments.length} 张图片`,
               `${m.attachments.length} image(s)`,
@@ -831,7 +840,7 @@ export function Conversation({
   return (
     <main
       className={
-        "conversation relative flex @container/workbench-conversation max-[750px]:h-full max-[750px]:w-full [&[hidden]]:hidden min-h-0 min-w-0 flex-col bg-workbench-conversation text-workbench-text win-inline:before:border-t-workbench-rule/50" +
+        "conversation relative flex @container/workbench-conversation [--workbench-gutter:24px] [--dock-bottom:20px] max-[1050px]:[--workbench-gutter:16px] max-[1050px]:[.review-on_&]:[--workbench-gutter:12px] max-[750px]:[--dock-bottom:16px] [@media(max-width:750px)_and_(max-height:550px)]:[.review-on_&]:[--dock-bottom:10px] max-[750px]:h-full max-[750px]:w-full [&[hidden]]:hidden min-h-0 min-w-0 flex-col bg-workbench-conversation text-workbench-text win-inline:before:border-t-workbench-rule/50" +
         (empty ? " fresh" : "") +
         (!project ? " no-project" : "")
       }
@@ -985,7 +994,7 @@ export function Conversation({
         {empty ? (
           <section
             className={cn(
-              "welcome mx-auto flex min-h-0 min-w-0 w-[min(100%,calc(var(--reading)+var(--workbench-gutter)*2))] flex-1 flex-col items-center gap-2 px-[var(--workbench-gutter)] pt-6 text-center [scrollbar-gutter:stable_both-edges] [&_h2]:m-0 [&_h2]:text-[24px] [&_h2]:font-semibold [&_h2]:leading-8 [&_h2]:tracking-[-0.022em] [&_p]:max-w-[34ch] [&_p]:text-base [&_p]:leading-[22px] [&_p]:text-muted max-[750px]:[.review-on_&]:py-2 ",
+              "welcome mx-auto flex min-h-0 min-w-0 w-[min(100%,calc(var(--ui-reading-width)+var(--workbench-gutter)*2))] flex-1 flex-col items-center gap-2 px-[var(--workbench-gutter)] pt-6 text-center [scrollbar-gutter:stable_both-edges] [&_h2]:m-0 [&_h2]:text-[24px] [&_h2]:font-semibold [&_h2]:leading-8 [&_h2]:tracking-[-0.022em] [&_p]:max-w-[34ch] [&_p]:text-base [&_p]:leading-[22px] [&_p]:text-muted max-[750px]:[.review-on_&]:py-2 ",
               project
                 ? "welcome-project justify-end pb-[clamp(56px,23dvh,180px)] [@media(max-height:600px)]:pb-16 max-[750px]:[.review-on_&]:pb-3 [@media(max-height:580px)]:pb-2 [@media(max-height:580px)]:[&_h2]:text-xl [@media(max-height:580px)]:[&_h2]:leading-7"
                 : "justify-center pb-[clamp(28px,10vh,88px)] [@media(max-height:580px)]:pb-2",
@@ -1052,11 +1061,14 @@ export function Conversation({
             onScroll={(event) => onTimelineScroll(event.currentTarget)}
           >
             <div
-              className="transcript mx-auto w-[min(100%,calc(var(--reading)+var(--workbench-gutter)*2))] min-w-0 px-[var(--workbench-gutter)] pt-6 pb-5 [&_[data-conversation-find-row]]:block [&_[data-conversation-find-row]]:min-w-0 [&_[data-conversation-find-active=true]]:rounded-[4px] [&_[data-conversation-find-active=true]]:outline [&_[data-conversation-find-active=true]]:outline-offset-[3px] [&_[data-conversation-find-active=true]]:outline-focus [@media(max-width:750px)_and_(max-height:550px)]:[.review-on_&]:py-2"
+              className="transcript mx-auto w-[min(100%,calc(var(--ui-reading-width)+var(--workbench-gutter)*2))] min-w-0 px-[var(--workbench-gutter)] pt-6 pb-5 [&_[data-conversation-find-row]]:block [&_[data-conversation-find-row]]:min-w-0 [&_[data-conversation-find-active=true]]:rounded-[4px] [&_[data-conversation-find-active=true]]:outline [&_[data-conversation-find-active=true]]:outline-offset-[3px] [&_[data-conversation-find-active=true]]:outline-focus [@media(max-width:750px)_and_(max-height:550px)]:[.review-on_&]:py-2"
               ref={content}
             >
               {v?.base?.forkOrigin && (
-                <div className="read-badge" data-testid="fork-origin">
+                <div
+                  className="read-badge mb-2 flex min-h-[30px] items-center gap-2 rounded-[9px] border border-solid border-subtle bg-surface px-2 py-1 text-xs leading-[18px] text-muted tabular-nums [&>span]:flex-1 [&>button]:whitespace-nowrap"
+                  data-testid="fork-origin"
+                >
                   <Icon n="branch" size={14} />
                   <span
                     title={`${v.base.forkOrigin.threadId} · ${v.base.forkOrigin.cutoff}`}
@@ -1288,11 +1300,11 @@ export function Conversation({
         )}
         {project && (
           <div
-            className="composer-wrap max-[750px]:[[data-find-open=true]_&]:max-h-[min(63%,calc(100%_-_80px))]"
+            className="composer-wrap m-0 flex max-h-[65%] shrink-0 overflow-hidden px-[var(--workbench-gutter)] pt-2 pb-[var(--dock-bottom)] [scrollbar-width:thin] [scrollbar-gutter:stable_both-edges] max-[750px]:[[data-find-open=true]_&]:max-h-[min(63%,calc(100%_-_80px))] [@media(max-width:750px)_and_(max-height:550px)]:[.review-on_&]:pt-1"
             data-phase={state}
           >
-            <div className="composer-inner">
-              <div className="composer-context">
+            <div className="composer-inner mx-auto flex w-[min(100%,var(--ui-reading-width))] min-h-0 min-w-0 flex-col">
+              <div className="composer-context min-h-0 shrink overflow-y-auto overscroll-contain [scrollbar-width:thin] empty:hidden">
                 {archiveFailure && (
                   <div
                     className="inline-error scoped-archive-feedback flex items-center gap-1.5 [&>span]:flex-1 [&>span]:min-w-0 [&_.ib]:size-6"
@@ -1309,7 +1321,7 @@ export function Conversation({
                 )}
                 {lockedHistory && (
                   <div
-                    className="read-badge archived-badge border-l-2 border-control [&_span]:leading-[1.4]"
+                    className="read-badge archived-badge mb-2 flex min-h-[30px] items-center gap-2 rounded-[9px] border border-solid border-control border-l-2 bg-surface px-2 py-1 text-xs leading-[18px] text-muted tabular-nums [&>span]:flex-1 [&>button]:whitespace-nowrap [&_span]:leading-[1.4]"
                     data-testid="archived-readonly"
                     role="status"
                   >
@@ -1331,7 +1343,10 @@ export function Conversation({
                   </div>
                 )}
                 {!lockedHistory && waitingInputCount > 0 && (
-                  <div className="compose-receipt" role="status">
+                  <div
+                    className="compose-receipt px-2.5 py-1.5 text-xs text-muted [&_.link]:ms-2.5"
+                    role="status"
+                  >
                     {running
                       ? translate(
                           `${waitingInputCount} 条输入等待记录回执`,
@@ -1354,9 +1369,16 @@ export function Conversation({
                   </div>
                 )}
                 {!lockedHistory && !!queue.length && (
-                  <section aria-label={tr("待发消息")} className="queued">
+                  <section
+                    aria-label={tr("待发消息")}
+                    className="queued mb-2 rounded-[10px] border border-solid border-subtle bg-surface px-2 py-[3px] text-xs text-muted only:mx-2.5 only:mb-0 only:rounded-t-[13px] only:rounded-b-none only:border-b-0"
+                  >
                     <ol
-                      className={showAllQueued ? "queued-expanded" : undefined}
+                      className={cn(
+                        "m-0 list-none p-0",
+                        showAllQueued &&
+                          "queued-expanded max-h-[min(174px,30vh)] overflow-y-auto overscroll-contain",
+                      )}
                     >
                       {queue
                         .filter(
@@ -1367,8 +1389,12 @@ export function Conversation({
                           const i = queue.indexOf(q);
                           const claimed = q.id === queueClaim?.id;
                           return (
-                            <li key={q.id} data-testid="queued-item">
-                              <span className="queued-label">
+                            <li
+                              key={q.id}
+                              data-testid="queued-item"
+                              className="grid min-h-[29px] grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-[7px] [&+li]:border-t [&+li]:border-solid [&+li]:border-subtle"
+                            >
+                              <span className="queued-label min-w-0 truncate rounded-[4px] px-1 text-[11px] leading-[17px] text-muted">
                                 {claimed
                                   ? queueClaim?.uncertain
                                     ? translate(
@@ -1384,7 +1410,7 @@ export function Conversation({
                                   : tr("待发")}
                               </span>
                               <span
-                                className="queued-text"
+                                className="queued-text min-w-0 truncate text-sm text-primary"
                                 title={
                                   decodeBrowserAnnotations(q.text)?.text ??
                                   q.text
@@ -1410,11 +1436,13 @@ export function Conversation({
                                   </small>
                                 )}
                               </span>
-                              <div className="queued-actions">
+                              <div className="queued-actions flex items-center gap-0.5">
                                 {claimed && queueClaim?.uncertain && (
-                                  <button
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
                                     type="button"
-                                    className="link queued-next"
+                                    className="link queued-next h-[26px] min-w-[26px] px-[5px] text-accent leading-[1.25]"
                                     data-testid="queue-reconcile"
                                     disabled={queueBusy || waiting}
                                     onClick={reconcileQueued}
@@ -1424,7 +1452,7 @@ export function Conversation({
                                       "Check delivery",
                                       "核對投遞",
                                     )}
-                                  </button>
+                                  </Button>
                                 )}
                                 {!queueClaim &&
                                   canPromoteQueued &&
@@ -1432,9 +1460,11 @@ export function Conversation({
                                   s.taskKind === "regular" &&
                                   !s.stopping &&
                                   q.kind === "text" && (
-                                    <button
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
                                       type="button"
-                                      className="link queued-next"
+                                      className="link queued-next h-[26px] min-w-[26px] px-[5px] text-accent leading-[1.25]"
                                       data-testid="queue-promote"
                                       disabled={queueBusy || waiting}
                                       onClick={() => promoteQueued(q.id)}
@@ -1444,12 +1474,14 @@ export function Conversation({
                                         "Steer this turn",
                                         "轉為插話",
                                       )}
-                                    </button>
+                                    </Button>
                                   )}
                                 {i === 0 && !running && !queueClaim && (
-                                  <button
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
                                     type="button"
-                                    className="link queued-next"
+                                    className="link queued-next h-[26px] min-w-[26px] px-[5px] text-accent leading-[1.25]"
                                     data-testid="queue-next"
                                     disabled={
                                       queueBusy ||
@@ -1459,12 +1491,14 @@ export function Conversation({
                                     onClick={startQueue}
                                   >
                                     {tr("发送下一条")}
-                                  </button>
+                                  </Button>
                                 )}
                                 {!!q.images?.length && (
-                                  <button
+                                  <IconButton
+                                    variant="ghost"
+                                    size="sm"
                                     type="button"
-                                    className="link"
+                                    className="link size-[26px] leading-[1.25] text-muted hover:text-primary"
                                     data-testid="queue-restore"
                                     disabled={queueBusy || claimed || waiting}
                                     onClick={() => restoreQueued(q.id)}
@@ -1479,27 +1513,31 @@ export function Conversation({
                                       "取回到輸入框",
                                     )}
                                   >
-                                    <Icon n="pencil" size={14} />
-                                  </button>
+                                    <Pencil size={14} aria-hidden="true" />
+                                  </IconButton>
                                 )}
-                                <button
+                                <IconButton
                                   type="button"
+                                  size="sm"
+                                  className="size-[26px] leading-[1.25] text-muted hover:text-primary"
                                   disabled={queueBusy || claimed}
                                   aria-label={removeQueuedLabel(i + 1)}
                                   title={removeQueuedLabel(i + 1)}
                                   onClick={() => unqueue(q.id)}
                                 >
-                                  <Icon n="close" size={14} />
-                                </button>
+                                  <X size={14} aria-hidden="true" />
+                                </IconButton>
                               </div>
                             </li>
                           );
                         })}
                     </ol>
                     {queue.length > 3 && (
-                      <button
+                      <Button
                         type="button"
-                        className="link queued-preview-toggle"
+                        variant="ghost"
+                        size="sm"
+                        className="link queued-preview-toggle mx-1 my-0.5 h-auto px-[5px] py-[3px] text-accent"
                         aria-expanded={showAllQueued}
                         onClick={() => setShowAllQueued((old) => !old)}
                       >
@@ -1514,12 +1552,15 @@ export function Conversation({
                               "Show all queued messages",
                               "顯示所有待傳送訊息",
                             )}
-                      </button>
+                      </Button>
                     )}
                   </section>
                 )}
                 {error && (
-                  <div className="inline-error workbench-error" role="alert">
+                  <div
+                    className="inline-error workbench-error mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded-[9px] border border-solid border-danger/30 bg-danger-tint px-2.5 py-2 text-xs text-danger [overflow-wrap:anywhere] [&>b]:flex-none [&>span]:max-h-[5em] [&>span]:flex-[1_1_180px] [&>span]:overflow-auto"
+                    role="alert"
+                  >
                     <b>
                       {state === "closed"
                         ? composerCopy("连接已断开")
@@ -1558,14 +1599,14 @@ export function Conversation({
                 ))}
               </div>
               <div
-                className={`composer-lock-wrap${
+                className={`composer-lock-wrap relative shrink-0${
                   readOnly && !lockedHistory && v?.writerConflict
                     ? " is-occupied"
                     : ""
                 }`}
               >
                 <form
-                  className="composer composer-surface"
+                  className="composer composer-surface @container/compose-width flex shrink-0 flex-col gap-1.5 rounded-[22px] border border-solid border-subtle bg-workbench-conversation px-3 pt-2.5 pb-2 shadow-composer max-[600px]:rounded-[18px] [&:has(textarea:focus-visible)]:border-control data-[image-drag=true]:outline-2 data-[image-drag=true]:outline-offset-2 data-[image-drag=true]:outline-focus [.is-occupied_&]:pointer-events-none [.is-occupied_&]:select-none [.is-occupied_&]:grayscale-[0.3] [.is-occupied_&]:opacity-[0.22]"
                   aria-hidden={
                     readOnly && !lockedHistory && v?.writerConflict
                       ? true
@@ -1606,7 +1647,10 @@ export function Conversation({
                     detach={() => detachAnnotations?.()}
                   />
                   {annotationRows.length > 5 && (
-                    <p className="image-note" role="alert">
+                    <p
+                      className="image-note mx-4 mt-2 mb-0 text-xs leading-[1.5] text-muted max-[750px]:mx-3"
+                      role="alert"
+                    >
                       {translate(
                         "每次最多发送 5 条批注，请移除部分批注后重试。",
                         "Send up to 5 annotations at a time. Remove some annotations first.",
@@ -1617,7 +1661,10 @@ export function Conversation({
                   {annotationRows.some((row) => !!row.draft.image) &&
                     (coldImageUnsupported ||
                       imageRows.length >= MAX_DRAFT_IMAGES) && (
-                      <p className="image-note" role="alert">
+                      <p
+                        className="image-note mx-4 mt-2 mb-0 text-xs leading-[1.5] text-muted max-[750px]:mx-3"
+                        role="alert"
+                      >
                         {translate(
                           "批注截图需要一个图片附件名额及支持图片的模型。请调整图片或模型后发送。",
                           "Annotation screenshots need one image attachment slot and a model that supports images.",
@@ -1634,7 +1681,10 @@ export function Conversation({
                     disabled={waiting}
                   />
                   {imageRows.length > 0 && coldImageUnsupported && (
-                    <p className="image-note" role="status">
+                    <p
+                      className="image-note mx-4 mt-2 mb-0 text-xs leading-[1.5] text-muted max-[750px]:mx-3"
+                      role="status"
+                    >
                       {translate(
                         "此模型尚未支持用户图片。请选择支持图片的模型，或移除图片后发送文字。",
                         "User images are not supported by this model. Choose a supported model, or remove images to send text.",
@@ -1645,7 +1695,8 @@ export function Conversation({
                   <span className="desktop-sr-only sr-only" id="compose-hint">
                     {sendHint}
                   </span>
-                  <textarea
+                  <Textarea
+                    className="block min-h-8 w-full max-h-[min(140px,22dvh)] resize-none overflow-auto rounded-none border-0 bg-transparent px-2 py-1 text-[15px] leading-6 text-primary placeholder:text-muted placeholder:opacity-100 focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:outline-none [field-sizing:content]"
                     aria-label={tr("消息")}
                     data-testid="composer-input"
                     ref={input}
@@ -1908,22 +1959,25 @@ export function Conversation({
                     actions={
                       <>
                         {showStop && !primaryStops && (
-                          <button
+                          <IconButton
+                            variant="secondary"
                             data-testid="stop"
-                            className="round stop"
+                            className="round stop size-8 rounded-full"
                             title={tr("停止")}
                             aria-label={tr("停止")}
                             type="button"
                             disabled={!canStop}
                             onClick={stop}
                           >
-                            <Icon n="stop" size={14} />
-                          </button>
+                            <Square size={14} aria-hidden="true" />
+                          </IconButton>
                         )}
-                        <button
-                          className={
-                            primaryStops ? "round send stop" : "round send"
-                          }
+                        <IconButton
+                          variant="primary"
+                          className={cn(
+                            "round send size-8 rounded-full disabled:bg-message disabled:text-muted disabled:opacity-80",
+                            primaryStops && "stop",
+                          )}
                           type={primaryStops ? "button" : "submit"}
                           data-testid={primaryStops ? "stop" : "send"}
                           aria-label={primaryStops ? tr("停止") : sendLabel}
@@ -1935,24 +1989,25 @@ export function Conversation({
                           }
                           onClick={primaryStops ? stop : undefined}
                         >
-                          <Icon
-                            n={primaryStops ? "stop" : "send"}
-                            size={primaryStops ? 14 : 18}
-                          />
-                        </button>
+                          {primaryStops ? (
+                            <Square size={14} aria-hidden="true" />
+                          ) : (
+                            <ArrowUp size={18} aria-hidden="true" />
+                          )}
+                        </IconButton>
                       </>
                     }
                   />
                 </form>
                 {readOnly && !lockedHistory && v?.writerConflict && (
                   <div
-                    className="composer-occupied-mask"
+                    className="composer-occupied-mask absolute inset-0 z-sticky flex items-center rounded-composer border border-solid border-workbench-rule bg-surface/90 px-[18px] py-3.5 backdrop-blur-[4px]"
                     role="alert"
                     data-testid="writer-conflict"
                   >
-                    <div className="composer-occupied-body">
-                      <div className="composer-occupied-title">
-                        <Icon n="lock" size={15} />
+                    <div className="composer-occupied-body flex w-full flex-wrap items-center justify-between gap-x-4 gap-y-3">
+                      <div className="composer-occupied-title inline-flex items-center gap-2 text-sm leading-[18px] text-workbench-text [&>svg]:shrink-0 [&>svg]:text-workbench-icon">
+                        <Lock size={15} aria-hidden="true" />
                         <strong>
                           {translate(
                             "当前会话正由另一个客户端占用",
@@ -1961,16 +2016,18 @@ export function Conversation({
                           )}
                         </strong>
                         {!!draft.trim() && (
-                          <span className="composer-occupied-draft">
+                          <span className="composer-occupied-draft text-xs font-normal text-workbench-muted">
                             · {composerCopy("未发草稿仍在。")}
                           </span>
                         )}
                       </div>
-                      <div className="composer-occupied-actions">
+                      <div className="composer-occupied-actions ms-auto inline-flex items-center gap-2">
                         {onRefreshOccupied && (
-                          <button
+                          <Button
                             type="button"
-                            className="ghost"
+                            variant="ghost"
+                            size="sm"
+                            className="ghost h-auto px-3 py-1.5 whitespace-nowrap"
                             data-testid="occupied-refresh"
                             onClick={onRefreshOccupied}
                           >
@@ -1979,16 +2036,18 @@ export function Conversation({
                               "Refresh status",
                               "重新整理狀態",
                             )}
-                          </button>
+                          </Button>
                         )}
                         {onForkOccupied && (
-                          <button
+                          <Button
                             type="button"
-                            className="primary"
+                            variant="primary"
+                            size="sm"
+                            className="primary h-auto gap-[5px] px-3 py-1.5"
                             data-testid="occupied-fork"
                             onClick={onForkOccupied}
                           >
-                            <Icon n="branch" size={14} />
+                            <GitBranch size={14} aria-hidden="true" />
                             <span>
                               {translate(
                                 "从此聊天分叉对话",
@@ -1996,7 +2055,7 @@ export function Conversation({
                                 "從此聊天分叉對話",
                               )}
                             </span>
-                          </button>
+                          </Button>
                         )}
                       </div>
                     </div>

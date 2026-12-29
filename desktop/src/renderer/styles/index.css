@@ -64,6 +64,7 @@
   --radius-panel: var(--ui-radius-panel);
   --radius-composer: var(--ui-radius-composer);
   --shadow-float: var(--ui-shadow-float);
+  --shadow-composer: var(--ui-shadow-composer);
   --shadow-dialog: var(--ui-shadow-dialog);
   --spacing-control-sm: var(--ui-control-sm);
   --spacing-control-md: var(--ui-control-md);

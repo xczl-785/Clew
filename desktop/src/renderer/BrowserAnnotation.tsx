@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { BrowserAnnotationRefusal, BrowserPreviewEvent } from "../shared";
 import { useI18n } from "./i18n";
+import { MousePointer2 } from "lucide-react";
+import { Button } from "./ui";
 
 /** The workbench binds the native source once; it owns draft attachment relations. */
 export type AnnotationDelivery = {
@@ -96,9 +98,11 @@ export function useBrowserAnnotation(
     return () => window.removeEventListener("keydown", key, true);
   }, [id, active, editing]);
   const pickButton = (
-    <button
+    <Button
       type="button"
-      className="browser-ask-clew"
+      variant="ghost"
+      size="sm"
+      className="browser-ask-clew gap-[5px] rounded-full border-workbench-rule px-[7px] text-workbench-text aria-pressed:border-accent aria-pressed:bg-active aria-pressed:[&_svg]:text-accent"
       aria-label={t("询问 Clew", "Ask Clew", "詢問 Clew")}
       aria-pressed={active || editing}
       disabled={!eligible || !delivery || editing}
@@ -109,18 +113,9 @@ export function useBrowserAnnotation(
       )}
       onClick={() => toggle.current()}
     >
-      <svg
-        aria-hidden="true"
-        width="16"
-        height="16"
-        viewBox="0 0 16 16"
-        fill="none"
-        stroke="currentColor"
-      >
-        <path d="M3 2l10 6-5 1-2 5z" />
-      </svg>
+      <MousePointer2 aria-hidden="true" size={16} />
       <span>{t("批注", "Annotate", "批註")}</span>
-    </button>
+    </Button>
   );
   const panel = problem ? (
     <div className="browser-preview-status" role="alert">

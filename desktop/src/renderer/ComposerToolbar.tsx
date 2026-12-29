@@ -24,7 +24,19 @@ import {
   accountCredentialProblem,
   launchableCredential,
 } from "../model-credential";
-import { Icon } from "./parts";
+import {
+  Plus,
+  Folder,
+  ChevronDown,
+  ShieldAlert,
+  ShieldCheck,
+  ShieldQuestion,
+  Image,
+  FileText,
+  Layers,
+  Check,
+} from "lucide-react";
+import { Button, cn } from "./ui";
 import { formatReference } from "./Extensions";
 import {
   EffortChoices,
@@ -40,7 +52,17 @@ import {
 } from "./composer-reasoning";
 import type { ConnectionModel, ContextMeasurement } from "./session";
 import { ConversationContextGauge } from "./ContextMeter";
-import "./composer-toolbar.css";
+const control =
+  "compose-control h-8 min-w-8 gap-1 rounded-control px-2 text-sm font-normal leading-[18px] text-muted hover:text-primary aria-expanded:bg-hover aria-expanded:text-primary [&>svg]:shrink-0 [&>span]:truncate aria-expanded:[&>svg:last-child:not(:first-child)]:rotate-180";
+const popupNote =
+  "m-0 wrap-anywhere px-2 py-1 text-xs leading-[18px] text-muted";
+const popupProblem =
+  "mx-1 mt-1 mb-0 rounded-control bg-danger-tint px-2 py-1 text-xs leading-[18px] text-danger wrap-anywhere";
+const popupRows = "compose-popup-rows grid";
+const popupRow =
+  "grid h-auto min-h-[38px] w-full grid-cols-[16px_minmax(0,1fr)_auto] gap-2 rounded-control px-2 py-1.5 text-start font-normal aria-current:bg-active [&>svg]:text-muted [&_b]:block [&_b]:truncate [&_b]:text-sm [&_b]:font-medium [&_b]:leading-[18px] [&_small]:block [&_small]:truncate [&_small]:text-xs [&_small]:leading-[18px] [&_small]:text-muted focus-visible:ring-inset";
+const popupForm =
+  "compose-popup-form grid gap-[9px] px-2 pt-1 pb-2 [&>p]:m-0 [&>p]:text-xs [&>p]:leading-[18px] [&>p]:text-muted [&>p]:wrap-anywhere";
 
 type Popup = "add" | "project" | "model" | "reasoning" | "permission";
 type Props = {
@@ -216,9 +238,13 @@ function AnchoredPopup({
     <div
       id={id}
       ref={root}
-      className={
-        "compose-popup" + (fixedModel ? " compose-popup-fixed-model" : "")
-      }
+      className={cn(
+        "compose-popup fixed z-popover box-border min-w-0 content-start overflow-auto overscroll-contain rounded-[11px] border border-solid border-subtle bg-raised p-[7px] text-primary shadow-float [scrollbar-width:thin] [body:has(#root>.cba-settings-page)_&]:hidden",
+        fixedModel
+          ? "compose-popup-fixed-model flex min-h-0 flex-col overflow-hidden"
+          : "grid",
+        kind === "reasoning" && "p-1.5",
+      )}
       role="dialog"
       data-popup-kind={kind}
       aria-labelledby={id + "-title"}
@@ -271,7 +297,16 @@ function AnchoredPopup({
         }
       }}
     >
-      <header className={fixedModel ? "compose-sr" : undefined}>
+      <header
+        className={
+          fixedModel
+            ? "compose-sr sr-only"
+            : cn(
+                "px-2 pt-1.5 pb-1 text-sm leading-[19px]",
+                kind === "reasoning" && "px-[7px] pt-[3px] pb-px",
+              )
+        }
+      >
         <strong id={id + "-title"}>{title}</strong>
       </header>
       {children}
@@ -573,26 +608,29 @@ export function ComposerToolbar({
     menu?.type === "permission") && (
     <>
       {problem && (
-        <div className="compose-popup-problem" role="alert">
+        <div className={popupProblem} role="alert">
           <span>{problem}</span>
           {!settings && (
-            <button
+            <Button
+              variant="ghost"
+              size="sm"
+              className="ms-1 min-h-7 text-danger underline"
               type="button"
               onClick={() => void readSettings()}
               disabled={reading || saving}
             >
               {composerCopy("重新读取")}
-            </button>
+            </Button>
           )}
         </div>
       )}
       {reading && menu?.type !== "permission" && (
-        <p className="compose-popup-note" role="status">
+        <p className={popupNote} role="status">
           {composerCopy("正在读取本机配置…")}
         </p>
       )}
       {saving && (
-        <p className="compose-popup-save" role="status">
+        <p className={popupNote} role="status">
           {menu?.type === "permission"
             ? composerCopy("正在更改权限…")
             : composerCopy("正在保存共享配置…")}
@@ -602,70 +640,94 @@ export function ComposerToolbar({
   );
 
   return (
-    <div className="compose-bar composer-toolbar" ref={area}>
-      <span className="compose-sr" id="compose-hint" hidden={locked}>
+    <div
+      className="compose-bar composer-toolbar flex min-w-0 flex-wrap items-center gap-1"
+      ref={area}
+    >
+      <span className="compose-sr sr-only" id="compose-hint" hidden={locked}>
         {composerCopy("Shift + Enter 换行")}
       </span>
       {!locked && (
-        <div className="compose-tools">
-          <button
+        <div className="compose-tools flex min-w-max flex-[0_1_auto] items-center gap-1 [&_.compose-phase]:inline-flex [&_.compose-phase]:items-center [&_.compose-phase]:gap-1 [&_.compose-phase]:flex-[0_1_auto] [&_.compose-phase]:min-w-0 [&_.compose-phase]:text-xs [&_.compose-phase]:leading-[18px] [&_.compose-phase]:text-muted [&_.compose-phase]:truncate @max-[420px]/compose-width:[&_.compose-phase]:max-w-[16cqw] @max-[290px]/compose-width:[&_.compose-phase]:max-w-8">
+          <Button
             {...trigger("add", composerCopy("添加到消息"))}
-            className="ib compose-control"
+            variant="ghost"
+            className={cn(control, "w-8 p-0")}
             disabled={referenceBusy}
             aria-busy={referenceBusy || undefined}
           >
-            <Icon n="plus" size={16} />
-          </button>
+            <Plus aria-hidden="true" size={16} />
+          </Button>
           {fresh && (
-            <button
+            <Button
               {...trigger("project", composerCopy("选择本地项目"))}
-              className="compose-control compose-project-control"
+              variant="ghost"
+              className={cn(
+                control,
+                "compose-project-control max-w-[158px] @max-[420px]/compose-width:w-8 @max-[420px]/compose-width:px-0 @max-[420px]/compose-width:[&>span]:hidden @max-[420px]/compose-width:[&>svg:last-child]:hidden",
+              )}
               disabled={waiting}
               title={composerCopy("选择本地项目") + " · " + project.name}
             >
-              <Icon n="folder" size={15} />
+              <Folder aria-hidden="true" size={15} />
               <span>{project.name}</span>
-              <Icon n="down" size={12} />
-            </button>
+              <ChevronDown aria-hidden="true" size={12} />
+            </Button>
           )}
-          <button
+          <Button
             {...trigger(
               "permission",
               permissionLabel
                 ? permissionTitle + " · " + permissionLabel
                 : permissionTitle,
             )}
-            className="compose-control compose-permission-control"
+            variant="ghost"
+            className={cn(
+              control,
+              "compose-permission-control shrink-0 data-[permission=full_access]:[&>span]:text-warn data-[permission=full_access]:[&_.compose-permission-icon]:text-warn @max-[365px]/compose-width:w-8 @max-[365px]/compose-width:px-0 @max-[365px]/compose-width:[&>span]:hidden @max-[420px]/compose-width:[&>svg:not(.compose-permission-icon)]:hidden",
+            )}
             data-permission={currentPermission}
             disabled={permissionPending || waiting}
           >
-            <Icon
-              n={
-                currentPermission === "full_access"
-                  ? "permission-full"
-                  : currentPermission === "auto"
-                    ? "permission-auto"
-                    : "permission-ask"
-              }
-              size={16}
-              className="compose-permission-icon"
-            />
+            {currentPermission === "full_access" ? (
+              <ShieldAlert
+                size={16}
+                aria-hidden="true"
+                className="compose-permission-icon hidden @max-[365px]/compose-width:block"
+              />
+            ) : currentPermission === "auto" ? (
+              <ShieldCheck
+                size={16}
+                aria-hidden="true"
+                className="compose-permission-icon hidden @max-[365px]/compose-width:block"
+              />
+            ) : (
+              <ShieldQuestion
+                size={16}
+                aria-hidden="true"
+                className="compose-permission-icon hidden @max-[365px]/compose-width:block"
+              />
+            )}
             <span>{permissionLabel ?? composerCopy("权限")}</span>
-            <Icon n="down" size={12} />
-          </button>
+            <ChevronDown aria-hidden="true" size={12} />
+          </Button>
           {phase}
         </div>
       )}
       <span className="grow" />
       {!locked && (
-        <div className="compose-config">
+        <div className="compose-config flex min-w-0 shrink-0 items-center gap-0">
           <ConversationContextGauge
             sample={showContext ? contextMeasurement : undefined}
             onFocusLost={resumeTyping}
           />
-          <button
+          <Button
             {...trigger("model", composerCopy("模型配置"))}
-            className="compose-control compose-model-control"
+            variant="ghost"
+            className={cn(
+              control,
+              "compose-model-control max-w-[min(185px,38cqw)] px-1.5 @max-[420px]/compose-width:[&>svg]:hidden",
+            )}
             title={
               activeModel
                 ? translate(
@@ -682,15 +744,24 @@ export function ComposerToolbar({
                   : composerCopy("选择模型")
             }
           >
-            <span className="compose-model-full">{modelLabel}</span>
-            <span className="compose-model-compact" aria-hidden="true">
+            <span className="compose-model-full font-medium text-primary @max-[420px]/compose-width:hidden">
+              {modelLabel}
+            </span>
+            <span
+              className="compose-model-compact hidden @max-[420px]/compose-width:inline"
+              aria-hidden="true"
+            >
               {composerCopy("模型")}
             </span>
-            <Icon n="down" size={12} />
-          </button>
-          <button
+            <ChevronDown aria-hidden="true" size={12} />
+          </Button>
+          <Button
             {...trigger("reasoning", composerCopy("思考等级"))}
-            className="compose-control compose-reasoning-control"
+            variant="ghost"
+            className={cn(
+              control,
+              "compose-reasoning-control max-w-[min(134px,30cqw)] px-1.5 @max-[420px]/compose-width:[&>svg]:hidden",
+            )}
             title={
               activeModel
                 ? translate(
@@ -710,14 +781,19 @@ export function ComposerToolbar({
             <span>
               {composerCopy("思考")}
               {shown && effort && (
-                <span className="compose-reasoning-value"> {effortLabel}</span>
+                <span className="compose-reasoning-value text-primary">
+                  {" "}
+                  {effortLabel}
+                </span>
               )}
             </span>
-            <Icon n="down" size={12} />
-          </button>
+            <ChevronDown aria-hidden="true" size={12} />
+          </Button>
         </div>
       )}
-      <div className="compose-submit">{actions}</div>
+      <div className="compose-submit flex min-w-0 shrink-0 items-center gap-1 @max-[290px]/compose-width:ms-auto">
+        {actions}
+      </div>
       {menu && (
         <AnchoredPopup
           key={menu.type}
@@ -739,9 +815,11 @@ export function ComposerToolbar({
           close={close}
         >
           {menu.type === "add" && (
-            <div className="compose-popup-rows">
+            <div className={popupRows}>
               {onImages && (
-                <button
+                <Button
+                  variant="ghost"
+                  className={popupRow}
                   data-compose-menu-item
                   type="button"
                   data-testid="composer-images-pick"
@@ -751,7 +829,7 @@ export function ComposerToolbar({
                     onImages();
                   }}
                 >
-                  <Icon n="image" size={16} />
+                  <Image aria-hidden="true" size={16} />
                   <span>
                     <b>{translate("添加图片", "Add images", "新增圖片")}</b>
                     <small>
@@ -762,21 +840,25 @@ export function ComposerToolbar({
                       )}
                     </small>
                   </span>
-                </button>
+                </Button>
               )}
-              <button
+              <Button
+                variant="ghost"
+                className={popupRow}
                 data-compose-menu-item
                 type="button"
                 data-testid="composer-reference"
                 onClick={() => void pickReference()}
               >
-                <Icon n="file" size={16} />
+                <FileText aria-hidden="true" size={16} />
                 <span>
                   <b>{composerCopy("引用项目文件")}</b>
                   <small>{composerCopy("在光标处插入路径，不上传文件")}</small>
                 </span>
-              </button>
-              <button
+              </Button>
+              <Button
+                variant="ghost"
+                className={popupRow}
                 data-compose-menu-item
                 type="button"
                 data-testid="composer-skills"
@@ -785,24 +867,26 @@ export function ComposerToolbar({
                   onSkills();
                 }}
               >
-                <Icon n="layers" size={16} />
+                <Layers aria-hidden="true" size={16} />
                 <span>
                   <b>{composerCopy("查看技能")}</b>
                   <small>{composerCopy("查看当前项目可用的技能")}</small>
                 </span>
-              </button>
+              </Button>
             </div>
           )}
           {menu.type === "project" && (
             <>
-              <p className="compose-popup-note">
+              <p className={popupNote}>
                 {composerCopy("选择已有目录或工作树。当前草稿留在原项目。")}
               </p>
-              <div className="compose-popup-rows">
+              <div className={popupRows}>
                 {projects.map((p) => {
                   const displayPath = displayProjectPath(p.path);
                   return (
-                    <button
+                    <Button
+                      variant="ghost"
+                      className={popupRow}
                       data-compose-menu-item
                       type="button"
                       key={p.id}
@@ -813,16 +897,20 @@ export function ComposerToolbar({
                         if (p.id !== project.id) onProject(p.id);
                       }}
                     >
-                      <Icon n="folder" size={16} />
+                      <Folder aria-hidden="true" size={16} />
                       <span>
                         <b>{p.name}</b>
                         <small title={displayPath}>{displayPath}</small>
                       </span>
-                      {p.id === project.id && <Icon n="check" size={15} />}
-                    </button>
+                      {p.id === project.id && (
+                        <Check aria-hidden="true" size={15} />
+                      )}
+                    </Button>
                   );
                 })}
-                <button
+                <Button
+                  variant="ghost"
+                  className={popupRow}
                   data-compose-menu-item
                   type="button"
                   data-testid="composer-open-project"
@@ -832,21 +920,28 @@ export function ComposerToolbar({
                     onOpenProject();
                   }}
                 >
-                  <Icon n="plus" size={16} />
+                  <Plus aria-hidden="true" size={16} />
                   <span>
                     <b>{composerCopy("打开文件夹…")}</b>
                   </span>
-                </button>
+                </Button>
               </div>
             </>
           )}
           {(menu.type !== "model" || running) && panelSetup}
           {menu.type === "model" && (
-            <div className="compose-popup-form">
+            <div
+              className={cn(
+                popupForm,
+                menu.type === "model" &&
+                  !running &&
+                  "flex min-h-0 flex-1 flex-col px-0.5 pt-0 pb-px",
+              )}
+            >
               {running ? (
                 <>
                   {activeModel && (
-                    <div className="compose-popup-scope">
+                    <div className="compose-popup-scope m-0 text-xs font-semibold leading-[18px] text-primary wrap-anywhere">
                       <strong>{activeModel.name}</strong>
                     </div>
                   )}
@@ -863,9 +958,10 @@ export function ComposerToolbar({
                   onChoose={(id) => void applyChoice(id)}
                 />
               )}
-              <button
+              <Button
                 type="button"
-                className="compose-model-settings-link"
+                variant="ghost"
+                className="compose-model-settings-link h-auto min-h-7 w-full shrink-0 justify-start rounded-none border-0 border-t border-solid border-subtle px-2 py-1 text-xs font-normal text-muted hover:text-primary"
                 data-testid="composer-manage-models"
                 onClick={() => {
                   close();
@@ -873,11 +969,16 @@ export function ComposerToolbar({
                 }}
               >
                 {composerCopy("管理模型与接入")}
-              </button>
+              </Button>
             </div>
           )}
           {menu.type === "reasoning" && (
-            <div className="compose-popup-form compose-reasoning-panel">
+            <div
+              className={cn(
+                popupForm,
+                "compose-reasoning-panel gap-1 px-1 pt-0.5 pb-1",
+              )}
+            >
               {activeModel && activeEffort && (
                 <p>
                   {translate("最近采用：", "Last used: ", "最近採用：")}
@@ -888,7 +989,9 @@ export function ComposerToolbar({
                 <p>{composerCopy("请等本轮结束再切换。")}</p>
               ) : sharedProfile ? (
                 <>
-                  <div className="compose-popup-scope">{choice?.name}</div>
+                  <div className="compose-popup-scope truncate px-[3px] text-[11px] font-medium text-muted">
+                    {choice?.name}
+                  </div>
                   {effortOptions.length ? (
                     <EffortChoices
                       options={effortOptions}
@@ -922,13 +1025,19 @@ export function ComposerToolbar({
             </div>
           )}
           {menu.type === "permission" && (
-            <div className="compose-popup-form">
+            <div className={popupForm}>
               {permissionReadFailed ? (
-                <div className="compose-popup-problem" role="alert">
+                <div className={popupProblem} role="alert">
                   <span>{composerCopy("暂时无法读取会话权限。")}</span>
-                  <button type="button" onClick={retryPermission}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="ms-1 min-h-7 text-danger underline"
+                    type="button"
+                    onClick={retryPermission}
+                  >
                     {composerCopy("重新读取")}
-                  </button>
+                  </Button>
                 </div>
               ) : currentPermission ? (
                 <PermissionChoices
@@ -939,7 +1048,7 @@ export function ComposerToolbar({
                   onChoose={(mode) => void applyPermission(mode)}
                 />
               ) : (
-                <p className="compose-popup-note" role="status">
+                <p className={popupNote} role="status">
                   {composerCopy("正在读取权限…")}
                 </p>
               )}

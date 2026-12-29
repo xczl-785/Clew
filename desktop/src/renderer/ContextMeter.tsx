@@ -1,6 +1,5 @@
 import { useId, useLayoutEffect, useRef } from "react";
 import type { ContextMeasurement } from "./session";
-import "./context-meter.css";
 import { useLanguage, translate } from "./i18n";
 
 /** Ariadne web/components/ConversationComposer.tsx#ConversationContextGauge.
@@ -35,7 +34,7 @@ export function ConversationContextGauge({
   );
   return (
     <span
-      className="conversation-context-gauge"
+      className="conversation-context-gauge group/gauge relative me-2 inline-flex size-4 shrink-0 cursor-help items-center rounded-full focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-[3px]"
       role="img"
       tabIndex={0}
       data-testid="composer-context"
@@ -55,12 +54,18 @@ export function ConversationContextGauge({
         fill="none"
         aria-hidden="true"
       >
-        <circle cx="10" cy="10" r="7" stroke="#e4e4e7" strokeWidth="2" />
         <circle
           cx="10"
           cy="10"
           r="7"
-          stroke="#85858d"
+          stroke="var(--ui-subtle)"
+          strokeWidth="2"
+        />
+        <circle
+          cx="10"
+          cy="10"
+          r="7"
+          stroke="var(--ui-muted)"
           strokeWidth="2"
           pathLength="100"
           strokeDasharray={`${percent} 100`}
@@ -69,7 +74,7 @@ export function ConversationContextGauge({
         />
       </svg>
       <span
-        className="conversation-context-tooltip"
+        className="conversation-context-tooltip pointer-events-none absolute right-[-35px] bottom-[calc(100%+12px)] z-tooltip hidden w-max max-w-[250px] rounded-lg border border-solid border-subtle bg-raised px-2.5 py-2 text-xs leading-[1.6] text-primary shadow-float group-hover/gauge:block group-focus/gauge:block"
         data-testid="composer-context-tooltip"
         aria-hidden="true"
       >
@@ -77,7 +82,7 @@ export function ConversationContextGauge({
       </span>
       <span
         id={detail}
-        className="compose-sr"
+        className="compose-sr sr-only"
         data-testid="composer-context-measurement"
       >
         {translate(

@@ -52,6 +52,9 @@ try {
         }),
     };
     window.clew = {
+      onBrowserPreview: () => () => {},
+      peerInbox: async () => ({ items: [], hasMore: false }),
+      messageActions: async () => [],
       readUI: async () => ({ drafts: {}, theme: "light" }),
       saveUI: async () => {},
       projects: async () => [project],

@@ -3,11 +3,6 @@ import "./styles/index.css";
 // Keep the existing stylesheet cascade independent of how views are split.
 import "./dialogs-polish.css";
 import "./review-polish.css";
-import "./image-attachments.css";
-import "./browser-annotation-attachment.css";
-import "./composer-choice-popovers.css";
-import "./context-meter.css";
-import "./composer-toolbar.css";
 import "./protected-key-field.css";
 import "./model-management.css";
 import "./mcp-settings.css";

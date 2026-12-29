@@ -134,7 +134,9 @@ export function useConversationFind(
         event.altKey ||
         !(event.metaKey || event.ctrlKey) ||
         event.key.toLowerCase() !== "f" ||
-        document.querySelector("dialog[open]")
+        document.querySelector(
+          'dialog[open], [data-ui="dialog-content"][data-state="open"]',
+        )
       )
         return;
       event.preventDefault();
