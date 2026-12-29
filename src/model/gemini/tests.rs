@@ -413,7 +413,7 @@ async fn real_http_two_step_preserves_native_parts_and_correlates_outputs_in_cal
     );
     assert_eq!(
         output[1],
-        json!({"functionResponse":{"name":"read_file","id":"vendorId","response":{"error":"B rejected"}}})
+        json!({"functionResponse":{"name":"read_file","id":"vendorId","response":{"error":"[Host tool result: status=error, execution=unknown; check target or receipt before retrying]\nB rejected"}}})
     );
     assert!(!requests[1].1.to_string().contains("gemini_part_"));
     let mut different = config();
@@ -512,7 +512,7 @@ async fn same_scope_gemini_tool_result_carries_only_verified_successful_png_thro
 
     assert_eq!(
         output[1],
-        json!({"functionResponse":{"name":"read_file","id":"exact-b","response":{"error":"B rejected"}}})
+        json!({"functionResponse":{"name":"read_file","id":"exact-b","response":{"error":"[Host tool result: status=error, execution=unknown; check target or receipt before retrying]\nB rejected"}}})
     );
     assert_eq!(
         body["contents"].as_array().unwrap().len(),
@@ -1414,5 +1414,492 @@ async fn deferred_mcp_host_search_is_an_ordinary_gemini_function() {
         );
         assert!(parts.iter().any(|part| part["functionResponse"]
             == json!({"name":name,"id":id,"response":{"output":output}})));
+    }
+}
+
+fn continued(parts: Value, token: &str) -> Value {
+    let mut response = event(parts, Some("CONTINUATION"));
+    response["candidates"][0]["continuationToken"] = json!(token);
+    response
+}
+
+#[tokio::test]
+async fn explicit_continuation_uses_original_request_and_counts_each_segment_once() {
+    let mut first = continued(
+        json!([{"text":"abc","thoughtSignature":"same-scope"}]),
+        "fresh",
+    );
+    first["responseId"] = json!("first");
+    first["usageMetadata"] =
+        json!({"promptTokenCount":9,"candidatesTokenCount":4,"cachedContentTokenCount":0});
+    let mut second = event(json!([{"text":"next"}]), Some("STOP"));
+    second["responseId"] = json!("second");
+    second["usageMetadata"] =
+        json!({"promptTokenCount":8,"candidatesTokenCount":5,"cachedContentTokenCount":2});
+    let (endpoint, worker) = fixture(vec![
+        (
+            200,
+            String::new(),
+            sse(vec![
+                first.clone(),
+                json!({"usageMetadata":first["usageMetadata"]}),
+            ]),
+        ),
+        (200, String::new(), sse(vec![second])),
+    ])
+    .await;
+    let mut model = GeminiModel::developer(config(), "fake")
+        .unwrap()
+        .with_test_endpoint(endpoint);
+    let sample = model.sample_with_usage(request()).await.unwrap();
+    assert_eq!(sample.context_input(), Some(9));
+    let (reply, usage) = sample.into_parts();
+    assert_eq!(usage, Some(TokenUsage::with_cached(17, Some(2), 9)));
+    let (reply, state) = reply.into_assistant_parts();
+    assert_eq!(reply, ModelResponse::final_text("abcnext"));
+    assert!(!serde_json::to_string(&state).unwrap().contains("fresh"));
+    let requests = worker.await.unwrap();
+    let mut expected = requests[0].1.clone();
+    expected["continuationToken"] = json!("fresh");
+    assert_eq!(requests[1].1, expected);
+}
+
+#[tokio::test]
+async fn only_stop_admits_continued_calls_and_never_restarts_the_request() {
+    let call = json!({"functionCall":{"id":"c1","name":"write","args":{"key":"ZZZ"}}});
+    for (status, tail) in [
+        (200, continued(json!([{"text":"bad"}]), "t")),
+        (200, event(json!([call.clone()]), Some("STOP"))),
+        (
+            200,
+            event(json!([{"functionCall":{"name":"write"}}]), Some("STOP")),
+        ),
+        (429, json!({"error":{"code":429}})),
+        (503, json!({"error":{"code":503}})),
+        (
+            400,
+            json!({"error":{"code":400,"message":"input token count exceeds the maximum number of tokens allowed"}}),
+        ),
+    ] {
+        let (endpoint, worker) = fixture(vec![
+            (200, String::new(), sse(vec![continued(json!([call]), "t")])),
+            (
+                status,
+                String::new(),
+                if status == 200 {
+                    sse(vec![tail])
+                } else {
+                    tail.to_string()
+                },
+            ),
+        ])
+        .await;
+        let mut model = GeminiModel::developer(config(), "fake")
+            .unwrap()
+            .with_test_endpoint(endpoint);
+        let error = model.sample(request()).await.unwrap_err();
+        assert!(
+            !error.is_retryable() && !error.can_compact_input(),
+            "{error:?}"
+        );
+        assert_eq!(worker.await.unwrap().len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn checkpoint_only_waits_for_stop_and_statistics_trailer_preserves_usage() {
+    let checkpoint = json!({"candidates":[{"continuationToken":"earlier","content":{"parts":[{"text":"abc","thought":null,"metadata":{"tag":1}}]}}]});
+    let stop = json!({"candidates":[{"finishReason":"STOP"}]});
+    let usage = json!({"usageMetadata":{"promptTokenCount":9,"candidatesTokenCount":4}});
+    let tail = json!({"usageMetadata":{"cachedContentTokenCount":2}});
+    for separator in ["\n\n", "\n\r\n", "\r\n\r\n"] {
+        let frames = sse(vec![
+            checkpoint.clone(),
+            usage.clone(),
+            stop.clone(),
+            tail.clone(),
+        ])
+        .replace("\n\n", separator);
+        let (endpoint, worker) = fixture(vec![(200, String::new(), frames)]).await;
+        let mut model = GeminiModel::developer(config(), "fake")
+            .unwrap()
+            .with_test_endpoint(endpoint);
+        let (reply, usage) = model
+            .sample_with_usage(request())
+            .await
+            .unwrap()
+            .into_parts();
+        assert_eq!(
+            reply.into_assistant_parts().0,
+            ModelResponse::final_text("abc")
+        );
+        assert_eq!(usage, Some(TokenUsage::new(9, 4)));
+        assert_eq!(worker.await.unwrap().len(), 1);
+    }
+    for frames in [
+        vec![checkpoint.clone()],
+        vec![checkpoint.clone(), json!({"error":{"code":503}})],
+        vec![continued(json!([]), "bad")],
+        vec![
+            checkpoint.clone(),
+            continued(json!([{"text":"suffix"}]), "earlier"),
+        ],
+        vec![json!({"responseId":"first"}), json!({"responseId":"other"})],
+    ] {
+        let (endpoint, worker) = fixture(vec![(200, String::new(), sse(frames))]).await;
+        let mut model = GeminiModel::developer(config(), "fake")
+            .unwrap()
+            .with_test_endpoint(endpoint);
+        assert!(!model.sample(request()).await.unwrap_err().is_retryable());
+        assert_eq!(worker.await.unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn meter_and_generated_content_survive_later_overflow() {
+    let failure = json!({"error":{"code":400,"status":"INVALID_ARGUMENT","message":"The input token count (25,001) exceeds the maximum number of tokens allowed (25,000)."}});
+    for (first, can_compact) in [
+        (json!({"candidates":null}), true),
+        (event(json!([{"partMetadata":{"marker":1}}]), None), true),
+        (
+            event(json!([{"text":"private","thought":true}]), None),
+            false,
+        ),
+        (event(json!([{"text":"visible"}]), None), false),
+        (
+            event(json!([{"functionCall":{"name":"read"}}]), None),
+            false,
+        ),
+        (json!({"usageMetadata":{"candidatesTokenCount":1}}), false),
+    ] {
+        let mut reply = StreamReply::default();
+        reply.push(first).unwrap();
+        assert_eq!(
+            reply.push(failure.clone()).unwrap_err().can_compact_input(),
+            can_compact
+        );
+    }
+    let mut reply = StreamReply::default();
+    let mut complete = event(json!([{"text":"ok"}]), Some("STOP"));
+    complete["usageMetadata"] = json!({"promptTokenCount":9});
+    reply.push(complete).unwrap();
+    let sample = reply.finish(&config().replay_scope).unwrap();
+    assert_eq!(sample.context_input(), Some(9));
+    assert!(sample.into_parts().1.is_none());
+}
+
+#[tokio::test]
+async fn gemini_argument_bytes_are_validated_before_object_decoding() {
+    for bad in [false, true] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/generate", listener.local_addr().unwrap());
+        let worker = tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            let (mut stream, _) = listener.accept().await.unwrap();
+            read_request(&mut stream).await;
+            let mut bytes=sse(vec![event(json!([{"partMetadata":{"tag":1}},{"functionCall":{"name":"write","args":{"key":"ZZZ"}}}]),Some("STOP"))]).into_bytes();
+            if bad {
+                let index = bytes.windows(3).position(|v| v == b"ZZZ").unwrap();
+                bytes[index] = 0xff;
+            }
+            stream
+                .write_all(
+                    format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", bytes.len())
+                        .as_bytes(),
+                )
+                .await
+                .unwrap();
+            stream.write_all(&bytes).await.unwrap();
+        });
+        let mut model = GeminiModel::developer(config(), "fake")
+            .unwrap()
+            .with_test_endpoint(endpoint);
+        let result = model.sample(request()).await;
+        if bad {
+            assert!(result.is_err());
+        } else {
+            let ModelResponse::ToolCalls(batch) = result.unwrap().into_assistant_parts().0 else {
+                panic!("missing valid call")
+            };
+            assert_eq!(batch.intents()[0].arguments(), r#"{"key":"ZZZ"}"#);
+        }
+        worker.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn supplement_child_receipt_retry_writes_reopen_compact_and_continue() {
+    use crate::collaboration_input::{
+        CollaborationInbox, CollaborationKind, CollaborationMessage, CollaborationSource,
+    };
+    use crate::{
+        Agent, AgentLimits, JsonlThreadStore, ModelRequestTiming, ModelRetryPolicy,
+        RepositoryBinding, SessionIdentity, ToolExecutor, ToolJob, ToolResult, ToolSpec,
+        TurnCancellation, TurnInput,
+    };
+    use std::sync::Mutex;
+    use tokio::sync::Notify;
+    struct Writer(Arc<Mutex<Vec<String>>>);
+    impl ToolExecutor for Writer {
+        fn specifications(&self) -> Vec<ToolSpec> {
+            vec![ToolSpec::new(
+                "append",
+                "append to memory",
+                json!({"type":"object","properties":{"line":{"type":"string"}}}),
+            )]
+        }
+        fn prepare(&mut self, name: &str, args: &str) -> ToolJob {
+            assert_eq!(name, "append");
+            let writes = self.0.clone();
+            let line = serde_json::from_str::<Value>(args).unwrap()["line"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            Box::new(move |_| {
+                writes.lock().unwrap().push(line.clone());
+                ToolResult::success(format!("appended {line} {}", "receipt".repeat(700)))
+            })
+        }
+    }
+    struct FirstModel {
+        n: usize,
+        entered: Arc<Notify>,
+        release: Arc<Notify>,
+    }
+    impl Model for FirstModel {
+        fn supports_user_images(&self) -> bool {
+            true
+        }
+        async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+            self.n += 1;
+            assert_eq!(
+                request.projected_user_images().count(),
+                if self.n == 1 { 1 } else { 2 }
+            );
+            assert_eq!(
+                request
+                    .history()
+                    .iter()
+                    .filter(|e| matches!(e,HistoryEntry::Collaboration(m) if m.id=="child-result"))
+                    .count(),
+                usize::from(self.n != 1)
+            );
+            let line = match self.n {
+                1 => {
+                    self.entered.notify_one();
+                    self.release.notified().await;
+                    "first"
+                }
+                2 => {
+                    return Err(ModelError::new(ModelErrorKind::RateLimited, "temporary")
+                        .with_facts(crate::ModelFailureFacts::HttpStatus(429)));
+                }
+                3 => "second",
+                4 => return Ok(ModelResponse::final_text("appends done")),
+                _ => panic!("unexpected resampling"),
+            };
+            Ok(ModelResponse::tool_call(ToolCallIntent::new(
+                ProviderCallId::new(format!("call-{}", self.n)),
+                "append",
+                json!({"line":line}).to_string(),
+            )))
+        }
+    }
+    fn image(red: u8) -> crate::user_image::PreparedUserImage {
+        let mut bytes = Vec::new();
+        png::Encoder::new(&mut bytes, 1, 1)
+            .write_header()
+            .unwrap()
+            .write_image_data(&[red])
+            .unwrap();
+        crate::user_image::PreparedUserImage::prepare(&bytes).unwrap()
+    }
+    struct Summary;
+    impl crate::compaction::Compactor for Summary {
+        async fn compact(
+            &mut self,
+            request: &ModelRequest,
+        ) -> Result<String, crate::compaction::CompactionError> {
+            assert!(!request.has_user_images());
+            assert!(
+                request
+                    .history()
+                    .iter()
+                    .any(|e| matches!(e,HistoryEntry::Collaboration(m) if m.id=="child-result"))
+            );
+            assert_eq!(
+                request
+                    .history()
+                    .iter()
+                    .filter(|e| matches!(e, HistoryEntry::FunctionCallOutput(_)))
+                    .count(),
+                2
+            );
+            Ok("two confirmed appends, child check complete".into())
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("history.jsonl");
+    let repo = root.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let store =
+        JsonlThreadStore::create(&file, "fixture", &RepositoryBinding::new(repo).unwrap()).unwrap();
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let inbox = CollaborationInbox::default();
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let limits = AgentLimits::new(1, 1024 * 1024).unwrap();
+    let mut agent = Agent::with_tool_executor(
+        FirstModel {
+            n: 0,
+            entered: entered.clone(),
+            release: release.clone(),
+        },
+        Writer(writes.clone()),
+        limits,
+        SessionIdentity::new("fixture", "original").unwrap(),
+    )
+    .with_collaboration_inbox(inbox.clone())
+    .with_thread_store(store)
+    .unwrap()
+    .with_model_request_timing(
+        ModelRequestTiming::new(Duration::from_secs(1), Duration::from_secs(10)).unwrap(),
+    )
+    .with_model_retry_policy(ModelRetryPolicy::new(2, Duration::from_millis(1)).unwrap())
+    .unwrap();
+    let handle = agent.turn_input_handle();
+    let cancel = TurnCancellation::new();
+    let running = agent.run_turn_with_steering(
+        TurnInput::with_attachments("one", "look", vec![image(1)]).unwrap(),
+        &cancel,
+    );
+    let insert = async {
+        entered.notified().await;
+        handle
+            .steer(
+                handle.active_turn_id().unwrap(),
+                TurnInput::with_attachments("two", "compare", vec![image(2)]).unwrap(),
+            )
+            .unwrap();
+        inbox
+            .send(CollaborationMessage {
+                id: "child-result".into(),
+                source: CollaborationSource {
+                    thread_id: "child".into(),
+                    session_id: "session".into(),
+                    turn_id: Some(1),
+                },
+                kind: CollaborationKind::Result,
+                content: "verified".into(),
+                trigger_ids: vec![],
+            })
+            .unwrap();
+        release.notify_one();
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(15), async {
+        tokio::join!(running, insert)
+    })
+    .await
+    .unwrap();
+    result.unwrap();
+    drop(agent);
+    assert!(!inbox.has_pending());
+    let (endpoint, worker) = fixture(vec![
+        (
+            200,
+            String::new(),
+            sse(vec![continued(json!([{"text":"checked "}]), "resume")]),
+        ),
+        (
+            200,
+            String::new(),
+            sse(vec![event(json!([{"text":"twice"}]), Some("STOP"))]),
+        ),
+    ])
+    .await;
+    let model = GeminiModel::developer(config(), "fake")
+        .unwrap()
+        .with_test_endpoint(endpoint);
+    let mut restored = Agent::with_tool_executor(
+        model,
+        Writer(writes.clone()),
+        limits,
+        SessionIdentity::new("fixture", "reopened").unwrap(),
+    )
+    // Force the summary-only path so that both receipts reach the compactor.
+    .with_auto_compactor(Summary, 1)
+    .unwrap()
+    .with_thread_store(JsonlThreadStore::open(&file).unwrap())
+    .unwrap();
+    restored.run_compaction(&cancel).await.unwrap();
+    assert_eq!(
+        restored.run_turn("read back").await.unwrap().content(),
+        "checked twice"
+    );
+    drop(restored);
+    let requests = worker.await.unwrap();
+    let mut expected = requests[0].1.clone();
+    expected["continuationToken"] = json!("resume");
+    assert_eq!(requests[1].1, expected);
+    assert_eq!(*writes.lock().unwrap(), ["first", "second"]);
+    let log = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(log.matches("image_user_message_submitted").count(), 2);
+    assert!(!log.contains("continuationToken"));
+    JsonlThreadStore::open(&file).unwrap();
+}
+
+#[tokio::test]
+async fn stream_error_retries_never_restore_overflow_eligibility() {
+    use crate::{
+        Agent, AgentLimits, ModelRequestTiming, ModelRetryPolicy, SessionIdentity, TurnError,
+    };
+    use std::time::Duration;
+    for part in [
+        json!({"thought":true,"text":"private"}),
+        json!({"functionCall":{"name":"read"}}),
+        json!({"text":"visible"}),
+        Value::Null,
+    ] {
+        let mut first = vec![];
+        if !part.is_null() {
+            let mut packet = event(json!([part]), None);
+            packet["usageMetadata"] = json!({"promptTokenCount":9,"candidatesTokenCount":4});
+            first.push(packet);
+        }
+        first.push(json!({"error":{"code":429}}));
+        let (endpoint, worker) = fixture(vec![
+            (200, String::new(), sse(first)),
+            (
+                200,
+                String::new(),
+                sse(vec![json!({"error":{"code":"context_length_exceeded"}})]),
+            ),
+        ])
+        .await;
+        let model = GeminiModel::developer(config(), "fake")
+            .unwrap()
+            .with_test_endpoint(endpoint);
+        let mut agent = Agent::new(
+            model,
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("fixture", "stream").unwrap(),
+        )
+        .with_model_request_timing(
+            ModelRequestTiming::new(Duration::from_secs(1), Duration::from_secs(10)).unwrap(),
+        )
+        .with_model_retry_policy(ModelRetryPolicy::new(2, Duration::from_millis(1)).unwrap())
+        .unwrap();
+        let error = agent.run_turn("hi").await.unwrap_err();
+        assert!(
+            matches!(
+                error,
+                TurnError::Model {
+                    kind: ModelErrorKind::RequestRejected,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+        assert_eq!(worker.await.unwrap().len(), 2);
     }
 }

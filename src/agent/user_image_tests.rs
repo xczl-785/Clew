@@ -948,3 +948,63 @@ async fn image_steer_turn_budget_counts_initial_and_pending_but_resets_next_turn
             .any(|e| matches!(e,HistoryEntry::UserMessage(text) if text=="keep working with text"))
     );
 }
+
+#[tokio::test]
+async fn explicit_input_rejection_compacts_once_unless_an_attempt_may_have_generated() {
+    struct Interrupted(VecDeque<Result<ModelResponse, ModelError>>);
+    impl Model for Interrupted {
+        fn supports_user_images(&self) -> bool {
+            true
+        }
+        async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+            assert!(request.has_user_images());
+            self.0.pop_front().expect("no extra attempts")
+        }
+    }
+    for uncertain in [false, true] {
+        let fixture = Fixture::new();
+        let mut replies = VecDeque::from([Ok(tool())]);
+        if uncertain {
+            replies.push_back(Err(ModelError::transient(
+                ModelErrorKind::Unavailable,
+                "transport",
+            )));
+        }
+        replies.push_back(Err(ModelError::input_overflow()));
+        replies.push_back(Ok(ModelResponse::final_text("done")));
+        let summarized = Arc::default();
+        let mut agent = Agent::with_tool_executor(
+            Interrupted(replies),
+            ScriptedTool::respond_with(ToolResult::success("old data".repeat(800))),
+            AgentLimits::new(1, 100_000).unwrap(),
+            identity(),
+        )
+        .with_auto_compactor(
+            CaptureCompactor {
+                requests: Arc::clone(&summarized),
+                fail: false,
+                cancel: None,
+            },
+            99_000,
+        )
+        .unwrap()
+        .with_thread_store(fixture.store())
+        .unwrap()
+        .with_model_request_timing(
+            ModelRequestTiming::new(
+                std::time::Duration::from_secs(1),
+                std::time::Duration::from_secs(10),
+            )
+            .unwrap(),
+        )
+        .with_model_retry_policy(
+            ModelRetryPolicy::new(2, std::time::Duration::from_millis(1)).unwrap(),
+        )
+        .unwrap();
+        let result = agent
+            .run_turn_with_steering(input(), &TurnCancellation::new())
+            .await;
+        assert_eq!(result.is_err(), uncertain, "{result:?}");
+        assert_eq!(summarized.lock().unwrap().len(), usize::from(!uncertain));
+    }
+}

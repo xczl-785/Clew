@@ -69,6 +69,62 @@ pub(super) fn estimate_request_tokens(
     )
 }
 
+fn wire_model(provider: SdkProvider, protocol: ModelProtocol, model: &str) -> &str {
+    let alias = match protocol {
+        ModelProtocol::Responses if provider == SdkProvider::OpenAI => {
+            model.strip_prefix("openai::")
+        }
+        ModelProtocol::ChatCompletions
+            if !matches!(provider, SdkProvider::Glm | SdkProvider::MiniMax) =>
+        {
+            model.rsplit_once("::").map(|(_, name)| name)
+        }
+        _ => None,
+    };
+    let Some(alias) = alias else {
+        return model;
+    };
+    match alias.rsplit_once('-') {
+        Some((name, "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")) => name,
+        _ => alias,
+    }
+}
+
+#[test]
+fn only_explicit_legacy_aliases_lose_effort_suffixes() {
+    for name in [
+        "gpt-5.1-codex-max",
+        "model-high",
+        "model-none",
+        "other::model-low",
+    ] {
+        assert_eq!(
+            wire_model(SdkProvider::OpenAI, ModelProtocol::Responses, name),
+            name
+        );
+        assert_eq!(
+            wire_model(SdkProvider::DeepSeek, ModelProtocol::Responses, name),
+            name
+        );
+    }
+    assert_eq!(
+        wire_model(
+            SdkProvider::DeepSeek,
+            ModelProtocol::ChatCompletions,
+            "deepseek::fixture-max"
+        ),
+        "fixture"
+    );
+    assert_eq!(
+        wire_model(
+            SdkProvider::OpenAI,
+            ModelProtocol::Responses,
+            "openai::gpt-4.1-high"
+        ),
+        "gpt-4.1"
+    );
+}
+
 fn request_body_with_images(
     request: &ModelRequest,
     config: &ConfiguredModelConfig,
@@ -79,16 +135,7 @@ fn request_body_with_images(
     if let Some(message) = config.protocol.dedicated_adapter_error() {
         return Err(ModelError::new(ModelErrorKind::RequestRejected, message));
     }
-    let name = genai::ModelName::from(config.model_name.as_str());
-    let (_, name) = name.namespace_and_name();
-    let (suffix_effort, parsed_name) = genai::chat::ReasoningEffort::from_model_name(name);
-    let wire_name = if matches!(provider, SdkProvider::Glm | SdkProvider::MiniMax)
-        || (provider != SdkProvider::OpenAI && config.protocol == ModelProtocol::Responses)
-    {
-        config.model_name.as_str()
-    } else {
-        parsed_name
-    };
+    let wire_name = wire_model(provider, config.protocol, &config.model_name);
     let mut body = match config.protocol {
         ModelProtocol::ChatCompletions => super::chat_wire::request_body_with_images(
             request,
@@ -97,6 +144,7 @@ fn request_body_with_images(
             &json!({}),
             &config.reasoning,
             include_user_images,
+            Some(&config.chat_scope(Some(provider))),
         )?,
         ModelProtocol::Responses => super::responses::fixed_request_body(
             request,
@@ -112,11 +160,6 @@ fn request_body_with_images(
     };
     match config.protocol {
         ModelProtocol::ChatCompletions => {
-            if !matches!(provider, SdkProvider::Glm | SdkProvider::MiniMax)
-                && let Some(effort) = suffix_effort.and_then(|e| e.as_keyword())
-            {
-                body["reasoning_effort"] = json!(effort);
-            }
             let mut extra = json!({});
             config.reasoning.apply_body(&mut extra);
             body.as_object_mut()
@@ -144,14 +187,17 @@ fn request_body_with_images(
             }
         }
         ModelProtocol::Responses => {
-            if matches!(config.model_name.as_str(), "gpt-4.1" | "gpt-4.1-2025-04-14") {
+            if provider == SdkProvider::OpenAI
+                && matches!(wire_name, "gpt-4.1" | "gpt-4.1-2025-04-14")
+            {
                 body.as_object_mut().unwrap().remove("reasoning");
             }
             for item in body["input"].as_array_mut().unwrap() {
                 if item["role"] == "assistant"
                     && let Some(text) = item["content"].as_str()
                 {
-                    *item = json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]});
+                    item["content"] = json!([{"type":"output_text","text":text}]);
+                    item["type"] = json!("message");
                 }
             }
             if let Some(tools) = body.get_mut("tools").and_then(Value::as_array_mut) {
@@ -238,24 +284,19 @@ pub(super) async fn send(
             .with_facts(super::ModelFailureFacts::HttpStatus(status)));
         }
         if status == 429
-            && body.get("input").is_some()
             && let Some(error) = super::responses::http_429_permanent_failure(&mut response).await
         {
             return Err(error);
         }
-        if status == 400 {
-            let mut bytes = Vec::new();
-            while let Ok(Some(chunk)) = response.chunk().await {
-                if bytes.len() + chunk.len() > 16 * 1024 {
-                    bytes.clear();
-                    break;
-                }
-                bytes.extend_from_slice(&chunk);
+        if matches!(status, 400 | 413)
+            && let Some(body) = super::http_failure::error_body(&mut response).await
+        {
+            if super::http_failure::overflow_code(&body["error"]["code"]) {
+                return Err(ModelError::input_overflow()
+                    .with_retry_headers(response.headers())
+                    .with_facts(super::ModelFailureFacts::HttpStatus(status)));
             }
-            if serde_json::from_slice::<Value>(&bytes)
-                .ok()
-                .is_some_and(|body| unsupported_reasoning_effort(&body))
-            {
+            if status == 400 && unsupported_reasoning_effort(&body) {
                 return Err(ModelError::with_reason(
                     ModelErrorKind::RequestRejected,
                     super::ModelErrorReason::UnsupportedReasoningEffort,
@@ -275,7 +316,9 @@ pub(super) async fn send(
         } else {
             ModelError::new(kind, "fixed provider request failed")
         };
-        return Err(error.with_facts(super::ModelFailureFacts::HttpStatus(status)));
+        return Err(error
+            .with_retry_headers(response.headers())
+            .with_facts(super::ModelFailureFacts::HttpStatus(status)));
     }
     Ok(response)
 }

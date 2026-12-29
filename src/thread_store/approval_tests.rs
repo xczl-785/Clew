@@ -65,6 +65,7 @@ fn approval_receipt_survives_history_and_display_recovery_without_granting_autho
                 call_id: 9,
                 content: r#"{"error":{"code":"ApprovalStale"}}"#.into(),
                 is_error: true,
+                failed_execution: None,
                 approval: Some(receipt.clone()),
             },
         )
@@ -174,6 +175,7 @@ fn invalid_receipt_is_rejected_before_persistence() {
                 call_id: 9,
                 content: "denied".into(),
                 is_error: true,
+                failed_execution: None,
                 approval: Some(receipt)
             }
         ),

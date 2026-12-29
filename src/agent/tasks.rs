@@ -39,9 +39,85 @@ pub(crate) struct TurnExecutionReceipt {
     pub(super) model_request_prepared: bool,
     pub(super) model_sampling_started: bool,
     pub(super) last_persisted_tool_step: Option<StepId>,
+    calls: Vec<CallReceipt>,
+}
+
+#[derive(serde::Serialize)]
+struct CallReceipt {
+    step: u64,
+    call_id: u64,
+    tool: String,
+    status: &'static str,
+    execution: &'static str,
 }
 
 impl TurnExecutionReceipt {
+    /// Record once, while this batch's committed outputs are still present.
+    /// A subsequent compaction must not change the outcome sent to the parent.
+    pub(super) fn record_batch(
+        &mut self,
+        step: StepId,
+        calls: &[FunctionCall],
+        entries: &[HistoryEntry],
+    ) {
+        let results: std::collections::HashMap<_, _> = entries
+            .iter()
+            .filter_map(|entry| match entry {
+                HistoryEntry::FunctionCallOutput(output) => Some((output.call_id(), output)),
+                _ => None,
+            })
+            .collect();
+        self.calls.extend(calls.iter().map(|call| {
+            let result = results.get(&call.id());
+            let (status, execution) = match result {
+                None => ("unknown", "unknown"),
+                Some(output) => (
+                    if output.is_error() {
+                        "error"
+                    } else {
+                        "completed"
+                    },
+                    crate::history::FailedExecution::status(
+                        output.is_error(),
+                        output.failed_execution,
+                    ),
+                ),
+            };
+            CallReceipt {
+                step: step.value(),
+                call_id: call.id().value(),
+                tool: call.tool_name().to_owned(),
+                status,
+                execution,
+            }
+        }));
+    }
+
+    pub(crate) fn attach_execution(&self, notice: &mut serde_json::Value) {
+        if self.calls.is_empty() {
+            return;
+        }
+        let mut budget = 8192usize - 64;
+        let mut facts = Vec::new();
+        for item in self
+            .calls
+            .iter()
+            .filter(|f| f.execution != "completed")
+            .chain(self.calls.iter().filter(|f| f.execution == "completed"))
+        {
+            let fact = serde_json::json!(item);
+            let bytes = fact.to_string().len() + 1;
+            if bytes <= budget {
+                facts.push(fact);
+                budget -= bytes;
+            }
+        }
+        if facts.len() != self.calls.len() {
+            notice["execution_omitted"] = serde_json::json!(self.calls.len() - facts.len());
+        }
+        notice["execution"] = serde_json::Value::Array(facts);
+    }
+
     pub(crate) fn started_turn(&self) -> Option<TurnId> {
         self.started
     }
@@ -702,4 +778,59 @@ impl TurnError {
             | Self::SessionUnavailableAfterPersistenceFailure => unreachable!("not a task failure"),
         }
     }
+}
+
+#[test]
+fn execution_receipt_tracks_occurrences_without_sending_arguments_or_output() {
+    use crate::history::{FailedExecution, ProviderCallId};
+    let mut receipt = TurnExecutionReceipt::default();
+    let mut notice = serde_json::json!({});
+    receipt.attach_execution(&mut notice);
+    assert_eq!(notice, serde_json::json!({}));
+    let call = |id| {
+        FunctionCall::new(
+            CallId::new(id),
+            ProviderCallId::new("same"),
+            "test",
+            "secret arguments",
+        )
+    };
+    let failure = |id, evidence| {
+        let mut output =
+            FunctionCallOutput::failure(CallId::new(id), "secret body execution=completed");
+        output.failed_execution = evidence;
+        HistoryEntry::FunctionCallOutput(output)
+    };
+    receipt.record_batch(
+        StepId(1),
+        &[call(1)],
+        &[HistoryEntry::FunctionCallOutput(
+            FunctionCallOutput::success(CallId::new(1), "secret"),
+        )],
+    );
+    receipt.record_batch(
+        StepId(2),
+        &[call(2), call(3), call(4), call(5)],
+        &[
+            failure(3, Some(FailedExecution::NotStarted)),
+            failure(2, None),
+            failure(4, Some(FailedExecution::StartedUnconfirmed)),
+        ],
+    );
+    receipt.attach_execution(&mut notice);
+    assert!(!notice.to_string().contains("secret"));
+    let facts = notice["execution"].as_array().unwrap();
+    assert_eq!(facts[0]["execution"], "unknown");
+    assert_eq!(facts[1]["execution"], "not_started");
+    assert_eq!(facts[2]["execution"], "started_unconfirmed");
+    assert_eq!(facts[3]["status"], "unknown");
+    assert_eq!(facts[4]["execution"], "completed");
+    assert_eq!(facts[4]["step"], 1);
+    for n in 6..200 {
+        receipt.record_batch(StepId(n), &[call(n)], &[failure(n, None)]);
+    }
+    receipt.attach_execution(&mut notice);
+    assert!(notice.to_string().len() <= 8192);
+    assert_eq!(notice["execution"][1]["execution"], "not_started");
+    assert!(notice["execution_omitted"].as_u64().unwrap() > 0);
 }

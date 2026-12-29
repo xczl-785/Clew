@@ -14,6 +14,8 @@
 
 各发送路线的本地估算使用同一目标投影，规范字节门禁也计入实际挂入规则位置的正文。摘要只使用当前获准规则，具体重置、来源及预算见[项目规则契约](PROJECT_INSTRUCTIONS_CONTRACT.md)。自定义 `Model` / `Compactor` 可用 `ModelRequest::project_rule_guidance()` 只读获取 `(请求 History 下标, 正文)`；下标不是服务请求数组的位置，不能以此写入规则或重建授权。规则临时载体的调试输出只记录字节数，协议日志不记录正文；不将临时正文作为 History、Thread 或 Trace 的规则事实持久化。
 
+协议入口在执行前检查原始 UTF-8、JSON 重复键和整批调用身份。身份歧义、非法命名空间或参数解析歧义阻断整个批次。名称未知或未通过工具 schema 的单项保留独立失败回执。模型名保留真实后缀（含 -max），仅既有显式 SDK 别名映射可拆除档位后缀。
+
 ## OpenAI API 接入范围
 
 - OpenAI API SDK使用`https://api.openai.com/v1/`及Responses协议，认证沿现有环境来源或本机凭据引用，不增加ChatGPT登录。模型策略支持关闭、服务默认与开启（可选有效effort），`extra_body`仍为空；服务默认不发送effort，关闭发送none，已核对无思考的精确`gpt-4.1`/`gpt-4.1-2025-04-14`不发送思考参数。`store=false`，不使用远端会话或`previous_response_id`；历史保存、恢复和循环仍由本地Harness拥有。
@@ -23,7 +25,7 @@
 ## Gemini 原生 GenerateContent
 
 - 使用无状态 GenerateContent REST/SSE，不使用供应商云端对话指针。固定基础指令进入 `systemInstruction`，宿主事实与独立规则按原历史位置投影；工具契约使用原生 function declaration。图像角色按下文分开校验；思考政策在回合准备时按有效能力确定为 `generationConfig.thinkingConfig`；适配器验证并序列化，不重查参考或修改数值。`ServiceDefault` 省略该字段；离散档位用 `thinkingLevel` + `includeThoughts: true`，没有通用的 Level Off；预算型用在已声明范围和输出上限内得到的 `thinkingBudget`，明确支持关闭才发送 `thinkingBudget: 0`。
-- 仅接受已闭合的成功样本。截断、拦截、未知终态或未知原生内容不返回成功或部分 Call；本地取消不重试本采样。用量按一次 HTTP 采样的最后累积快照计入，已缓存输入不另加到普通输入。
+- 仅接受已闭合的成功样本。截断、拦截、未知终态或未知原生内容不返回成功或部分 Call；本地取消不重试本采样。仅 CONTINUATION 携带新令牌且本段有生成进展时，才在原请求上显式续接。所有段共用同一采样期限、最多 16 次请求和 16 MiB 聚合内容预算。只在最终 STOP 后一次提交，跨段工具归属必须明确。各段分别取最后累积用量，合计实际消耗，首次输入量单独用于上下文校准。缓存读不重复计入输入，缺报不补零。
 - `thoughtSignature` 留在原有序模型 Part；原生状态同已接受批次或最终正文一并持久化。工具结果按来源 Part／CBA Call 身份匹配，以原调用顺序发回，只在供应商确实给出 ID 时回传该 ID。签名不会写入展示或日志。模型、接入、路由和凭据来源等价时才复用；否则由可移植可见正文和真实工具事实继续，不补造签名、参数或历史调用。
 
 ## Anthropic 原生 Messages
@@ -62,7 +64,7 @@ Go复用公共Responses终态、完整原生状态和工具批次准入，回放
 
 ## 用量计量与缓存写
 
-模型用量中的缓存读与缓存写分别建模：`cached_input_tokens`表示供应方报告的缓存命中，`cache_write_input_tokens`表示写入缓存部分的prompt token。两者均为可选：缺失表示供应方未报告，`Some(0)`表示明确报告为零，二者不得合并。Responses与SIWC读取完成响应`usage.input_tokens_details.cached_tokens`/`cache_write_tokens`；原始Chat读取`usage.prompt_tokens_details.cached_tokens`/`cache_write_tokens`。SDK Chat读取genai映射的`prompt_tokens_details.cache_creation_tokens`（Anthropic语义的缓存写）；固定DeepSeek/MiMo没有该指标时保持未报告，genai把零值细节归一化为`None`的限制同样适用。字段缺失、`null`或类型不符均按未报告处理，不改变请求接受、重试或History语义。
+模型用量中的缓存读与缓存写分别建模：`cached_input_tokens`表示供应方报告的缓存命中，`cache_write_input_tokens`表示写入缓存部分的prompt token。两者均为可选：缺失表示供应方未报告，`Some(0)`表示明确报告为零，二者不得合并。Responses与SIWC读取完成响应`usage.input_tokens_details.cached_tokens`/`cache_write_tokens`；原始Chat读取`usage.prompt_tokens_details.cached_tokens`/`cache_write_tokens`。Chat 同时识别供应商报告的 cache_creation_tokens，原始零值保留。输入、输出不齐时不得虚构完整花费，可信输入仍可校准上下文。字段缺失、`null`或类型不符均按未报告处理，不改变请求接受、重试或History语义。
 
 计量展示使用统一口径：`uncachedInput = provider input - cacheRead - cacheWrite`（下限0），`billedInput = uncachedInput + cacheRead + cacheWrite`，缓存命中率`= cacheRead / billedInput`。会话行只聚合普通已接受样本，主线程与子Agent用量分别统计；压缩事件本身不计入，压缩摘要作为后续上下文由后续普通样本计量；缺失cacheWrite按0参与计费输入但不伪造缓存写事实，缺失cacheRead仍显示未报告。已接受且提供用量的普通样本作为Thread计量元数据持久化，不进入模型可见History；恢复同一Thread会恢复累计和最近样本，规则见[持久恢复契约](PERSISTENCE_CONTRACT.md#请求用量持久化)。缓存计数恢复与服务端缓存保留是两件事；ThreadId使prompt_cache_key继续稳定，不保证服务端仍保留可复用缓存。
 
@@ -83,21 +85,21 @@ Go复用公共Responses终态、完整原生状态和工具批次准入，回放
 
 - 发送系统指令、完整本地模型History及ToolSpec，工具结果用原ProviderCallId回传，不发送Agent内部CallId替代供应商身份。
 - SSE按完整响应聚合正文或一个有序工具批次，同一帧的多个调用及跨帧参数碎片都不得丢失；批次整体通过身份/JSON及重复ID校验后才交给Agent。
-- 明确终态和结束标记缺失、损坏JSON、未知调用类型、无效身份及重复ID形成协议失败，不接受截断结果。usage-only尾帧可更新计量，不追加工具或正文。
+- 缺少成功终态、损坏 JSON、未知调用类型、无效身份及重复 ID 形成协议失败。独立统计尾帧仅补充计量，不追加工具或正文。显式拒答归请求拒绝，不向错误消息复制拒答正文。
 - 不把thinking等厂商选项发送给无关服务，不假定普通聊天成功即可支持工具调用。真实联调与确定性wire回归分别提供证据。
 
 ## SDK专项响应
 
-- 所有生产采样统一一次原始SSE请求，完整返回入口委托空正文观察者，Agent、探针与压缩使用相同路径。工程维护固定厂商请求映射、HTTP及错误分类，genai仅保留共享转换类型，不升级依赖或另发请求。Chat每条delta聚合全部工具调用，再经完整批次准入；OpenAI按冻结策略复用公共ResponsesOff或Native Session。正文候选不替代终态权威。
+- SDK 接入每次尝试统一一次原始SSE请求，完整返回入口委托空正文观察者，Agent、探针与压缩使用相同路径。工程维护固定厂商请求映射、HTTP及错误分类，genai仅保留共享转换类型，不升级依赖或另发请求。Chat每条delta聚合全部工具调用，再经完整批次准入；OpenAI按冻结策略复用公共ResponsesOff或Native Session。正文候选不替代终态权威。
 - Chat增量的`role:null`与缺省role均表示未更新，保留此前观察的assistant角色；不伪造默认角色，完整流必须曾给出合法assistant。空串、非字符串和其他非空角色仍拒绝。
-- Chat工具调用增量的可选身份、类型及函数字段为 null 时表示本片未更新，不清除已聚合值；参数文本仍按分片追加。该兼容规则不放宽最终准入：调用必须具有完整且稳定的身份和函数名、合法 JSON 参数，SdkStrict 仍要求已观察合法工具类型及连续索引；错误的非 null 类型、身份变化和不完整调用仍拒绝。固定 DeepSeek/MiMo 与 Custom Chat 共用这一聚合规则。
-- 只接受一个完整assistant choice及成功终态；stop对应文本、tool_calls对应非空完整工具批次。缺失/失败终态、批次不一致、未知类型、重复ID及畸形参数明确失败，不提交部分调用。
+- Chat工具调用增量的可选身份、类型及函数字段为 null 时表示本片未更新，不清除已聚合值；参数文本仍按分片追加。该兼容规则不放宽最终准入：调用必须具有完整且稳定的身份和函数名、合法 JSON 参数，SdkStrict 仍要求已观察合法工具类型。稀疏索引按确定的调用归属聚合，不凭位置猜测有歧义的碎片；错误的非 null 类型、身份变化和不完整调用仍拒绝。固定 DeepSeek/MiMo 与 Custom Chat 共用这一聚合规则。
+- 只接受一个完整assistant choice及成功终态；通常 stop 对应文本、tool_calls 对应非空完整工具批次。兼容 Chat 明确请求了工具且收到完整 Google 签名批次、assistant 角色和结束标记时也接受 stop。签名只在同一作用域按原消息和调用回传，重启沿用，切换目标不外发。缺失/失败终态、批次不一致、未知类型、重复ID及畸形参数明确失败，不提交部分调用。
 - 供应商call_id、usage和完整本地History继续使用统一模型契约；推理、拒绝、签名状态不隐式丢弃。SDK不自行接管Turn重试、取消、工具或持久会话。
 
 ## Responses协议
 
 - profile显式选择`responses`，发送完整本地History、instructions和函数工具；function_call_output使用原call_id。请求使用`store=false`，不依赖previous_response_id或服务端会话。
-- 仅接受`response.completed`且status为completed、error/incomplete_details均缺省或为null的完整output；终态output是权威结果，已收到的增量身份、参数和正文必须与其一致。完整终态中的所有工具调用都必须保留。
+- 仅接受`response.completed`且status为completed、error/incomplete_details均缺省或为null的完整output；终态 output 是权威结果。added 和未闭合增量可修订，已闭合的身份、参数和正文不得冲突。完整终态中的所有工具调用都必须保留。
 - EOF、failed、incomplete、重复调用ID、畸形参数或矛盾增量明确失败，不提交部分批次。
 - 普通 SDK/Custom Responses 的 2xx 流内 `error`、`response.failed` 以结构化错误对象识别临时限流、硬配额和身份拒绝。格式正确但无法识别的服务错误非解析失败且不自动重试。坏 JSON、非法结构及无成功终态仍不接受；`response.incomplete` 不当作限流。HTTP 429 独立记录状态；若有界 JSON 明确给出硬配额或身份拒绝，不按临时 429 重试。诊断与回执都不传递原始供应商报文。
 - ResponsesOff模式支持关闭思考的assistant/output_text和function_call，发送reasoning.effort=none；refusal、reasoning项、签名及加密状态明确拒绝，不能在当前History中无损保存的状态不隐式丢弃。不请求summary/include等可选能力。
@@ -128,7 +130,7 @@ Go复用公共Responses终态、完整原生状态和工具批次准入，回放
 显式`accept_responses_reply`拥有严格原生响应准入，由SIWC生产适配器复用；`replay_responses_history`通过统一目标投影组装请求。普通Chat、自定义Responses与OpenAI API SDK的接收能力仍按上述范围运行，但可读取已有Responses记录并发送可移植表示；不得将发送侧兼容误当作放宽原生响应接受。
 
 - 仅接受completed回复及受支持的reasoning、assistant message和function_call项；保留顺序、item ID、phase、密文和允许的namespace，未知字段/类型及坏参数明确拒绝。S0a仅接受缺省/null/`functions`工具namespace，其他名称空间不能落到本地同名工具；扩展映射需独立实现。
-- 调用批次与回复状态整体校验；嵌套状态不能遮蔽内层原生状态。没有工具调用时，带phase的commentary不成为最终回答；有效final_answer或无phase普通最终消息才可交付，null phase等同未标注但原值保留，空最终正文拒绝。output_text可保留空logprobs数组，非空概率数据仍拒绝，不隐式丢字段。
+- 调用批次与回复状态整体校验；嵌套状态不能遮蔽内层原生状态。没有工具调用时，带 phase 的 commentary 与 partial_answer 不成为最终回答；有效final_answer或无phase普通最终消息才可交付，null phase等同未标注但原值保留，空最终正文拒绝。output_text可保留空logprobs数组，非空概率数据仍拒绝，不隐式丢字段。
 - 原生回放仅在连接、端点和精确模型scope相同，且原生item/call编号无跨历史冲突时复用完整原件。其他段保留全部受支持message（含commentary）、summary/content和真实工具事实，密文和原生item身份留在原件而不送给异源。Chat文字reasoning作为标注资料，不能冒充Responses原生状态。普通工具批次可编码成function_call/function_call_output，无须伪造原生item。
 - 领域CallId及实际Output各自唯一并成对，ProviderCallId仅批内唯一。跨批编号碰撞时生成确定性wire ID并同步映射调用和结果；受冲突影响的原生段降为可移植表示，不改变其他无冲突原生段，不改持久编号。
 - 请求投影不得跨过未收口调用追加用户/助手消息，不得接受重复/未知Output、重复领域Call或未完成调用链；不制造工具执行结果。目标投影不修改原始历史，切回或重启仍重新按目标判断原生复用。

@@ -8,12 +8,24 @@ use std::collections::{HashMap, HashSet};
 
 pub(super) enum Part {
     Text(String),
+    PhasedText {
+        phase: String,
+        text: String,
+    },
     Reasoning(String),
     Call {
         id: String,
         name: String,
         arguments: String,
     },
+}
+
+pub(super) fn portable_message(phase: &str, text: String) -> String {
+    if phase == "final_answer" {
+        text
+    } else {
+        format!("[Historical assistant progress]\n{text}")
+    }
 }
 
 pub(super) enum Entry {
@@ -167,8 +179,20 @@ fn project_with_rules(
             for item in saved.output() {
                 match item["type"].as_str().unwrap() {
                     "message" => {
-                        for text in item["content"].as_array().unwrap() {
-                            parts.push(Part::Text(text["text"].as_str().unwrap().to_owned()));
+                        let content = item["content"].as_array().unwrap();
+                        if let Some(phase) = item["phase"].as_str() {
+                            let text = content
+                                .iter()
+                                .map(|part| part["text"].as_str().unwrap())
+                                .collect();
+                            parts.push(Part::PhasedText {
+                                phase: phase.to_owned(),
+                                text,
+                            });
+                        } else {
+                            for text in content {
+                                parts.push(Part::Text(text["text"].as_str().unwrap().to_owned()));
+                            }
                         }
                     }
                     "reasoning" => {
@@ -298,8 +322,20 @@ fn project_with_rules(
                 if let Some(reasoning) = &state.reasoning {
                     parts.push(Part::Reasoning(reasoning.content.clone()));
                 }
-                parts.extend(state.process_messages.iter().cloned().map(Part::Text));
-                parts.push(Part::Text(content.clone()));
+                if state.process_messages.is_empty() {
+                    parts.push(Part::Text(content.clone()));
+                } else {
+                    parts.extend(state.process_messages.iter().cloned().map(|text| {
+                        Part::PhasedText {
+                            phase: "commentary".into(),
+                            text,
+                        }
+                    }));
+                    parts.push(Part::PhasedText {
+                        phase: "final_answer".into(),
+                        text: content.clone(),
+                    });
+                }
                 projected.push(Entry::Assistant(parts));
             }
             HistoryEntry::FunctionCallBatch(batch) => {
@@ -320,6 +356,13 @@ fn project_with_rules(
                             .filter(|text| !text.is_empty())
                             .map(|text| Part::Text(text.to_owned())),
                     );
+                } else if !state.process_messages.is_empty() {
+                    parts.extend(state.process_messages.iter().cloned().map(|text| {
+                        Part::PhasedText {
+                            phase: "commentary".into(),
+                            text,
+                        }
+                    }));
                 } else if let Some(text) = &state.text {
                     parts.push(Part::Text(text.clone()));
                 }
@@ -344,7 +387,7 @@ fn project_with_rules(
                 projected.push(Entry::Output {
                     id,
                     name,
-                    content,
+                    content: project_result(output, content),
                     successful_call_id: (!output.is_error()).then(|| output.call_id()),
                 });
             }
@@ -354,6 +397,52 @@ fn project_with_rules(
         return Err(invalid("History has unfinished Calls"));
     }
     Ok(projected)
+}
+
+/// Only host metadata is evidence. Keep the durable body untouched and
+/// preserve the existing fields of ordinary JSON tool results.
+fn project_result(output: &crate::history::FunctionCallOutput, body: String) -> String {
+    use crate::history::FailedExecution;
+    if !output.is_error() && !output.is_historical_excerpt() {
+        return body;
+    }
+    let status = if output.is_error() {
+        "error"
+    } else {
+        "completed"
+    };
+    let execution = FailedExecution::status(output.is_error(), output.failed_execution);
+    let guidance = match execution {
+        "completed" => "tool contract completed",
+        "not_started" => "not dispatched",
+        _ => "check target or receipt before retrying",
+    };
+    let note = format!("[Host tool result: status={status}, execution={execution}; {guidance}]");
+    if let Ok(serde_json::Value::Object(mut fields)) = super::parse_wire_json(&body)
+        && !fields.contains_key("host_execution_note")
+    {
+        fields.insert("host_execution_note".into(), note.into());
+        return serde_json::Value::Object(fields).to_string();
+    }
+    format!("{note}\n{body}")
+}
+
+#[test]
+fn execution_notes_preserve_json_and_ignore_claims_in_the_body() {
+    use crate::history::{CallId, FailedExecution, FunctionCallOutput};
+    let mut output = FunctionCallOutput::failure(CallId::new(1), r#"{"execution":"completed"}"#);
+    let projected = project_result(&output, output.content().to_string());
+    let parsed: serde_json::Value = serde_json::from_str(&projected).unwrap();
+    assert_eq!(parsed["execution"], "completed");
+    assert!(
+        parsed["host_execution_note"]
+            .as_str()
+            .unwrap()
+            .contains("execution=unknown")
+    );
+    output.failed_execution = Some(FailedExecution::NotStarted);
+    assert!(project_result(&output, "ignored".to_owned()).contains("not dispatched"));
+    assert_eq!(output.content(), r#"{"execution":"completed"}"#);
 }
 
 pub(super) fn compaction_summary_context(text: &str) -> String {
@@ -553,6 +642,7 @@ fn responses_input_projected(
             Entry::Assistant(parts) => {
                 for part in parts {
                     input.push(match part {
+                    Part::PhasedText { phase, text } => json!({"role":"assistant","content":text,"phase":phase}),
                     Part::Text(text) => json!({"role":"assistant","content":text}),
                     Part::Reasoning(text) => json!({"role":"assistant","content":reasoning_text(&text)}),
                     Part::Call { id, name, arguments } => json!({"type":"function_call","call_id":id,"name":name,"arguments":arguments}),

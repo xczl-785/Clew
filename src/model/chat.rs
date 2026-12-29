@@ -107,6 +107,9 @@ pub(super) fn to_genai_request_with_images(
                 let mut has_calls = false;
                 for part in parts {
                     let part = match part {
+                        Part::PhasedText { phase, text } => genai::chat::ContentPart::Text(
+                            super::history_projection::portable_message(&phase, text),
+                        ),
                         Part::Text(text) => genai::chat::ContentPart::Text(text),
                         Part::Reasoning(text) if consumes_reasoning => {
                             thoughts.push(text);
@@ -215,11 +218,11 @@ pub(super) fn map_provider_turn(turn: ProviderTurn) -> Result<ModelResponse, Mod
             ));
         }
         let arguments = match tool_call.fn_arguments {
-            Value::String(ref raw) => serde_json::from_str::<Value>(raw).map_err(|error| {
+            Value::String(ref raw) => super::parse_wire_json(raw).map_err(|_| {
                 ModelError::with_reason(
                     ModelErrorKind::InvalidResponse,
                     ModelErrorReason::MalformedToolArguments,
-                    format!("model returned malformed tool arguments: {error}"),
+                    "model returned malformed tool arguments",
                 )
             })?,
             value => value,

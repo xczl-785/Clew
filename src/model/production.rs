@@ -592,12 +592,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn explicit_refusals_in_both_sdk_protocols_reject_without_leaking_content() {
+        let refusal = "private refusal";
+        let responses = responses_complete(
+            json!([{"type":"message","role":"assistant","content":[{"type":"refusal","refusal":refusal}]}]),
+        );
+        let chat = sse(
+            json!({"choices":[{"index":0,"delta":{"role":"assistant","refusal":refusal},"finish_reason":"stop"}]}),
+        ) + "data: [DONE]\n\n";
+        for (provider, (url, worker)) in [
+            (SdkProvider::OpenAI, mock_reply(responses.to_string(), 200)),
+            (SdkProvider::DeepSeek, mock(chat, 200)),
+        ] {
+            let error = ProductionModel::new(config(provider, url))
+                .sample(request())
+                .await
+                .unwrap_err();
+            assert_eq!(error.kind(), ModelErrorKind::RequestRejected);
+            assert!(!format!("{error:?}").contains(refusal));
+            worker.join().unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn openai_sdk_rejects_incomplete_unknown_and_opaque_output_atomically() {
         for output in [
             json!([{"type":"function_call","call_id":"call","name":"read_file","arguments":"{}","status":"in_progress"}]),
             json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]},{"type":"reasoning","encrypted_content":"private-state","summary":[]}]),
             json!([{"type":"web_search_call"}]),
-            json!([{"type":"message","role":"assistant","content":[{"type":"refusal","refusal":"private refusal"}]}]),
         ] {
             let (url, worker) = mock_reply(responses_complete(output).to_string(), 200);
             let error = ProductionModel::new(config(SdkProvider::OpenAI, url))
@@ -676,6 +698,7 @@ mod tests {
                             responses: None,
                             gemini: None,
                             anthropic: None,
+                            chat: None,
                             process_messages: Vec::new(),
                         }))
                     }
@@ -1172,10 +1195,6 @@ mod tests {
             event(
                 json!({"role":"assistant","function_call":{"name":"old"}}),
                 json!("function_call"),
-            ) + "data: [DONE]\n\n",
-            event(
-                json!({"role":"assistant","refusal":"private refusal"}),
-                json!("stop"),
             ) + "data: [DONE]\n\n",
             event(
                 json!({"role":"assistant","reasoning":"private opaque"}),
@@ -1704,6 +1723,7 @@ impl SdkModel {
         } else {
             &self.client
         };
+        observer.request_started();
         let response =
             super::sdk_stream::send(client, &self.endpoint, &self.config.auth, &body, go_session)
                 .await?;
@@ -1721,11 +1741,12 @@ impl SdkModel {
                 .await
             }
             ModelProtocol::ChatCompletions => {
-                super::chat_wire::read_stream(
+                super::chat_wire::read_scoped_stream(
                     response,
                     &self.config.reasoning,
                     !request.tools().is_empty(),
                     super::chat_wire::StreamContract::SdkStrict,
+                    Some(self.config.chat_scope(Some(self.provider))),
                     observer,
                 )
                 .await

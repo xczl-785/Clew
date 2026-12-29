@@ -57,7 +57,7 @@ where
             && self.compactor.establishes_new_model_context();
         // A fresh context has no usage anchor. Compare like-for-like wire capacity
         // proxies, not the old hybrid usage against the fresh conservative estimate.
-        let efficacy_before_tokens = if establishes_new_context {
+        let efficacy_before_tokens = if establishes_new_context || self.token_anchor.is_some() {
             self.model.estimate_request_tokens(request)
         } else {
             request_tokens
@@ -694,7 +694,7 @@ where
             tool_window,
         } = input;
         let preserved_images = user_images.preserved(request);
-        let summary = match summary_result {
+        let mut summary = match summary_result {
             Ok(summary) if !summary.trim().is_empty() => summary,
             Ok(_) => {
                 self.record_compaction_failed(
@@ -726,6 +726,11 @@ where
                 return Err(TurnError::CompactionFailed { error });
             }
         };
+        if let Some(store) = &self.thread_store {
+            store
+                .append_execution_handoff(&mut summary, tool_window.as_ref())
+                .map_err(TurnError::ThreadStore)?;
+        }
         let skill_usage = self.compacted_skill_usage(cancellation).await?;
         let mut replacement = vec![crate::history::HistoryEntry::CompactionSummary(
             summary.clone(),

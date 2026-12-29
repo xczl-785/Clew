@@ -67,11 +67,17 @@ impl GeminiReplyState {
         if scope.len() != 64 || !scope.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(Structural("invalid Gemini replay scope"));
         }
+        Self::validate_parts(&parts)?;
+        Ok(Self { scope, parts })
+    }
+
+    pub(crate) fn validate_parts(parts: &[Value]) -> Result<(), GeminiReplyStateError> {
+        use GeminiReplyStateError::*;
         if parts.is_empty() {
             return Err(Empty);
         }
         let mut provider_ids = HashSet::new();
-        for part in &parts {
+        for part in parts {
             let object = part
                 .as_object()
                 .ok_or(Structural("Gemini Part must be an object"))?;
@@ -123,7 +129,7 @@ impl GeminiReplyState {
                 _ => return Err(Structural("unsupported Gemini Part content")),
             }
         }
-        Ok(Self { scope, parts })
+        Ok(())
     }
 
     pub fn scope(&self) -> &str {

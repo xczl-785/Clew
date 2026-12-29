@@ -1,8 +1,14 @@
 //! Narrow Chat Completions wire adapter. The SDK streamer drops later calls in
 //! non-terminal tool_calls arrays, so aggregate the complete protocol here.
-use std::collections::BTreeMap;
+mod calls;
+#[cfg(test)]
+mod reliability_tests;
+mod usage;
+use calls::{Calls, identity, merge_signature};
+use usage::ChatUsage;
 
-use genai::chat::{ChatRole, ContentPart, ToolCall};
+use crate::ResponsesReplayScope;
+use genai::chat::{ChatRole, ContentPart};
 use serde_json::{Value, json};
 
 use super::chat::{ProviderTurn, map_provider_turn, to_genai_request_with_images};
@@ -10,6 +16,7 @@ use super::{
     ModelAuth, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest, ModelSample, TokenUsage,
 };
 
+#[cfg(test)]
 pub(super) fn request_body(
     request: &ModelRequest,
     model: &str,
@@ -17,7 +24,34 @@ pub(super) fn request_body(
     extra: &Value,
     reasoning: &super::ReasoningOptions,
 ) -> Result<Value, ModelError> {
-    request_body_with_images(request, model, max_output, extra, reasoning, true)
+    request_body_with_images(request, model, max_output, extra, reasoning, true, None)
+}
+
+pub(super) fn custom_body(
+    request: &ModelRequest,
+    config: &super::ConfiguredModelConfig,
+) -> Result<Value, ModelError> {
+    let mut body = request_body_with_images(
+        request,
+        &config.model_name,
+        config.max_output_tokens,
+        &config.extra_body,
+        &config.reasoning,
+        true,
+        Some(&config.chat_scope(None)),
+    )?;
+    if config.base_url.trim_end_matches('/') == "https://api.openai.com/v1"
+        && ["gpt-5", "o1", "o3", "o4"].iter().any(|&family| {
+            config
+                .model_name
+                .strip_prefix(family)
+                .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with(['.', '-']))
+        })
+    {
+        body["max_completion_tokens"] = body.as_object_mut().unwrap().remove("max_tokens").unwrap();
+    }
+    config.reasoning.apply_body(&mut body);
+    Ok(body)
 }
 
 pub(super) fn request_body_with_images(
@@ -27,10 +61,21 @@ pub(super) fn request_body_with_images(
     extra: &Value,
     reasoning: &super::ReasoningOptions,
     include_user_images: bool,
+    scope: Option<&ResponsesReplayScope>,
 ) -> Result<Value, ModelError> {
     let converted = to_genai_request_with_images(request, reasoning, include_user_images)?;
     let mut messages =
         vec![json!({"role":"system","content":converted.system.unwrap_or_default()})];
+    // The portable projection emits one assistant message per historical
+    // answer or batch. It can remap duplicate call IDs between turns.
+    let mut assistants = request.history().iter().filter(|entry| {
+        matches!(
+            entry,
+            crate::HistoryEntry::AssistantMessage(_)
+                | crate::HistoryEntry::AssistantMessageWithState { .. }
+                | crate::HistoryEntry::FunctionCallBatch(_)
+        )
+    });
     for message in converted.messages {
         let role = match message.role {
             ChatRole::System => "system",
@@ -72,6 +117,22 @@ pub(super) fn request_body_with_images(
             output_message["reasoning_content"] = json!(reasoning);
         }
         let mut message = output_message;
+        if role == "assistant"
+            && let Some(saved) = assistants
+                .next()
+                .and_then(|entry| entry.assistant_state())
+                .and_then(|state| state.chat.as_ref())
+                .filter(|state| Some(&state.scope) == scope)
+        {
+            if let Some(signature) = &saved.message {
+                message["extra_content"] = json!({"google":{"thought_signature": signature}});
+            }
+            for (call, (_, signature)) in calls.iter_mut().zip(&saved.calls) {
+                if let Some(signature) = signature {
+                    call["extra_content"] = json!({"google":{"thought_signature": signature}});
+                }
+            }
+        }
         if !calls.is_empty() {
             if message["content"].as_str().is_none_or(str::is_empty) {
                 message["content"] = Value::Null;
@@ -101,9 +162,8 @@ pub(super) fn request_body_with_images(
 pub(super) async fn sample_with_reasoning(
     client: &reqwest::Client,
     endpoint: &str,
-    auth: &ModelAuth,
+    config: &super::ConfiguredModelConfig,
     body: Value,
-    reasoning: &super::ReasoningOptions,
     observer: &mut dyn super::ModelContentObserver,
 ) -> Result<ModelSample, ModelError> {
     let requested_tools = body
@@ -114,12 +174,22 @@ pub(super) async fn sample_with_reasoning(
         .post(endpoint)
         .json(&body)
         .header("Accept", "text/event-stream");
-    if let ModelAuth::Bearer(token) = auth {
+    if let ModelAuth::Bearer(token) = &config.auth {
         request = request.bearer_auth(token);
     }
-    let response = request.send().await.map_err(transport_error)?;
+    let mut response = request.send().await.map_err(transport_error)?;
     if !response.status().is_success() {
         let status = response.status();
+        if super::http_failure::openai_overflow(&mut response).await {
+            return Err(ModelError::input_overflow()
+                .with_retry_headers(response.headers())
+                .with_facts(super::ModelFailureFacts::HttpStatus(status.as_u16())));
+        }
+        if status.as_u16() == 429
+            && let Some(error) = super::responses::http_429_permanent_failure(&mut response).await
+        {
+            return Err(error);
+        }
         if status.is_redirection() && super::sdk_stream::has_images(&body) {
             return Err(ModelError::new(
                 ModelErrorKind::RequestRejected,
@@ -139,13 +209,15 @@ pub(super) async fn sample_with_reasoning(
         } else {
             ModelError::new(kind, diagnostic)
         }
+        .with_retry_headers(response.headers())
         .with_facts(super::ModelFailureFacts::HttpStatus(status.as_u16())));
     }
-    read_stream(
+    read_scoped_stream(
         response,
-        reasoning,
+        &config.reasoning,
         requested_tools,
         StreamContract::Custom,
+        Some(config.chat_scope(None)),
         observer,
     )
     .await
@@ -158,16 +230,45 @@ pub(super) enum StreamContract {
     SdkStrict,
 }
 
+#[cfg(test)]
 pub(super) async fn read_stream(
-    mut response: reqwest::Response,
+    response: reqwest::Response,
     reasoning: &super::ReasoningOptions,
     requested_tools: bool,
     contract: StreamContract,
     observer: &mut dyn super::ModelContentObserver,
 ) -> Result<ModelSample, ModelError> {
-    let mut decoder = SseDecoder::default();
+    read_scoped_stream(
+        response,
+        reasoning,
+        requested_tools,
+        contract,
+        None,
+        observer,
+    )
+    .await
+}
+
+pub(super) async fn read_scoped_stream(
+    mut response: reqwest::Response,
+    reasoning: &super::ReasoningOptions,
+    requested_tools: bool,
+    contract: StreamContract,
+    scope: Option<ResponsesReplayScope>,
+    observer: &mut dyn super::ModelContentObserver,
+) -> Result<ModelSample, ModelError> {
+    let mut decoder = SseDecoder {
+        chat: true,
+        ..Default::default()
+    };
     let mut turn = StreamTurn {
         contract,
+        scope,
+        dialect: reasoning.dialect,
+        google: contract == StreamContract::Custom
+            && reasoning.dialect.is_none()
+            && response.url().as_str()
+                == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
         ..StreamTurn::default()
     };
     let mut publisher = super::ContentPublisher::new(observer);
@@ -184,11 +285,10 @@ pub(super) async fn read_stream(
             });
         }
     }
-    Err(ModelError::with_reason(
-        ModelErrorKind::InvalidResponse,
-        ModelErrorReason::MissingTerminalEvent,
-        "model stream ended without [DONE]",
-    ))
+    if !decoder.is_complete() {
+        return Err(invalid("incomplete Chat SSE event"));
+    }
+    turn.finish(reasoning, requested_tools, false)
 }
 
 pub(super) fn transport_error(error: reqwest::Error) -> ModelError {
@@ -251,14 +351,26 @@ fn stream_error(error: &Value) -> ModelError {
 pub(super) struct SseDecoder {
     pending: Vec<u8>,
     data: Vec<String>,
+    after_cr: bool,
+    chat: bool,
+    event_name: String,
+    frame_bytes: usize,
 }
 
 impl SseDecoder {
     pub(super) fn is_complete(&self) -> bool {
-        self.pending.is_empty() && self.data.is_empty()
+        self.pending.is_empty() && self.data.is_empty() && self.event_name.is_empty()
     }
 
     pub(super) fn push(&mut self, bytes: &[u8]) -> Result<Vec<String>, ModelError> {
+        if bytes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let bytes = if std::mem::take(&mut self.after_cr) {
+            bytes.strip_prefix(b"\n").unwrap_or(bytes)
+        } else {
+            bytes
+        };
         self.pending.extend_from_slice(bytes);
         let mut events = Vec::new();
         let mut consumed = 0;
@@ -267,19 +379,43 @@ impl SseDecoder {
             .position(|b| matches!(b, b'\r' | b'\n'))
         {
             let end = consumed + offset;
-            if self.pending[end] == b'\r' && end + 1 == self.pending.len() {
-                break;
-            }
+            self.after_cr = self.pending[end] == b'\r' && end + 1 == self.pending.len();
             let line = std::str::from_utf8(&self.pending[consumed..end])
                 .map_err(|_| invalid("invalid UTF-8 in SSE event"))?;
             if line.is_empty() {
+                if self.event_name == "error" {
+                    let frame = super::parse_wire_json(&self.data.join("\n"))
+                        .map_err(|_| invalid("malformed named Chat error"))?;
+                    return Err(stream_error(
+                        frame
+                            .get("error")
+                            .filter(|e| !e.is_null())
+                            .unwrap_or(&frame),
+                    ));
+                }
+                self.event_name.clear();
+                self.frame_bytes = 0;
                 if !self.data.is_empty() {
-                    events.push(self.data.join("\n"));
+                    let event = self.data.join("\n");
+                    let done = self.chat && event.trim() == "[DONE]";
+                    events.push(event);
                     self.data.clear();
+                    if done {
+                        self.pending.clear();
+                        return Ok(events);
+                    }
                 }
             } else if let Some(data) = line.strip_prefix("data:") {
-                self.data
-                    .push(data.strip_prefix(' ').unwrap_or(data).to_owned());
+                let data = data.strip_prefix(' ').unwrap_or(data);
+                self.frame_bytes += data.len() + 1;
+                if self.chat && self.frame_bytes > 4 * 1024 * 1024 {
+                    return Err(invalid("oversized Chat SSE frame"));
+                }
+                self.data.push(data.to_owned());
+            } else if self.chat
+                && let Some(name) = line.strip_prefix("event:")
+            {
+                self.event_name = name.strip_prefix(' ').unwrap_or(name).to_owned();
             }
             consumed = end + 1;
             if self.pending[end] == b'\r' && self.pending.get(consumed) == Some(&b'\n') {
@@ -287,6 +423,9 @@ impl SseDecoder {
             }
         }
         self.pending.drain(..consumed);
+        if self.chat && self.pending.len() > 4 * 1024 * 1024 {
+            return Err(invalid("oversized Chat SSE line"));
+        }
         Ok(events)
     }
 }
@@ -294,249 +433,234 @@ impl SseDecoder {
 #[derive(Default)]
 struct StreamTurn {
     contract: StreamContract,
+    dialect: Option<crate::ReasoningDialect>,
+    google: bool,
+    scope: Option<crate::ResponsesReplayScope>,
+    signature: Option<String>,
+    response_id: Option<String>,
     role: Option<String>,
     finish_reason: Option<String>,
-    typed_calls: std::collections::BTreeSet<u64>,
+    minimax_receipt: bool,
     text: String,
     reasoning_content: Option<String>,
-    calls: BTreeMap<u64, ToolCall>,
-    usage: Option<TokenUsage>,
-    finished: bool,
+    calls: Calls,
+    usage: ChatUsage,
+    refused: bool,
+}
+
+fn opaque(value: &Value) -> bool {
+    !value.is_null() && value != "" && !value.as_array().is_some_and(Vec::is_empty)
+}
+
+const CHOICE_OUTPUT: &[&str] = &[
+    "text",
+    "message",
+    "tool_calls",
+    "function_call",
+    "content",
+    "refusal",
+    "reasoning_content",
+    "extra_content",
+];
+
+fn statistics_only(choice: &Value, terminal: &str, reported: bool) -> bool {
+    let delta = &choice["delta"];
+    reported
+        && choice["finish_reason"] == terminal
+        && (delta.is_null() || delta.is_object())
+        && (delta["role"].is_null() || delta["role"] == "assistant")
+        && !CHOICE_OUTPUT.iter().any(|key| opaque(&choice[*key]))
+        && ![
+            "content",
+            "reasoning_content",
+            "reasoning",
+            "tool_calls",
+            "function_call",
+            "refusal",
+            "extra_content",
+            "thought_signature",
+            "thought_signatures",
+        ]
+        .iter()
+        .any(|key| opaque(&delta[*key]))
 }
 
 impl StreamTurn {
+    fn generated(&self) -> bool {
+        !self.text.is_empty()
+            || self
+                .reasoning_content
+                .as_ref()
+                .is_some_and(|s| !s.is_empty())
+            || self.refused
+            || self.signature.is_some()
+            || self.calls.generated()
+            || self.finish_reason.is_some()
+            || self.usage.metered_output
+    }
+
     fn push(&mut self, data: &str) -> Result<(), ModelError> {
-        let value: Value = serde_json::from_str(data).map_err(|error| {
-            if self.contract == StreamContract::SdkStrict {
-                invalid("invalid SDK SSE JSON")
-            } else {
-                invalid(format!("invalid SSE JSON: {error}"))
-            }
-        })?;
-        if let Some(error) = value.get("error") {
-            return Err(stream_error(error));
+        let frame = super::parse_wire_json(data).map_err(|_| invalid("invalid Chat SSE JSON"))?;
+        if !frame["object"].is_null() && frame["object"] != "chat.completion.chunk" {
+            return Err(invalid("unexpected Chat response object"));
         }
-        if self.contract == StreamContract::SdkStrict {
-            if let Some(raw) = value.get("usage").filter(|v| !v.is_null()) {
-                let usage =
-                    serde_json::from_value::<genai::chat::Usage>(raw.clone()).unwrap_or_default();
-                // Primary source: the OpenAI-compatible prompt details. genai 0.6.5
-                // normalizes zero details to `None`; an explicit zero cache miss is
-                // therefore indistinguishable from an absent report for this field.
-                let details_cached = raw
-                    .get("prompt_tokens_details")
-                    .and_then(|details| details.get("cached_tokens"));
-                let cached_input_tokens = if details_cached.is_some() {
-                    usage
-                        .prompt_tokens_details
-                        .as_ref()
-                        .and_then(|details| details.cached_tokens)
-                        .and_then(|n| u64::try_from(n).ok())
-                } else {
-                    // DeepSeek reports cache hits on the usage object itself.
-                    raw.get("prompt_cache_hit_tokens").and_then(Value::as_u64)
-                };
-                // genai maps `cache_creation_tokens` from provider prompts that
-                // report a cache-write breakdown. DeepSeek/MiMo omit it, so the
-                // fixed SDK path leaves cache writes unreported. genai's
-                // zero-as-none normalization also hides an explicit zero.
-                let cache_write_input_tokens = usage
-                    .prompt_tokens_details
-                    .as_ref()
-                    .and_then(|details| details.cache_creation_tokens)
-                    .and_then(|n| u64::try_from(n).ok());
-                self.usage = usage
-                    .prompt_tokens
-                    .and_then(|n| u64::try_from(n).ok())
-                    .map(|input| {
-                        TokenUsage::with_cached_and_write(
-                            input,
-                            cached_input_tokens,
-                            cache_write_input_tokens,
-                            usage
-                                .completion_tokens
-                                .and_then(|n| u64::try_from(n).ok())
-                                .unwrap_or(0),
-                        )
-                    });
-            }
-        } else if let Some(usage) = value.get("usage").filter(|usage| !usage.is_null())
-            && let Some(input) = usage["prompt_tokens"].as_u64()
+        if [
+            "delta",
+            "message",
+            "tool_calls",
+            "function_call",
+            "content",
+            "finish_reason",
+            "refusal",
+            "reasoning_content",
+            "extra_content",
+            "thought_signature",
+        ]
+        .iter()
+        .any(|key| opaque(&frame[*key]))
         {
-            let cached_input_tokens = usage
-                .get("prompt_tokens_details")
-                .and_then(|details| details.get("cached_tokens"))
-                .and_then(Value::as_u64);
-            let cache_write_input_tokens = usage
-                .get("prompt_tokens_details")
-                .and_then(|details| details.get("cache_write_tokens"))
-                .and_then(Value::as_u64);
-            self.usage = Some(TokenUsage::with_cached_and_write(
-                input,
-                cached_input_tokens,
-                cache_write_input_tokens,
-                usage["completion_tokens"].as_u64().unwrap_or(0),
-            ));
+            return Err(invalid("business output outside response choice"));
         }
-        let choices = value["choices"]
-            .as_array()
-            .ok_or_else(|| invalid("SSE event lacks choices array"))?;
-        if choices.len() > 1 {
-            return Err(invalid("multiple response choices are unsupported"));
+        if !frame["id"].is_null() {
+            let id = identity(&frame["id"])?;
+            if self.response_id.as_ref().is_some_and(|saved| saved != id) {
+                return Err(invalid("Chat response identity changed"));
+            }
+            self.response_id = Some(id.to_owned());
         }
-        let Some(choice) = choices.first() else {
-            return Ok(());
+        let receipt =
+            self.dialect == Some(crate::ReasoningDialect::Minimax) && !frame["base_resp"].is_null();
+        if receipt && frame["base_resp"]["status_code"] != 0 {
+            return Err(invalid("MiniMax provider returned an error"));
+        }
+        let overflow = if let Some(error) = frame.get("error") {
+            if !matches!(
+                error["code"].as_str(),
+                Some("context_length_exceeded" | "context_window_exceeded")
+            ) || matches!(
+                responses_protocol::ServiceFailure::from_error_object(error),
+                Some(
+                    responses_protocol::ServiceFailure::Authentication
+                        | responses_protocol::ServiceFailure::QuotaExhausted
+                )
+            ) {
+                return Err(stream_error(error));
+            }
+            true
+        } else {
+            false
         };
-        if self.finished {
-            return Err(invalid("response choice arrived after finish_reason"));
-        }
-        if choice
-            .get("index")
-            .is_some_and(|index| index.as_u64() != Some(0))
-        {
-            return Err(invalid("SSE response choice index must be zero"));
-        }
-        if self.contract == StreamContract::SdkStrict
-            && choice
-                .get("finish_reason")
-                .is_some_and(|reason| !reason.is_null() && !reason.is_string())
-        {
-            return Err(invalid("SDK finish_reason is not text"));
-        }
-        if let Some(reason) = choice["finish_reason"].as_str() {
-            if !matches!(reason, "stop" | "tool_calls" | "function_call") {
-                return Err(if self.contract == StreamContract::SdkStrict {
-                    invalid("SDK response has unsupported terminal reason")
-                } else {
-                    invalid("model response has unsupported terminal reason")
-                });
+        let choice = match frame["choices"].as_array().map(Vec::as_slice) {
+            Some([]) => None,
+            Some([choice]) if choice.is_object() => Some(choice),
+            None if overflow && frame["choices"].is_null() => None,
+            _ => return Err(invalid("expected zero or one Chat response choice")),
+        };
+        let terminal =
+            self.finish_reason.is_some() || choice.is_some_and(|c| !c["finish_reason"].is_null());
+        let reported = self.usage.observe(
+            &frame,
+            choice,
+            terminal,
+            self.contract == StreamContract::SdkStrict || self.dialect.is_some(),
+        )?;
+        if let Some(choice) = choice {
+            if choice.get("index").is_some_and(|v| v.as_u64() != Some(0)) {
+                return Err(invalid("SSE response choice index must be zero"));
             }
-            self.finished = true;
-            self.finish_reason = Some(reason.to_owned());
+            if overflow && CHOICE_OUTPUT.iter().any(|key| opaque(&choice[*key])) {
+                return Err(invalid("business output outside response delta"));
+            }
+            if let Some(reason) = self.finish_reason.as_deref() {
+                if !statistics_only(choice, reason, reported) {
+                    return Err(invalid("response choice arrived after finish_reason"));
+                }
+            } else {
+                if !choice["finish_reason"].is_null() {
+                    self.finish_reason = Some(
+                        choice["finish_reason"]
+                            .as_str()
+                            .ok_or_else(|| invalid("Chat finish_reason is not text"))?
+                            .to_owned(),
+                    );
+                }
+                self.push_delta(&choice["delta"])?;
+            }
         }
-        let delta = choice["delta"]
+        if overflow {
+            return Err(if self.generated() {
+                invalid("Chat context error after generation")
+            } else {
+                ModelError::input_overflow()
+            });
+        }
+        self.minimax_receipt |= receipt && self.finish_reason.is_some();
+        Ok(())
+    }
+
+    fn push_delta(&mut self, raw: &Value) -> Result<(), ModelError> {
+        let delta = raw
             .as_object()
             .ok_or_else(|| invalid("SSE choice lacks delta object"))?;
-        if self.contract == StreamContract::SdkStrict {
-            // A null role is an absent delta, not a replacement of the observed role.
-            if let Some(role) = delta.get("role").filter(|role| !role.is_null()) {
-                if role.as_str() != Some("assistant") {
-                    return Err(invalid(match (role, self.role.is_some()) {
-                        (Value::String(text), false) if text.is_empty() => {
-                            "sdk_delta_role_empty_before_assistant"
-                        }
-                        (Value::String(text), true) if text.is_empty() => {
-                            "sdk_delta_role_empty_after_assistant"
-                        }
-                        (Value::String(_), false) => "sdk_delta_role_unexpected_before_assistant",
-                        (Value::String(_), true) => "sdk_delta_role_unexpected_after_assistant",
-                        (_, false) => "sdk_delta_role_non_string_before_assistant",
-                        (_, true) => "sdk_delta_role_non_string_after_assistant",
-                    }));
-                }
-                self.role = Some("assistant".into());
+        // A null role is an absent delta, not a replacement of the observed role.
+        if let Some(role) = delta.get("role").filter(|role| !role.is_null()) {
+            if role.as_str() != Some("assistant") {
+                return Err(invalid(match (role, self.role.is_some()) {
+                    (Value::String(text), false) if text.is_empty() => {
+                        "sdk_delta_role_empty_before_assistant"
+                    }
+                    (Value::String(text), true) if text.is_empty() => {
+                        "sdk_delta_role_empty_after_assistant"
+                    }
+                    (Value::String(_), false) => "sdk_delta_role_unexpected_before_assistant",
+                    (Value::String(_), true) => "sdk_delta_role_unexpected_after_assistant",
+                    (_, false) => "sdk_delta_role_non_string_before_assistant",
+                    (_, true) => "sdk_delta_role_non_string_after_assistant",
+                }));
             }
-            for field in ["refusal", "function_call"] {
-                if delta.get(field).is_some_and(|v| {
-                    !v.is_null() && (field == "function_call" || (v != "" && v != &json!([])))
-                }) {
-                    return Err(invalid(
-                        "SDK refusal or legacy function_call is unsupported",
-                    ));
-                }
-            }
+            self.role = Some("assistant".into());
         }
-        if let Some(text) = delta.get("content").filter(|v| !v.is_null()) {
+
+        if opaque(&raw["refusal"]) {
+            if !raw["refusal"].is_string() {
+                return Err(invalid("invalid Chat refusal"));
+            }
+            self.refused = true;
+        }
+        merge_signature(&mut self.signature, &raw["extra_content"], self.google)?;
+        if ["reasoning", "thought_signature", "thought_signatures"]
+            .iter()
+            .any(|key| opaque(&raw[*key]))
+            || !raw["function_call"].is_null()
+        {
+            return Err(invalid("unsupported Chat state"));
+        }
+        if !raw["content"].is_null() {
             self.text.push_str(
-                text.as_str()
+                raw["content"]
+                    .as_str()
                     .ok_or_else(|| invalid("SSE content is not text"))?,
             );
         }
-        if let Some(reasoning) = delta
-            .get("reasoning_content")
-            .filter(|value| !value.is_null())
-        {
-            let text = reasoning
-                .as_str()
-                .ok_or_else(|| invalid("SSE reasoning_content is not plaintext"))?;
+        if !raw["reasoning_content"].is_null() {
             self.reasoning_content
                 .get_or_insert_with(String::new)
-                .push_str(text);
+                .push_str(
+                    raw["reasoning_content"]
+                        .as_str()
+                        .ok_or_else(|| invalid("SSE reasoning_content is not plaintext"))?,
+                );
         }
-        for field in ["reasoning", "thought_signature", "thought_signatures"] {
-            if delta.get(field).is_some_and(|value| {
-                !value.is_null()
-                    && value != ""
-                    && (self.contract != StreamContract::SdkStrict || value != &json!([]))
-            }) {
-                return Err(invalid("unsupported opaque reasoning state"));
-            }
-        }
-        if let Some(calls) = delta.get("tool_calls").filter(|v| !v.is_null()) {
-            for call in calls
+        if !raw["tool_calls"].is_null() {
+            for call in raw["tool_calls"]
                 .as_array()
                 .ok_or_else(|| invalid("tool_calls is not an array"))?
             {
-                let index = call["index"]
-                    .as_u64()
-                    .ok_or_else(|| invalid("tool call lacks stream index"))?;
-                // Optional null fields carry no update. Only an observed concrete type
-                // satisfies strict admission; final identity/JSON checks still apply.
-                if let Some(kind) = call.get("type").filter(|value| !value.is_null()) {
-                    if kind.as_str() != Some("function") {
-                        return Err(invalid("unsupported streamed tool call type"));
-                    }
-                    self.typed_calls.insert(index);
-                }
-                let target = self.calls.entry(index).or_insert_with(|| ToolCall {
-                    call_id: String::new(),
-                    fn_name: String::new(),
-                    fn_arguments: Value::String(String::new()),
-                    thought_signatures: None,
-                });
-                if let Some(id) = call.get("id").filter(|value| !value.is_null()) {
-                    let id = id.as_str().ok_or_else(|| {
-                        invalid_response(
-                            ModelErrorReason::IncompleteToolIdentity,
-                            "tool call id is not text",
-                        )
-                    })?;
-                    if !target.call_id.is_empty() && target.call_id != id {
-                        return Err(invalid("tool call stream index changed identity"));
-                    }
-                    target.call_id = id.to_owned();
-                }
-                if let Some(function) = call.get("function").filter(|value| !value.is_null()) {
-                    if !function.is_object() {
-                        return Err(invalid("tool function delta is not an object"));
-                    }
-                    if let Some(name) = function.get("name").filter(|value| !value.is_null()) {
-                        let name = name.as_str().ok_or_else(|| {
-                            invalid_response(
-                                ModelErrorReason::IncompleteToolIdentity,
-                                "tool name is not text",
-                            )
-                        })?;
-                        if !target.fn_name.is_empty() && target.fn_name != name {
-                            return Err(invalid("tool stream index changed function"));
-                        }
-                        target.fn_name = name.to_owned();
-                    }
-                    if let Some(arguments) =
-                        function.get("arguments").filter(|value| !value.is_null())
-                    {
-                        let arguments = arguments.as_str().ok_or_else(|| {
-                            invalid_response(
-                                ModelErrorReason::MalformedToolArguments,
-                                "tool arguments delta is not text",
-                            )
-                        })?;
-                        let Value::String(accumulated) = &mut target.fn_arguments else {
-                            unreachable!()
-                        };
-                        accumulated.push_str(arguments);
-                    }
-                }
+                self.calls.push(
+                    call,
+                    self.contract == StreamContract::SdkStrict,
+                    self.google,
+                )?;
             }
         }
         Ok(())
@@ -547,39 +671,69 @@ impl StreamTurn {
         options: &super::ReasoningOptions,
         requested_tools: bool,
     ) -> Result<ModelSample, ModelError> {
-        if !self.finished {
-            return Err(ModelError::with_reason(
-                ModelErrorKind::InvalidResponse,
+        self.finish(options, requested_tools, true)
+    }
+
+    fn finish(
+        self,
+        options: &super::ReasoningOptions,
+        requested_tools: bool,
+        done: bool,
+    ) -> Result<ModelSample, ModelError> {
+        let Some(reason) = self.finish_reason.as_deref() else {
+            return Err(invalid_response(
                 ModelErrorReason::MissingTerminalEvent,
-                "model stream returned [DONE] without finish_reason",
+                "model stream ended without finish_reason",
+            ));
+        };
+        if self.refused || matches!(reason, "content_filter" | "refusal") {
+            return Err(ModelError::new(
+                ModelErrorKind::RequestRejected,
+                "Chat model refused the response",
             ));
         }
-        if self.contract == StreamContract::SdkStrict {
-            if self.calls.keys().enumerate().any(|(expected, index)| {
-                *index != expected as u64 || !self.typed_calls.contains(index)
-            }) {
-                return Err(invalid("SDK stream has incomplete tool indexes or types"));
+        match reason {
+            "stop" | "tool_calls" => {}
+            "length" => return Err(invalid("Chat output limit reached")),
+            "context_length_exceeded" | "context_window_exceeded" => {
+                return Err(invalid("Chat output exhausted the context window"));
             }
-            // This is the assembled protocol message, not a second HTTP response.
-            // Reuse the complete-message admission rules before any tool is exposed.
-            let mut message = json!({"role":self.role,"content":self.text});
-            if let Some(reasoning) = self.reasoning_content {
-                message["reasoning_content"] = json!(reasoning);
+            "network_error" => {
+                return Err(ModelError::new(
+                    ModelErrorKind::Unavailable,
+                    "Chat service reported a network error",
+                ));
             }
-            if !self.calls.is_empty() {
-                message["tool_calls"]=json!(self.calls.values().map(|call|json!({"id":call.call_id,"type":"function","function":{"name":call.fn_name,"arguments":call.fn_arguments.as_str().unwrap_or_default()}})).collect::<Vec<_>>());
-            }
-            let turn = complete_turn(
-                &json!({"choices":[{"message":message,"finish_reason":self.finish_reason}]}),
-                options.dialect.expect("SDK Chat dialect"),
-            )?;
-            options.validate_received(
-                &turn.assistant_state,
-                requested_tools,
-                !turn.tool_calls.is_empty(),
-            )?;
-            return map_provider_turn(turn).map(|response| ModelSample::new(response, self.usage));
+            _ => return Err(invalid("unsupported Chat terminal reason")),
         }
+        if !done && !self.minimax_receipt {
+            return Err(invalid_response(
+                ModelErrorReason::MissingTerminalEvent,
+                "model stream ended without [DONE]",
+            ));
+        }
+        let strict = self.contract == StreamContract::SdkStrict;
+        if strict && self.role.is_none() {
+            return Err(invalid("sdk_complete_role_missing"));
+        }
+        let signed = self.calls.signed();
+        let signed_stop = (self.google || !strict && options.dialect.is_none())
+            && requested_tools
+            && signed
+            && done
+            && self.role.is_some()
+            && reason == "stop";
+        if (reason == "tool_calls" || signed_stop) == self.calls.is_empty() {
+            return Err(invalid("Chat terminal reason disagrees with tool batch"));
+        }
+        if (!done || signed) && !self.calls.is_empty() && !requested_tools {
+            return Err(invalid("unexpected Chat tool call"));
+        }
+        let tool_calls = self.calls.finish(
+            strict,
+            (self.google || signed_stop) && signed,
+            !done || signed,
+        )?;
         let reasoning = match self.reasoning_content {
             Some(content) => Some(crate::ReasoningState {
                 dialect: options.dialect.ok_or_else(|| {
@@ -591,26 +745,44 @@ impl StreamTurn {
         };
         let assistant_state = crate::AssistantState {
             reasoning,
-            text: (!self.calls.is_empty() && !self.text.is_empty()).then(|| self.text.clone()),
-            responses: None,
-            gemini: None,
-            anthropic: None,
-            process_messages: Vec::new(),
+            text: (!tool_calls.is_empty() && !self.text.is_empty()).then(|| self.text.clone()),
+            chat: self
+                .scope
+                .filter(|_| signed || self.signature.is_some())
+                .map(|scope| crate::history::ChatReplyState {
+                    scope,
+                    message: self.signature,
+                    calls: tool_calls
+                        .iter()
+                        .map(|call| {
+                            (
+                                call.call_id.clone(),
+                                call.thought_signatures
+                                    .as_ref()
+                                    .and_then(|s| s.first())
+                                    .cloned(),
+                            )
+                        })
+                        .collect(),
+                }),
+            ..Default::default()
         };
-        options.validate_received(&assistant_state, requested_tools, !self.calls.is_empty())?;
-        map_provider_turn(ProviderTurn {
+        options.validate_received(&assistant_state, requested_tools, !tool_calls.is_empty())?;
+        let response = map_provider_turn(ProviderTurn {
             text: self.text,
-            tool_calls: self.calls.into_values().collect(),
+            tool_calls,
             assistant_state,
-        })
-        .map(|response| ModelSample::new(response, self.usage))
+        })?;
+        Ok(ModelSample::new(response, self.usage.result()).with_context_input(self.usage.input()))
     }
 }
 
+#[cfg(test)]
 pub(super) fn complete_turn(
     body: &Value,
     dialect: crate::ReasoningDialect,
 ) -> Result<ProviderTurn, ModelError> {
+    use genai::chat::ToolCall;
     let choices = body["choices"]
         .as_array()
         .ok_or_else(|| invalid("SDK requires a complete choices array"))?;
@@ -721,6 +893,7 @@ pub(super) fn complete_turn(
         assistant_state: crate::AssistantState {
             reasoning,
             text: assistant_text,
+            chat: None,
             responses: None,
             gemini: None,
             anthropic: None,
@@ -944,7 +1117,7 @@ mod tests {
                 None
             );
         }
-        // Raw JSON preserves an explicit zero; genai normalizes zero details to None.
+        // Read explicit zero directly from the raw provider fields in both contracts.
         assert_eq!(
             usage_for(
                 StreamContract::Custom,
@@ -961,7 +1134,7 @@ mod tests {
             )
             .unwrap()
             .cached_input_tokens(),
-            None
+            Some(0)
         );
         // DeepSeek reports cache hits at the usage top level in the SDK stream.
         assert_eq!(
@@ -973,14 +1146,14 @@ mod tests {
             .cached_input_tokens(),
             Some(40)
         );
-        // The raw top-level fallback is scoped to the SDK branch.
+        // The same fallback applies to compatible endpoints.
         assert_eq!(
             usage_for(
                 StreamContract::Custom,
                 json!({"prompt_tokens":100,"completion_tokens":5,"prompt_cache_hit_tokens":40})
             )
             .and_then(|usage| usage.cached_input_tokens()),
-            None
+            Some(40)
         );
         // Prompt details remain primary when both fields are present.
         assert_eq!(
@@ -1047,8 +1220,7 @@ mod tests {
             );
         }
 
-        // SDK Chat uses genai's mapped cache-creation field (Anthropic semantics),
-        // not the raw OpenAI-compatible cache-write key.
+        // SDK Chat prefers cache_creation_tokens, with cache_write_tokens as a fallback.
         assert_eq!(
             usage_for(
                 StreamContract::SdkStrict,
@@ -1073,7 +1245,7 @@ mod tests {
             )
             .unwrap()
             .cache_write_input_tokens(),
-            None
+            Some(10)
         );
         assert_eq!(
             usage_for(
@@ -1086,7 +1258,7 @@ mod tests {
             )
             .unwrap()
             .cache_write_input_tokens(),
-            None
+            Some(0)
         );
         for malformed in [
             json!({"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cache_creation_tokens":null}}),

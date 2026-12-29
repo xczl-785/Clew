@@ -1145,6 +1145,87 @@ mod tests {
     }
 
     #[test]
+    fn execution_handoff_survives_reload_and_two_compactions_with_reused_ids() {
+        use crate::history::FailedExecution;
+        let (_root, _, mut store) = fixture();
+        let path = store.path().to_owned();
+        for turn in [1, 2] {
+            start(&mut store, turn, "test");
+            let calls = (1..=2)
+                .map(|call_id| PersistedCall {
+                    call_id,
+                    provider_call_id: format!("provider-{call_id}"),
+                    tool_name: "read_file".into(),
+                    arguments: "{}".into(),
+                })
+                .collect();
+            store
+                .append(
+                    "source-s",
+                    turn,
+                    Some(1),
+                    ThreadEvent::FunctionCallBatch {
+                        calls,
+                        assistant_state: Default::default(),
+                    },
+                )
+                .unwrap();
+            for call_id in [1, 2] {
+                let is_error = turn == 1 && call_id == 1;
+                store
+                    .append(
+                        "source-s",
+                        turn,
+                        Some(1),
+                        ThreadEvent::FunctionCallOutput {
+                            call_id,
+                            is_error,
+                            content: "secret".into(),
+                            approval: None,
+                            failed_execution: is_error
+                                .then_some(FailedExecution::StartedUnconfirmed),
+                        },
+                    )
+                    .unwrap();
+            }
+            let (inputs, projection) = store.compaction_inputs_and_source().unwrap();
+            if turn == 1 {
+                let projection = projection.unwrap();
+                let (indices, _) = projection.suffix(&std::collections::HashSet::new());
+                let window = projection.window(&indices, 3).unwrap();
+                let mut retained = String::new();
+                store
+                    .append_execution_handoff(&mut retained, Some(&window))
+                    .unwrap();
+                assert!(retained.is_empty());
+            }
+            let mut summary = "summary".to_string();
+            store.append_execution_handoff(&mut summary, None).unwrap();
+            assert_eq!(summary.matches("started_unconfirmed").count(), 1);
+            assert!(summary.contains(r#""call_id":2"#));
+            assert!(!summary.contains(r#""turn":2"#));
+            assert!(!summary.contains("secret"));
+            store
+                .compact_with_user_inputs(
+                    summary.clone(),
+                    false,
+                    vec![],
+                    Default::default(),
+                    None,
+                    inputs,
+                    None,
+                )
+                .unwrap();
+            finish(&mut store, turn, "answer");
+            drop(store);
+            store = JsonlThreadStore::open(&path).unwrap();
+            assert!(store.restored_history().entries().iter().any(
+                |entry| matches!(entry,HistoryEntry::CompactionSummary(text) if *text==summary)
+            ));
+        }
+    }
+
+    #[test]
     fn fork_remaps_retained_tool_window_without_replaying_or_editing_source() {
         let (_root, catalog, mut source) = fixture();
         // This header changes every source record's sequence number on fork.
@@ -1180,6 +1261,7 @@ mod tests {
                     call_id: 1,
                     content: "real retained tool result".into(),
                     is_error: false,
+                    failed_execution: None,
                     approval: None,
                 },
             )
@@ -1300,6 +1382,7 @@ mod tests {
                     call_id: 1,
                     content: "original tool result".into(),
                     is_error: false,
+                    failed_execution: None,
                     approval: None,
                 },
             )

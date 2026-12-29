@@ -1051,3 +1051,75 @@ fn deferred_mcp_requires_an_actual_search_declaration() {
         assert_eq!(specs.contains(&"mcp__fixture__tool29"), !advertise_search);
     }
 }
+
+#[tokio::test]
+async fn local_projection_keeps_mail_pending_but_unknown_transport_consumes_once() {
+    use crate::collaboration_input::{
+        CollaborationInbox, CollaborationKind, CollaborationMessage, CollaborationSource,
+    };
+    let inbox = CollaborationInbox::default();
+    inbox
+        .send(CollaborationMessage {
+            id: "followup".into(),
+            source: CollaborationSource {
+                thread_id: "parent".into(),
+                session_id: "parent-session".into(),
+                turn_id: None,
+            },
+            kind: CollaborationKind::Trigger,
+            content: "new work".into(),
+            trigger_ids: vec![],
+        })
+        .unwrap();
+
+    struct Dispatch(bool);
+    impl Model for Dispatch {
+        async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
+            unreachable!()
+        }
+        async fn sample_observed(
+            &mut self,
+            request: ModelRequest,
+            observer: &mut dyn crate::model::ModelContentObserver,
+        ) -> Result<crate::model::ModelSample, ModelError> {
+            assert_eq!(
+                request
+                    .history()
+                    .iter()
+                    .filter(|e| matches!(e,HistoryEntry::Collaboration(m) if m.id=="followup"))
+                    .count(),
+                1
+            );
+            if !std::mem::replace(&mut self.0, true) {
+                return Err(ModelError::new(
+                    ModelErrorKind::RequestRejected,
+                    "local projection failed",
+                ));
+            }
+            observer.request_started();
+            Err(ModelError::transient(
+                ModelErrorKind::Unavailable,
+                "transport unknown",
+            ))
+        }
+    }
+    let mut agent = Agent::new(
+        Dispatch(false),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        SessionIdentity::new("child", "session").unwrap(),
+    )
+    .with_collaboration_inbox(inbox.clone());
+    for sent in [false, true] {
+        let mut receipt = TurnExecutionReceipt::default();
+        assert!(
+            agent
+                .run_collaboration_turn_with_receipt(&TurnCancellation::new(), &mut receipt)
+                .await
+                .is_err()
+        );
+        assert!(receipt.model_request_prepared());
+        assert_eq!(receipt.model_sampling_started(), sent);
+        assert_eq!(inbox.has_pending_trigger(), !sent);
+        assert_eq!(inbox.take_sampled_trigger_ids().len(), usize::from(sent));
+    }
+}

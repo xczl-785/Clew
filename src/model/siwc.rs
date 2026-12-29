@@ -266,6 +266,7 @@ impl Model for SiwcModel {
             .access_token()
             .await
             .map_err(|error| auth_failure(error.kind))?;
+        observer.request_started();
         send_native(
             &self.client,
             &self.endpoint,
@@ -343,13 +344,14 @@ fn request_body(config: &SiwcModelConfig, request: &ModelRequest) -> Result<Valu
             "This model transport does not support user images",
         ));
     }
-    let input = super::history_projection::responses_request_input_with_options(
+    let mut input = super::history_projection::responses_request_input_with_options(
         request,
         Some(&config.scope()),
         capabilities.tool_images,
         capabilities.user_images,
         Some("functions"),
     )?;
+    super::responses::map_openai_progress(&mut input);
     let mut body = json!({"model":config.model,"instructions":request.instructions(),"input":input,"stream":true,"store":false,"include":["reasoning.encrypted_content"]});
     if let Some(effort) = &config.reasoning_effort {
         body["reasoning"] = json!({"effort":effort});
@@ -396,8 +398,15 @@ async fn send_native(
             bytes.extend_from_slice(&chunk);
         }
         if let Ok(body) = serde_json::from_slice::<Value>(&bytes) {
+            if matches!(status, 400 | 413)
+                && super::http_failure::overflow_code(&body["error"]["code"])
+            {
+                return Err(ModelError::input_overflow()
+                    .with_retry_headers(response.headers())
+                    .with_facts(super::ModelFailureFacts::HttpStatus(status)));
+            }
             if let Some(error) = structured_failure(&body) {
-                return Err(error);
+                return Err(error.with_retry_headers(response.headers()));
             }
             if status == 429
                 && body
@@ -425,6 +434,7 @@ async fn send_native(
         } else {
             ModelError::new(kind, diagnostic)
         }
+        .with_retry_headers(response.headers())
         .with_facts(super::ModelFailureFacts::HttpStatus(status)));
     }
     let mut decoder = super::chat_wire::SseDecoder::default();

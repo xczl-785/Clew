@@ -592,7 +592,7 @@ pub struct Agent<M, T = NoTools, C = NoCompactor> {
     compactor: C,
     turn_preparation: Option<TurnPreparation<M, C>>,
     downshift_source: Option<DownshiftModels<M>>,
-    token_anchor: Option<(TokenUsage, u64)>,
+    token_anchor: Option<(u64, u64)>,
     project_rules: project_rule_state::ProjectRuleState,
     persistence_failed: bool,
 }
@@ -1471,6 +1471,8 @@ where
                 )
                 .unwrap_or(plain);
             self.record_prepared_context(turn_id, &prepared);
+            let allow_overflow_compaction =
+                !use_compacted_request_once && self.limits.auto_compact_threshold_bytes.is_some();
             use_compacted_request_once = false;
             self.check_request_capacity(turn_id, &prepared)?;
             if cancellation.is_cancelled() {
@@ -1494,16 +1496,33 @@ where
             );
 
             let legacy_tools = prepared.request.frozen_mcp_declarations();
-            let (response, assistant_state) = self
+            let Some((response, assistant_state)) = self
                 .sample_step(
                     turn_id,
                     step_id,
-                    prepared,
+                    &prepared,
+                    plain_estimate,
+                    allow_overflow_compaction,
                     cancellation,
                     task.receipt,
                     peer_dispatch_id.is_some(),
                 )
+                .await?
+            else {
+                // A confirmed input rejection consumed no generation. Retain
+                // the same admitted input and compact once before resampling.
+                mcp_images.discard_attachments();
+                self.compact_context(
+                    turn_id,
+                    Some(*step_sequence),
+                    &prepared,
+                    cancellation,
+                    user_images,
+                )
                 .await?;
+                use_compacted_request_once = true;
+                continue;
+            };
             match response {
                 ModelResponse::WithState { .. } => unreachable!("assistant state normalized"),
                 ModelResponse::FinalText(content) => {
@@ -1584,16 +1603,24 @@ where
 
                     self.commit_call_batch(turn_id, step_id, &calls, assistant_state)?;
 
-                    self.run_tool_batch(
-                        turn_id,
+                    let first_output = self.history.entries().len();
+                    let executed = self
+                        .run_tool_batch(
+                            turn_id,
+                            step_id,
+                            &calls,
+                            cancellation,
+                            mcp_images,
+                            legacy_tools.as_deref(),
+                            peer_dispatch_id,
+                        )
+                        .await;
+                    task.receipt.record_batch(
                         step_id,
                         &calls,
-                        cancellation,
-                        mcp_images,
-                        legacy_tools.as_deref(),
-                        peer_dispatch_id,
-                    )
-                    .await?;
+                        &self.history.entries()[first_output..],
+                    );
+                    executed?;
                     if self.thread_store.is_some() {
                         task.receipt.last_persisted_tool_step = Some(step_id);
                     }
@@ -1984,9 +2011,7 @@ where
         };
         let estimated_tokens = estimate.map(|estimate| {
             token_anchor.map_or(estimate, |(observed, baseline_estimate)| {
-                observed
-                    .input_tokens()
-                    .saturating_add(estimate.saturating_sub(baseline_estimate))
+                observed.saturating_add(estimate.saturating_sub(baseline_estimate))
             })
         });
         Ok((
@@ -2144,6 +2169,7 @@ where
                     call_id: call_id.value(),
                     content: output.content().to_owned(),
                     is_error: output.is_error(),
+                    failed_execution: output.failed_execution,
                     approval: output.approval().cloned(),
                 }
             },
@@ -2485,7 +2511,7 @@ mod tests {
         agent
             .history
             .append_world_state(rule_baseline.full_update());
-        agent.token_anchor = Some((crate::TokenUsage::with_cached(9_000, None, 1), 1_000));
+        agent.token_anchor = Some((9_000, 1_000));
         let (mut candidate, _) = agent
             .build_model_request(agent.history.entries().to_vec(), None)
             .unwrap();
@@ -2540,6 +2566,7 @@ mod tests {
             responses: None,
             gemini: None,
             anthropic: None,
+            chat: None,
             process_messages: Vec::new(),
         };
         let store = failing_thread_store(100);
@@ -2727,6 +2754,7 @@ mod tests {
             responses: None,
             gemini: None,
             anthropic: None,
+            chat: None,
             process_messages: Vec::new(),
         });
         let mut agent = Agent::with_tool_executor(
@@ -3504,7 +3532,7 @@ mod tests {
         .with_thread_store(failing_thread_store(usize::MAX))
         .unwrap();
         agent.run_turn("ordinary input").await.unwrap();
-        assert_eq!(agent.token_anchor, Some((ordinary, 50)));
+        assert_eq!(agent.token_anchor, Some((ordinary.input_tokens(), 50)));
         assert_eq!(usage_events(&agent), vec![(100, Some(40), None, 5)]);
         assert_eq!(
             agent.run_compaction(&TurnCancellation::new()).await,
@@ -3512,7 +3540,7 @@ mod tests {
                 error: crate::CompactionError::EmptyReplacement
             })
         );
-        assert_eq!(agent.token_anchor, Some((ordinary, 50)));
+        assert_eq!(agent.token_anchor, Some((ordinary.input_tokens(), 50)));
         assert_eq!(agent.restored_session_view().usage.input_tokens, 100);
         assert!(
             usage_events(&agent).is_empty(),

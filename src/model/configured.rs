@@ -240,6 +240,26 @@ impl ConfiguredModelConfig {
         format!("api:{identity}")
     }
 
+    pub(super) fn chat_scope(
+        &self,
+        provider: Option<super::SdkProvider>,
+    ) -> crate::ResponsesReplayScope {
+        let path = provider.map_or("chat/completions", |p| p.generation_path(self.protocol));
+        crate::ResponsesReplayScope {
+            connection: format!(
+                "chat:{provider:?}:{:?}:{}",
+                self.reasoning.dialect,
+                self.credential_scope()
+            ),
+            endpoint: reqwest::Url::parse(&self.base_url)
+                .expect("validated URL")
+                .join(path)
+                .expect("validated URL")
+                .into(),
+            model: self.model_name.clone(),
+        }
+    }
+
     pub(super) fn responses_scope(&self) -> crate::ResponsesReplayScope {
         crate::ResponsesReplayScope {
             connection: self.credential_scope(),
@@ -434,6 +454,7 @@ impl Model for ConfiguredModel {
                         0,
                     )
                 })?;
+                observer.request_started();
                 let response =
                     super::sdk_stream::send(client, &self.endpoint, &self.config.auth, &body, None)
                         .await?;
@@ -457,6 +478,7 @@ impl Model for ConfiguredModel {
                     0,
                 )
             })?;
+            observer.request_started();
             return super::responses::sample(
                 client,
                 &self.endpoint,
@@ -466,20 +488,13 @@ impl Model for ConfiguredModel {
             )
             .await;
         }
-        let mut body = super::chat_wire::request_body(
-            &request,
-            &self.config.model_name,
-            self.config.max_output_tokens,
-            &self.config.extra_body,
-            &self.config.reasoning,
-        )?;
-        self.config.reasoning.apply_body(&mut body);
+        let body = super::chat_wire::custom_body(&request, &self.config)?;
+        observer.request_started();
         super::chat_wire::sample_with_reasoning(
             client,
             &self.endpoint,
-            &self.config.auth,
+            &self.config,
             body,
-            &self.config.reasoning,
             observer,
         )
         .await
@@ -494,14 +509,10 @@ impl Model for ConfiguredModel {
             .clone()
             .with_user_images(Default::default())
             .with_mcp_images(Default::default());
-        let mut body = match self.config.protocol {
-            ModelProtocol::ChatCompletions => super::chat_wire::request_body(
-                &text_only,
-                &self.config.model_name,
-                self.config.max_output_tokens,
-                &self.config.extra_body,
-                &self.config.reasoning,
-            ),
+        let body = match self.config.protocol {
+            ModelProtocol::ChatCompletions => {
+                super::chat_wire::custom_body(&text_only, &self.config)
+            }
             ModelProtocol::Responses => super::responses::configured_request_body(
                 &text_only,
                 &self.config,
@@ -510,9 +521,6 @@ impl Model for ConfiguredModel {
             ModelProtocol::GeminiGenerateContent | ModelProtocol::AnthropicMessages => return None,
         }
         .ok()?;
-        if self.config.protocol == ModelProtocol::ChatCompletions {
-            self.config.reasoning.apply_body(&mut body);
-        }
         Some(
             super::chat::estimate_wire_tokens(&body)
                 .saturating_add(if self.supports_user_images() {

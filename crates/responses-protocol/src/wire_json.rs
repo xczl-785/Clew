@@ -43,17 +43,32 @@ impl<'de> Visitor<'de> for WireVisitor {
         Ok(Value::Array(items))
     }
 
-    fn visit_str<E>(self, value: &str) -> Result<Value, E> { Ok(value.into()) }
-    fn visit_i64<E>(self, value: i64) -> Result<Value, E> { Ok(value.into()) }
-    fn visit_u64<E>(self, value: u64) -> Result<Value, E> { Ok(value.into()) }
-    fn visit_f64<E>(self, value: f64) -> Result<Value, E> { Ok(value.into()) }
-    fn visit_bool<E>(self, value: bool) -> Result<Value, E> { Ok(value.into()) }
-    fn visit_unit<E>(self) -> Result<Value, E> { Ok(Value::Null) }
+    fn visit_str<E>(self, value: &str) -> Result<Value, E> {
+        Ok(value.into())
+    }
+    fn visit_i64<E>(self, value: i64) -> Result<Value, E> {
+        Ok(value.into())
+    }
+    fn visit_u64<E>(self, value: u64) -> Result<Value, E> {
+        Ok(value.into())
+    }
+    fn visit_f64<E>(self, value: f64) -> Result<Value, E> {
+        Ok(value.into())
+    }
+    fn visit_bool<E>(self, value: bool) -> Result<Value, E> {
+        Ok(value.into())
+    }
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
 }
 
 #[test]
 fn rejects_aliases_in_one_object_but_not_siblings() {
     assert!(parse_wire_json(r#"{"args":[{"a":true,"\u0061":true}]}"#).is_err());
     let wire = r#"[{"a":"中�"},{"a":[null,1.25,true,-5,18446744073709551615]}]"#;
-    assert_eq!(parse_wire_json(wire).unwrap(), serde_json::from_str::<Value>(wire).unwrap());
+    assert_eq!(
+        parse_wire_json(wire).unwrap(),
+        serde_json::from_str::<Value>(wire).unwrap()
+    );
 }

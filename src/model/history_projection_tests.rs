@@ -747,7 +747,10 @@ fn native_to_chat_to_native_preserves_sources_and_all_readable_parts() {
         chat["messages"][2]["reasoning_content"],
         "summary evidence\nreadable detail"
     );
-    assert_eq!(chat["messages"][2]["content"], "checking file");
+    assert_eq!(
+        chat["messages"][2]["content"],
+        "[Historical assistant progress]\nchecking file"
+    );
     assert_eq!(chat["messages"][2]["tool_calls"][0]["id"], "wire-a");
     assert_eq!(chat["messages"][3]["tool_call_id"], "wire-a");
     assert_eq!(chat["messages"][3]["content"], "actual result 1");
@@ -1009,8 +1012,8 @@ fn final_commentary_summary_and_ciphertext_are_not_confused_with_final_answer() 
     assert_eq!(
         input,
         vec![
-            json!({"role":"assistant","content":"working"}),
-            json!({"role":"assistant","content":"answer"})
+            json!({"role":"assistant","content":"working","phase":"commentary"}),
+            json!({"role":"assistant","content":"answer","phase":"final_answer"})
         ]
     );
     assert!(
@@ -1045,7 +1048,10 @@ fn actual_argument_rejection_is_preserved_even_for_non_object_chat_arguments() {
     let input = responses_input(&history, None).unwrap();
     assert_eq!(input[0]["arguments"], "[]");
     assert_eq!(input[1]["call_id"], input[0]["call_id"]);
-    assert_eq!(input[1]["output"], "arguments must be an object");
+    assert_eq!(
+        input[1]["output"],
+        "[Host tool result: status=error, execution=unknown; check target or receipt before retrying]\narguments must be an object"
+    );
 }
 
 #[test]

@@ -111,6 +111,7 @@ impl ToolSpec {
 pub struct ToolResult {
     content: String,
     is_error: bool,
+    pub(crate) failed_execution: Option<crate::history::FailedExecution>,
     skill_use: Option<crate::skills::SkillUse>,
     approval: Option<crate::approvals::Receipt>,
     mcp_images: Vec<crate::mcp::image::VerifiedMcpImage>,
@@ -121,6 +122,7 @@ impl ToolResult {
         Self {
             content: content.into(),
             is_error: false,
+            failed_execution: None,
             skill_use: None,
             approval: None,
             mcp_images: Vec::new(),
@@ -131,10 +133,16 @@ impl ToolResult {
         Self {
             content: content.into(),
             is_error: true,
+            failed_execution: None,
             skill_use: None,
             approval: None,
             mcp_images: Vec::new(),
         }
+    }
+
+    pub(crate) fn not_started(mut self) -> Self {
+        self.failed_execution = Some(crate::history::FailedExecution::NotStarted);
+        self
     }
 
     /// Private MCP media; the ordinary tool output and receipts stay text-only.
@@ -1880,9 +1888,14 @@ fn parse_arguments<'a, T: Deserialize<'a>>(arguments: &'a str) -> Result<T, Tool
 }
 
 fn failure(code: &str, message: &str) -> ToolResult {
-    ToolResult::failure(serialize(&ErrorEnvelope {
+    let result = ToolResult::failure(serialize(&ErrorEnvelope {
         error: ErrorBody { code, message },
-    }))
+    }));
+    if matches!(code, "InvalidArguments" | "UnknownTool") {
+        result.not_started()
+    } else {
+        result
+    }
 }
 
 fn cancelled() -> ToolResult {

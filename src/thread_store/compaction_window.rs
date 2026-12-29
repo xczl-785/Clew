@@ -69,6 +69,11 @@ pub(crate) struct CompactionToolWindow {
 }
 
 impl CompactionToolWindow {
+    pub(super) fn retains_sequence(&self, sequence: u64) -> bool {
+        self.reference.sequences.contains(&sequence)
+            || self.reference.batch_sequence == Some(sequence)
+    }
+
     pub(super) fn next_call_id(&self) -> u64 {
         self.reference.next_call_id
     }
@@ -131,6 +136,7 @@ impl CompactionProjection {
                     if ids.get(&a.call_id()) != Some(&b.call_id())
                         || a.content() != b.content()
                         || a.is_error() != b.is_error()
+                        || a.failed_execution != b.failed_execution
                         || a.approval() != b.approval()
                         || a.skill_use() != b.skill_use()
                     {

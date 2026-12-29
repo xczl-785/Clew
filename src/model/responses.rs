@@ -114,12 +114,15 @@ fn configured_request_body_for_service(
         config.reasoning.policy.may_reason().then(|| {
             provider.map_or_else(|| config.responses_scope(), |p| p.responses_scope(config))
         });
-    let input = super::history_projection::responses_request_input_with_images(
+    let mut input = super::history_projection::responses_request_input_with_images(
         request,
         scope.as_ref(),
         include_mcp_images,
         include_user_images,
     )?;
+    if provider == Some(super::SdkProvider::OpenAI) {
+        map_openai_progress(&mut input);
+    }
     let mut body = request_body_from_input(
         request,
         model,
@@ -175,6 +178,14 @@ fn configured_request_body_for_service(
     Ok(body)
 }
 
+pub(super) fn map_openai_progress(input: &mut [Value]) {
+    for item in input {
+        if item["role"] == "assistant" && item["phase"] == "partial_answer" {
+            item["phase"] = json!("commentary");
+        }
+    }
+}
+
 fn deepseek_request_fields(body: &mut Value) {
     let object = body.as_object_mut().expect("request object");
     object.remove("prompt_cache_key");
@@ -211,6 +222,11 @@ pub(super) async fn sample(
     let mut response = request.send().await.map_err(transport_error)?;
     if !response.status().is_success() {
         let status = response.status();
+        if super::http_failure::openai_overflow(&mut response).await {
+            return Err(ModelError::input_overflow()
+                .with_retry_headers(response.headers())
+                .with_facts(super::ModelFailureFacts::HttpStatus(status.as_u16())));
+        }
         if status.is_redirection() && super::sdk_stream::has_images(&body) {
             return Err(ModelError::new(
                 ModelErrorKind::RequestRejected,
@@ -235,6 +251,7 @@ pub(super) async fn sample(
         } else {
             ModelError::new(kind, diagnostic)
         }
+        .with_retry_headers(response.headers())
         .with_facts(super::ModelFailureFacts::HttpStatus(status.as_u16())));
     }
     read_stream(response, observer).await
@@ -277,15 +294,18 @@ pub(super) async fn read_stream_with_scope(
                 let sample = if let Some(scope) = &scope {
                     let usage = response_usage(&response);
                     ModelSample::new(
-                        super::accept_responses_reply(scope.clone(), response.clone())
-                            .inspect_err(|error| {
-                                diagnostics::failure(
-                                    "final_admission",
-                                    &error.diagnostic,
-                                    Some(&data),
-                                    sequence,
-                                )
-                            })?,
+                        super::responses_state::admit_completed_response(
+                            scope.clone(),
+                            response.clone(),
+                        )
+                        .inspect_err(|error| {
+                            diagnostics::failure(
+                                "final_admission",
+                                &error.diagnostic,
+                                Some(&data),
+                                sequence,
+                            )
+                        })?,
                         usage,
                     )
                 } else {
@@ -302,7 +322,7 @@ pub(super) async fn read_stream_with_scope(
                     response["output"].as_array().expect("validated output"),
                     scope.is_some(),
                 );
-                return Ok(sample);
+                return Ok(sample.with_context_input(response["usage"]["input_tokens"].as_u64()));
             }
         }
     }
@@ -332,8 +352,18 @@ fn invalid(diagnostic: impl Into<String>) -> ModelError {
     )
 }
 
-fn protocol_error(error: responses_protocol::Error) -> ModelError {
+pub(super) fn protocol_error(error: responses_protocol::Error) -> ModelError {
     match error {
+        responses_protocol::Error::InputOverflow => ModelError::input_overflow(),
+        responses_protocol::Error::Refusal => ModelError::new(
+            ModelErrorKind::RequestRejected,
+            "Model refused the response",
+        ),
+        responses_protocol::Error::DuplicateToolCallId => ModelError::with_reason(
+            ModelErrorKind::InvalidResponse,
+            ModelErrorReason::DuplicateToolCallId,
+            "duplicate Responses call identity",
+        ),
         responses_protocol::Error::MissingTerminal => ModelError::with_reason(
             ModelErrorKind::InvalidResponse,
             ModelErrorReason::MissingTerminalEvent,
@@ -467,10 +497,14 @@ fn project_response(response: &Value) -> Result<ModelSample, ModelError> {
                             .ok_or_else(|| invalid("output message text is not text"))?,
                     );
                 }
-                if item["phase"] != "commentary" {
+                let progress = matches!(
+                    item["phase"].as_str(),
+                    Some("commentary" | "partial_answer")
+                );
+                if !progress {
                     text.push_str(&message_text);
                 }
-                messages.push((item["phase"] == "commentary", message_text));
+                messages.push((progress, message_text));
             }
             _ => return Err(invalid("unsupported Responses output item")),
         }
@@ -490,6 +524,7 @@ fn project_response(response: &Value) -> Result<ModelSample, ModelError> {
             responses: None,
             gemini: None,
             anthropic: None,
+            chat: None,
             process_messages,
         },
         text,
@@ -512,7 +547,7 @@ fn response_usage(response: &Value) -> Option<TokenUsage> {
             usage["input_tokens"].as_u64()?,
             cached_input_tokens,
             cache_write_input_tokens,
-            usage["output_tokens"].as_u64().unwrap_or(0),
+            usage["output_tokens"].as_u64()?,
         ))
     })
 }

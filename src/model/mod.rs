@@ -8,6 +8,7 @@ use crate::history::{CallId, HistoryEntry, ProviderCallId};
 use crate::mcp::image::VerifiedMcpImage;
 use crate::tools::ToolSpec;
 
+pub(crate) use responses_protocol::parse_wire_json;
 mod anthropic;
 pub use anthropic::API_VERSION as ANTHROPIC_API_VERSION;
 pub use anthropic::{AnthropicEffort, AnthropicModel, AnthropicModelConfig, AnthropicThinking};
@@ -34,6 +35,7 @@ mod production;
 mod provider_spec;
 #[cfg(test)]
 pub(crate) use production::user_image_tests::fixed_responses_test_body;
+mod http_failure;
 mod reasoning;
 mod sdk_stream;
 pub use production::{ProductionModel, ProductionModelConfig, SdkModelConfig};
@@ -90,6 +92,8 @@ pub struct ModelError {
     reason: Option<ModelErrorReason>,
     diagnostic: String,
     transient: bool,
+    input_overflow: bool,
+    retry_after: Option<std::time::Duration>,
     facts: Option<ModelFailureFacts>,
 }
 
@@ -100,6 +104,8 @@ impl ModelError {
             reason: None,
             diagnostic: diagnostic.into(),
             transient: false,
+            input_overflow: false,
+            retry_after: None,
             facts: None,
         }
     }
@@ -114,6 +120,8 @@ impl ModelError {
             reason: Some(reason),
             diagnostic: diagnostic.into(),
             transient: false,
+            input_overflow: false,
+            retry_after: None,
             facts: None,
         }
     }
@@ -124,8 +132,31 @@ impl ModelError {
             reason: None,
             diagnostic: diagnostic.into(),
             transient: true,
+            input_overflow: false,
+            retry_after: None,
             facts: None,
         }
+    }
+
+    pub(crate) fn input_overflow() -> Self {
+        let mut error = Self::new(
+            ModelErrorKind::RequestRejected,
+            "Model input exceeds the context window",
+        );
+        error.input_overflow = true;
+        error
+    }
+
+    pub(crate) fn can_compact_input(&self) -> bool {
+        self.input_overflow
+    }
+
+    pub(crate) fn disable_overflow_recovery(&mut self) {
+        self.input_overflow = false;
+    }
+
+    pub(crate) fn retry_after(&self) -> Option<std::time::Duration> {
+        self.retry_after
     }
 
     pub fn facts(&self) -> Option<ModelFailureFacts> {
@@ -142,7 +173,8 @@ impl ModelError {
     }
 
     pub(crate) fn is_retryable(&self) -> bool {
-        self.kind == ModelErrorKind::RateLimited
+        (self.kind == ModelErrorKind::RateLimited
+            && self.reason != Some(ModelErrorReason::ProviderQuotaExhausted))
             || (self.transient
                 && matches!(
                     self.kind,
@@ -746,11 +778,26 @@ impl TokenUsage {
 pub struct ModelSample {
     response: ModelResponse,
     usage: Option<TokenUsage>,
+    context_input: Option<u64>,
 }
 
 impl ModelSample {
     pub fn new(response: ModelResponse, usage: Option<TokenUsage>) -> Self {
-        Self { response, usage }
+        Self {
+            response,
+            usage,
+            context_input: usage.map(TokenUsage::input_tokens),
+        }
+    }
+
+    /// Capacity uses the logical input even when billing is partial or spans requests.
+    pub(crate) fn with_context_input(mut self, input: Option<u64>) -> Self {
+        self.context_input = input;
+        self
+    }
+
+    pub(crate) fn context_input(&self) -> Option<u64> {
+        self.context_input
     }
 
     pub fn without_usage(response: ModelResponse) -> Self {
@@ -815,6 +862,8 @@ pub enum ModelContentUpdate {
     ProcessSnapshot(Vec<ModelProcessMessage>),
 }
 pub trait ModelContentObserver: Send {
+    /// Notification after projection succeeds, immediately before transport.
+    fn request_started(&mut self) {}
     fn observe(&mut self, update: ModelContentUpdate);
 }
 pub(crate) struct ContentPublisher<'a> {
@@ -871,8 +920,10 @@ impl<'a> ContentPublisher<'a> {
             .enumerate()
             .filter(|(_, item)| {
                 item["type"] == "message"
-                    && (item["phase"] == "commentary"
-                        || (tool_batch && (!native || item["phase"].is_null())))
+                    && (matches!(
+                        item["phase"].as_str(),
+                        Some("commentary" | "partial_answer")
+                    ) || (tool_batch && (!native || item["phase"].is_null())))
             })
             .enumerate()
             .map(
@@ -994,11 +1045,12 @@ pub trait Model {
     fn sample_observed(
         &mut self,
         request: ModelRequest,
-        _observer: &mut dyn ModelContentObserver,
+        observer: &mut dyn ModelContentObserver,
     ) -> impl Future<Output = Result<ModelSample, ModelError>> + Send
     where
         Self: Send,
     {
+        observer.request_started();
         self.sample_with_usage(request)
     }
 

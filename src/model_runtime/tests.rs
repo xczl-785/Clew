@@ -1821,6 +1821,7 @@ async fn reasoning_history_switches_between_sdk_custom_and_plain_history_without
                     responses: None,
                     gemini: None,
                     anthropic: None,
+                    chat: None,
                     process_messages: Vec::new(),
                 }),
             )

@@ -11,20 +11,25 @@ where
         &mut self,
         turn_id: TurnId,
         step_id: StepId,
-        prepared: PreparedModelRequest,
+        prepared: &PreparedModelRequest,
+        request_tokens: Option<u64>,
+        allow_overflow_compaction: bool,
         cancellation: &TurnCancellation,
         receipt: &mut tasks::TurnExecutionReceipt,
         peer: bool,
-    ) -> Result<(ModelResponse, crate::history::AssistantState), TurnError> {
-        let request = prepared.request;
-        let request_tokens = prepared.estimated_tokens;
+    ) -> Result<Option<(ModelResponse, crate::history::AssistantState)>, TurnError> {
+        let request = &prepared.request;
         let after_compaction = self
             .thread_store
             .as_ref()
             .and_then(JsonlThreadStore::pending_compaction_observation)
             .map(|checkpoint_sequence| crate::usage::PostCompactionRequest {
                 checkpoint_sequence,
-                local_input_token_estimate: self.model.estimate_request_tokens(&request),
+                local_input_token_estimate: if request.has_mcp_images() {
+                    self.model.estimate_request_tokens(request)
+                } else {
+                    request_tokens
+                },
             });
         let has_images = request.has_mcp_images() || request.has_user_images();
         let timing = self.model_request_timing;
@@ -35,14 +40,17 @@ where
         let next_event_sequence = &mut self.next_event_sequence;
         let trace_records = &mut self.trace_records;
         let run_observer = &mut self.run_observer;
+        let mut sent = false;
         let model_request = sample_model(model, request, timing, retry_policy, |event| {
-            if matches!(event, ModelSamplingEvent::Started(1)) {
+            if !sent && matches!(event, ModelSamplingEvent::Sent) {
+                sent = true;
                 receipt.model_sampling_started = true;
                 if let Some(inbox) = &collaboration_inbox {
                     inbox.sampled();
                 }
             }
             let event = match event {
+                ModelSamplingEvent::Sent => return,
                 ModelSamplingEvent::Trace(event) => event,
                 ModelSamplingEvent::Started(attempt)
                 | ModelSamplingEvent::Content {
@@ -135,6 +143,9 @@ where
 
         let sample = match model_result {
             Ok(sample) => sample,
+            Err(error) if allow_overflow_compaction && error.can_compact_input() => {
+                return Ok(None);
+            }
             Err(error) => {
                 let facts = error.facts();
                 let (kind, reason, diagnostic) = error.into_parts();
@@ -152,11 +163,12 @@ where
             }
         };
 
+        let context_input = sample.context_input();
         let (response, usage) = sample.into_parts();
         // Media usage still goes to the durable usage ledger below, but it
         // must never calibrate future portable-text context estimates.
-        if !has_images && let (Some(usage), Some(estimate)) = (usage, request_tokens) {
-            self.token_anchor = Some((usage, estimate));
+        if !has_images && let (Some(input), Some(estimate)) = (context_input, request_tokens) {
+            self.token_anchor = Some((input, estimate));
         }
 
         let (response, assistant_state) = match crate::model::normalize_assistant_reply(response) {
@@ -210,6 +222,6 @@ where
                 ThreadEvent::PostCompactionUsageUnreported { after_compaction },
             )?;
         }
-        Ok((response, assistant_state))
+        Ok(Some((response, assistant_state)))
     }
 }

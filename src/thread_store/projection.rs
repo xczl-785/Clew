@@ -697,6 +697,7 @@ pub(super) fn project_display_details(
                 content,
                 is_error,
                 approval,
+                ..
             } => {
                 if let Some(index) =
                     tool_entries.get(&(record.session_id.clone().unwrap_or_default(), *call_id))
@@ -1047,6 +1048,7 @@ fn replay_turn(
                 content,
                 is_error,
                 approval,
+                failed_execution,
             } => {
                 let session_id = record
                     .session_id
@@ -1057,7 +1059,11 @@ fn replay_turn(
                     .copied()
                     .ok_or(ThreadStoreError::InvalidRecord)?;
                 let mut output = if *is_error {
-                    FunctionCallOutput::failure(runtime_id, content.clone())
+                    let mut output = FunctionCallOutput::failure(runtime_id, content.clone());
+                    output.failed_execution = *failed_execution;
+                    output
+                } else if failed_execution.is_some() {
+                    return Err(ThreadStoreError::InvalidRecord);
                 } else {
                     FunctionCallOutput::success(runtime_id, content.clone())
                 };

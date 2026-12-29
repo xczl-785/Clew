@@ -1036,10 +1036,7 @@ async fn siwc_http_429_distinguishes_quota_from_temporary_rate_limit() {
             .unwrap_err();
         worker.join().unwrap();
         assert_eq!(error.reason(), reason);
-        assert!(
-            error.is_retryable(),
-            "this presentation change must not change HTTP 429 handling"
-        );
+        assert_eq!(error.is_retryable(), reason.is_none());
         assert_eq!(
             error.facts(),
             Some(super::super::ModelFailureFacts::HttpStatus(429))

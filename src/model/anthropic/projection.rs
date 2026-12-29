@@ -203,7 +203,8 @@ pub(super) fn messages(
                     let mut blocks = Vec::new();
                     for part in parts {
                         match part {
-                            Part::Text(text) if !text.trim().is_empty() => blocks.push(text_block(text)),
+                            Part::PhasedText {phase,text} => blocks.push(text_block(crate::model::history_projection::portable_message(&phase,text))),
+                        Part::Text(text) if !text.trim().is_empty() => blocks.push(text_block(text)),
                             Part::Call { id, name, arguments } => blocks.push(text_block(format!(
                                 "[Historical tool call {id}: {name}]\n{arguments}\n[End historical tool call]"
                             ))),
@@ -291,10 +292,6 @@ pub(super) fn messages(
             .messages
             .first()
             .is_some_and(|first| first["role"] != "user")
-        || wire
-            .messages
-            .last()
-            .is_some_and(|last| last["role"] != "user")
     {
         return Err(super::rejected(
             "Messages requires a user request without assistant prefill",

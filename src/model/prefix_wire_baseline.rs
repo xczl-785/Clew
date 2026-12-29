@@ -1892,6 +1892,10 @@ async fn retained_transcript_drops_old_native_state_and_approval_receipts_in_sam
     }
 }
 
+const ERROR_NOTE: &str = "[Host tool result: status=error, execution=unknown; check target or receipt before retrying]\n";
+const EXCERPT_NOTE: &str =
+    "[Host tool result: status=completed, execution=completed; tool contract completed]\n";
+
 #[tokio::test]
 async fn fixed_tail_budget_keeps_short_error_and_shortens_large_unicode_output() {
     use crate::{
@@ -1991,9 +1995,18 @@ async fn fixed_tail_budget_keeps_short_error_and_shortens_large_unicode_output()
         estimate(&long) > 20_000 && estimate(clipped) < 20_000,
         "fixed 20,000 approximate token tail cannot contain an unabridged 200KB output"
     );
-    assert!(clipped.starts_with("LARGE_OUTPUT_HEAD") && clipped.ends_with("LARGE_OUTPUT_TAIL"));
+    assert!(
+        clipped
+            .strip_prefix(EXCERPT_NOTE)
+            .unwrap()
+            .starts_with("LARGE_OUTPUT_HEAD")
+            && clipped.ends_with("LARGE_OUTPUT_TAIL")
+    );
     assert!(clipped.contains("bytes omitted") && !clipped.contains("OMITTED_MIDDLE"));
-    assert_eq!(output(4, "budget-short"), Some(SHORT));
+    assert_eq!(
+        output(4, "budget-short").unwrap().strip_prefix(ERROR_NOTE),
+        Some(SHORT)
+    );
     assert_eq!(
         output(3, "budget-large"),
         Some(long.as_str()),
@@ -2016,7 +2029,10 @@ async fn fixed_tail_budget_keeps_short_error_and_shortens_large_unicode_output()
         item_slots(route, &captured[6]),
         "OMITTED_MIDDLE"
     ));
-    assert_eq!(output(6, "budget-short"), Some(SHORT));
+    assert_eq!(
+        output(6, "budget-short").unwrap().strip_prefix(ERROR_NOTE),
+        Some(SHORT)
+    );
     let reopened = JsonlThreadStore::open(&log).unwrap();
     assert_eq!(hot.entries(), reopened.restored_history().entries());
     let (cold_chat, _) = capture(
@@ -2081,7 +2097,13 @@ async fn fixed_tail_budget_keeps_short_error_and_shortens_large_unicode_output()
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(fork_outputs, [(second_clipped, false), (SHORT, true)]);
+    assert_eq!(
+        fork_outputs,
+        [
+            (second_clipped.strip_prefix(EXCERPT_NOTE).unwrap(), false),
+            (SHORT, true)
+        ]
+    );
 }
 
 #[tokio::test]
@@ -2212,5 +2234,5 @@ async fn assert_tail_pressure_keeps_short_error(short: String) {
         seen("short").len(),
         seen("short").contains("bytes omitted")
     );
-    assert_eq!(seen("short"), short);
+    assert_eq!(seen("short").strip_prefix(ERROR_NOTE).unwrap(), short);
 }

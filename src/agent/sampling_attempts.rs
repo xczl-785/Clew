@@ -65,7 +65,13 @@ pub(super) async fn sample_compactor<C: Compactor>(
                 let policy = retry_policy.expect("retry attempts require a retry policy");
                 let delay = policy
                     .initial_backoff
-                    .saturating_mul(1_u32 << (attempt - 1).min(31));
+                    .saturating_mul(1_u32 << (attempt - 1).min(31))
+                    .max(error.retry_after().unwrap_or_default());
+                if error.retry_after().is_some_and(|wait| {
+                    wait >= deadline.saturating_duration_since(tokio::time::Instant::now())
+                }) {
+                    return Err(CompactionError::Model(error));
+                }
                 on_event(TraceEvent::CompactionRetryScheduled {
                     failed_attempt: attempt,
                     kind: error.kind(),
@@ -95,6 +101,7 @@ pub(super) async fn sample_compactor<C: Compactor>(
 pub(super) enum ModelSamplingEvent {
     Trace(TraceEvent),
     Started(u8),
+    Sent,
     Content {
         attempt: u8,
         update: crate::model::ModelContentUpdate,
@@ -107,6 +114,10 @@ struct AttemptContent<'a, F> {
 impl<F: FnMut(ModelSamplingEvent) + Send> crate::model::ModelContentObserver
     for AttemptContent<'_, F>
 {
+    fn request_started(&mut self) {
+        self.events.lock().unwrap()(ModelSamplingEvent::Sent);
+    }
+
     fn observe(&mut self, update: crate::model::ModelContentUpdate) {
         self.events.lock().unwrap()(ModelSamplingEvent::Content {
             attempt: self.attempt,
@@ -117,7 +128,7 @@ impl<F: FnMut(ModelSamplingEvent) + Send> crate::model::ModelContentObserver
 
 pub(super) async fn sample_model<M: Model + Send>(
     model: &mut M,
-    request: ModelRequest,
+    request: &ModelRequest,
     timing: Option<ModelRequestTiming>,
     retry_policy: Option<ModelRetryPolicy>,
     on_event: impl FnMut(ModelSamplingEvent) + Send,
@@ -129,7 +140,7 @@ pub(super) async fn sample_model<M: Model + Send>(
             events: &events,
             attempt: 1,
         };
-        return diagnostics::sample(model, request, &mut observer, 1).await;
+        return diagnostics::sample(model, request.clone(), &mut observer, 1).await;
     };
 
     let started = tokio::time::Instant::now();
@@ -147,6 +158,7 @@ pub(super) async fn sample_model<M: Model + Send>(
     };
 
     let max_attempts = retry_policy.map_or(1, |policy| policy.max_attempts);
+    let mut uncertain_attempt = false;
     for attempt in 1..=max_attempts {
         if tokio::time::Instant::now() >= deadline {
             return Err(deadline_error());
@@ -185,7 +197,23 @@ pub(super) async fn sample_model<M: Model + Send>(
                 let policy = retry_policy.expect("retry attempts require a retry policy");
                 let delay = policy
                     .initial_backoff
-                    .saturating_mul(1_u32 << (attempt - 1).min(31));
+                    .saturating_mul(1_u32 << (attempt - 1).min(31))
+                    .max(error.retry_after().unwrap_or_default());
+                uncertain_attempt |= !matches!(
+                    error.facts(),
+                    Some(
+                        crate::model::ModelFailureFacts::HttpStatus(_)
+                            | crate::model::ModelFailureFacts::Gemini {
+                                status: Some(_),
+                                ..
+                            }
+                    )
+                );
+                if error.retry_after().is_some_and(|wait| {
+                    wait >= deadline.saturating_duration_since(tokio::time::Instant::now())
+                }) {
+                    return Err(error);
+                }
                 let delay_millis = delay.as_millis().try_into().unwrap_or(u64::MAX);
                 events.lock().unwrap()(ModelSamplingEvent::Trace(
                     TraceEvent::ModelRetryScheduled {
@@ -209,7 +237,12 @@ pub(super) async fn sample_model<M: Model + Send>(
                     }
                 }
             }
-            Err(error) => return Err(error),
+            Err(mut error) => {
+                if uncertain_attempt {
+                    error.disable_overflow_recovery();
+                }
+                return Err(error);
+            }
         }
     }
     unreachable!("bounded model attempts always return a response or error")

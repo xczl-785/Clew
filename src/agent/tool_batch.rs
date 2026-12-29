@@ -95,7 +95,7 @@ where
                                 Some(step_id),
                                 TraceEvent::ToolSkipped { call_id },
                             );
-                            ToolResult::failure(CANCELLED_TOOL_OUTPUT)
+                            ToolResult::failure(CANCELLED_TOOL_OUTPUT).not_started()
                         }
                         CallState::Running => {
                             self.record_trace(
@@ -103,7 +103,10 @@ where
                                 Some(step_id),
                                 TraceEvent::ToolAborted { call_id },
                             );
-                            ToolResult::failure(ABORTED_TOOL_OUTPUT)
+                            let mut result = ToolResult::failure(ABORTED_TOOL_OUTPUT);
+                            result.failed_execution =
+                                Some(crate::history::FailedExecution::StartedUnconfirmed);
+                            result
                         }
                         CallState::Finished(_) | CallState::Recorded => continue,
                     };
@@ -202,7 +205,7 @@ where
                                 TraceEvent::ToolRejected { call_id: call.id() },
                             );
                             self.observe_batch_output(turn_id, step_id, call.id(), &result);
-                            states[next] = CallState::Finished(result);
+                            states[next] = CallState::Finished(result.not_started());
                             if limit == Some(1) {
                                 self.commit_batch_slot(
                                     turn_id,
@@ -300,7 +303,7 @@ where
                             TraceEvent::ToolRejected { call_id: call.id() },
                         );
                         self.observe_batch_output(turn_id, step_id, call.id(), &result);
-                        states[next] = CallState::Finished(result);
+                        states[next] = CallState::Finished(result.not_started());
                         if limit == Some(1) {
                             self.commit_batch_slot(
                                 turn_id,
@@ -420,7 +423,9 @@ where
             }
         };
         let output = if result.is_error() {
-            FunctionCallOutput::failure(call.id(), result.content())
+            let mut output = FunctionCallOutput::failure(call.id(), result.content());
+            output.failed_execution = result.failed_execution;
+            output
         } else {
             FunctionCallOutput::success(call.id(), result.content())
         };

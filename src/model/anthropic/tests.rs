@@ -688,3 +688,23 @@ async fn deferred_mcp_host_search_is_an_ordinary_messages_tool() {
     assert!(replay.contains("\"tool_use_id\":\"toolu_read\""));
     assert!(replay.contains("fixture result"));
 }
+
+#[test]
+fn assistant_tail_can_be_estimated_for_checkpoint_but_cannot_be_sent() {
+    let config = config("http://127.0.0.1:1/v1");
+    let request = ModelRequest::new(
+        String::new(),
+        vec![
+            HistoryEntry::UserMessage("question".into()),
+            HistoryEntry::AssistantMessage("answer".into()),
+        ],
+        vec![],
+    );
+    assert!(config.request_body(&request).is_err());
+    assert!(
+        AnthropicModel::new(config)
+            .unwrap()
+            .estimate_request_tokens(&request)
+            .is_some()
+    );
+}

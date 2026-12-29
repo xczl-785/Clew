@@ -9,10 +9,10 @@ mod failure;
 mod mode;
 mod session;
 mod wire_json;
-pub use wire_json::parse_wire_json;
 pub use failure::ServiceFailure;
 pub use mode::{Mode, validate_complete_response};
 pub use session::{ContentPreview, ProcessPreview, Session};
+pub use wire_json::parse_wire_json;
 
 /// Safe protocol diagnostics, without provider message text.
 #[derive(Debug)]

@@ -262,8 +262,7 @@ async fn off_stream_does_not_adopt_native_empty_output_or_metadata_events() {
     for body in [
         sse(json!({"type":"response.output_item.done","output_index":0,"item":done}))
             + &completed(json!([])),
-        sse(json!({"type":"response.queued","response":{"id":"resp-1"}}))
-            + &completed(json!([done])),
+        sse(json!({"type":"response.metadata","response_id":"resp-1"})) + &completed(json!([done])),
         sse(
             json!({"type":"response.reasoning_summary_text.delta","output_index":0,"item_id":"item-1","summary_index":0,"delta":"private"}),
         ) + &completed(json!([done])),
@@ -732,6 +731,7 @@ async fn rate_limit_exhaustion_reports_real_child_watermark_and_safe_category_to
             "status": "failed",
             "error_code": "model_rate_limited",
             "last_persisted_tool_step": 1,
+            "execution": [{"step":1, "call_id":1, "tool":"read_file","status":"completed","execution":"completed"}],
             "recorded_trigger_ids": ["initial"],
             "sampled_trigger_ids": ["initial"]
         })
@@ -930,4 +930,200 @@ fn incompatible_reasoning_extension_is_not_a_response_parse_failure() {
         );
         assert!(!error.is_retryable());
     }
+}
+
+fn scoped_config(url: String, native: bool) -> ConfiguredModelConfig {
+    ConfiguredModelConfig::new(
+        "fixture",
+        url,
+        ModelAuth::None,
+        Duration::from_secs(2),
+        Duration::from_secs(5),
+        512,
+        json!({}),
+    )
+    .unwrap()
+    .with_protocol(ModelProtocol::Responses)
+    .with_reasoning(crate::ReasoningOptions {
+        dialect: None,
+        policy: if native {
+            crate::ReasoningPolicy::ServiceDefault
+        } else {
+            crate::ReasoningPolicy::Off
+        },
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn responses_batch_admission_precedes_all_tool_execution() {
+    use super::configured::wire_tests::mock_sse_sequence;
+    use crate::TraceEvent;
+    for native in [false, true] {
+        for case in [
+            "valid",
+            "name",
+            "namespace",
+            "status",
+            "reopened",
+            "duplicate_argument",
+            "refusal",
+        ] {
+            let (_temp, repo, store) = fixture();
+            let mut item = read_call("read");
+            if case == "duplicate_argument" {
+                item["arguments"] = json!(
+                    r#"{"path":"main.rs","p\u0061th":"main.rs","start_line":1,"end_line":1}"#
+                );
+            }
+            let mut done = item.clone();
+            match case {
+                "name" => done["name"] = json!("other"),
+                "namespace" => done["namespace"] = json!("other"),
+                "status" => done["status"] = json!("in_progress"),
+                _ => {}
+            }
+            let mut stream =
+                sse(json!({"type":"response.output_item.done","output_index":0,"item":done}));
+            if case == "reopened" {
+                stream +=
+                    &sse(json!({"type":"response.output_item.added","output_index":0,"item":item}));
+            }
+            let mut output = vec![item];
+            if case == "refusal" {
+                output.push(json!({"id":"m","type":"message","role":"assistant","content":[{"type":"refusal","refusal":"no"}]}));
+            }
+            stream += &completed(json!(output));
+            let admitted = case == "valid" || !native && case == "status";
+            let mut streams = vec![stream];
+            if admitted {
+                streams.push(completed(json!([{"id":"m","type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}])));
+            }
+            let (url, worker) = mock_sse_sequence(streams);
+            let mut agent = retrying_agent(
+                ConfiguredModel::new(scoped_config(url, native)),
+                crate::SessionIdentity::new("child", "session").unwrap(),
+                repo,
+                store,
+                Duration::from_millis(5),
+                Duration::from_secs(6),
+            );
+            let result = agent.run_turn("read main.rs").await;
+            assert_eq!(
+                result.is_ok(),
+                admitted,
+                "mode={native}, {case}, {:?}",
+                result.err()
+            );
+            assert_eq!(
+                agent
+                    .trace_records()
+                    .iter()
+                    .filter(|r| matches!(r.event(), TraceEvent::ToolStarted { .. }))
+                    .count(),
+                usize::from(admitted),
+                "{native}, {case}"
+            );
+            worker.join().unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn partial_answer_is_progress_and_survives_scoped_and_portable_history() {
+    let progress = json!({"id":"first","type":"message","role":"assistant","phase":"partial_answer","content":[{"type":"output_text","text":"A"}]});
+    let answer = json!({"id":"last","type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"B"}]});
+    for native in [false, true] {
+        let (url, worker) = mock(completed(json!([progress])), 200);
+        let error = ConfiguredModel::new(scoped_config(url, native))
+            .sample(request())
+            .await
+            .unwrap_err();
+        assert_eq!(error.reason(), Some(crate::ModelErrorReason::EmptyResponse));
+        worker.join().unwrap();
+
+        let (url, worker) = mock(completed(json!([progress, answer])), 200);
+        let cfg = scoped_config(url, native);
+        let reply = ConfiguredModel::new(cfg.clone())
+            .sample(request())
+            .await
+            .unwrap();
+        worker.join().unwrap();
+        let (reply, state) = reply.into_assistant_parts();
+        assert_eq!(reply, ModelResponse::final_text("B"));
+        assert_eq!(state.process_messages(1, false)[0].1, "A");
+        let history = vec![HistoryEntry::AssistantMessageWithState {
+            content: "B".into(),
+            state,
+        }];
+        let req = ModelRequest::new("system".into(), history, Vec::new());
+        for same in [true, false] {
+            let target = if same {
+                cfg.clone()
+            } else {
+                scoped_config("https://elsewhere.invalid/v1".into(), native)
+            };
+            let mut body =
+                super::responses::configured_request_body(&req, &target, "fixture").unwrap();
+            assert_eq!(
+                body["input"][0]["phase"],
+                if native {
+                    "partial_answer"
+                } else {
+                    "commentary"
+                }
+            );
+            assert_eq!(body["input"][1]["phase"], "final_answer");
+            assert_eq!(body["input"][0].get("id").is_some(), same && native);
+            super::responses::map_openai_progress(body["input"].as_array_mut().unwrap());
+            assert_eq!(body["input"][0]["phase"], "commentary");
+        }
+    }
+}
+
+#[tokio::test]
+async fn partial_input_metering_informs_capacity_without_inventing_output() {
+    let event = json!({"type":"response.completed","response":{"status":"completed","id":"r","usage":{"input_tokens":37},"output":[{"id":"message","type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}});
+    for native in [false, true] {
+        let (url, worker) = mock(sse(event.clone()), 200);
+        let reply = ConfiguredModel::new(scoped_config(url, native))
+            .sample_with_usage(request())
+            .await
+            .unwrap();
+        worker.join().unwrap();
+        assert_eq!(reply.context_input(), Some(37));
+        assert_eq!(reply.into_parts().1, None);
+    }
+}
+
+#[test]
+fn response_tool_bytes_are_strict_even_when_a_utf8_scalar_crosses_chunks() {
+    let mut item = read_call("read");
+    item["arguments"] = json!(r#"{"path":"ZZZ"}"#);
+    let mut bytes = completed(json!([item])).into_bytes();
+    let offset = bytes.windows(3).position(|w| w == b"ZZZ").unwrap();
+    for replacement in ["\u{4e2d}", "\u{fffd}"] {
+        bytes[offset..offset + 3].copy_from_slice(replacement.as_bytes());
+        let mut decoder = super::chat_wire::SseDecoder::default();
+        assert!(decoder.push(&bytes[..offset + 1]).unwrap().is_empty());
+        let events = decoder.push(&bytes[offset + 1..]).unwrap();
+        let response = responses_protocol::Session::new(responses_protocol::Mode::Native)
+            .push(&events[0])
+            .unwrap()
+            .unwrap();
+        let scope = scoped_config("https://fixture.invalid/v1".into(), true).responses_scope();
+        let (reply, _) = super::accept_responses_reply(scope, response)
+            .unwrap()
+            .into_assistant_parts();
+        let ModelResponse::ToolCalls(batch) = reply else {
+            panic!("missing tools")
+        };
+        assert!(batch.intents()[0].arguments().contains(replacement));
+    }
+    bytes[offset] = 0xff;
+    assert!(
+        super::chat_wire::SseDecoder::default()
+            .push(&bytes)
+            .is_err()
+    );
 }

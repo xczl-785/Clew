@@ -243,14 +243,18 @@ impl AnthropicModelConfig {
         self.user_image_formats
     }
 
-    fn project(&self, request: &ModelRequest, images: bool) -> Result<(Value, String), ModelError> {
+    fn project(
+        &self,
+        request: &ModelRequest,
+        outgoing: bool,
+    ) -> Result<(Value, String), ModelError> {
         let capabilities = self.capabilities();
-        if images && request.has_user_images() && !capabilities.user_images {
+        if outgoing && request.has_user_images() && !capabilities.user_images {
             return Err(rejected(
                 "selected Anthropic route does not support user images",
             ));
         }
-        if images && request.has_mcp_images() && !capabilities.tool_images {
+        if outgoing && request.has_mcp_images() && !capabilities.tool_images {
             return Err(rejected(
                 "selected Anthropic route does not support tool images",
             ));
@@ -288,7 +292,14 @@ impl AnthropicModelConfig {
             }
         }
         let (messages, prefix_hash, image_count) =
-            projection::messages(request, &body, &self.scope, images)?;
+            projection::messages(request, &body, &self.scope, outgoing)?;
+        // A saved checkpoint can end on the assistant. Only an outgoing
+        // Messages request must end with a user block; estimation is read-only.
+        if outgoing && messages.last().is_some_and(|last| last["role"] != "user") {
+            return Err(rejected(
+                "Messages requires a user request without assistant prefill",
+            ));
+        }
         body["messages"] = Value::Array(messages);
         if image_count > IMAGE_BLOCK_LIMIT
             || (image_count > 0 && body.to_string().len() > IMAGE_WIRE_LIMIT)
@@ -387,11 +398,12 @@ impl Model for AnthropicModel {
                 request.header("x-api-key", key)
             }
         };
+        observer.request_started();
         let response = request
             .send()
             .await
             .map_err(super::chat_wire::transport_error)?;
-        let (blocks, usage) = stream::read_stream(response, observer).await?;
+        let (blocks, usage, context_input) = stream::read_stream(response, observer).await?;
         let state = AnthropicReplyState::new(self.config.scope.clone(), prefix_hash, blocks)
             .map_err(invalid)?;
         let calls: Vec<_> = state
@@ -423,7 +435,8 @@ impl Model for AnthropicModel {
                 ..Default::default()
             }),
             usage,
-        ))
+        )
+        .with_context_input(context_input))
     }
     fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {
         let (wire, _) = self.config.project(request, false).ok()?;

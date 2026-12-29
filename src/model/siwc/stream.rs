@@ -19,7 +19,12 @@ impl Stream {
     }
     pub(super) fn push(&mut self, data: &str) -> Result<Option<ModelSample>, ModelError> {
         self.sequence += 1;
-        if let Ok(event) = serde_json::from_str::<Value>(data)
+        let result = self.session.push(data);
+        if matches!(
+            &result,
+            Err(responses_protocol::Error::ServiceFailure(_))
+                | Err(responses_protocol::Error::Invalid(_))
+        ) && let Ok(event) = responses_protocol::parse_wire_json(data)
             && matches!(
                 event["type"].as_str(),
                 Some("response.failed" | "response.incomplete" | "error")
@@ -67,7 +72,7 @@ impl Stream {
                 return Err(error);
             }
         }
-        let Some(response) = self.session.push(data).map_err(|error| {
+        let Some(response) = result.map_err(|error| {
             let error = protocol_error(error);
             super::diagnostics::failure(
                 "stream_event",
@@ -80,6 +85,7 @@ impl Stream {
         else {
             return Ok(None);
         };
+        let input = response["usage"]["input_tokens"].as_u64();
         let usage = response.get("usage").and_then(|usage| {
             let cached_input_tokens = usage
                 .get("input_tokens_details")
@@ -93,11 +99,12 @@ impl Stream {
                 usage["input_tokens"].as_u64()?,
                 cached_input_tokens,
                 cache_write_input_tokens,
-                usage["output_tokens"].as_u64().unwrap_or(0),
+                usage["output_tokens"].as_u64()?,
             ))
         });
-        let reply = super::super::accept_responses_reply(self.scope.clone(), response)
-            .inspect_err(|error| {
+        let reply =
+            super::super::responses_state::admit_completed_response(self.scope.clone(), response)
+                .inspect_err(|error| {
                 super::diagnostics::failure(
                     "final_admission",
                     &error.diagnostic,
@@ -105,7 +112,9 @@ impl Stream {
                     self.sequence,
                 );
             })?;
-        Ok(Some(ModelSample::new(reply, usage)))
+        Ok(Some(
+            ModelSample::new(reply, usage).with_context_input(input),
+        ))
     }
     pub(super) fn content_preview(&self) -> responses_protocol::ContentPreview {
         self.session.content_preview()
@@ -123,6 +132,20 @@ impl Stream {
 }
 fn protocol_error(error: responses_protocol::Error) -> ModelError {
     let (reason, diagnostic) = match error {
+        responses_protocol::Error::InputOverflow => return ModelError::input_overflow(),
+        responses_protocol::Error::Refusal => {
+            return ModelError::new(
+                ModelErrorKind::RequestRejected,
+                "Model refused the response",
+            );
+        }
+        responses_protocol::Error::DuplicateToolCallId => {
+            return ModelError::with_reason(
+                ModelErrorKind::InvalidResponse,
+                ModelErrorReason::DuplicateToolCallId,
+                "duplicate Responses call identity",
+            );
+        }
         responses_protocol::Error::MissingTerminal => (
             ModelErrorReason::MissingTerminalEvent,
             "SIWC stream ended without response.completed".to_owned(),

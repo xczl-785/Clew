@@ -171,7 +171,11 @@ impl ResponsesReplyState {
                         return Err("invalid Responses message role".into());
                     }
                     if item.get("phase").is_some_and(|v| {
-                        !v.is_null() && !matches!(v.as_str(), Some("commentary" | "final_answer"))
+                        !v.is_null()
+                            && !matches!(
+                                v.as_str(),
+                                Some("commentary" | "partial_answer" | "final_answer")
+                            )
                     }) {
                         return Err("unsupported Responses message phase".into());
                     }

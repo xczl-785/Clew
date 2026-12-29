@@ -241,3 +241,29 @@ fn replay_keeps_stream_rate_limit_distinct_from_quota_and_unknown() {
         );
     }
 }
+
+#[test]
+fn partial_usage_overflow_and_ambiguous_arguments() {
+    let mut usage = Usage::default();
+    usage
+        .update(&json!({"input_tokens":17,"cache_read_input_tokens":2}))
+        .unwrap();
+    assert_eq!(usage.context_input(), Some(19));
+    assert_eq!(usage.finish(), None);
+    let error = json!({"type":"invalid_request_error","message":"prompt is too long: 102 tokens > 100 maximum"});
+    assert!(is_input_limit(400, &error));
+    assert!(!is_input_limit(413, &error));
+    assert!(!is_input_limit(
+        400,
+        &json!({"type":"invalid_request_error","message":"Echoed prompt is too long"})
+    ));
+    let mut turn = Turn::default();
+    let error=feed(&mut turn,[
+        start(), begin(0,json!({"type":"tool_use","id":"t","name":"write","input":{}})),
+        delta(0,json!({"type":"input_json_delta","partial_json":r#"{"append":true,"\u0061ppend":false}"#})),close(0),
+    ]).unwrap_err();
+    assert_eq!(
+        error.reason(),
+        Some(ModelErrorReason::MalformedToolArguments)
+    );
+}

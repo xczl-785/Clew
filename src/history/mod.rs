@@ -4,7 +4,9 @@ use std::collections::{HashMap, HashSet};
 mod anthropic;
 pub(crate) use anthropic::AnthropicBlock;
 pub use anthropic::AnthropicReplyState;
+mod chat;
 mod gemini;
+pub use chat::ChatReplyState;
 mod responses;
 pub use gemini::GeminiReplyState;
 pub(crate) use gemini::GeminiReplyStateError;
@@ -37,6 +39,8 @@ impl std::fmt::Debug for ReasoningState {
 #[serde(deny_unknown_fields)]
 pub struct AssistantState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<ChatReplyState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<ReasoningState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -53,6 +57,7 @@ pub struct AssistantState {
 impl AssistantState {
     pub fn is_empty(&self) -> bool {
         self.reasoning.is_none()
+            && self.chat.is_none()
             && self.text.is_none()
             && self.responses.is_none()
             && self.gemini.is_none()
@@ -67,8 +72,10 @@ impl AssistantState {
                 .iter()
                 .filter(|item| {
                     item["type"] == "message"
-                        && (item["phase"] == "commentary"
-                            || (tool_batch && item["phase"].is_null()))
+                        && (matches!(
+                            item["phase"].as_str(),
+                            Some("commentary" | "partial_answer")
+                        ) || (tool_batch && item["phase"].is_null()))
                 })
                 .map(|item| {
                     item["content"]
@@ -139,6 +146,7 @@ impl AssistantState {
         if native_count > 1
             || (native_count == 1
                 && (self.reasoning.is_some()
+                    || self.chat.is_some()
                     || self.text.is_some()
                     || !self.process_messages.is_empty()))
         {
@@ -149,6 +157,9 @@ impl AssistantState {
 
     pub(crate) fn validate_final(&self, content: &str) -> Result<(), &'static str> {
         self.validate_native_fields()?;
+        if let Some(state) = &self.chat {
+            state.validate_calls(std::iter::empty())?;
+        }
         if let Some(state) = &self.responses {
             state.validate_final(content)?;
         }
@@ -172,6 +183,8 @@ impl AssistantState {
             state.validate_calls(calls)?;
         } else if let Some(state) = &self.anthropic {
             state.validate_calls(calls)?;
+        } else if let Some(state) = &self.chat {
+            state.validate_calls(calls.map(|(id, _, _)| id))?;
         }
         Ok(())
     }
@@ -270,11 +283,32 @@ impl FunctionCall {
     }
 }
 
+/// Host evidence about a failed operation. An ordinary error alone cannot
+/// establish whether the operation ran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum FailedExecution {
+    NotStarted,
+    StartedUnconfirmed,
+}
+
+impl FailedExecution {
+    pub(crate) fn status(failed: bool, evidence: Option<Self>) -> &'static str {
+        match (failed, evidence) {
+            (false, _) => "completed",
+            (true, Some(Self::NotStarted)) => "not_started",
+            (true, Some(Self::StartedUnconfirmed)) => "started_unconfirmed",
+            (true, None) => "unknown",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionCallOutput {
     call_id: CallId,
     content: String,
     is_error: bool,
+    pub(crate) failed_execution: Option<FailedExecution>,
     skill_use: Option<SkillUse>,
     approval: Option<crate::approvals::Receipt>,
     historical_excerpt: Option<HistoricalOutputExcerpt>,
@@ -298,6 +332,7 @@ impl FunctionCallOutput {
             call_id,
             content: content.into(),
             is_error: false,
+            failed_execution: None,
             skill_use: None,
             approval: None,
             historical_excerpt: None,
@@ -309,6 +344,7 @@ impl FunctionCallOutput {
             call_id,
             content: content.into(),
             is_error: true,
+            failed_execution: None,
             skill_use: None,
             approval: None,
             historical_excerpt: None,
@@ -382,6 +418,7 @@ impl FunctionCallOutput {
             call_id,
             content,
             is_error: self.is_error,
+            failed_execution: self.failed_execution,
             skill_use: None,
             approval: None,
             historical_excerpt,

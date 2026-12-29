@@ -213,18 +213,7 @@ impl super::JsonlThreadStore {
                 None,
             ));
         }
-        let bytes = self.read_handle.committed_payload()?;
-        let (raw, valid) = super::parse_records(&bytes)?;
-        if valid != bytes.len()
-            || raw.last().and_then(|record| record.sequence.checked_add(1))
-                != Some(self.next_sequence)
-        {
-            return Err(ThreadStoreError::InvalidRecord);
-        }
-        let (thread_id, repository) = super::validate_thread_header(&raw, &self.path)?;
-        if thread_id != self.thread_id || repository != self.repository {
-            return Err(ThreadStoreError::ThreadMismatch);
-        }
+        let raw = self.compaction_records()?;
         let effective = super::edit::effective_records(&raw)?;
         let users = select(&effective, self.active_turn.as_ref())?;
         let recent = if users.references.is_empty() {
@@ -237,5 +226,99 @@ impl super::JsonlThreadStore {
             }
         };
         Ok((users, recent))
+    }
+
+    fn compaction_records(&self) -> Result<Vec<ThreadRecord>, ThreadStoreError> {
+        let bytes = self.read_handle.committed_payload()?;
+        let (raw, valid) = super::parse_records(&bytes)?;
+        if valid != bytes.len()
+            || raw.last().and_then(|record| record.sequence.checked_add(1))
+                != Some(self.next_sequence)
+        {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
+        let (thread_id, repository) = super::validate_thread_header(&raw, &self.path)?;
+        if thread_id != self.thread_id || repository != self.repository {
+            return Err(ThreadStoreError::ThreadMismatch);
+        }
+        Ok(raw)
+    }
+
+    /// Recompute from committed, unrevised occurrences on every compaction.
+    /// Model summaries and result text are never parsed as execution evidence.
+    pub(crate) fn append_execution_handoff(
+        &self,
+        summary: &mut String,
+        retained: Option<&super::CompactionToolWindow>,
+    ) -> Result<(), ThreadStoreError> {
+        let raw = self.compaction_records()?;
+        let records = super::edit::effective_records(&raw)?;
+        append_execution_handoff(summary, &records, retained);
+        Ok(())
+    }
+}
+
+fn append_execution_handoff(
+    summary: &mut String,
+    records: &[ThreadRecord],
+    retained: Option<&super::CompactionToolWindow>,
+) {
+    use crate::history::FailedExecution;
+    let mut added = false;
+    for (i, record) in records.iter().enumerate() {
+        let ThreadEvent::FunctionCallBatch { calls, .. } = &record.event else {
+            continue;
+        };
+        if retained.is_some_and(|window| window.retains_sequence(record.sequence)) {
+            continue;
+        }
+        // Calls can reuse both provider and local IDs after a checkpoint.
+        // Only associate outputs within this batch's durable occurrence.
+        let mut outcomes = std::collections::HashMap::new();
+        for next in &records[i + 1..] {
+            match &next.event {
+                ThreadEvent::FunctionCallBatch { .. } => break,
+                ThreadEvent::FunctionCallOutput {
+                    call_id,
+                    is_error,
+                    failed_execution,
+                    ..
+                } => {
+                    let status = if *is_error { "error" } else { "completed" };
+                    outcomes.insert(
+                        *call_id,
+                        (
+                            status,
+                            FailedExecution::status(*is_error, *failed_execution),
+                        ),
+                    );
+                }
+                ThreadEvent::SkillFunctionCallOutput { call_id, .. } => {
+                    outcomes.insert(*call_id, ("completed", "completed"));
+                }
+                _ => (),
+            }
+        }
+        let outcome = |call: &super::PersistedCall| {
+            outcomes
+                .get(&call.call_id)
+                .copied()
+                .unwrap_or(("unknown", "unknown"))
+        };
+        if calls.iter().all(|call| outcome(call).1 == "completed") {
+            continue;
+        }
+        if !added {
+            summary.push_str("\n\n[Historical tool results recorded by the host. Do not repeat completed calls. Check the target or receipt for unknown or unconfirmed effects. Correct unstarted calls only under current authorization.]");
+            added = true;
+        }
+        for call in calls {
+            let (status, execution) = outcome(call);
+            summary.push('\n');
+            summary.push_str(&serde_json::json!({
+                "session":record.session_id,"turn":record.turn_id,"step":record.step_id,
+                "call_id":call.call_id,"tool":call.tool_name,"status":status,"execution":execution
+            }).to_string());
+        }
     }
 }

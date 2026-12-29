@@ -1,4 +1,4 @@
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::collections::HashSet;
 
 use super::super::{
@@ -13,7 +13,7 @@ const MAX_STREAM_BYTES: usize = 16 * 1024 * 1024;
 pub(super) async fn read_stream(
     mut response: reqwest::Response,
     observer: &mut dyn ModelContentObserver,
-) -> Result<(Vec<AnthropicBlock>, Option<TokenUsage>), ModelError> {
+) -> Result<(Vec<AnthropicBlock>, Option<TokenUsage>, Option<u64>), ModelError> {
     if !response.status().is_success() {
         return Err(read_http_failure(&mut response).await);
     }
@@ -28,7 +28,7 @@ pub(super) async fn read_stream(
 async fn receive(
     response: &mut reqwest::Response,
     publisher: &mut ContentPublisher<'_>,
-) -> Result<(Vec<AnthropicBlock>, Option<TokenUsage>), ModelError> {
+) -> Result<(Vec<AnthropicBlock>, Option<TokenUsage>, Option<u64>), ModelError> {
     let mut decoder = SseDecoder::default();
     let mut turn = Turn::default();
     let mut received = 0usize;
@@ -43,7 +43,7 @@ async fn receive(
             }
         }
         if turn.phase == Phase::Done {
-            return Ok((turn.blocks, turn.usage.finish()));
+            return Ok((turn.blocks, turn.usage.finish(), turn.usage.context_input()));
         }
     }
     Err(ModelError::with_reason(
@@ -96,11 +96,14 @@ impl Usage {
         Ok(())
     }
 
-    fn finish(self) -> Option<TokenUsage> {
-        let input = self
-            .input?
+    fn context_input(&self) -> Option<u64> {
+        self.input?
             .checked_add(self.cache_read.unwrap_or_default())?
-            .checked_add(self.cache_write.unwrap_or_default())?;
+            .checked_add(self.cache_write.unwrap_or_default())
+    }
+
+    fn finish(&self) -> Option<TokenUsage> {
+        let input = self.context_input()?;
         Some(TokenUsage::with_cached_and_write(
             input,
             self.cache_read,
@@ -199,8 +202,12 @@ impl OpenBlock {
                 return Err(invalid("Anthropic thinking block is missing its signature"));
             }
             AnthropicBlock::ToolUse { input, .. } if !self.tool_json.is_empty() => {
-                *input = serde_json::from_str::<Map<String, Value>>(&self.tool_json)
-                    .map_err(|_| tool_arguments())?;
+                let Value::Object(arguments) =
+                    crate::model::parse_wire_json(&self.tool_json).map_err(|_| tool_arguments())?
+                else {
+                    return Err(tool_arguments());
+                };
+                *input = arguments;
             }
             _ => {}
         }
@@ -232,8 +239,8 @@ enum StopReason {
 
 impl Turn {
     fn push(&mut self, data: &str) -> Result<Option<ModelContentUpdate>, ModelError> {
-        let event: Value =
-            serde_json::from_str(data).map_err(|_| invalid("Invalid Anthropic SSE JSON"))?;
+        let event: Value = crate::model::parse_wire_json(data)
+            .map_err(|_| invalid("Invalid Anthropic SSE JSON"))?;
         let kind = string(&event["type"])?;
         let mut update = None;
         match kind {
@@ -363,9 +370,10 @@ impl Turn {
                 ModelErrorKind::RequestRejected,
                 "Anthropic declined the request",
             )),
-            Some(StopReason::MaxTokens | StopReason::ContextWindow) => Err(invalid(
-                "Anthropic response was incomplete at the token limit",
-            )),
+            Some(StopReason::MaxTokens) => Err(invalid("Anthropic reached the output token limit")),
+            Some(StopReason::ContextWindow) => {
+                Err(invalid("Anthropic exhausted the context window"))
+            }
             Some(StopReason::Unsupported) => {
                 Err(invalid("Unsupported Anthropic termination reason"))
             }
@@ -433,39 +441,44 @@ fn usage_cap() -> ModelError {
 
 async fn read_http_failure(response: &mut reqwest::Response) -> ModelError {
     let status = response.status().as_u16();
-    let no_retry = response
-        .headers()
-        .get("x-should-retry")
-        .is_some_and(|h| h == "false");
-    let mut capped = false;
-    if status == 429 {
-        // A quota failure and a transient rate-limit use the same HTTP status.
-        // Only read the bounded structured status; never surface provider prose.
-        let mut bytes = Vec::new();
-        const LIMIT: usize = 16 * 1024;
-        while let Ok(Some(chunk)) = response.chunk().await {
-            if bytes.len().saturating_add(chunk.len()) > LIMIT {
-                bytes.clear();
-                break;
-            }
-            bytes.extend_from_slice(&chunk);
+    if matches!(status, 400 | 413 | 429)
+        && let Some(body) = crate::model::http_failure::error_body(response).await
+    {
+        let error = &body["error"];
+        if status == 429 && spend_cap(error) {
+            return usage_cap().with_facts(ModelFailureFacts::HttpStatus(status));
         }
-        capped = serde_json::from_slice::<Value>(&bytes)
-            .ok()
-            .is_some_and(|value| spend_cap(&value["error"]));
+        if status != 429 && is_input_limit(status, error) {
+            return ModelError::input_overflow()
+                .with_retry_headers(response.headers())
+                .with_facts(ModelFailureFacts::HttpStatus(status));
+        }
     }
-    if capped {
-        return usage_cap().with_facts(ModelFailureFacts::HttpStatus(status));
+    http_failure(status).with_retry_headers(response.headers())
+}
+
+fn is_input_limit(status: u16, error: &Value) -> bool {
+    use crate::model::http_failure::{overflow_code, token_number};
+    if error["type"] != "invalid_request_error" {
+        return false;
     }
-    let error = http_failure(status);
-    if no_retry && error.is_retryable() {
-        return ModelError::new(
-            ModelErrorKind::RequestRejected,
-            "Anthropic asked not to retry this request",
-        )
-        .with_facts(ModelFailureFacts::HttpStatus(status));
+    if overflow_code(error.get("code").unwrap_or(&error["details"]["error_code"])) {
+        return true;
     }
-    error
+    if status != 400 {
+        return false;
+    }
+    let message = error["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let message = message.strip_suffix('.').unwrap_or(&message);
+    message == "prompt is too long"
+        || message
+            .strip_prefix("prompt is too long: ")
+            .and_then(|s| s.strip_suffix(" maximum"))
+            .and_then(|s| s.split_once(" tokens > "))
+            .is_some_and(|(n, max)| token_number(n) && token_number(max))
 }
 
 fn http_failure(status: u16) -> ModelError {

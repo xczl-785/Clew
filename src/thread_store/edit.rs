@@ -966,6 +966,7 @@ mod tests {
                 call_id: 1,
                 content: "keep committed tool result".into(),
                 is_error: false,
+                failed_execution: None,
                 approval: None,
             },
         );

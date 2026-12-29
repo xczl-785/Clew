@@ -211,7 +211,17 @@ impl<M: Model + Send> Model for PolicyModel<M> {
             if !retry {
                 return result;
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            let wait = result
+                .as_ref()
+                .err()
+                .and_then(ModelError::retry_after)
+                .unwrap_or_default();
+            let Some(wake) =
+                tokio::time::Instant::now().checked_add(wait.max(Duration::from_millis(100)))
+            else {
+                return result;
+            };
+            tokio::time::sleep_until(wake).await;
         }
     }
 }

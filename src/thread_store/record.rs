@@ -162,6 +162,8 @@ pub(crate) enum ThreadEvent {
         content: String,
         is_error: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        failed_execution: Option<crate::history::FailedExecution>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         approval: Option<crate::approvals::Receipt>,
     },
     AssistantMessage {

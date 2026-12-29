@@ -10,14 +10,16 @@ pub fn accept_responses_reply(
     scope: ResponsesReplayScope,
     response: Value,
 ) -> Result<ModelResponse, ModelError> {
-    if response["status"] != "completed"
-        || response.get("error").is_some_and(|v| !v.is_null())
-        || response
-            .get("incomplete_details")
-            .is_some_and(|v| !v.is_null())
-    {
-        return Err(invalid("Responses reply did not complete"));
-    }
+    responses_protocol::validate_complete_response(responses_protocol::Mode::Native, &response)
+        .map_err(super::responses::protocol_error)?;
+    admit_completed_response(scope, response)
+}
+
+/// Streaming adapters have already reconciled and checked the complete batch.
+pub(super) fn admit_completed_response(
+    scope: ResponsesReplayScope,
+    response: Value,
+) -> Result<ModelResponse, ModelError> {
     let response_id = response["id"]
         .as_str()
         .filter(|id| !id.trim().is_empty())
@@ -85,8 +87,10 @@ pub(crate) fn normalize_assistant_reply(
     let mut has_native = false;
     while let ModelResponse::WithState { reply, state } = cursor {
         depth += 1;
-        has_native |=
-            state.responses.is_some() || state.gemini.is_some() || state.anthropic.is_some();
+        has_native |= state.responses.is_some()
+            || state.gemini.is_some()
+            || state.anthropic.is_some()
+            || state.chat.is_some();
         cursor = reply;
     }
     if has_native && depth > 1 {

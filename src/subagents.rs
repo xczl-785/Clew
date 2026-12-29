@@ -565,8 +565,26 @@ fn close_failed_input(state: &Mutex<ChildState>, inbox: &CollaborationInbox) -> 
 
 // Preserve safe typed outcomes, never the request, provider body or diagnosis text.
 fn child_failure_code(error: &TurnError) -> &'static str {
-    use crate::{ModelErrorKind, ModelErrorReason, ModelFailureFacts};
+    use crate::{GeminiFailureReason, ModelErrorKind, ModelErrorReason, ModelFailureFacts};
     match error {
+        TurnError::Model {
+            facts:
+                Some(ModelFailureFacts::Gemini {
+                    reason: GeminiFailureReason::ProjectOrBilling | GeminiFailureReason::ApiDisabled,
+                    ..
+                }),
+            ..
+        } => "model_service_failed",
+        TurnError::Model {
+            facts:
+                Some(ModelFailureFacts::Gemini {
+                    reason:
+                        GeminiFailureReason::InvalidCredential
+                        | GeminiFailureReason::CredentialPermission,
+                    ..
+                }),
+            ..
+        } => "model_authentication_failed",
         TurnError::Model {
             reason: Some(ModelErrorReason::ProviderQuotaExhausted),
             ..
@@ -596,6 +614,32 @@ fn child_failure_code(error: &TurnError) -> &'static str {
             ..
         } => "model_service_failed",
         _ => "turn_failed",
+    }
+}
+
+#[test]
+fn execution_notice_uses_gemini_failure_facts_instead_of_diagnostics() {
+    use crate::{GeminiFailureReason, ModelErrorKind, ModelFailureFacts};
+    for (reason, code) in [
+        (
+            GeminiFailureReason::ProjectOrBilling,
+            "model_service_failed",
+        ),
+        (
+            GeminiFailureReason::CredentialPermission,
+            "model_authentication_failed",
+        ),
+    ] {
+        let error = TurnError::Model {
+            kind: ModelErrorKind::Authentication,
+            reason: None,
+            diagnostic: "rate limit".into(),
+            facts: Some(ModelFailureFacts::Gemini {
+                status: Some(403),
+                reason,
+            }),
+        };
+        assert_eq!(child_failure_code(&error), code);
     }
 }
 
@@ -713,6 +757,7 @@ async fn drive_child<M, T, C>(
                 if let Some(step) = receipt.last_persisted_tool_step() {
                     result["last_persisted_tool_step"] = serde_json::json!(step.value());
                 }
+                receipt.attach_execution(&mut result);
                 result
             }
         };

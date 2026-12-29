@@ -271,10 +271,7 @@ mod tests {
             agent.run_turn("view image").await.unwrap().content(),
             "image read"
         );
-        assert_eq!(
-            agent.token_anchor.map(|(u, e)| (u.input_tokens(), e)),
-            Some((110, 100))
-        );
+        assert_eq!(agent.token_anchor, Some((110, 100)));
         let measured = |agent: &Agent<FixtureModel, ScriptedTool>| {
             agent
                 .trace_records()
