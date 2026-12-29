@@ -31,8 +31,18 @@ async function productionClass(file, hook) {
     new URL(`../../src/renderer/${file}`, import.meta.url),
     "utf8",
   );
-  return source.match(new RegExp(`className="(${hook}[^"\\n]*)"`))?.[1] ?? hook;
+  return source.match(new RegExp(`"(${hook}[^"\\n]*)"`))?.[1] ?? hook;
 }
+const conversationClass = await productionClass(
+  "Conversation.tsx",
+  "conversation ",
+);
+const headClass = await productionClass("Conversation.tsx", "thread-head ");
+const titleClass = await productionClass("Conversation.tsx", "title-block ");
+const actionsClass = await productionClass(
+  "Conversation.tsx",
+  "thread-actions ",
+);
 const toggleClass = await productionClass("App.tsx", "sidebar-toggle");
 const panelClass = await productionClass(
   "RightWorkspace.tsx",
@@ -54,9 +64,9 @@ try {
       <button class="${toggleClass}">侧栏</button>
       <div class="splitter nav" role="separator"></div>
       <nav class="sidebar nav-workbench"><div class="nav-chrome">Clew</div></nav>
-      <main class="conversation win-inline:before:border-t-workbench-rule/50"><div class="thread-head">
-        <div class="title-block"><span class="thread-title-icon">□</span><h1>当前会话</h1><span class="active-project">Project</span></div>
-        <div class="thread-actions"><button class="ib">查找</button><button class="ib" aria-label="查看差异">◇</button><div class="thread-owner-actions"><button class="nav-thread-more ib">⋯</button></div></div>
+      <main class="${conversationClass}"><div class="${headClass}">
+        <div class="${titleClass}"><span class="thread-title-icon">□</span><h1>当前会话</h1><span class="active-project">Project</span></div>
+        <div class="${actionsClass}"><button class="ib">查找</button><button class="ib" aria-label="查看差异">◇</button><div class="thread-owner-actions"><button class="nav-thread-more ib">⋯</button></div></div>
       </div></main>
       <aside class="review-panel review-polish"><header class="pane-head review-bar">
         <h2 class="review-tab">更改</h2><div class="review-actions" role="group">

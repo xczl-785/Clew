@@ -1,3 +1,5 @@
+import { Button, IconButton, cn } from "./ui";
+import { Pencil, GitBranch, Search, Folder } from "lucide-react";
 import { peerTranscriptLinks } from "./peer-transcript";
 import { PeerDestination } from "./parts";
 import { PeerWorkspaceApproval } from "./PeerWorkspaceApproval.tsx";
@@ -623,9 +625,10 @@ export function Conversation({
             }
             actions={
               canEdit ? (
-                <button
+                <IconButton
                   type="button"
-                  className="copy-text message-icon"
+                  size="sm"
+                  className="copy-text message-icon size-[26px] rounded-[4px] text-muted hover:text-primary"
                   data-testid="edit-sent-message"
                   aria-label={actionLabel}
                   title={actionLabel}
@@ -638,18 +641,19 @@ export function Conversation({
                     });
                   }}
                 >
-                  <Icon n="pencil" size={14} />
-                </button>
+                  <Pencil size={14} aria-hidden="true" />
+                </IconButton>
               ) : forkCutoff !== undefined && forkAt && !lockedHistory ? (
-                <button
+                <IconButton
                   type="button"
-                  className="copy-text message-icon"
+                  size="sm"
+                  className="copy-text message-icon size-[26px] rounded-[4px] text-muted hover:text-primary"
                   aria-label={forkLabel}
                   title={forkLabel}
                   onClick={() => forkAt(forkCutoff)}
                 >
-                  <Icon n="branch" size={14} />
-                </button>
+                  <GitBranch size={14} aria-hidden="true" />
+                </IconButton>
               ) : undefined
             }
           />
@@ -827,7 +831,7 @@ export function Conversation({
   return (
     <main
       className={
-        "conversation win-inline:before:border-t-workbench-rule/50" +
+        "conversation relative flex @container/workbench-conversation max-[750px]:h-full max-[750px]:w-full [&[hidden]]:hidden min-h-0 min-w-0 flex-col bg-workbench-conversation text-workbench-text win-inline:before:border-t-workbench-rule/50" +
         (empty ? " fresh" : "") +
         (!project ? " no-project" : "")
       }
@@ -851,33 +855,44 @@ export function Conversation({
         }
       }}
     >
-      <header className="thread-head">
-        <div className="title-block">
+      <header className="thread-head flex h-[var(--ui-titlebar-height)] max-[750px]:h-control-lg shrink-0 items-center gap-2 border-b border-solid border-transparent bg-transparent px-4 [.app:not(.nav-on)_&]:pl-[54px] max-[750px]:pl-[54px] max-[750px]:[.review-on_&]:pl-3 [.review-on_&]:border-workbench-rule">
+        <div className="title-block flex min-w-0 flex-1 items-center gap-2">
           {project && (
-            <span className="thread-title-icon" aria-hidden="true">
-              <Icon n="folder" size={16} />
+            <span
+              className="thread-title-icon flex shrink-0 items-center text-muted"
+              aria-hidden="true"
+            >
+              <Folder size={16} aria-hidden="true" />
             </span>
           )}
           {project ? (
             <ConversationTitle title={title} />
           ) : (
-            <h1 title={title}>{composerCopy("工作台")}</h1>
+            <h1
+              title={title}
+              className="min-w-0 truncate text-base font-semibold leading-5 text-workbench-text"
+            >
+              {composerCopy("工作台")}
+            </h1>
           )}
           {project && (
-            <span className="active-project" title={project.name}>
+            <span
+              className="active-project block max-[750px]:hidden @max-[630px]/workbench-conversation:hidden max-w-[min(33%,20ch)] min-w-0 shrink-0 truncate border-s border-solid border-workbench-rule ps-2 text-xs leading-[18px] text-workbench-muted"
+              title={project.name}
+            >
               {project.name}
             </span>
           )}
         </div>
         <div
-          className="thread-actions"
+          className="thread-actions flex shrink-0 items-center gap-1"
           role="group"
           aria-label={tr("查看与工作区工具")}
         >
           {!empty && (
-            <button
+            <IconButton
               type="button"
-              className="ib thread-find-toggle"
+              className="ib thread-find-toggle text-workbench-icon aria-expanded:bg-workbench-selected aria-expanded:text-workbench-text"
               data-testid="thread-find-toggle"
               ref={find.toggle}
               aria-expanded={find.open}
@@ -893,22 +908,23 @@ export function Conversation({
               }
               onClick={find.open ? find.close : find.show}
             >
-              <Icon n="search" size={16} />
-            </button>
+              <Search size={16} aria-hidden="true" />
+            </IconButton>
           )}
           {!!childCatalog.value?.items.length && (
-            <button
+            <IconButton
               type="button"
-              className="ib thread-agents-toggle"
+              size="sm"
+              className="ib thread-agents-toggle h-control-sm w-auto min-w-control-sm gap-1.5 px-2 text-workbench-icon hover:bg-workbench-hover @max-[520px]/workbench-conversation:w-control-sm @max-[520px]/workbench-conversation:p-0 @max-[520px]/workbench-conversation:[&>span]:hidden max-[750px]:w-control-sm max-[750px]:p-0 max-[750px]:[&>span]:hidden"
               data-testid="thread-agents"
               aria-label={tr("查看当前会话的子代理")}
               title={tr("查看当前会话的子代理")}
               aria-haspopup="dialog"
               onClick={openAgents}
             >
-              <Icon n="branch" size={16} />
+              <GitBranch size={16} aria-hidden="true" />
               <span aria-hidden="true">{tr("子代理")}</span>
-            </button>
+            </IconButton>
           )}
           {(v?.tid || s.thread) && (
             <IB
@@ -941,9 +957,12 @@ export function Conversation({
           )}
         </div>
       </header>
-      <div className="conversation-content">
+      <div className="conversation-content relative flex min-h-0 flex-1 flex-col [.fresh_&]:justify-start [.fresh_&]:overflow-hidden">
         {childCatalog.error && !childCatalog.value?.items.length && (
-          <div className="thread-agents-unavailable" role="status">
+          <div
+            className="thread-agents-unavailable flex items-center gap-2 px-3 py-1 text-xs text-muted [&_.link]:min-h-7"
+            role="status"
+          >
             <span>无法读取子代理记录。</span>
             <button
               type="button"
@@ -964,7 +983,14 @@ export function Conversation({
           />
         )}
         {empty ? (
-          <section className={project ? "welcome welcome-project" : "welcome"}>
+          <section
+            className={cn(
+              "welcome mx-auto flex min-h-0 min-w-0 w-[min(100%,calc(var(--reading)+var(--workbench-gutter)*2))] flex-1 flex-col items-center gap-2 px-[var(--workbench-gutter)] pt-6 text-center [scrollbar-gutter:stable_both-edges] [&_h2]:m-0 [&_h2]:text-[24px] [&_h2]:font-semibold [&_h2]:leading-8 [&_h2]:tracking-[-0.022em] [&_p]:max-w-[34ch] [&_p]:text-base [&_p]:leading-[22px] [&_p]:text-muted max-[750px]:[.review-on_&]:py-2 ",
+              project
+                ? "welcome-project justify-end pb-[clamp(56px,23dvh,180px)] [@media(max-height:600px)]:pb-16 max-[750px]:[.review-on_&]:pb-3 [@media(max-height:580px)]:pb-2 [@media(max-height:580px)]:[&_h2]:text-xl [@media(max-height:580px)]:[&_h2]:leading-7"
+                : "justify-center pb-[clamp(28px,10vh,88px)] [@media(max-height:580px)]:pb-2",
+            )}
+          >
             {project ? (
               <>
                 <h2>{tr("从哪里开始？")}</h2>
@@ -977,36 +1003,38 @@ export function Conversation({
                             "当前模型缺少所需凭据。你也可以在输入框切换模型。",
                           )}
                     </p>
-                    <button
+                    <Button
                       type="button"
-                      className="welcome-pick primary"
+                      variant="primary"
+                      className="welcome-pick primary mt-2 h-9 px-3"
                       data-testid="welcome-model-setup"
                       onClick={openModelManagement}
                     >
                       {tr("配置模型")}
-                    </button>
+                    </Button>
                   </>
                 )}
               </>
             ) : (
               <>
-                <span className="welcome-folder">
-                  <Icon n="folder" size={23} />
+                <span className="welcome-folder mb-1 grid size-10 shrink-0 place-items-center rounded-[10px] border border-solid border-subtle bg-surface text-muted">
+                  <Folder size={23} aria-hidden="true" />
                 </span>
                 <h2>{tr("打开一个项目")}</h2>
                 <p>{tr("选择本地文件夹作为工作目录，再开始对话。")}</p>
-                <div className="welcome-actions">
-                  <button
+                <div className="welcome-actions mt-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+                  <Button
                     type="button"
-                    className="welcome-pick primary"
+                    variant="primary"
+                    className="welcome-pick primary h-9 px-3"
                     onClick={openProject}
                     disabled={projectOpening}
                   >
                     {projectOpening ? tr("正在选择…") : tr("打开文件夹")}
-                  </button>
+                  </Button>
                   <button
                     type="button"
-                    className="link model-welcome-link"
+                    className="link model-welcome-link min-h-9 px-2 text-sm text-accent"
                     data-testid="global-model-setup"
                     onClick={openModelManagement}
                   >
@@ -1019,11 +1047,14 @@ export function Conversation({
         ) : (
           <div
             ref={sc}
-            className="timeline"
+            className="timeline min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain [scrollbar-gutter:stable_both-edges] [overflow-anchor:none] [scrollbar-width:thin] [&::highlight(cba-thread-find)]:bg-warn-edge [&::highlight(cba-thread-find)]:text-primary"
             aria-label={tr("会话记录")}
             onScroll={(event) => onTimelineScroll(event.currentTarget)}
           >
-            <div className="transcript" ref={content}>
+            <div
+              className="transcript mx-auto w-[min(100%,calc(var(--reading)+var(--workbench-gutter)*2))] min-w-0 px-[var(--workbench-gutter)] pt-6 pb-5 [&_[data-conversation-find-row]]:block [&_[data-conversation-find-row]]:min-w-0 [&_[data-conversation-find-active=true]]:rounded-[4px] [&_[data-conversation-find-active=true]]:outline [&_[data-conversation-find-active=true]]:outline-offset-[3px] [&_[data-conversation-find-active=true]]:outline-focus [@media(max-width:750px)_and_(max-height:550px)]:[.review-on_&]:py-2"
+              ref={content}
+            >
               {v?.base?.forkOrigin && (
                 <div className="read-badge" data-testid="fork-origin">
                   <Icon n="branch" size={14} />
@@ -1066,7 +1097,7 @@ export function Conversation({
               )}
               {older && (
                 <button
-                  className="link older"
+                  className="link older mx-auto mb-4 block min-h-7 px-2 py-1 text-muted"
                   disabled={historyBusy}
                   data-testid="thread-history-more"
                   onClick={loadOlder}
@@ -1118,7 +1149,10 @@ export function Conversation({
               {(v?.editReadbackProblem ||
                 editReadback ||
                 (editPending && !edit)) && (
-                <div className="fact turn-status" data-testid="edit-readback">
+                <div
+                  className="fact turn-status flex items-center gap-1 pt-2 pb-1 text-muted data-[state=failed]:flex-wrap data-[state=failed]:gap-x-2 data-[state=failed]:text-danger [&>p]:m-0"
+                  data-testid="edit-readback"
+                >
                   <p role="status">
                     {v?.editReadbackProblem ||
                       editReadback ||
@@ -1148,7 +1182,7 @@ export function Conversation({
                 </div>
               )}
               {s.process && (
-                <article className="message process preview">
+                <article className="message process preview my-3 min-w-0 border-0 p-0 text-muted">
                   <Rich text={s.process} />
                 </article>
               )}
@@ -1160,14 +1194,14 @@ export function Conversation({
                     find.current === "preview" ? "true" : undefined
                   }
                 >
-                  <article className="message assistant preview">
+                  <article className="message assistant preview my-5 min-w-0 border-0 p-0 text-primary">
                     <Rich text={s.preview} />
                   </article>
                 </div>
               )}
               {activePhase && (
                 <p
-                  className="fact runtime-phase"
+                  className="fact runtime-phase flex items-baseline gap-2 text-xs leading-[18px] text-muted [overflow-wrap:anywhere] before:mt-1.5 before:size-1.5 before:shrink-0 before:self-start before:rounded-full before:bg-accent forced-colors:before:bg-[CanvasText]"
                   role="status"
                   data-testid="runtime-status"
                 >
@@ -1175,7 +1209,10 @@ export function Conversation({
                 </p>
               )}
               {state === "failed" && !error && (
-                <div className="fact turn-status" data-state="failed">
+                <div
+                  className="fact turn-status flex items-center gap-1 pt-2 pb-1 text-muted data-[state=failed]:flex-wrap data-[state=failed]:gap-x-2 data-[state=failed]:text-danger [&>p]:m-0"
+                  data-state="failed"
+                >
                   <p role="status">
                     {composerCopy(failureHint(s.failureKind))}
                     {s.initialInput
@@ -1226,7 +1263,7 @@ export function Conversation({
               )}
               {s.outcome === "已停止" && (
                 <p
-                  className="fact turn-status"
+                  className="fact turn-status flex items-center gap-1 pt-2 pb-1 text-muted data-[state=failed]:flex-wrap data-[state=failed]:gap-x-2 data-[state=failed]:text-danger [&>p]:m-0"
                   data-state="stopped"
                   aria-live="polite"
                 >
@@ -1234,7 +1271,10 @@ export function Conversation({
                 </p>
               )}
               {s.outcome === "当前没有可压缩的内容" && (
-                <p className="fact turn-status" role="status">
+                <p
+                  className="fact turn-status flex items-center gap-1 pt-2 pb-1 text-muted data-[state=failed]:flex-wrap data-[state=failed]:gap-x-2 data-[state=failed]:text-danger [&>p]:m-0"
+                  role="status"
+                >
                   {composerCopy(s.outcome)}
                 </p>
               )}
@@ -1247,7 +1287,10 @@ export function Conversation({
           </div>
         )}
         {project && (
-          <div className="composer-wrap" data-phase={state}>
+          <div
+            className="composer-wrap max-[750px]:[[data-find-open=true]_&]:max-h-[min(63%,calc(100%_-_80px))]"
+            data-phase={state}
+          >
             <div className="composer-inner">
               <div className="composer-context">
                 {archiveFailure && (

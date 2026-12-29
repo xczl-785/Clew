@@ -9,7 +9,13 @@ const browser = await chromium.launch({
 const page = await browser.newPage({ viewport: { width: 1080, height: 780 } });
 page.setDefaultTimeout(5000);
 const errors = [];
-page.on("pageerror", (error) => errors.push(String(error)));
+page.on(
+  "pageerror",
+  (error) => (
+    console.error("PAGEERROR", String(error)),
+    errors.push(String(error))
+  ),
+);
 const projects = [
   { id: "a".repeat(32), name: "Alpha project", path: "/fixture/alpha" },
   { id: "b".repeat(32), name: "Beta project", path: "/fixture/beta" },
@@ -121,6 +127,8 @@ await page.addInitScript(
         };
       },
       onBeforeClose: () => () => {},
+      onBrowserPreview: () => () => {},
+      peerInbox: async () => ({ items: [], hasMore: false }),
       openSession: async (project, id) => {
         await window.recordFixture("open", [project, id]);
         if ((await snapshot()).externalWriter)
@@ -169,6 +177,8 @@ try {
   await by("writer-conflict").waitFor();
   assert.equal(await input.inputValue(), draft);
   state.externalWriter = false;
+  await by("occupied-refresh").click();
+  await by("writer-conflict").waitFor({ state: "hidden" });
   state.failNextReservation = true;
   await by("send").click();
   await page

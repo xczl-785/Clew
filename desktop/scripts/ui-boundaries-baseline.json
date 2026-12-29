@@ -3,27 +3,6 @@
   "description": "Step 0 cc5adae7 occurrence-level migration debt. Do not add new violations. --prune-baseline removes only resolved allowances; remove each legacy CSS file at its Wave. Only exact, explained data visualizations may remain after Wave 6.",
   "legacy": [
     {
-      "file": "activity.css",
-      "rule": "legacy-css",
-      "line": 1,
-      "signature": "activity.css",
-      "count": 1
-    },
-    {
-      "file": "ActivityRows.tsx",
-      "rule": "inline-svg",
-      "line": 129,
-      "signature": "<svg className=\"turn-work-chevron\" width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" strokeWidth=\"1.6\" aria-hidden=\"true\" > <path d=\"m9 5 7 7-7 7\" /> </svg>",
-      "count": 1
-    },
-    {
-      "file": "ActivityRows.tsx",
-      "rule": "native-details",
-      "line": 157,
-      "signature": "<details ref={ref} className=\"turn-work\" data-active={active ? \"true\" : undefined} open={open} onToggle={(event) => { const next = event.currentTarget.open; if (next !== open) { manual.current = next; setOpen(next); } }} >",
-      "count": 1
-    },
-    {
       "file": "browser-annotation-attachment.css",
       "rule": "legacy-css",
       "line": 1,
@@ -49,13 +28,6 @@
       "rule": "inline-svg",
       "line": 112,
       "signature": "<svg aria-hidden=\"true\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" > <path d=\"M3 2l10 6-5 1-2 5z\" /> </svg>",
-      "count": 1
-    },
-    {
-      "file": "ChildRecords.tsx",
-      "rule": "native-details",
-      "line": 219,
-      "signature": "<details className=\"activity\">",
       "count": 1
     },
     {
@@ -112,13 +84,6 @@
       "rule": "hardcoded-color",
       "line": 63,
       "signature": "\"#85858d\" :: #85858d",
-      "count": 1
-    },
-    {
-      "file": "conversation-find.css",
-      "rule": "legacy-css",
-      "line": 1,
-      "signature": "conversation-find.css",
       "count": 1
     },
     {
@@ -696,13 +661,6 @@
       "count": 1
     },
     {
-      "file": "edit-sent-message.css",
-      "rule": "legacy-css",
-      "line": 1,
-      "signature": "edit-sent-message.css",
-      "count": 1
-    },
-    {
       "file": "extension-settings.css",
       "rule": "legacy-css",
       "line": 1,
@@ -714,13 +672,6 @@
       "rule": "magic-z-index",
       "line": 237,
       "signature": "z-index: 20",
-      "count": 1
-    },
-    {
-      "file": "extensions.css",
-      "rule": "legacy-css",
-      "line": 1,
-      "signature": "extensions.css",
       "count": 1
     },
     {
@@ -1202,20 +1153,6 @@
     {
       "file": "parts.tsx",
       "rule": "native-details",
-      "line": 393,
-      "signature": "<details className=\"activity subagent-feedback\" data-testid=\"subagent-feedback\" data-feedback={item.feedback || undefined} onToggle={(e) => setOpen(e.currentTarget.open)} >",
-      "count": 1
-    },
-    {
-      "file": "parts.tsx",
-      "rule": "native-details",
-      "line": 455,
-      "signature": "<details className={\"activity message-activity\" + (item.error ? \" error\" : \"\")} data-tool-state={item.activity?.state} >",
-      "count": 1
-    },
-    {
-      "file": "parts.tsx",
-      "rule": "native-details",
       "line": 688,
       "signature": "<details className=\"approval-card-details\">",
       "count": 1
@@ -1267,20 +1204,6 @@
       "rule": "legacy-css",
       "line": 1,
       "signature": "review-polish.css",
-      "count": 1
-    },
-    {
-      "file": "rich.css",
-      "rule": "legacy-css",
-      "line": 1,
-      "signature": "rich.css",
-      "count": 1
-    },
-    {
-      "file": "rich.tsx",
-      "rule": "inline-svg",
-      "line": 95,
-      "signature": "<svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" strokeWidth=\"1.6\" aria-hidden=\"true\" > {state === \"copied\" ? ( <path d=\"m4 12 5 5 11-11\" /> ) : ( <> <rect x=\"8\" y=\"8\" width=\"12\" height=\"12\" rx=\"2\" /> <path d=\"M15 5V4H4v11h1\" /> </> )} </svg>",
       "count": 1
     },
     {
@@ -1351,27 +1274,6 @@
       "rule": "native-dialog",
       "line": 840,
       "signature": "<dialog ref={container} className=\"right-workspace\" aria-label={t(\"右侧工作区\", \"Right workspace\", \"右側工作區\")} data-testid=\"right-workspace\" data-expanded={open && workspace.expanded ? true : undefined} inert={drawerOpen && workspace.expanded} onCancel={(e) => { e.preventDefault(); close(); }} onClick={(e) => { if (!modal || e.target !== e.currentTarget) return; const r = e.currentTarget.getBoundingClientRect(); if ( e.clientX < r.left || e.clientX >= r.right || e.clientY < r.top || e.clientY >= r.bottom ) close(); }} >",
-      "count": 1
-    },
-    {
-      "file": "sent-browser-annotations.css",
-      "rule": "legacy-css",
-      "line": 1,
-      "signature": "sent-browser-annotations.css",
-      "count": 1
-    },
-    {
-      "file": "sent-browser-annotations.css",
-      "rule": "magic-z-index",
-      "line": 37,
-      "signature": "z-index: 28",
-      "count": 1
-    },
-    {
-      "file": "SentBrowserAnnotations.tsx",
-      "rule": "inline-svg",
-      "line": 96,
-      "signature": "<svg aria-hidden=\"true\" width=\"13\" height=\"13\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" strokeWidth=\"1.2\" strokeLinecap=\"round\" strokeLinejoin=\"round\" > <path d=\"M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H8l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z\" /> <path d=\"M5 5.5h6M5 8h4\" /> </svg>",
       "count": 1
     },
     {
@@ -1666,13 +1568,6 @@
       "rule": "magic-z-index",
       "line": 1196,
       "signature": "z-index: 2",
-      "count": 1
-    },
-    {
-      "file": "usage.css",
-      "rule": "legacy-css",
-      "line": 1,
-      "signature": "usage.css",
       "count": 1
     },
     {

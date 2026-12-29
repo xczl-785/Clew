@@ -70,6 +70,9 @@ try {
           listener = () => {};
         };
       },
+      onBrowserPreview: () => () => {},
+      peerInbox: async () => ({ items: [], hasMore: false }),
+      messageActions: async () => [],
       onBeforeClose: () => () => {},
       threads: async () => ({
         nextOffset: null,
@@ -129,6 +132,7 @@ try {
   const selected = page.locator('[data-conversation-find-active="true"]');
   const counted = (text) => count.getByText(text, { exact: true }).waitFor();
   await by("thread-A").click();
+
   await page.getByText("Scrollable history row 73.", { exact: true }).waitFor();
   await by("composer-input").fill("draft in A");
   await page.keyboard.press("Control+KeyF");

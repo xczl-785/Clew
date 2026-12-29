@@ -1,7 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Usage, UsageTokens } from "../shared";
-import { Dialog, Icon } from "./parts";
-import "./usage.css";
+import { Icon } from "./parts";
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+} from "./ui";
 
 type Props = { projectId: string; threadId?: string; close: () => void };
 type Result =
@@ -24,7 +30,7 @@ function cacheHitRate(summary: UsageTokens) {
 
 function Metrics({ summary }: { summary: UsageTokens }) {
   return (
-    <dl className="usage-metrics">
+    <dl className="usage-metrics m-0 grid grid-cols-[repeat(auto-fit,minmax(min(90px,100%),1fr))] gap-1.5 [&>div]:rounded-control [&>div]:border [&>div]:border-control [&>div]:bg-surface [&>div]:px-2 [&>div]:py-1.5 [&>div]:wrap-anywhere [&_dt]:text-xs [&_dt]:text-muted [&_dd]:mt-0.5 [&_dd]:mx-0 [&_dd]:mb-0 [&_dd]:tabular-nums">
       <div>
         <dt title="按 Clew 已有用量口径">输入 token</dt>
         <dd>{tokens(summary.input)}</dd>
@@ -59,6 +65,7 @@ function failure(error: unknown) {
 
 /** The visible session owns this observer, not the composer or live agent. */
 export function UsagePanel({ projectId, threadId, close }: Props) {
+  const origin = useRef(document.activeElement as HTMLElement | null);
   const [revision, refresh] = useState(0);
   const [result, setResult] = useState<Result>();
   const key = JSON.stringify([projectId, threadId, revision]);
@@ -81,77 +88,103 @@ export function UsagePanel({ projectId, threadId, close }: Props) {
   const pending = !!threadId && !current;
   return (
     <Dialog
-      label="用量"
-      description="当前对话已记录的 Token 用量（不含费用估算）。缓存命中率为缓存读取占计费输入的比例。"
-      size="regular"
-      close={close}
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
     >
-      <div className="usage-panel" data-testid="usage-panel">
-        {!threadId ? (
-          <p className="usage-feedback" role="status">
-            这个对话还没有已保存的用量。
-          </p>
-        ) : !current ? (
-          <p className="usage-feedback" role="status">
-            正在读取用量…
-          </p>
-        ) : current.error ? (
-          <p className="usage-feedback inline-error" role="alert">
-            {current.error}
-          </p>
-        ) : current.usage ? (
-          <div className="usage-summary">
-            {current.usage.last ? (
-              <>
-                <section aria-label="本对话累计">
-                  <h3>
-                    本对话累计{" "}
-                    <small>{tokens(current.usage.requests)} 次请求</small>
-                  </h3>
-                  <Metrics summary={current.usage} />
-                </section>
-                <section aria-label="最近一次已记录请求">
-                  <h3>
-                    最近一次已记录请求{" "}
-                    <small>{current.usage.last.model ?? "—"}</small>
-                  </h3>
-                  <Metrics summary={current.usage.last} />
-                </section>
-              </>
-            ) : (
-              <p className="usage-feedback" role="status">
-                尚无已记录的模型请求。
-              </p>
-            )}
-            {current.usage.historyIncomplete && (
-              <p className="usage-feedback" role="status">
-                历史用量不完整；旧请求未计入这些数字。
-              </p>
-            )}
-            {current.usage.partialTail && (
-              <p className="usage-feedback" role="status">
-                记录末尾未写完，当前只显示完整记录。
-              </p>
-            )}
-          </div>
-        ) : null}
-        {threadId && (
-          <footer className="usage-footer">
-            <p>这是读取时的快照；若请求正在进行，可稍后刷新。</p>
-            <button
-              type="button"
-              className="usage-refresh"
-              aria-disabled={pending || undefined}
-              onClick={() => {
-                if (!pending) refresh((n) => n + 1);
-              }}
+      <DialogContent
+        className="max-w-[620px]"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (origin.current?.isConnected)
+            origin.current.focus({ preventScroll: true });
+        }}
+      >
+        <DialogTitle>用量</DialogTitle>
+        <DialogDescription>
+          当前对话已记录的 Token
+          用量（不含费用估算）。缓存命中率为缓存读取占计费输入的比例。
+        </DialogDescription>
+        <div className="usage-panel grid gap-[15px]" data-testid="usage-panel">
+          {!threadId ? (
+            <p className="usage-feedback m-0 text-xs text-muted" role="status">
+              这个对话还没有已保存的用量。
+            </p>
+          ) : !current ? (
+            <p className="usage-feedback m-0 text-xs text-muted" role="status">
+              正在读取用量…
+            </p>
+          ) : current.error ? (
+            <p
+              className="usage-feedback inline-error m-0 text-xs text-danger"
+              role="alert"
             >
-              <Icon n="refresh" size={14} />
-              刷新
-            </button>
-          </footer>
-        )}
-      </div>
+              {current.error}
+            </p>
+          ) : current.usage ? (
+            <div className="usage-summary grid gap-3.5 [&_h3]:mt-0 [&_h3]:mb-[7px] [&_h3]:flex [&_h3]:flex-wrap [&_h3]:items-baseline [&_h3]:justify-between [&_h3]:gap-x-2 [&_h3]:text-sm [&_h3]:font-[650] [&_h3_small]:font-normal [&_h3_small]:text-muted [&_h3_small]:wrap-anywhere">
+              {current.usage.last ? (
+                <>
+                  <section aria-label="本对话累计">
+                    <h3>
+                      本对话累计{" "}
+                      <small>{tokens(current.usage.requests)} 次请求</small>
+                    </h3>
+                    <Metrics summary={current.usage} />
+                  </section>
+                  <section aria-label="最近一次已记录请求">
+                    <h3>
+                      最近一次已记录请求{" "}
+                      <small>{current.usage.last.model ?? "—"}</small>
+                    </h3>
+                    <Metrics summary={current.usage.last} />
+                  </section>
+                </>
+              ) : (
+                <p
+                  className="usage-feedback m-0 text-xs text-muted"
+                  role="status"
+                >
+                  尚无已记录的模型请求。
+                </p>
+              )}
+              {current.usage.historyIncomplete && (
+                <p
+                  className="usage-feedback m-0 text-xs text-muted"
+                  role="status"
+                >
+                  历史用量不完整；旧请求未计入这些数字。
+                </p>
+              )}
+              {current.usage.partialTail && (
+                <p
+                  className="usage-feedback m-0 text-xs text-muted"
+                  role="status"
+                >
+                  记录末尾未写完，当前只显示完整记录。
+                </p>
+              )}
+            </div>
+          ) : null}
+          {threadId && (
+            <footer className="usage-footer flex items-center justify-between gap-2.5 border-t border-control pt-2.5 [&>p]:m-0 [&>p]:text-xs [&>p]:text-muted">
+              <p>这是读取时的快照；若请求正在进行，可稍后刷新。</p>
+              <Button
+                type="button"
+                className="usage-refresh shrink-0 gap-[5px] border border-control px-2 py-1 aria-disabled:cursor-default aria-disabled:bg-transparent aria-disabled:text-muted"
+                aria-disabled={pending || undefined}
+                onClick={() => {
+                  if (!pending) refresh((n) => n + 1);
+                }}
+              >
+                <Icon n="refresh" size={14} />
+                刷新
+              </Button>
+            </footer>
+          )}
+        </div>
+      </DialogContent>
     </Dialog>
   );
 }

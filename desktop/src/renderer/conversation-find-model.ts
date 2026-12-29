@@ -5,7 +5,8 @@
 export const FIND_ROW = "[data-conversation-find-row]";
 const SKIP =
   ".copy-text,.message-actions,.code-block>header,.rich>button,script,style,[hidden],[aria-hidden='true'],[role='status']";
-const BOUNDARY = "p,pre,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,summary,.rich";
+const BOUNDARY =
+  "p,pre,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,summary,[data-ui=disclosure-trigger],.rich";
 export type VisibleHit = { id: string; row: HTMLElement; range: Range };
 
 const fold = (value: string) => value.toLowerCase().replace(/ς/gu, "σ");
@@ -55,14 +56,14 @@ function sourceOffset(piece: Piece, at: number, end: boolean) {
   return source;
 }
 
-/** Both an initial and a later fragment share the same one native disclosure. */
+/** Both an initial and a later fragment share the same one disclosure. */
 export function findWorkOwner(root: Element) {
   return (
-    root.closest<HTMLDetailsElement>("details.turn-work") ??
+    root.closest<HTMLElement>(".turn-work") ??
     root
       .closest(".turn-work-continuation")
       ?.closest(".turn-work-scope")
-      ?.querySelector<HTMLDetailsElement>(":scope > details.turn-work")
+      ?.querySelector<HTMLElement>(":scope > .turn-work")
   );
 }
 
@@ -70,7 +71,7 @@ export function locateText(root: HTMLElement, query: string): Range | null {
   // Completed work remains searchable through the same already-rendered titles.
   // Only our outer work disclosure may be revealed; raw detail roots stay excluded.
   const owner = findWorkOwner(root);
-  const foldedWork = owner && !owner.open;
+  const foldedWork = owner && owner.dataset.state === "closed";
   if (!query || (!foldedWork && !root.getClientRects().length)) return null;
   const doc = root.ownerDocument;
   const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -100,6 +101,11 @@ export function locateText(root: HTMLElement, query: string): Range | null {
     if (parent.closest(SKIP)) continue;
     const details = parent.closest("details");
     if (details && !details.open && !parent.closest("summary")) continue;
+    const collapsed = parent.closest<HTMLElement>(
+      '[data-ui="disclosure-content"][data-state="closed"]',
+    );
+    if (collapsed && !collapsed.classList.contains("turn-work-content"))
+      continue;
     const boundary = parent.closest(BOUNDARY);
     if (lastBoundary !== boundary) {
       const hit = resolve();

@@ -12,7 +12,7 @@ import { MAX_DRAFT_IMAGES } from "./image-drafts";
 import { translate as t } from "./i18n";
 import { Icon } from "./parts";
 import { errText } from "./review";
-import "./edit-sent-message.css";
+import { IconButton, Textarea } from "./ui";
 
 type Scope = { projectId: string; threadId: string };
 const api = window.clew;
@@ -81,8 +81,8 @@ function IconAction({
   disabled?: boolean;
 }) {
   return (
-    <button
-      className="copy-text message-icon"
+    <IconButton
+      className="copy-text message-icon size-[26px] shrink-0 justify-center disabled:opacity-[0.46]"
       type="button"
       onClick={action}
       aria-label={label}
@@ -90,7 +90,7 @@ function IconAction({
       disabled={disabled}
     >
       <Icon n={name} size={15} />
-    </button>
+    </IconButton>
   );
 }
 
@@ -131,7 +131,7 @@ function RetainedImage({
     `原圖片 ${position}`,
   );
   return (
-    <div className="sent-edit-original">
+    <div className="sent-edit-original flex max-w-[110px] flex-wrap content-start gap-1 [&>img]:size-[52px] [&>img]:object-contain [&>img]:rounded-control [&>img]:border [&>img]:border-subtle [&>[role=img]]:grid [&>[role=img]]:size-[52px] [&>[role=img]]:place-content-center [&>[role=img]]:rounded-control [&>[role=img]]:border [&>[role=img]]:border-subtle">
       {preview ? (
         <img src={preview} alt={alt} />
       ) : (
@@ -150,7 +150,10 @@ function RetainedImage({
         )}
       />
       {failed && (
-        <span className="sent-edit-status" role="status">
+        <span
+          className="sent-edit-status mt-1 mb-0 text-xs text-muted wrap-anywhere"
+          role="status"
+        >
           {t(
             "原图预览不可用",
             "Original preview unavailable",
@@ -306,7 +309,7 @@ export function EditSentMessage({
 
   return (
     <form
-      className="message user sent-edit"
+      className="message user sent-edit relative ms-auto mt-2 mb-7 min-w-0 rounded-[18px] bg-message box-border w-[min(100%,38rem)] max-w-full px-2.5 py-2 [&_.image-draft-strip]:p-0 [&_.image-draft-strip]:mb-2"
       data-testid="sent-message-edit"
       aria-busy={sending || undefined}
       onSubmit={(e) => {
@@ -337,7 +340,7 @@ export function EditSentMessage({
       {source && (
         <>
           {!!retainedIndexes.length && (
-            <div className="sent-edit-originals">
+            <div className="sent-edit-originals mb-2 flex flex-wrap gap-2">
               {retainedIndexes.map((index) => (
                 <RetainedImage
                   key={index}
@@ -353,7 +356,10 @@ export function EditSentMessage({
             </div>
           )}
           {unavailable && (
-            <p role="status" className="sent-edit-status">
+            <p
+              role="status"
+              className="sent-edit-status mt-1 mb-0 text-xs text-muted wrap-anywhere"
+            >
               {editInputFailure("edit_attachment_unavailable")}
             </p>
           )}
@@ -363,7 +369,8 @@ export function EditSentMessage({
             disabled={blocked}
             testId="sent-edit-images"
           />
-          <textarea
+          <Textarea
+            className="block w-full min-w-0 resize-y rounded-control border-subtle bg-surface px-[7px] py-1.5 text-[length:inherit] text-primary"
             data-testid="sent-message-edit-input"
             aria-label={t(
               "编辑已发送消息",
@@ -401,8 +408,11 @@ export function EditSentMessage({
           />
         </>
       )}
-      <div className="sent-edit-footer">
-        <p role="status" className="sent-edit-status">
+      <div className="sent-edit-footer flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1">
+        <p
+          role="status"
+          className="sent-edit-status mt-1 mb-0 text-xs text-muted wrap-anywhere"
+        >
           {sending
             ? running
               ? t(
@@ -435,7 +445,7 @@ export function EditSentMessage({
                     )
                   : ""}
         </p>
-        <div className="sent-edit-actions">
+        <div className="sent-edit-actions ms-auto mt-1 flex gap-[3px]">
           {source && !uncertain && (
             <IconAction
               name="image"
@@ -482,7 +492,10 @@ export function EditSentMessage({
         </div>
       </div>
       {error && (
-        <p role="alert" className="sent-edit-status">
+        <p
+          role="alert"
+          className="sent-edit-status mt-1 mb-0 text-xs text-muted wrap-anywhere"
+        >
           {error}
         </p>
       )}

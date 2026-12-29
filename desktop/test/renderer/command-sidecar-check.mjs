@@ -133,7 +133,10 @@ const browser = await chromium.launch({
 });
 const page = await browser.newPage({ viewport: { width: 1180, height: 800 } });
 page.setDefaultTimeout(15000);
-page.on("pageerror", (e) => errors.push(e.message));
+page.on("pageerror", (e) => {
+  console.error("PAGEERROR", e.message);
+  errors.push(e.message);
+});
 const env = {
   PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
   HOME: home,
@@ -239,6 +242,8 @@ await page.addInitScript(() => {
     readUI: () => window.commandBridge("ui", []),
     saveUI: async () => {},
     onBeforeClose: () => () => {},
+    onBrowserPreview: () => () => {},
+    peerInbox: async () => ({ items: [], hasMore: false }),
     onFrame: (f) => {
       window.commandReceiver = f;
       return () => {};

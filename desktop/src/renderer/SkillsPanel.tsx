@@ -99,10 +99,11 @@ export function Skills({
   return (
     <div
       className={
-        "ext-body ext-surface" + (inSettings ? " clew-skills-settings" : "")
+        "ext-body ext-surface grid min-w-0 gap-3 overflow-visible" +
+        (inSettings ? " clew-skills-settings" : "")
       }
     >
-      <div className="ext-toolbar">
+      <div className="ext-toolbar flex min-w-0 items-center justify-between gap-2.5 [&>label]:min-w-0 [&>label]:flex-1">
         <label className="search-box">
           <Icon n="search" size={16} />
           <input
@@ -115,7 +116,7 @@ export function Skills({
         </label>
         <Refresh busy={"loading" in res} action={retry} />
       </div>
-      <div className="ext-toolbar">
+      <div className="ext-toolbar flex min-w-0 items-center justify-between gap-2.5 [&>label]:min-w-0 [&>label]:flex-1">
         {clear && (
           <button type="button" className="secondary" onClick={clear}>
             {t(
@@ -159,11 +160,14 @@ export function Skills({
         )}
       </div>
       {notice && (
-        <p role="status" className="ext-notice">
+        <p
+          role="status"
+          className="ext-notice m-0 text-sm text-muted wrap-anywhere"
+        >
           {notice}
         </p>
       )}
-      <p className="ext-notice">
+      <p className="ext-notice m-0 text-sm text-muted wrap-anywhere">
         {t(
           "启停本地技能；点击刷新以重新扫描技能目录。",
           "Enable or disable local skills; refresh to rescan skill directories.",
@@ -171,7 +175,10 @@ export function Skills({
         )}
       </p>
       {insertProblem && (
-        <p className="ext-notice ext-state" role="status">
+        <p
+          className="ext-notice ext-state m-0 rounded-lg border border-control bg-surface px-3 py-6 text-center text-sm text-muted"
+          role="status"
+        >
           {st("草稿已变化，请重新打开技能目录后再插入。")}
         </p>
       )}
@@ -180,7 +187,7 @@ export function Skills({
       ) : (
         <>
           {(!data.complete || data.diagnosticCount > 0) && (
-            <p className="ext-notice ext-warning">
+            <p className="ext-notice ext-warning m-0 rounded-lg border border-warn-edge bg-warn-tint px-3 py-2.5 text-sm text-warn">
               {st("部分技能无法读取")}
               {data.diagnosticCount > 0
                 ? "（" + data.diagnosticCount + st(" 条诊断）")
@@ -189,7 +196,7 @@ export function Skills({
             </p>
           )}
           {rows.length === 0 ? (
-            <p className="ext-notice ext-state">
+            <p className="ext-notice ext-state m-0 rounded-lg border border-control bg-surface px-3 py-6 text-center text-sm text-muted">
               {data.items.length
                 ? st("没有匹配的技能。")
                 : st("没有发现已配置的技能。")}
@@ -199,7 +206,7 @@ export function Skills({
               className={
                 inSettings
                   ? "cba-settings-card cba-settings-group clew-skills-list"
-                  : "ext-list"
+                  : "ext-list m-0 list-none p-0 [&>li]:border-t [&>li]:border-control [&>li]:py-2.5 [&>li:first-child]:border-t-0 [&_p]:my-1 [&_p]:text-xs [&_p]:text-muted [&_p]:wrap-anywhere"
               }
               role="list"
             >
@@ -305,9 +312,9 @@ export function Skills({
                   </li>
                 ) : (
                   <li key={s.id}>
-                    <div className="ext-item">
+                    <div className="ext-item flex flex-wrap items-center justify-between gap-x-[9px] gap-y-1 [&>strong]:wrap-anywhere">
                       <strong>{s.name}</strong>
-                      <div className="ext-tags">
+                      <div className="ext-tags flex flex-wrap items-center gap-1 [&>span]:rounded [&>span]:bg-active [&>span]:px-1.5 [&>span]:py-px [&>span]:text-[11px] [&>span]:text-muted">
                         {metadata}
                         {s.source === "plugin" ? (
                           manage

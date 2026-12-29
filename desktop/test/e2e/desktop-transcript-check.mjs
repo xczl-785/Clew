@@ -77,7 +77,8 @@ const errors = [];
 let app, page;
 const by = (id) => page.getByTestId(id);
 const timeline = () => page.getByLabel("会话记录", { exact: true });
-const summary = () => timeline().locator(".turn-work > summary");
+const summary = () =>
+  timeline().locator(".turn-work > [data-ui=disclosure-trigger]");
 const group = () => timeline().locator(".turn-work");
 const final = () => timeline().getByText(transcriptFinal, { exact: true });
 const progress = () =>
@@ -191,7 +192,10 @@ try {
     assert.equal(await assertOutsideWork(user), true);
     assert.equal(await final().count(), 0);
     assert.equal(await group().count(), 1);
-    assert.equal(await group().evaluate((el) => el.open), true);
+    assert.equal(
+      await group().evaluate((el) => el.dataset.state === "open"),
+      true,
+    );
     assert.equal(
       await group().locator(".message-activity-title").count(),
       2,
@@ -207,7 +211,9 @@ try {
   // Wait for the actual turn result, not just a streamed answer preview.
   await by("send").waitFor();
   if (!baseline) {
-    await timeline().locator(".turn-work:not([open]) > summary").waitFor();
+    await timeline()
+      .locator(".turn-work[data-state=closed] > [data-ui=disclosure-trigger]")
+      .waitFor();
     await summary().getByText(/耗时/).waitFor();
     assert.equal(await progress().isVisible(), false);
     assert.equal(
@@ -241,7 +247,7 @@ try {
       true,
     );
     const tool = group().locator(".message-activity").first();
-    await tool.locator("summary").click();
+    await tool.locator("[data-ui=disclosure-trigger]").click();
     await tool.locator(".message-activity-body").waitFor();
     assert.match(await tool.innerText(), /review\.txt|denied\.txt/);
     await shot("04-expanded-verified-detail-narrow-dark");
@@ -261,7 +267,10 @@ try {
         .click();
     }
     await final().waitFor();
-    assert.equal(await group().evaluate((el) => el.open), false);
+    assert.equal(
+      await group().evaluate((el) => el.dataset.state === "open"),
+      false,
+    );
     await summary().getByText(/耗时/).waitFor();
     assert.equal(await timeline().locator(".turn-duration").count(), 0);
     await summary().click();
@@ -394,7 +403,10 @@ try {
       .locator(".turn-work-continuation .message-tool-name")
       .getByText("list_files", { exact: true })
       .waitFor();
-    assert.equal(await group().evaluate((el) => el.open), true);
+    assert.equal(
+      await group().evaluate((el) => el.dataset.state === "open"),
+      true,
+    );
   }
   assert.deepEqual(errors, []);
   assert.deepEqual(f.errors, []);

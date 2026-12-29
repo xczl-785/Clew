@@ -7,7 +7,8 @@ import React, {
 } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import "./rich.css";
+import { Button } from "./ui";
+import { Check, Copy } from "lucide-react";
 
 /** Never fall back to opening arbitrary URLs, embedded content, or URLs with userinfo. */
 export function webURL(raw: string | undefined): string | null {
@@ -40,7 +41,7 @@ export async function copyFromGesture(value: string): Promise<void> {
   }
   const focus = document.activeElement;
   const area = document.createElement("textarea");
-  area.className = "clip-proxy";
+  area.className = "clip-proxy fixed -left-[10000px] top-0";
   area.readOnly = true;
   area.value = value;
   document.body.append(area);
@@ -84,35 +85,27 @@ export function CopyText({
         ? "未能复制，可选中文字复制"
         : label;
   return (
-    <button
+    <Button
       type="button"
-      className={"copy-text" + (compact ? " compact" : "")}
+      variant="ghost"
+      size="sm"
+      className={
+        "copy-text h-auto gap-1 rounded-[4px] border-0 px-1 py-0.5 font-normal text-muted hover:text-primary focus-visible:bg-hover focus-visible:text-primary group-hover/source:opacity-100 group-focus-within/source:opacity-100" +
+        (compact ? " compact" : "")
+      }
       onClick={() => void copy()}
       title={hint}
       aria-label={hint}
       data-copy-state={state}
     >
-      <svg
-        width="14"
-        height="14"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        aria-hidden="true"
-      >
-        {state === "copied" ? (
-          <path d="m4 12 5 5 11-11" />
-        ) : (
-          <>
-            <rect x="8" y="8" width="12" height="12" rx="2" />
-            <path d="M15 5V4H4v11h1" />
-          </>
-        )}
-      </svg>
+      {state === "copied" ? (
+        <Check size={14} strokeWidth={1.6} aria-hidden="true" />
+      ) : (
+        <Copy size={14} strokeWidth={1.6} aria-hidden="true" />
+      )}
       {!compact && <span>{hint}</span>}
       {compact && state !== "idle" && <span role="status">{hint}</span>}
-    </button>
+    </Button>
   );
 }
 function WebLink({
@@ -124,10 +117,11 @@ function WebLink({
 }) {
   const [bad, error] = useState(false);
   return (
-    <span className="source-link">
-      <button
+    <span className="source-link group/source inline [&_.copy-text]:align-middle [&_.copy-text]:opacity-0 hover:[&_.copy-text]:opacity-100 focus-within:[&_.copy-text]:opacity-100 [@media(hover:none)]:[&_.copy-text]:opacity-100">
+      <Button
         type="button"
-        className="markdown-link"
+        variant="ghost"
+        className="markdown-link inline h-auto whitespace-normal rounded-none border-0 bg-transparent p-0 text-accent underline underline-offset-2 [font:inherit] hover:bg-transparent"
         title={url}
         onClick={() => {
           error(false);
@@ -135,7 +129,7 @@ function WebLink({
         }}
       >
         {children}
-      </button>
+      </Button>
       <CopyText text={url} label="复制链接地址" compact />
       {bad && <span role="status"> 无法打开，可复制地址。</span>}
     </span>
@@ -155,7 +149,9 @@ const renderers: Components = {
     );
   },
   img: ({ alt }) => (
-    <span className="markdown-alt">[图片{alt ? "：" + alt : ""}]</span>
+    <span className="markdown-alt text-muted">
+      [图片{alt ? "：" + alt : ""}]
+    </span>
   ),
   // No form controls or active task checkboxes from generated content.
   input: ({ checked }) => (
@@ -164,7 +160,7 @@ const renderers: Components = {
     </span>
   ),
   table: ({ children }) => (
-    <div className="markdown-table">
+    <div className="markdown-table max-w-full overflow-auto [&_table]:w-full [&_table]:border-collapse [&_:is(td,th)]:border [&_:is(td,th)]:border-solid [&_:is(td,th)]:border-subtle [&_:is(td,th)]:px-2 [&_:is(td,th)]:py-[3px] [&_:is(th,td)]:align-top [&_:is(th,td)]:[overflow-wrap:anywhere] [&_:is(th,td):first-child]:min-w-[min(10em,45vw)] [&_:is(th,td):first-child]:text-start [&_:is(code,.markdown-link)]:whitespace-normal [&_:is(code,.markdown-link)]:[overflow-wrap:anywhere]">
       <table>{children}</table>
     </div>
   ),
@@ -182,7 +178,7 @@ const renderers: Components = {
           .slice(0, 48)
       : "";
     return (
-      <section className="code-block">
+      <section className="code-block my-[0.55em] overflow-hidden rounded-[8px] border border-solid border-subtle bg-raised [&>header]:flex [&>header]:items-center [&>header]:justify-between [&>header]:border-b [&>header]:border-solid [&>header]:border-subtle [&>header]:px-2.5 [&>header]:py-1 [&>header]:font-mono [&>header]:text-xs [&>header]:text-muted [&>pre]:m-0 [&>pre]:rounded-none [&>pre]:border-0 [&>pre]:overflow-auto">
         <header>
           <span>{lang || "代码"}</span>
           <CopyText text={plain} label="复制所示代码" />
@@ -206,7 +202,7 @@ export const Rich = memo(function Rich({
   const [limit, show] = useState(16000);
   const page = useDeferredValue(text.slice(0, limit));
   return (
-    <div className="rich">
+    <div className="rich leading-[1.65] [overflow-wrap:anywhere] [&_p]:whitespace-pre-wrap [&_:is(p+p,h3+p,pre+p,p+pre,ul+p)]:mt-[0.75em] [&_ul]:my-[7px] [&_ul]:ps-[22px] [&_code:not(pre_code)]:rounded-[4px] [&_code:not(pre_code)]:bg-message [&_code:not(pre_code)]:px-1 [&_code:not(pre_code)]:py-0.5 [&_code:not(pre_code)]:text-[0.9em] [&_pre]:my-[9px] [&_pre]:max-w-full [&_pre]:overflow-auto [&_pre]:whitespace-pre [&_pre]:rounded-control [&_pre]:bg-message [&_pre]:px-3 [&_pre]:py-2.5 [&_pre]:text-xs [&_pre]:leading-[1.55] [&_blockquote]:my-[0.5em] [&_blockquote]:border-s-[3px] [&_blockquote]:border-solid [&_blockquote]:border-control [&_blockquote]:ps-2.5 [&_blockquote]:text-muted [&_:is(h1,h2,h3,h4)]:mt-[0.7em] [&_:is(h1,h2,h3,h4)]:mb-[0.25em] [&_:is(h1,h2,h3,h4)]:text-[1.08em] [.transcript_&]:text-base [.transcript_&]:leading-[22px] [.transcript_&_:is(h1,h2,h3,h4)]:text-lg [.transcript_&_:is(h1,h2,h3,h4)]:font-semibold [.process_&]:text-sm [.process_&]:leading-[21px] [.assistant_&_:is(h1,h2,h3,h4)]:mt-[1.2em] [.assistant_&_:is(h1,h2,h3,h4)]:mb-[0.5em] [.assistant_&>:first-child]:mt-0 [.assistant_&_:is(ul,ol)]:my-[0.65em] [.assistant_&_:is(ul,ol)]:ps-[1.4em] [.assistant_&_li+li]:mt-[0.3em]">
       <Markdown
         remarkPlugins={plugins}
         skipHtml

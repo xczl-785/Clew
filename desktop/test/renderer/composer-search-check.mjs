@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
+import { rendererStyles } from "../../scripts/renderer-styles.mjs";
 
 const executablePath = process.env.CHROME_BIN;
 assert(executablePath, "Set CHROME_BIN to an isolated-use Chrome/Chromium");
@@ -12,6 +13,7 @@ const { outputFiles } = await build({
     loader: "tsx",
     contents: `
       import React, { useRef, useState } from "react";
+      import "./styles/index.css";
       import { createRoot } from "react-dom/client";
       import { InlineSkills } from "./InlineSkills";
       import { InlineReferences } from "./Extensions";
@@ -60,6 +62,7 @@ const { outputFiles } = await build({
   write: false,
   bundle: true,
   jsx: "automatic",
+  plugins: [rendererStyles()],
 });
 
 const browser = await chromium.launch({

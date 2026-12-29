@@ -17,7 +17,10 @@ try {
     viewport: { width: 1180, height: 800 },
   });
   page.setDefaultTimeout(7000);
-  page.on("pageerror", (e) => errors.push(e.message));
+  page.on(
+    "pageerror",
+    (e) => (console.error("PAGEERROR", e.message), errors.push(e.message)),
+  );
   await page.addInitScript(() => {
     const project = {
       id: "fixture",
@@ -90,6 +93,8 @@ try {
         });
       },
       onBeforeClose: () => () => {},
+      onBrowserPreview: () => () => {},
+      peerInbox: async () => ({ items: [], hasMore: false }),
       onFrame: (f) => {
         receiver = f;
         return () => {};
@@ -325,6 +330,10 @@ try {
   await emit("turn_completed", { turn: 3 });
   await emit("turn_result", { turn: 3, outcome: "completed" });
   await page.waitForFunction(() => window.commandClaims === 1);
+  await page
+    .getByLabel("你", { exact: true })
+    .getByText("User queued work first", { exact: true })
+    .waitFor();
   assert.equal(
     await page.getByLabel("你", { exact: true }).count(),
     2,

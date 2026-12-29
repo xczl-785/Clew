@@ -207,7 +207,7 @@ test("transcript progress is unboxed prose; real command details remain a single
     />,
   );
   assert.match(progress, /message process/);
-  assert.doesNotMatch(progress, /<details|工作过程/);
+  assert.doesNotMatch(progress, /data-ui="disclosure-trigger"|工作过程/);
   const tool = renderToStaticMarkup(
     <Message
       transcript
@@ -225,13 +225,13 @@ test("transcript progress is unboxed prose; real command details remain a single
   );
   assert.match(tool, /运行命令/);
   const summary = tool.slice(
-    tool.indexOf("<summary"),
-    tool.indexOf("</summary>"),
+    tool.indexOf("<button"),
+    tool.indexOf("</button>"),
   );
   assert.doesNotMatch(summary, /git status --short/);
   assert.match(tool, /git status --short/);
   assert.match(tool, /run_command/);
-  assert.equal((tool.match(/<details/g) || []).length, 1);
+  assert.equal((tool.match(/data-ui="disclosure-trigger"/g) || []).length, 1);
 });
 
 test("real active work is expanded; completed work is folded with final and user steer outside", () => {
@@ -262,22 +262,26 @@ test("real active work is expanded; completed work is folded with final and user
     <ActivityRows items={items} activeTurnKey="s:1" render={render} />,
   );
   assert.equal(
-    (active.match(/class="turn-work" data-active="true" open=""/g) || [])
-      .length,
-    2,
+    (
+      active.match(
+        /<div data-state="open"[^>]*class="turn-work\b[^>]*data-active="true"/g,
+      ) || []
+    ).length,
+    1,
   );
+  assert.match(active, /class="turn-work-continuation\b[^"]*\bblock\b/);
   const complete = renderToStaticMarkup(
     <ActivityRows items={items} render={render} />,
   );
-  assert.doesNotMatch(complete, / open=/);
+  assert.doesNotMatch(complete, /data-state="open"/);
   assert.equal((complete.match(/耗时 1 分 1 秒/g) || []).length, 1);
   assert.match(
     complete,
-    /<\/details><div><article aria-label="你" class="message user">/,
+    /<\/div><div><article aria-label="你" class="message\b[^"]*\buser\b[^"]*">/,
   );
   assert.match(
     complete,
-    /<\/details><div><article aria-label="Clew" class="message assistant">/,
+    /<\/div><div><article aria-label="Clew" class="message\b[^"]*\bassistant\b[^"]*">/,
   );
   assert.match(complete, /<strong>Done<\/strong>/);
 });

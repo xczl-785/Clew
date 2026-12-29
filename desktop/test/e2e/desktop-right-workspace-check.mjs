@@ -444,8 +444,8 @@ try {
   // New unrelated worktree edit must appear in workspace changes, never in recorded turn report.
   const after = "A later worktree-only edit.\n";
   await writeFile(repo("review.txt"), after);
-  const call = page.locator(".timeline details.message-activity").first();
-  await call.locator("summary").click();
+  const call = page.locator(".timeline .message-activity").first();
+  await call.locator("[data-ui=disclosure-trigger]").click();
   await by("open-turn-workspace").click();
   await active("本轮改动").waitFor();
   const report = panel().getByLabel("本轮差异文本", { exact: true });
@@ -513,9 +513,9 @@ try {
     .click();
   await by("archived-readonly").waitFor();
   const savedCall = page
-    .locator('.timeline details.message-activity[data-tool-state="success"]')
+    .locator('.timeline .message-activity[data-tool-state="success"]')
     .first();
-  await savedCall.locator("summary").click();
+  await savedCall.locator("[data-ui=disclosure-trigger]").click();
   await savedCall.getByLabel("审批结果", { exact: true }).waitFor();
   await savedCall.getByTestId("open-turn-workspace").click();
   await active("本轮改动").waitFor();

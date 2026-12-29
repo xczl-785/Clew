@@ -70,6 +70,10 @@ try {
       projects: async () => [project],
       readUI: async () => ({ theme: "light", drafts: {} }),
       saveUI: async () => {},
+      onBrowserPreview: () => () => {},
+      peerInbox: async () => ({ items: [], hasMore: false }),
+      messageActions: async () => [],
+      fileCandidates: async () => ({ status: "empty", items: [] }),
       onBeforeClose: () => () => {},
       onFrame: (f) => {
         receiver = f;
@@ -89,10 +93,11 @@ try {
         id: "fixture-session",
         projectId: "fixture",
       }),
-      send: async () => {
+      send: async (_id, text, _skills, _scope, inputId) => {
         window.activityFixture.emit("turn_started");
         window.activityFixture.emit("input_recorded", {
-          content: "Inspect fixture",
+          content: text,
+          input_id: inputId,
         });
       },
       steer: async (sid, turn, text, _skills, inputId) => {
@@ -178,6 +183,7 @@ try {
   );
   await by("composer-input").fill("Inspect fixture");
   await by("send").click();
+
   await page
     .getByLabel("你", { exact: true })
     .getByText("Inspect fixture", { exact: true })
@@ -189,11 +195,20 @@ try {
   const tool = page
     .locator(".message-activity")
     .filter({ hasText: "apply_patch" });
-  await tool.locator("summary").getByText("已排队", { exact: true }).waitFor();
+  await tool
+    .locator("[data-ui=disclosure-trigger]")
+    .getByText("已排队", { exact: true })
+    .waitFor();
   await emit("tool_review", { mode: "auto" });
-  await tool.locator("summary").getByText("审查中", { exact: true }).waitFor();
+  await tool
+    .locator("[data-ui=disclosure-trigger]")
+    .getByText("审查中", { exact: true })
+    .waitFor();
   await emit("tool_started");
-  await tool.locator("summary").getByText("执行中", { exact: true }).waitFor();
+  await tool
+    .locator("[data-ui=disclosure-trigger]")
+    .getByText("执行中", { exact: true })
+    .waitFor();
   await emit("tool_output", {
     content: JSON.stringify({
       operation: "apply_patch",
@@ -216,7 +231,7 @@ try {
       rationale: "Bounded fixture edit",
     },
   });
-  await tool.locator("summary").click();
+  await tool.locator("[data-ui=disclosure-trigger]").click();
   await tool.getByText("本轮净差异", { exact: true }).waitFor();
   await tool.getByText("差异不可用", { exact: true }).waitFor();
   assert.equal(
@@ -239,20 +254,31 @@ try {
     content: "PRIVATE_OUTPUT_MARKER",
     is_error: false,
   });
-  const work = page.locator("details.turn-work").last();
+  const work = page.locator(".turn-work").last();
   const workScope = work.locator("..");
   await workScope.locator(".message.process").waitFor();
-  assert.equal(await work.evaluate((el) => el.open), true);
-  assert.equal(await workScope.locator(".message.process details").count(), 0);
+  assert.equal(await work.evaluate((el) => el.dataset.state === "open"), true);
   assert.equal(
     await workScope
-      .locator(".message-activity > summary")
+      .locator(".message.process [data-ui=disclosure-trigger]")
+      .count(),
+    0,
+  );
+  assert.equal(
+    await workScope
+      .locator(".message-activity > [data-ui=disclosure-trigger]")
       .filter({ hasText: "read_file" })
       .innerText()
       .then((text) => /PRIVATE_ARGUMENT|PRIVATE_OUTPUT/.test(text)),
     false,
   );
-  await emit("model_retry_scheduled", { failed_attempt: 1, delay_millis: 500 });
+  await emit("model_requested", { step: 3 });
+  await emit("model_retry_scheduled", {
+    step: 3,
+    failed_attempt: 1,
+    delay_millis: 500,
+  });
+  await by("composer-input").focus();
   await page.getByText(/准备重试/).waitFor();
   await emit("assistant_committed", { content: "Fixture complete." });
   await emit("turn_completed");
@@ -260,7 +286,7 @@ try {
   await page.getByText("耗时 1 分 1 秒").waitFor();
   await page.waitForTimeout(120);
   assert.equal(
-    await work.evaluate((el) => el.open),
+    await work.evaluate((el) => el.dataset.state === "open"),
     false,
     "completed work auto-folds, final remains outside",
   );
@@ -272,7 +298,7 @@ try {
   await by("thread-find-input").fill("read_file");
   await page.waitForTimeout(180);
   assert.equal(
-    await work.evaluate((el) => el.open),
+    await work.evaluate((el) => el.dataset.state === "open"),
     true,
     "Find reveals an already-rendered folded tool title",
   );
@@ -289,19 +315,22 @@ try {
     content: "Second progress",
   });
   await page.getByText("Second progress", { exact: true }).waitFor();
-  const manual = page.locator("details.turn-work").last();
-  await manual.locator(":scope > summary").click();
-  assert.equal(await manual.evaluate((el) => el.open), false);
+  const manual = page.locator(".turn-work").last();
+  await manual.locator(":scope > [data-ui=disclosure-trigger]").click();
+  assert.equal(
+    await manual.evaluate((el) => el.dataset.state === "open"),
+    false,
+  );
   await emit("assistant_process_committed", {
     turn: 2,
     content: "More progress",
   });
   assert.equal(
-    await manual.evaluate((el) => el.open),
+    await manual.evaluate((el) => el.dataset.state === "open"),
     false,
     "live events do not undo explicit folding",
   );
-  await manual.locator(":scope > summary").click();
+  await manual.locator(":scope > [data-ui=disclosure-trigger]").click();
   await by("composer-input").focus();
   await emit("assistant_committed", { turn: 2, content: "Second complete." });
   await emit("turn_result", {
@@ -312,13 +341,13 @@ try {
   await page.getByText("Second complete.", { exact: true }).waitFor();
   await page.waitForTimeout(100);
   assert.equal(
-    await manual.evaluate((el) => el.open),
+    await manual.evaluate((el) => el.dataset.state === "open"),
     true,
     "explicit expansion survives completion",
   );
 
   // Tool-less success uses only the runtime's recorded duration, once above the answer.
-  const beforeToollessGroups = await page.locator("details.turn-work").count();
+  const beforeToollessGroups = await page.locator(".turn-work").count();
   await emit("turn_started", { turn: 3 });
   await emit("input_recorded", { turn: 3, content: "Answer without tools" });
   await emit("assistant_committed", {
@@ -331,18 +360,13 @@ try {
     elapsed_ms: 23000,
   });
   await page.getByText("Toolless fixture answer.", { exact: true }).waitFor();
-  assert.equal(
-    await page.locator("details.turn-work").count(),
-    beforeToollessGroups,
-  );
+  assert.equal(await page.locator(".turn-work").count(), beforeToollessGroups);
   assert.equal(await page.getByText("耗时 23 秒", { exact: true }).count(), 1);
   const toollessDuration = page
     .locator(".turn-duration")
     .filter({ hasText: "耗时 23 秒" });
   assert.equal(
-    await toollessDuration.evaluate(
-      (el) => el.closest("details.turn-work") === null,
-    ),
+    await toollessDuration.evaluate((el) => el.closest(".turn-work") === null),
     true,
   );
 
@@ -438,20 +462,22 @@ try {
     .filter({ hasText: "VISIBLE_MIDTURN_FOLLOWUP" });
   assert.equal(await followup.isVisible(), true);
   assert.equal(
-    await followup.evaluate((el) => el.closest("details.turn-work") === null),
+    await followup.evaluate((el) => el.closest(".turn-work") === null),
     true,
   );
-  const segments = page.locator("details.turn-work");
+  const segments = page.locator(".turn-work");
   assert.equal(await segments.count(), beforeToollessGroups + 1);
   assert.equal(
-    await segments.nth(beforeToollessGroups).evaluate((el) => el.open),
+    await segments
+      .nth(beforeToollessGroups)
+      .evaluate((el) => el.dataset.state === "open"),
     false,
   );
   const following = page.getByText("After follow-up progress", { exact: true });
   assert.equal(await following.isVisible(), false);
   await segments
     .nth(beforeToollessGroups)
-    .locator(":scope > summary")
+    .locator(":scope > [data-ui=disclosure-trigger]")
     .press("Enter");
   await following.waitFor();
   assert(
@@ -484,7 +510,7 @@ try {
   const failed = page.locator('.turn-status[data-state="failed"]');
   await failed.waitFor();
   assert.equal(
-    await failed.evaluate((el) => el.closest("details.turn-work") === null),
+    await failed.evaluate((el) => el.closest(".turn-work") === null),
     true,
   );
   assert.match(await failed.innerText(), /未能连接模型服务|等待超时/);
@@ -506,7 +532,7 @@ try {
   const stopped = page.locator('.turn-status[data-state="stopped"]');
   await stopped.waitFor();
   assert.equal(
-    await stopped.evaluate((el) => el.closest("details.turn-work") === null),
+    await stopped.evaluate((el) => el.closest(".turn-work") === null),
     true,
   );
   assert.equal(await stopped.innerText(), "已停止");
@@ -523,7 +549,9 @@ try {
   await dialog.getByText("Committed progress", { exact: true }).waitFor();
   await page.evaluate(() => window.activityFixture.done());
   await dialog.getByText("Finished fixture audit", { exact: true }).waitFor();
-  await dialog.locator(".message-activity summary").click();
+  await dialog
+    .locator(".message-activity [data-ui=disclosure-trigger]")
+    .click();
   await dialog.getByText("调用参数", { exact: true }).waitFor();
   const out = process.env.CLEW_RENDERER_OUTPUT;
   if (out) {

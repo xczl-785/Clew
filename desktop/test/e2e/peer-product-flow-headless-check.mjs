@@ -690,7 +690,7 @@ try {
     .filter({ hasText: "QA_TARGET_FIRST" })
     .waitFor();
   const midCounts = await page
-    .locator(".turn-work > summary > small")
+    .locator(".turn-work > [data-ui=disclosure-trigger] > small")
     .allTextContents();
   check(
     "one tool action while final sample pending",

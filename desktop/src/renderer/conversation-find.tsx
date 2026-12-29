@@ -5,7 +5,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { Icon } from "./parts";
+
 import {
   FIND_ROW,
   findWorkOwner,
@@ -16,7 +16,8 @@ import {
   scanConversation,
   type VisibleHit,
 } from "./conversation-find-model";
-import "./conversation-find.css";
+import { Search, ChevronUp, ChevronDown, X } from "lucide-react";
+import { Input, IconButton } from "./ui";
 import { useExecutionText } from "./execution-copy";
 import { useI18n } from "./i18n";
 
@@ -25,7 +26,18 @@ type ScrollArea = { current: HTMLDivElement | null };
 
 export function scrollToFindHit(timeline: HTMLDivElement, hit: VisibleHit) {
   const owner = findWorkOwner(hit.row);
-  if (owner) owner.open = true;
+  if (owner?.dataset.state === "closed") {
+    owner
+      .querySelector<HTMLButtonElement>(
+        ':scope > [data-ui="disclosure-trigger"]',
+      )
+      ?.click();
+    requestAnimationFrame(() => {
+      if (hit.row.isConnected && owner.dataset.state === "open")
+        scrollToFindHit(timeline, hit);
+    });
+    return;
+  }
   const block = hit.range.startContainer.parentElement?.closest(
     "pre,.markdown-table",
   );
@@ -170,7 +182,7 @@ export function useConversationFind(
         const el = target instanceof Element ? target : target.parentElement;
         const row = el?.closest<HTMLElement>(FIND_ROW);
         if (row) rows.delete(row);
-        else if (el instanceof HTMLElement && el.matches("details.turn-work"))
+        else if (el instanceof HTMLElement && el.matches(".turn-work"))
           for (const child of (
             el.closest(".turn-work-scope") ?? el
           ).querySelectorAll<HTMLElement>(FIND_ROW))
@@ -183,7 +195,7 @@ export function useConversationFind(
       childList: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ["open"],
+      attributeFilter: ["open", "data-state"],
     });
     return () => {
       observer.disconnect();
@@ -242,7 +254,7 @@ export function ConversationFindBar({
   const hasQuery = !!normalizeFind(find.query);
   return (
     <section
-      className="thread-find"
+      className="thread-find shrink-0 border-b border-solid border-subtle bg-raised px-[15px] pt-2 pb-1.5 max-[750px]:px-2.5 max-[750px]:pt-[5px] max-[750px]:pb-[3px]"
       id="thread-find-bar"
       aria-label={tx("在当前对话查找")}
       onKeyDown={(event) => {
@@ -255,10 +267,11 @@ export function ConversationFindBar({
         }
       }}
     >
-      <div className="thread-find-top">
-        <label>
-          <Icon n="search" size={15} />
-          <input
+      <div className="thread-find-top mx-auto flex w-full max-w-[710px] items-center gap-[5px] max-[750px]:gap-1">
+        <label className="flex min-w-[65px] flex-1 items-center gap-1.5 rounded-control border border-solid border-control bg-canvas px-2 py-[3px] text-muted focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-focus">
+          <Search size={15} aria-hidden="true" />
+          <Input
+            className="h-auto border-0 bg-canvas p-0 text-sm outline-none focus-visible:ring-0 focus-visible:outline-none"
             ref={find.input}
             data-testid="thread-find-input"
             aria-label={tx("查找当前对话")}
@@ -285,7 +298,7 @@ export function ConversationFindBar({
           data-testid="thread-find-count"
           aria-live="polite"
           aria-atomic="true"
-          className="thread-find-count"
+          className="thread-find-count min-w-[47px] whitespace-nowrap text-center text-xs tabular-nums text-muted"
         >
           {!hasQuery
             ? ""
@@ -297,47 +310,50 @@ export function ConversationFindBar({
                 )
               : tx("无匹配")}
         </output>
-        <button
+        <IconButton
           type="button"
-          className="ib thread-find-up"
+          className="ib thread-find-up h-7 w-7 max-[750px]:h-[26px] max-[750px]:w-6"
           aria-label={tx("上一条匹配")}
           title={tx("上一条匹配（Shift + Enter）")}
           data-testid="thread-find-prev"
           disabled={!find.keys.length}
           onClick={() => find.step(-1)}
         >
-          <Icon n="down" size={15} />
-        </button>
-        <button
+          <ChevronUp size={15} aria-hidden="true" />
+        </IconButton>
+        <IconButton
           type="button"
-          className="ib"
+          className="ib h-7 w-7 max-[750px]:h-[26px] max-[750px]:w-6"
           aria-label={tx("下一条匹配")}
           title={tx("下一条匹配（Enter）")}
           data-testid="thread-find-next"
           disabled={!find.keys.length}
           onClick={() => find.step(1)}
         >
-          <Icon n="down" size={15} />
-        </button>
-        <button
+          <ChevronDown size={15} aria-hidden="true" />
+        </IconButton>
+        <IconButton
           type="button"
-          className="ib"
+          className="ib h-7 w-7 max-[750px]:h-[26px] max-[750px]:w-6"
           data-testid="thread-find-close"
           aria-label={tx("关闭当前对话查找")}
           title={tx("关闭（Esc）")}
           onClick={find.close}
         >
-          <Icon n="close" size={15} />
-        </button>
+          <X size={15} aria-hidden="true" />
+        </IconButton>
       </div>
-      <div className="thread-find-foot">
-        <span data-testid="thread-find-scope">
+      <div className="thread-find-foot mx-auto flex min-h-[23px] w-full max-w-[710px] flex-wrap items-center gap-[5px] text-[11px] text-muted max-[750px]:leading-[1.3]">
+        <span
+          className="flex-1 max-[750px]:min-w-[138px]"
+          data-testid="thread-find-scope"
+        >
           {tx("仅搜当前已显示内容；工具只搜标题。")}
         </span>
         {older && (
           <button
             type="button"
-            className="link"
+            className="link whitespace-nowrap text-[11px] text-muted hover:text-primary"
             data-testid="thread-find-load-more"
             disabled={historyBusy}
             onClick={() => {
@@ -350,7 +366,7 @@ export function ConversationFindBar({
         )}
         <button
           type="button"
-          className="link"
+          className="link whitespace-nowrap text-[11px] text-muted hover:text-primary"
           data-testid="thread-jump-latest"
           onClick={latest}
         >

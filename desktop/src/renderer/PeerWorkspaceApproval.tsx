@@ -1,6 +1,7 @@
 import { windowsPathSpelling } from "../path-spelling";
 import { useState } from "react";
 import { useI18n } from "./i18n";
+import { Button } from "./ui";
 import { ApprovalCard } from "./parts";
 import { scopePathDisplay } from "./approval";
 export function PeerWorkspaceApproval({
@@ -47,29 +48,29 @@ export function PeerWorkspaceApproval({
       busy={busy}
       actions={
         <>
-          <button
+          <Button
             type="button"
             disabled={busy}
             onClick={() => void choose(true)}
           >
             {t("登记并创建", "Register and create", "登記並建立")}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             disabled={busy}
             onClick={() => void choose(false)}
           >
             {t("拒绝", "Deny", "拒絕")}
-          </button>
+          </Button>
         </>
       }
     >
-      <p className="approval-tool">
+      <p className="approval-tool my-2 break-words text-sm text-primary">
         <code dir="ltr">
           {scopePathDisplay(windowsPathSpelling(request.repo))}
         </code>
       </p>
-      <p className="approval-reason">
+      <p className="approval-reason my-2 text-sm leading-relaxed text-muted">
         {t(
           "该目录尚未登记。批准会将它加入桌面工作区；新会话仍遵守自身规则和权限，不继承本会话授权。",
           "This folder is not registered. Approval adds it to Desktop workspaces. The new thread keeps its own rules and permissions, without inheriting this thread's grants.",

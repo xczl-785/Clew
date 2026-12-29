@@ -9,7 +9,8 @@ import {
 import type { Item } from "./session";
 import { projectTurnWork, elapsedLabel } from "./activity";
 import { useI18n } from "./i18n";
-import "./activity.css";
+import { ChevronRight } from "lucide-react";
+import { Disclosure, DisclosureTrigger, DisclosureContent, cn } from "./ui";
 
 export function ActivityRows({
   items,
@@ -75,10 +76,21 @@ function WorkGroup({
 }) {
   const t = useI18n();
   const scope = useRef<HTMLDivElement>(null);
-  const ref = useRef<HTMLDetailsElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
   const manual = useRef<boolean | null>(null);
   const [open, setOpen] = useState(active);
   const id = useId();
+  const pendingAnchor = useRef<{
+    timeline: HTMLElement;
+    height: number;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const anchor = pendingAnchor.current;
+    if (anchor && scope.current) {
+      anchor.timeline.scrollTop += scope.current.offsetHeight - anchor.height;
+      pendingAnchor.current = null;
+    }
+  }, [open]);
 
   useLayoutEffect(() => {
     const box = ref.current;
@@ -111,9 +123,8 @@ function WorkGroup({
     }
     const above = !!area && wrapper.getBoundingClientRect().bottom <= area.top;
     const priorHeight = wrapper.offsetHeight;
-    box.open = active;
     if (timeline && above)
-      timeline.scrollTop += wrapper.offsetHeight - priorHeight;
+      pendingAnchor.current = { timeline, height: priorHeight };
     setOpen(active);
   }, [active, open]);
 
@@ -126,21 +137,15 @@ function WorkGroup({
     <>
       <span>{label}</span>
       {collapsible && (
-        <svg
-          className="turn-work-chevron"
-          width="12"
-          height="12"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.6"
+        <ChevronRight
+          className="turn-work-chevron shrink-0 group-data-[state=open]:rotate-90"
+          size={12}
+          strokeWidth={1.6}
           aria-hidden="true"
-        >
-          <path d="m9 5 7 7-7 7" />
-        </svg>
+        />
       )}
       {count > 0 && (
-        <small>
+        <small className="mx-[3px] whitespace-nowrap text-[11px] font-normal">
           {t(
             `${count} 项操作`,
             `${count} ${count === 1 ? "operation" : "operations"}`,
@@ -148,53 +153,56 @@ function WorkGroup({
           )}
         </small>
       )}
-      <span className="turn-work-rule" aria-hidden="true" />
+      <span
+        className="turn-work-rule ms-1 h-px min-w-3 flex-1 bg-workbench-rule"
+        aria-hidden="true"
+      />
     </>
   );
   return (
     <div ref={scope} className="turn-work-scope">
       {collapsible ? (
-        <details
+        <Disclosure
           ref={ref}
-          className="turn-work"
+          className="turn-work my-3 min-w-0 [.transcript_&]:mt-[18px] [.transcript_&]:mb-4"
           data-active={active ? "true" : undefined}
           open={open}
-          onToggle={(event) => {
-            const next = event.currentTarget.open;
-            if (next !== open) {
-              manual.current = next;
-              setOpen(next);
-            }
+          onOpenChange={(next) => {
+            manual.current = next;
+            setOpen(next);
           }}
         >
-          <summary
+          <DisclosureTrigger
+            asChild
+            className="flex min-h-[30px] w-full items-center gap-[7px] border-0 bg-transparent p-0 py-1 text-xs font-normal leading-[18px] text-muted hover:bg-transparent hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-workbench-focus"
             aria-controls={[
               ...(initialContent ? [id + "-first"] : []),
               ...tail.flatMap((g, i) => (g.collapsible ? [id + "-" + i] : [])),
             ].join(" ")}
-            onClick={(event) => {
-              event.preventDefault();
-              manual.current = !open;
-              setOpen(!open);
-            }}
           >
-            {title}
-          </summary>
+            <button type="button">{title}</button>
+          </DisclosureTrigger>
           {initialContent && (
-            <div id={id + "-first"} className="turn-work-content">
+            <DisclosureContent
+              forceMount
+              id={id + "-first"}
+              className="turn-work-content min-w-0 border-0 p-0 data-[state=closed]:hidden"
+            >
               {initialContent}
-            </div>
+            </DisclosureContent>
           )}
-        </details>
+        </Disclosure>
       ) : active || elapsedMs !== undefined ? (
-        <div className="turn-work-static">{title}</div>
+        <div className="turn-work-static mt-[18px] mb-4 flex min-h-[30px] items-center gap-[7px] py-1 text-xs leading-[18px] text-muted">
+          {title}
+        </div>
       ) : null}
       {tail.map((group, i) =>
         group.collapsible ? (
           <div
             key={group.id}
             id={id + "-" + i}
-            className="turn-work-continuation"
+            className={cn("turn-work-continuation", open ? "block" : "hidden")}
           >
             {group.children}
           </div>

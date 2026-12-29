@@ -1,16 +1,9 @@
-import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-} from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useId, useRef, useState } from "react";
+import { MessageSquareText } from "lucide-react";
+import { Button, Popover, PopoverTrigger, PopoverContent } from "./ui";
 import { useI18n, useLanguage } from "./i18n";
 import { Rich } from "./rich";
 import type { DecodedBrowserAnnotations } from "./browser-annotation-delivery";
-import "./sent-browser-annotations.css";
 
 /** A read-only projection of actual user text. Image rendering stays with HistoryImages. */
 export function SentBrowserAnnotations({
@@ -22,10 +15,8 @@ export function SentBrowserAnnotations({
   const { locale } = useLanguage();
   const id = useId();
   const anchor = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [open, setOpen] = useState(false);
-  const [geometry, setGeometry] = useState<CSSProperties>();
   const keep = () => {
     clearTimeout(timer.current);
     setOpen(true);
@@ -35,88 +26,49 @@ export function SentBrowserAnnotations({
     timer.current = setTimeout(() => setOpen(false), 150);
   };
   useEffect(() => () => clearTimeout(timer.current), []);
-  useLayoutEffect(() => {
-    if (!open) return;
-    const place = () => {
-      const target = anchor.current,
-        card = panel.current;
-      if (!target || !card) return;
-      const rect = target.getBoundingClientRect(),
-        width = Math.min(280, innerWidth - 16),
-        height = Math.min(card.scrollHeight + 2, 340, innerHeight - 16);
-      const top =
-        rect.top >= height + 16 ? rect.top - height - 8 : rect.bottom + 8;
-      setGeometry({
-        position: "fixed",
-        width,
-        left: Math.max(8, Math.min(rect.left, innerWidth - width - 8)),
-        top: Math.max(8, Math.min(top, innerHeight - height - 8)),
-        maxHeight: Math.min(340, innerHeight - 16),
-      });
-    };
-    place();
-    window.addEventListener("resize", place);
-    window.addEventListener("scroll", place, true);
-    return () => {
-      window.removeEventListener("resize", place);
-      window.removeEventListener("scroll", place, true);
-    };
-  }, [open, value]);
   const count = value.annotations.length;
   return (
-    <>
+    <Popover open={open} onOpenChange={setOpen}>
       {!!value.text && (
-        <div className="sent-browser-annotation-text">
+        <div className="sent-browser-annotation-text mb-2 rounded-[18px] bg-message px-4 py-2.5">
           <Rich text={value.text} />
         </div>
       )}
       <div
-        className="sent-browser-annotation-entry"
+        className="sent-browser-annotation-entry flex justify-end"
         onMouseEnter={keep}
         onMouseLeave={leave}
       >
-        <button
-          ref={anchor}
-          type="button"
-          className="sent-browser-annotation-chip"
-          aria-expanded={open}
-          aria-controls={open ? id : undefined}
-          onFocus={keep}
-          onBlur={leave}
-          onClick={() => setOpen(!open)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              clearTimeout(timer.current);
-              setOpen(false);
-            }
-          }}
-        >
-          <svg
-            aria-hidden="true"
-            width="13"
-            height="13"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
+        <PopoverTrigger asChild>
+          <Button
+            ref={anchor}
+            type="button"
+            className="sent-browser-annotation-chip min-h-8 gap-[5px] rounded-full border border-subtle bg-raised px-2.5 py-[5px] text-xs leading-5"
+            aria-expanded={open}
+            aria-controls={open ? id : undefined}
+            onFocus={keep}
+            onBlur={leave}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                clearTimeout(timer.current);
+                setOpen(false);
+              }
+            }}
           >
-            <path d="M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H8l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z" />
-            <path d="M5 5.5h6M5 8h4" />
-          </svg>
-          {t(
-            `${count} 条注释`,
-            `${count} annotation${count === 1 ? "" : "s"}`,
-            `${count} 條註解`,
-          )}
-        </button>
+            <MessageSquareText aria-hidden="true" size={13} />
+            {t(
+              `${count} 条注释`,
+              `${count} annotation${count === 1 ? "" : "s"}`,
+              `${count} 條註解`,
+            )}
+          </Button>
+        </PopoverTrigger>
       </div>
       {value.submittedAt && (
         <time
-          className="sent-browser-annotation-time"
+          className="sent-browser-annotation-time mt-[7px] block text-end text-[11px] leading-4 text-muted"
           dateTime={value.submittedAt}
           title={t("提交时间", "Submission time", "提交時間")}
         >
@@ -126,36 +78,30 @@ export function SentBrowserAnnotations({
           })}
         </time>
       )}
-      {open &&
-        createPortal(
-          <div
-            ref={panel}
-            id={id}
-            role="region"
-            aria-label={t("批注内容", "Annotation details", "註解內容")}
-            className="sent-browser-annotation-popover"
-            style={
-              geometry ?? {
-                position: "fixed",
-                visibility: "hidden",
-                width: 280,
-              }
-            }
-            onMouseEnter={keep}
-            onMouseLeave={leave}
-          >
-            {value.annotations.map((note) => (
-              <article key={note.number}>
-                <div className="sent-browser-annotation-meta">
-                  <code>{note.anchor.tag}</code>
-                  <span>{note.anchor.text}</span>
-                </div>
-                <p>{note.note}</p>
-              </article>
-            ))}
-          </div>,
-          document.body,
-        )}
-    </>
+      <PopoverContent
+        align="end"
+        side="top"
+        sideOffset={8}
+        collisionPadding={8}
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        onCloseAutoFocus={(e) => e.preventDefault()}
+        id={id}
+        role="region"
+        aria-label={t("批注内容", "Annotation details", "註解內容")}
+        className="sent-browser-annotation-popover max-h-[min(340px,calc(100dvh-16px))] w-[min(280px,calc(100vw-16px))] overflow-y-auto overscroll-contain rounded-2xl bg-raised px-3 py-0 text-primary [scrollbar-width:thin] [&_article]:py-3 [&_article+article]:border-t [&_article+article]:border-subtle [&_p]:mt-1.5 [&_p]:mb-0 [&_p]:text-sm [&_p]:leading-5 [&_p]:whitespace-pre-wrap [&_p]:wrap-anywhere"
+        onMouseEnter={keep}
+        onMouseLeave={leave}
+      >
+        {value.annotations.map((note) => (
+          <article key={note.number}>
+            <div className="sent-browser-annotation-meta flex min-w-0 items-center gap-1.5 text-[11px] leading-4 text-muted [&_code]:shrink-0 [&_code]:rounded [&_code]:bg-hover [&_code]:px-[5px] [&_code]:text-[10px] [&_span]:truncate">
+              <code>{note.anchor.tag}</code>
+              <span>{note.anchor.text}</span>
+            </div>
+            <p>{note.note}</p>
+          </article>
+        ))}
+      </PopoverContent>
+    </Popover>
   );
 }

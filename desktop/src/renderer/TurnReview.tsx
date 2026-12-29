@@ -39,7 +39,7 @@ export function turnReview(
 export function StaticTurnDiff({ report }: { report: TurnReview }) {
   const t = useI18n();
   return (
-    <div className="right-turn-diff">
+    <div className="right-turn-diff grid gap-3 p-3.5 [&_header]:grid [&_header]:gap-1 [&_small]:text-muted [&_p]:text-muted [&_pre]:m-0 [&_pre]:max-w-full [&_pre]:overflow-auto [&_pre]:border [&_pre]:border-workbench-rule [&_pre]:bg-workbench-review [&_pre]:p-2.5 [&_pre]:font-mono [&_pre]:text-xs [&_pre]:leading-[1.6]">
       <header>
         <strong>{t("本轮净差异", "Turn diff", "本輪淨差異")}</strong>
         <small>

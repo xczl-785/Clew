@@ -1,3 +1,11 @@
+import { ChevronRight, Reply, Terminal, Layers } from "lucide-react";
+import {
+  Button,
+  Disclosure,
+  DisclosureTrigger,
+  DisclosureContent,
+  cn,
+} from "./ui";
 import type { PeerLink } from "./peer-transcript";
 import { windowsPathSpelling } from "../path-spelling";
 import { tr, useI18n } from "./i18n";
@@ -390,28 +398,38 @@ function SubagentFeedback({
           : undefined;
   const markdown = item.feedback === "completed" || item.feedback === "message";
   return (
-    <details
-      className="activity subagent-feedback"
+    <Disclosure
+      className="activity subagent-feedback my-[7px] text-xs text-muted"
       data-testid="subagent-feedback"
       data-feedback={item.feedback || undefined}
-      onToggle={(e) => setOpen(e.currentTarget.open)}
+      open={open}
+      onOpenChange={setOpen}
     >
-      <summary>
-        <Icon n="reply" size={14} />
-        <span>
-          {transcript
-            ? t("子代理消息", "Subagent message", "子代理訊息")
-            : t("协作消息", "Collaboration message", "協作訊息")}
-        </span>
-        {status && <small>{status}</small>}
-        <Icon n="right" size={12} />
-      </summary>
+      <DisclosureTrigger
+        asChild
+        className="flex w-fit items-center gap-[7px] border-0 bg-transparent p-0 text-xs font-normal text-muted hover:bg-transparent [&>small]:whitespace-nowrap [&>small]:text-[11px] [[data-feedback=failed]_&>small]:text-danger"
+      >
+        <button type="button">
+          <Reply size={14} aria-hidden="true" />
+          <span>
+            {transcript
+              ? t("子代理消息", "Subagent message", "子代理訊息")
+              : t("协作消息", "Collaboration message", "協作訊息")}
+          </span>
+          {status && <small>{status}</small>}
+          <ChevronRight
+            size={12}
+            aria-hidden="true"
+            className="shrink-0 group-data-[state=open]:rotate-90"
+          />
+        </button>
+      </DisclosureTrigger>
       {open && (
-        <div className="subagent-feedback-body">
+        <DisclosureContent className="subagent-feedback-body ms-3 min-w-0 border-s border-solid border-subtle py-1 pb-2 ps-2.5 pe-0 text-primary [overflow-wrap:anywhere] [&>pre]:m-0 [&>pre]:whitespace-pre-wrap [&>pre]:[overflow-wrap:anywhere]">
           {markdown ? <Rich text={item.text} /> : <pre>{item.text}</pre>}
-        </div>
+        </DisclosureContent>
       )}
-    </details>
+    </Disclosure>
   );
 }
 export const Message = memo(function Message({
@@ -447,48 +465,85 @@ export const Message = memo(function Message({
   const presentation = toolPresentation(item, t);
   if (transcript && item.kind === "process")
     return (
-      <article className="message process">
+      <article className="message process my-3 min-w-0 border-0 p-0 text-muted [@media(max-width:750px)_and_(max-height:550px)]:[.review-on_&]:my-2">
         <Rich text={item.text} />
       </article>
     );
   return item.kind === "tool" || item.kind === "process" ? (
-    <details
-      className={"activity message-activity" + (item.error ? " error" : "")}
+    <Disclosure
+      className={cn(
+        "activity message-activity my-[7px] min-w-0 text-xs text-muted [.transcript_&]:my-1",
+        item.error && "error",
+      )}
       data-tool-state={item.activity?.state}
     >
-      <summary>
-        <Icon n={item.kind === "tool" ? "terminal" : "layers"} size={15} />
-        <span className="message-activity-title">
-          {item.kind === "tool" && transcript ? (
-            <>
-              <span>{presentation.label}</span>
-              {presentation.technical && (
-                <span className="message-tool-name">
-                  {presentation.technical}
-                </span>
-              )}
-            </>
-          ) : item.kind === "tool" ? (
-            item.text
+      <DisclosureTrigger
+        asChild
+        className="flex w-fit max-w-full items-center justify-start gap-[7px] border-0 bg-transparent p-0 text-xs font-normal text-muted [.transcript_&]:ms-[-5px] [.transcript_&]:min-h-7 [.transcript_&]:w-full [.transcript_&]:gap-1.5 [.transcript_&]:rounded-[6px] [.transcript_&]:px-[5px] [.transcript_&]:py-[3px] [.transcript_&]:leading-[18px] hover:bg-hover"
+      >
+        <button type="button">
+          {item.kind === "tool" ? (
+            <Terminal size={15} aria-hidden="true" className="shrink-0" />
           ) : (
-            tr("工作过程")
+            <Layers size={15} aria-hidden="true" className="shrink-0" />
           )}
-        </span>
-        {item.activity ? (
-          <small>{toolStatusLabel(item.activity, t)}</small>
-        ) : (
-          item.error && <small>{tr("失败")}</small>
-        )}
-        <Icon n="right" size={12} />
-      </summary>
-      <div className="message-activity-body">
+          <span className="message-activity-title [.transcript_&]:flex [.transcript_&]:min-w-0 [.transcript_&]:items-baseline [.transcript_&]:gap-[7px] [.transcript_&]:overflow-hidden [.transcript_&]:whitespace-nowrap [.transcript_&>span:first-child]:shrink-0 max-[740px]:flex-wrap max-[740px]:gap-x-1.5 max-[740px]:gap-y-0.5">
+            {item.kind === "tool" && transcript ? (
+              <>
+                <span>{presentation.label}</span>
+                {presentation.technical && (
+                  <span className="message-tool-name shrink-0 text-[10px] opacity-75">
+                    {presentation.technical}
+                  </span>
+                )}
+              </>
+            ) : item.kind === "tool" ? (
+              item.text
+            ) : (
+              tr("工作过程")
+            )}
+          </span>
+          {item.activity ? (
+            <small
+              className={cn(
+                "ms-auto shrink-0 whitespace-nowrap text-[11px]",
+                item.error ||
+                  ["failure", "rejected", "aborted"].includes(
+                    item.activity.state,
+                  )
+                  ? "text-danger"
+                  : item.activity.state === "awaiting_approval"
+                    ? "text-warn"
+                    : "text-muted",
+              )}
+            >
+              {toolStatusLabel(item.activity, t)}
+            </small>
+          ) : (
+            item.error && (
+              <small className="ms-auto shrink-0 text-[11px] text-danger">
+                {tr("失败")}
+              </small>
+            )
+          )}
+          <ChevronRight
+            size={12}
+            aria-hidden="true"
+            className="shrink-0 group-data-[state=open]:rotate-90"
+          />
+        </button>
+      </DisclosureTrigger>
+      <DisclosureContent
+        forceMount
+        className="message-activity-body border-s border-solid border-subtle px-3 py-2 text-primary data-[state=closed]:hidden [.transcript_&]:ms-[7px] [.transcript_&]:ps-3 [.transcript_&]:pe-0 [.transcript_&]:pt-1 [.transcript_&]:pb-2"
+      >
         {item.kind === "tool" ? (
           <ActivityDetails item={item} onTurnReview={onTurnReview} />
         ) : (
           <Rich text={item.text} />
         )}
-      </div>
-    </details>
+      </DisclosureContent>
+    </Disclosure>
   ) : item.kind === "status" ? (
     item.statusFact === "context-compacted" ? (
       <p className="fact" data-testid="context-compacted">
@@ -500,15 +555,21 @@ export const Message = memo(function Message({
   ) : (
     <>
       {transcript && !hideElapsed && item.elapsedMs !== undefined && (
-        <p className="turn-duration">{elapsedLabel(item.elapsedMs, t)}</p>
+        <p className="turn-duration mt-[18px] mb-3 flex items-center gap-3 text-xs text-muted after:h-px after:flex-1 after:bg-workbench-rule">
+          {elapsedLabel(item.elapsedMs, t)}
+        </p>
       )}
       <article
         aria-label={item.kind === "user" ? "你" : "Clew"}
-        className={
-          "message " +
-          item.kind +
-          (annotations ? " browser-annotation-message" : "")
-        }
+        className={cn(
+          "message group/message my-4 min-w-0 [.transcript_&]:my-5 [@media(max-width:750px)_and_(max-height:550px)]:[.review-on_&]:my-2",
+          item.kind,
+          item.kind === "user" &&
+            "relative ms-auto w-fit max-w-[88%] rounded-[14px] bg-message px-3.5 py-[9px] [.transcript_&]:mt-2 [.transcript_&]:mb-7 [.transcript_&]:bg-workbench-hover [.transcript_&]:max-w-[78%] [.transcript_&]:rounded-[18px] [.transcript_&]:px-4 [.transcript_&]:py-2.5 max-[740px]:[.transcript_&]:max-w-[90%] [@media(max-width:750px)_and_(max-height:550px)]:[.review-on_&]:mb-[22px]",
+          item.kind === "assistant" && "text-primary",
+          annotations &&
+            "browser-annotation-message [.transcript_&]:bg-transparent [.transcript_&]:p-0",
+        )}
         data-pending-steer={item.pendingSteer ? "true" : undefined}
       >
         {annotations ? (
@@ -517,10 +578,12 @@ export const Message = memo(function Message({
           !!item.text && <Rich text={item.text} />
         )}
         {!transcript && item.elapsedMs !== undefined && (
-          <p className="message-elapsed">{elapsedLabel(item.elapsedMs, t)}</p>
+          <p className="message-elapsed mt-2 text-xs leading-[1.6] text-muted">
+            {elapsedLabel(item.elapsedMs, t)}
+          </p>
         )}
         {!item.pendingSteer && (
-          <div className="message-actions">
+          <div className="message-actions flex opacity-0 transition-opacity duration-[120ms] group-hover/message:opacity-100 group-focus-within/message:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none [.user_&]:justify-end [.transcript_.user_&]:absolute [.transcript_.user_&]:end-0 [.transcript_.user_&]:top-full [.transcript_.user_&]:h-6 [.transcript_.user_&]:gap-0 [.transcript_.user_&_.copy-text]:min-h-6 [.transcript_.user_&_.copy-text]:min-w-6 [.transcript_.user_&_.copy-text]:justify-center [.transcript_.assistant_&]:mt-1">
             {!!item.text && (
               <CopyText text={item.text} label={tr("复制消息")} compact />
             )}
@@ -529,7 +592,10 @@ export const Message = memo(function Message({
         )}
       </article>
       {item.pendingSteer && (
-        <p className="steer-pending-status" role="status">
+        <p
+          className="steer-pending-status mt-[-10px] mb-3 text-end text-xs text-muted"
+          role="status"
+        >
           {t("等待加入本轮", "Waiting to join this turn", "等待加入本輪")}
         </p>
       )}
@@ -745,7 +811,7 @@ export function PeerThreadMessage({
     .join(" · ");
   return (
     <div
-      className="peer-message-rail"
+      className="peer-message-rail mt-3"
       data-testid="peer-thread-message"
       aria-label={t(
         "其他会话来信",
@@ -753,12 +819,12 @@ export function PeerThreadMessage({
         "其他對話來信",
       )}
     >
-      <header className="peer-message-origin">
+      <header className="peer-message-origin flex min-h-[17px] items-baseline justify-end gap-[5px] whitespace-nowrap text-xs leading-[17px] text-muted [&>bdi]:truncate">
         <span>{origin}：</span>
         {source && workspace && open ? (
           <button
             type="button"
-            className="link"
+            className="link min-w-0 truncate p-0 text-start text-accent"
             aria-label={t("打开来源会话", "Open source thread", "開啟來源對話")}
             title={detail}
             onClick={() => open(source, workspace)}
@@ -771,7 +837,7 @@ export function PeerThreadMessage({
           </bdi>
         )}
         {source && (
-          <span className="peer-message-id" title={source}>
+          <span className="peer-message-id shrink-0" title={source}>
             #{source.slice(-8)}
           </span>
         )}
@@ -788,10 +854,10 @@ export function PeerThreadMessage({
           <span>{t("结果回执", "Result receipt", "結果回執")}</span>
         )}
       </header>
-      <article className="message user peer-message">
+      <article className="message user peer-message group/message relative ms-auto mt-1 mb-7 w-fit max-w-[78%] rounded-[18px] bg-workbench-hover px-4 py-2.5 max-[740px]:max-w-[90%]">
         <Rich text={item.text} />
         {!!item.text && (
-          <div className="message-actions">
+          <div className="message-actions absolute end-0 top-full flex h-6 justify-end opacity-0 transition-opacity duration-[120ms] group-hover/message:opacity-100 group-focus-within/message:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none [&_.copy-text]:min-h-6 [&_.copy-text]:min-w-6 [&_.copy-text]:justify-center">
             <CopyText text={item.text} label={tr("复制消息")} compact />
           </div>
         )}
@@ -826,9 +892,10 @@ export function PeerDestination({
                 "已投遞 · 暫無結果",
               );
   return (
-    <button
+    <Button
       type="button"
-      className="peer-destination"
+      variant="secondary"
+      className="peer-destination mt-2 mb-4 flex h-auto w-[min(100%,36rem)] justify-start gap-2.5 rounded-panel border-subtle bg-raised px-3 py-2.5 text-start text-primary hover:bg-message"
       data-testid="peer-target-open"
       aria-label={
         t("打开目标会话", "Open target thread", "開啟目標對話") + " · " + title
@@ -836,11 +903,11 @@ export function PeerDestination({
       title={windowsPathSpelling(target.repo) + " · " + target.threadId}
       onClick={() => open(target.threadId, target.repo)}
     >
-      <Icon n="reply" size={16} />
-      <span className="peer-destination-text">
+      <Reply size={16} aria-hidden="true" className="shrink-0 text-muted" />
+      <span className="peer-destination-text grid min-w-0 gap-0.5 [&>*]:truncate [&>small]:text-muted">
         <strong>{title}</strong>
         <small>{reply?.text ? `${state} · ${reply.text}` : state}</small>
       </span>
-    </button>
+    </Button>
   );
 }

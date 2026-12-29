@@ -1,8 +1,15 @@
 import { composerCopy } from "./composer-copy";
 import { ComposerCandidatePopup } from "./ComposerCandidatePopup";
 import { useEffect, useId, useRef, useState } from "react";
-import { Dialog, Icon } from "./parts";
-import "./extensions.css";
+import { Icon } from "./parts";
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+} from "./ui";
+
 import { tr, translate, useI18n } from "./i18n";
 
 import { Skills } from "./SkillsPanel";
@@ -57,7 +64,10 @@ export function Pending({
 }) {
   const t = useI18n();
   return error ? (
-    <div role="alert" className="ext-notice ext-state ext-error">
+    <div
+      role="alert"
+      className="ext-notice ext-state ext-error rounded-lg bg-danger-tint px-3 py-2.5 text-sm text-danger [&_p]:m-0 [&_button]:mt-1.5"
+    >
       <p>
         {t(
           `无法读取${topic}。`,
@@ -66,12 +76,19 @@ export function Pending({
         )}
       </p>
       {stale && <p>{tr("列出的是上次成功读取的记录。")}</p>}
-      <button className="link" type="button" onClick={retry}>
+      <Button
+        className="link px-0 text-sm underline-offset-4 hover:underline"
+        type="button"
+        onClick={retry}
+      >
         {tr("重试")}
-      </button>
+      </Button>
     </div>
   ) : (
-    <p className="ext-notice ext-state" role="status">
+    <p
+      className="ext-notice ext-state m-0 rounded-[10px] border border-control bg-surface px-[13px] py-6 text-center text-sm text-muted"
+      role="status"
+    >
       {t(`正在读取${topic}…`, `Loading ${tr(topic)}…`, `正在讀取${tr(topic)}…`)}
     </p>
   );
@@ -85,15 +102,15 @@ export function Refresh({
 }) {
   useI18n();
   return (
-    <button
+    <Button
       type="button"
-      className="ext-refresh"
+      className="ext-refresh min-h-[31px] gap-[5px] px-2 py-1 text-xs text-muted hover:text-primary"
       disabled={busy}
       onClick={action}
     >
       <Icon n="refresh" size={14} />
       {tr("刷新")}
-    </button>
+    </Button>
   );
 }
 export { ChildRecords, useChildCatalog } from "./ChildRecords";
@@ -111,24 +128,37 @@ export function SkillsCatalog({
   insert?: (text: string) => boolean;
 }) {
   useI18n();
+  const origin = useRef(document.activeElement as HTMLElement | null);
   return (
     <Dialog
-      label={composerCopy("技能")}
-      size="wide"
-      close={close}
-      description={
-        insert
-          ? tr("查看当前项目的技能。插入只将 $名称 放入草稿，不会发送。")
-          : tr("查看当前项目发现的技能及其启用状态。")
-      }
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
     >
-      <Skills
-        key={projectId}
-        pid={projectId}
-        insert={insert}
-        clear={clear}
-        sessionId={sessionId}
-      />
+      <DialogContent
+        className="max-w-[820px]"
+        closeLabel={tr("关闭")}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (origin.current?.isConnected)
+            origin.current.focus({ preventScroll: true });
+        }}
+      >
+        <DialogTitle>{composerCopy("技能")}</DialogTitle>
+        <DialogDescription>
+          {insert
+            ? tr("查看当前项目的技能。插入只将 $名称 放入草稿，不会发送。")
+            : tr("查看当前项目发现的技能及其启用状态。")}
+        </DialogDescription>
+        <Skills
+          key={projectId}
+          pid={projectId}
+          insert={insert}
+          clear={clear}
+          sessionId={sessionId}
+        />
+      </DialogContent>
     </Dialog>
   );
 }
@@ -383,10 +413,10 @@ export function InlineReferences({
   )[res.status];
   return (
     <ComposerCandidatePopup inputRef={inputRef} test="inline-references">
-      <div className="ext-toolbar">
+      <div className="ext-toolbar flex min-w-0 items-center justify-between gap-2.5 [&>label]:min-w-0 [&>label]:flex-1 [&_strong]:wrap-anywhere">
         <small>{composerCopy("项目路径")}</small>
         {query && (
-          <button
+          <Button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => includeIgnored((b) => !b)}
@@ -394,11 +424,14 @@ export function InlineReferences({
             title={composerCopy("包含忽略项（F9）")}
           >
             {composerCopy("包含忽略项")}
-          </button>
+          </Button>
         )}
       </div>
       {note && (
-        <div role="status" className="ext-notice">
+        <div
+          role="status"
+          className="ext-notice m-0 text-sm text-muted wrap-anywhere"
+        >
           {note}
         </div>
       )}
