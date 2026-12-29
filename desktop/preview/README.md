@@ -67,4 +67,4 @@ npm run preview:experiment -- discard composer-layout
 
 `npm run test:ui-kit` 运行浅/深色、键盘、浮层与嵌套选择器验证。测试对验收页使用原始生产 HTML 的 CSP，并去掉无关的预览宿主 fixture 脚本，避免把 fixture 图片预取误报成 Radix 问题。与现有检查一样，可用 `CLEW_QA_BROWSER_EXECUTABLE` 选择本机 Chromium 浏览器，`CLEW_PREVIEW_URL` 指向独立回环服务。
 
-新样式通过 `scripts/renderer-styles.mjs` 同时进入正式/预览 esbuild。迁移期间使用 Tailwind v4 官方的 theme/utilities 拆分导入而不启用全局 Preflight，避免重置未迁移页面；工具类使用 important 优先于临时旧 CSS。原语声明自身基础样式，不依赖新的全局重置。配色、控件尺寸和层级由 `styles/tokens.css` 维护。
+新样式通过 `scripts/renderer-styles.mjs` 同时进入正式/预览 esbuild。Tailwind v4 使用 theme/utilities 拆分导入，基础层仅提供必要的字体、盒模型与原生默认值（包括零初始边宽），不启用全量 Preflight；迁移期工具类 important 已移除。第三方 xterm 原 CSS 在 components layer，工具类可直接表达语义主题。原语拥有自己的样式，配色、尺寸和层级由 styles/tokens.css 维护。业务样式只使用标准件和工具类，护栏无历史豁免（精确数据圆环例外除外）。

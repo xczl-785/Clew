@@ -1,9 +1,6 @@
 import { windowRootLayout } from "./workbench-layout";
 import "./styles/index.css";
 // Keep the existing stylesheet cascade independent of how views are split.
-import "./mcp-settings.css";
-import "@xterm/xterm/css/xterm.css";
-import "./style.css";
 import "./windows-chrome";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";

@@ -14,7 +14,7 @@ const bundle = await build({
     contents: `
 import React,{useState} from 'react'; import{createRoot}from'react-dom/client';
 import{ModelManagement}from'./src/renderer/ModelManagement';import{McpSettingsPane}from'./src/renderer/McpSettingsPane';import{SettingsPane}from'./src/renderer/SettingsPane';
-import{applyLanguage}from'./src/renderer/i18n';import{settingsCatalog}from'./src/renderer/settings-locales';window.settingsCatalog=settingsCatalog;import'./src/renderer/styles/index.css';import'./src/renderer/style.css';
+import{applyLanguage}from'./src/renderer/i18n';import{settingsCatalog}from'./src/renderer/settings-locales';window.settingsCatalog=settingsCatalog;import'./src/renderer/styles/index.css';
 window.setTestLanguage=locale=>applyLanguage({preference:locale,locale,source:'settings',version:'fixture',writable:true});
 window.setTestLanguage('en');
 function App(){const [surface,setSurface]=useState('model');window.setTestSurface=setSurface;return <SettingsPane section={surface==='model'?'models':'mcp'} onSection={()=>{}} close={()=>{}} closeDisabled={false} switchDisabled={false} modelContent={<ModelManagement projectId='p' embedded close={()=>{}} accepted={()=>{}}/>} mcpContent={<McpSettingsPane projectId='p' sessionId='s' onWriting={()=>{}}/>} theme='system' onTheme={()=>{}} projects={[]} openingWorkspace={false} workspaceOpenProblem='' onOpenWorkspace={()=>{}} onRenameProject={()=>{}} permissionBusy={false} permissionError='' onPermission={()=>{}} retryPermission={()=>{}} preferences={{}} onPreferences={()=>{}} backgroundNotifications={{available:false,enabled:false,saving:false,problem:'',change:()=>{}}} archiveContent={null}/>;}
@@ -309,10 +309,59 @@ try {
   await page.getByRole("heading", { name: "Check and tools" }).waitFor();
   await page.getByText("raw_tool", { exact: true }).waitFor();
   await snap("settings-en-mcp-details");
+  const rawTool = page.getByTestId("mcp-tool-raw_tool");
+  assert(await rawTool.isChecked());
+  await rawTool.uncheck();
+  assert.equal(await rawTool.isChecked(), false);
+  assert(
+    await rawTool.isDisabled(),
+    "an unavailable saved tool may be deselected but not re-granted without discovery",
+  );
+  assert(await page.getByTestId("mcp-save-tools").isEnabled());
   await page.getByTestId("mcp-back").click();
   await page.getByTestId("mcp-add").click();
   await page.getByTestId("mcp-server-name").fill("still-the-same");
   await page.getByTestId("mcp-stdio-command").waitFor();
+  const stdioRadio = page.getByTestId("mcp-type-stdio");
+  const httpRadio = page.getByTestId("mcp-type-http");
+  assert.equal(await stdioRadio.getAttribute("aria-checked"), "true");
+  await stdioRadio.focus();
+  await stdioRadio.press("ArrowRight");
+  assert.equal(await httpRadio.getAttribute("aria-checked"), "true");
+  const auth = page.getByTestId("mcp-http-auth");
+  await auth.click();
+  const oauthOption = page.getByRole("option", { name: "OAuth", exact: true });
+  await oauthOption.waitFor();
+  await page.keyboard.press("Escape");
+  await oauthOption.waitFor({ state: "hidden" });
+  assert(
+    await page.getByTestId("mcp-editor").isVisible(),
+    "Escape closes only the open authentication menu",
+  );
+  assert.equal(
+    await page.getByTestId("mcp-server-name").inputValue(),
+    "still-the-same",
+  );
+  await auth.click();
+  await oauthOption.click();
+  const advanced = page.getByRole("button", { name: "Advanced OAuth options" });
+  assert.equal(await advanced.getAttribute("aria-expanded"), "false");
+  await advanced.click();
+  await page.getByTestId("mcp-oauth-issuer").fill("https://example.test");
+  await page.getByTestId("mcp-oauth-client-id").fill("public-fixture-client");
+  await advanced.click();
+  await page.getByTestId("mcp-oauth-client-id").waitFor({ state: "hidden" });
+  await advanced.click();
+  assert.equal(
+    await page.getByTestId("mcp-oauth-client-id").inputValue(),
+    "public-fixture-client",
+  );
+  await stdioRadio.click();
+  await page.getByTestId("mcp-stdio-command").waitFor();
+  assert.equal(
+    await page.getByTestId("mcp-server-name").inputValue(),
+    "still-the-same",
+  );
   await snap("settings-en-mcp-add");
   await page.evaluate(() => window.setTestLanguage("zh-Hant"));
   await page
@@ -331,6 +380,47 @@ try {
       () => document.documentElement.scrollWidth > innerWidth,
     ),
     false,
+  );
+  // Let Chromium finish the responsive grid and compositor transition before
+  // taking the narrow evidence. The route must contain one navigation only.
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  const layout = await page.evaluate(() => {
+    const settings = document.querySelectorAll('[data-testid="settings-page"]');
+    const nav = document.querySelectorAll(".cba-settings-navigation");
+    const r = nav[0]?.getBoundingClientRect();
+    const back = document
+      .querySelector('[data-testid="mcp-back"]')
+      ?.getBoundingClientRect();
+    return {
+      settings: settings.length,
+      nav: nav.length,
+      navBox: r && { x: r.x, y: r.y, width: r.width, height: r.height },
+      backBox: back && {
+        x: back.x,
+        y: back.y,
+        width: back.width,
+        height: back.height,
+      },
+    };
+  });
+  console.log("MCP narrow actual DOM geometry", JSON.stringify(layout));
+  assert.equal(layout.settings, 1);
+  assert.equal(layout.nav, 1);
+  assert(
+    layout.navBox &&
+      Math.abs(layout.navBox.y) <= 1 &&
+      layout.navBox.height <= 120,
+    JSON.stringify(layout),
+  );
+  assert(
+    layout.backBox &&
+      layout.backBox.y >= layout.navBox.y + layout.navBox.height - 1,
+    JSON.stringify(layout),
   );
   await snap("settings-hant-mcp-narrow");
   assert.deepEqual(errors, []);

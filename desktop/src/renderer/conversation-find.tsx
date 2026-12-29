@@ -256,7 +256,7 @@ export function ConversationFindBar({
   const hasQuery = !!normalizeFind(find.query);
   return (
     <section
-      className="thread-find shrink-0 border-b border-solid border-subtle bg-raised px-[15px] pt-2 pb-1.5 max-[750px]:px-2.5 max-[750px]:pt-[5px] max-[750px]:pb-[3px]"
+      className="thread-find shrink-0 border-b border-solid border-subtle bg-raised px-[15px] pt-2 pb-1.5 [@media(max-width:750px)]:px-2.5 [@media(max-width:750px)]:pt-[5px] [@media(max-width:750px)]:pb-[3px]"
       id="thread-find-bar"
       aria-label={tx("在当前对话查找")}
       onKeyDown={(event) => {
@@ -269,7 +269,7 @@ export function ConversationFindBar({
         }
       }}
     >
-      <div className="thread-find-top mx-auto flex w-full max-w-[710px] items-center gap-[5px] max-[750px]:gap-1">
+      <div className="thread-find-top mx-auto flex w-full max-w-[710px] items-center gap-[5px] [@media(max-width:750px)]:gap-1">
         <label className="flex min-w-[65px] flex-1 items-center gap-1.5 rounded-control border border-solid border-control bg-canvas px-2 py-[3px] text-muted focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-focus">
           <Search size={15} aria-hidden="true" />
           <Input
@@ -314,7 +314,7 @@ export function ConversationFindBar({
         </output>
         <IconButton
           type="button"
-          className="ib thread-find-up h-7 w-7 max-[750px]:h-[26px] max-[750px]:w-6"
+          className="ib thread-find-up h-7 w-7 [@media(max-width:750px)]:h-[26px] [@media(max-width:750px)]:w-6"
           aria-label={tx("上一条匹配")}
           title={tx("上一条匹配（Shift + Enter）")}
           data-testid="thread-find-prev"
@@ -325,7 +325,7 @@ export function ConversationFindBar({
         </IconButton>
         <IconButton
           type="button"
-          className="ib h-7 w-7 max-[750px]:h-[26px] max-[750px]:w-6"
+          className="ib h-7 w-7 [@media(max-width:750px)]:h-[26px] [@media(max-width:750px)]:w-6"
           aria-label={tx("下一条匹配")}
           title={tx("下一条匹配（Enter）")}
           data-testid="thread-find-next"
@@ -336,7 +336,7 @@ export function ConversationFindBar({
         </IconButton>
         <IconButton
           type="button"
-          className="ib h-7 w-7 max-[750px]:h-[26px] max-[750px]:w-6"
+          className="ib h-7 w-7 [@media(max-width:750px)]:h-[26px] [@media(max-width:750px)]:w-6"
           data-testid="thread-find-close"
           aria-label={tx("关闭当前对话查找")}
           title={tx("关闭（Esc）")}
@@ -345,9 +345,9 @@ export function ConversationFindBar({
           <X size={15} aria-hidden="true" />
         </IconButton>
       </div>
-      <div className="thread-find-foot mx-auto flex min-h-[23px] w-full max-w-[710px] flex-wrap items-center gap-[5px] text-[11px] text-muted max-[750px]:leading-[1.3]">
+      <div className="thread-find-foot mx-auto flex min-h-[23px] w-full max-w-[710px] flex-wrap items-center gap-[5px] text-[11px] text-muted [@media(max-width:750px)]:leading-[1.3]">
         <span
-          className="flex-1 max-[750px]:min-w-[138px]"
+          className="flex-1 [@media(max-width:750px)]:min-w-[138px]"
           data-testid="thread-find-scope"
         >
           {tx("仅搜当前已显示内容；工具只搜标题。")}

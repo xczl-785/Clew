@@ -73,7 +73,7 @@ export function Divider({
   return (
     <div
       className={
-        "splitter absolute z-sticky inset-y-0 w-[7px] cursor-col-resize touch-none select-none max-[750px]:hidden before:content-[''] before:block before:w-px before:h-full before:mx-auto hover:before:bg-focus focus-visible:before:bg-focus " +
+        "splitter absolute z-sticky inset-y-0 w-[7px] cursor-col-resize touch-none select-none [@media(max-width:750px)]:hidden before:content-[''] before:block before:w-px before:h-full before:mx-auto hover:before:bg-focus focus-visible:before:bg-focus " +
         (side === "nav"
           ? "nav left-[calc(var(--navw)-3px)]"
           : "review right-[calc(var(--revieww)-3px)]")

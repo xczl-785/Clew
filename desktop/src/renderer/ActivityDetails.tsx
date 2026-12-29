@@ -104,7 +104,7 @@ export function ActivityDetails({
           <h4>{p.confirmed ? b("补丁改动") : b("请求修改的路径")}</h4>
           {report && onTurnReview && (
             <button
-              className="link"
+              className="link rounded-control px-[5px] py-[3px] text-xs text-accent"
               type="button"
               data-testid="open-turn-workspace"
               onClick={() => onTurnReview(report)}

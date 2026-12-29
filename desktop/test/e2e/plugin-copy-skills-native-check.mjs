@@ -142,15 +142,15 @@ try {
   const manage = by("plugin-manage-menu");
   const workflow = async (name) => {
     await manage.click();
-    await area.getByRole("menuitem", { name, exact: true }).click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
   };
   if (await manage.count()) {
     await manage.click();
     verify(
-      (await area
+      (await page
         .getByRole("menuitem", { name: "导出配置", exact: true })
         .count()) === 1 &&
-        (await area
+        (await page
           .getByRole("menuitem", { name: "导入配置", exact: true })
           .count()) === 1,
       "plugin menu still uses old import/export terminology",
@@ -254,7 +254,7 @@ try {
     assert(centers <= 2, "installed menu trigger aligns to row center");
     if (!preflight) await take("01-Clew插件列表.png");
     await more.click();
-    const menu = area.getByRole("menu", { name: /Context7/ });
+    const menu = page.getByRole("menu", { name: /Context7/ });
     await menu.waitFor();
     assert.deepEqual(await menu.getByRole("menuitem").allTextContents(), [
       "停用",
@@ -270,15 +270,30 @@ try {
     );
     if (!preflight) await take("02-Clew插件菜单.png");
     await page.keyboard.press("Escape");
-    assert.equal(await menu.count(), 0);
+    await menu.waitFor({ state: "hidden" });
+    await page.waitForFunction(
+      () =>
+        document.activeElement?.getAttribute("data-testid") ===
+        "plugin-more-context7",
+    );
     assert(await more.evaluate((node) => node === document.activeElement));
     await more.press("ArrowDown");
+    await page.waitForFunction(
+      () =>
+        document.activeElement?.getAttribute("role") === "menuitem" &&
+        document.activeElement.textContent.includes("停用"),
+    );
     assert(
       await menu
         .getByRole("menuitem", { name: "停用", exact: true })
         .evaluate((node) => node === document.activeElement),
     );
     await page.keyboard.press("ArrowDown");
+    await page.waitForFunction(
+      () =>
+        document.activeElement?.getAttribute("role") === "menuitem" &&
+        document.activeElement.textContent.includes("设置"),
+    );
     assert(
       await menu
         .getByRole("menuitem", { name: "设置", exact: true })
@@ -314,7 +329,9 @@ try {
   const toggle = application.getByRole("switch");
   verify(
     await toggle.evaluate(
-      (node) => node instanceof HTMLInputElement && node.type === "checkbox",
+      (node) =>
+        node.getAttribute("data-ui") === "switch" &&
+        ["true", "false"].includes(node.getAttribute("aria-checked") ?? ""),
     ),
     "Skills uses a plain link rather than the standard toggle",
   );

@@ -236,12 +236,28 @@ try {
   await page.setViewportSize({ width: 700, height: 800 });
   // A remembered visible sidebar becomes the narrow navigation drawer. Close
   // that real obstruction before testing the separate narrow-window policy.
-  if (await page.locator("[data-nav-drawer=true]").isVisible())
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  if (await page.locator("[data-nav-drawer=true]").isVisible()) {
     await page.locator(".sidebar-toggle").click();
+    await page.locator("[data-nav-drawer=true]").waitFor({ state: "hidden" });
+  }
   const { workspace: narrow } = await open("too-narrow.txt", "show", 1);
   assert.equal(narrow.panel_visible, false);
   assert.equal(narrow.presentation_reason, "narrow_window");
   assert.equal(narrow.presentation_pending, undefined);
+  await page.setViewportSize({ width: 750, height: 800 });
+  const { workspace: threshold } = await open(
+    "threshold-narrow.txt",
+    "show",
+    1,
+  );
+  assert.equal(threshold.presentation_reason, "narrow_window");
+  assert.equal(threshold.panel_visible, false);
   await page.setViewportSize({ width: 1260, height: 800 });
   await closed();
 

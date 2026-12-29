@@ -4,7 +4,7 @@ import postcss from "postcss";
 import tailwindcss from "@tailwindcss/postcss";
 
 // One CSS compiler for the packaged app and the source-sharing preview.
-// Only the foundation entry is compiled; existing CSS keeps its exact cascade.
+// Only the foundation entry is compiled; third-party styles keep their own cascade.
 export function rendererStyles() {
   return {
     name: "clew-tailwind-foundation",

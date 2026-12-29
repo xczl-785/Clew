@@ -18,7 +18,10 @@ const page = await browser.newPage({
 });
 page.setDefaultTimeout(7000);
 const errors = [];
-page.on("pageerror", (e) => errors.push(String(e)));
+page.on("pageerror", (e) => {
+  errors.push(String(e));
+  console.error(e.message);
+});
 try {
   await page.addInitScript(() => {
     const project = {
@@ -36,6 +39,7 @@ try {
       removed: false,
       holdDiscovery: false,
       archived: false,
+      archiveAttempts: 0,
       externalWriter: false,
       desktopWriter: false,
       stalled: null,
@@ -49,7 +53,61 @@ try {
     };
     window.fixture = fixture;
     let saved = { drafts: {}, archivedThreads: ["p:legacy-hidden"] };
+    let receive,
+      seq = 0;
+    const workingModel = {
+      profile: "fixture",
+      model: "fixture-model",
+      name: "Fixture model",
+      reasoning: { mode: "off" },
+    };
+    const modelSettings = () => ({
+      version: "1",
+      status: "configured",
+      diagnostic: "configured",
+      workingModel,
+      defaultProfile: "fixture",
+      permission: "ask",
+      providers: [],
+      profiles: [
+        {
+          id: "fixture",
+          service: "fixture-sdk",
+          model: "fixture-model",
+          displayName: "Fixture model",
+          credentialStatus: "not_required",
+          contextWindowTokens: 65536,
+          maxOutputTokens: 4096,
+          contextMode: "manual",
+          compactThresholdMode: "manual",
+          protocol: "responses",
+          visible: true,
+        },
+      ],
+      services: [
+        {
+          id: "fixture-sdk",
+          backend: "openai_sdk",
+          displayName: "Fixture SDK",
+          authKind: "none",
+          visible: true,
+          connected: true,
+        },
+      ],
+    });
+    const emit = (event) =>
+      receive?.({ id: "writer", frame: { kind: "event", seq: ++seq, event } });
     window.clew = {
+      onBrowserPreview: () => () => {},
+      peerInbox: async () => ({ items: [], hasMore: false }),
+      messageActions: async () => [],
+      settings: async () => modelSettings(),
+      modelSettings: async () => modelSettings(),
+      threadPermission: async () => ({ mode: "ask" }),
+      sessionPermission: async () => ({ mode: "ask", version: 1 }),
+      desktopSources: async () => ({ platform: "darwin", sources: [] }),
+      pluginsSettings: async () => ({ version: "1", items: [] }),
+      pluginsExternalUpdateStatus: async () => [],
       catalogRevision: async (id) => ({
         catalog: [fixture.known, fixture.catalogTick].join(":"),
         project: id ? [fixture.newSession, fixture.archived].join(":") : null,
@@ -156,6 +214,7 @@ try {
         };
       },
       archiveThread: async () => {
+        fixture.archiveAttempts++;
         if (fixture.holdArchive) {
           fixture.holdArchive = false;
           await new Promise((done) => {
@@ -174,16 +233,10 @@ try {
       saveUI: async (state) => {
         saved = state;
       },
-      onFrame: (receive) => {
+      onFrame: (handler) => {
+        receive = handler;
         fixture.startTurn = () =>
-          receive({
-            id: "writer",
-            frame: {
-              kind: "event",
-              seq: 1,
-              event: { type: "turn_started", thread: "A", turn: 1 },
-            },
-          });
+          emit({ type: "turn_started", thread: "A", turn: 2 });
         return () => {};
       },
       fileCandidates: async () => ({ status: "empty", items: [] }),
@@ -194,14 +247,22 @@ try {
         if (fixture.archived) throw Error("thread_archived");
         if (fixture.externalWriter) throw Error("thread_already_active");
         fixture.desktopWriter = true;
-        return { id: "writer", projectId: "p", threadId: "A" };
+        return { id: "writer", projectId: "p", threadId: "A", workingModel };
       },
       release: async () => {
         fixture.releases++;
         fixture.desktopWriter = false;
       },
-      send: async () => {
+      send: async (_sid, text) => {
         fixture.sends++;
+        emit({ type: "turn_started", thread: "A", turn: 1 });
+        emit({ type: "input_recorded", thread: "A", turn: 1, content: text });
+        emit({
+          type: "turn_result",
+          thread: "A",
+          turn: 1,
+          outcome: "completed",
+        });
       },
       steer: async () => {},
       reviewFiles: async () => ({ kind: "git", files: [], truncated: false }),
@@ -220,7 +281,11 @@ try {
   const openArchives = async () => {
     await by("settings").click();
     await page.locator('[aria-controls="cba-settings-panel-archives"]').click();
-    await by("settings-archive-project").selectOption("p");
+    await by("settings-archive-project").click();
+    await page
+      .getByRole("option")
+      .and(page.locator('[data-value="p"]'))
+      .click();
   };
   const restoreFromArchives = async () => {
     await openArchives();
@@ -330,10 +395,16 @@ try {
   );
   await openThreadMenu(page);
   await menu("归档会话").click();
+  await page.waitForFunction(() => window.fixture.archiveAttempts === 2);
   await by("archive-lock-conflict").waitFor();
+  await page.getByRole("menu").waitFor({ state: "hidden" });
   await page.evaluate(() => {
     window.fixture.externalWriter = false;
   });
+  // The current occupied-conversation surface offers an explicit refresh,
+  // rather than letting a stale writer-conflict mask pass clicks through.
+  await by("occupied-refresh").click();
+  await by("writer-conflict").waitFor({ state: "hidden" });
   assert.ok(
     await unobstructed(),
     "ordinary pointer resumes after real release",

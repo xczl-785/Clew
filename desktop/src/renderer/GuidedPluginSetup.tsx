@@ -1,3 +1,4 @@
+import { Button } from "./ui";
 import { useState, type ReactNode } from "react";
 import type { GuidedCliSetup, PluginSettings } from "../shared";
 import { PluginStatusBadge } from "./PluginStatusBadge";
@@ -36,8 +37,9 @@ function OfficialGuide({
   const [error, setError] = useState(false);
   return (
     <>
-      <button
-        className="clew-plugin-guide-link"
+      <Button
+        variant="ghost"
+        className="clew-plugin-guide-link inline h-auto whitespace-normal justify-start rounded-none border-0 bg-transparent p-0 text-left font-normal text-accent hover:bg-transparent hover:underline"
         type="button"
         title={url}
         onClick={() => {
@@ -46,9 +48,9 @@ function OfficialGuide({
         }}
       >
         {children}
-      </button>
+      </Button>
       {error && (
-        <span className="clew-plugin-guide-copy">
+        <span className="clew-plugin-guide-copy flex max-w-full min-w-0 items-center gap-2 [&_button]:shrink-0">
           <span role="status">{st("无法打开文档。")}</span>
           <CopyText text={url} label={st("复制文档地址")} compact />
         </span>
@@ -141,7 +143,7 @@ export function GuidedPluginSetup({
           <OfficialGuide url={setup.setupUrl}>
             {st("查看个人项目设置指南")}
           </OfficialGuide>
-          <div className="clew-plugin-guide-command">
+          <div className="clew-plugin-guide-command mt-1 flex max-w-full min-w-0 items-center gap-2 rounded-control bg-surface px-2 py-1 wrap-anywhere [&_code]:min-w-0 [&_button]:shrink-0">
             <code>{setup.loginCommand}</code>
             <CopyText
               text={setup.loginCommand}
@@ -171,8 +173,9 @@ export function GuidedPluginSetup({
               )}
             </p>
           )}
-          <button
+          <Button
             type="button"
+            variant={!readsReady && !inactive ? "primary" : "secondary"}
             className={
               !readsReady && !inactive
                 ? "cba-settings-primary"
@@ -183,29 +186,32 @@ export function GuidedPluginSetup({
             disabled={!canCheck}
           >
             {st(checking ? "检测中…" : "重新检测")}
-          </button>
+          </Button>
         </>
       ),
     },
   ];
   return (
     <section
-      className="cba-settings-area clew-plugin-guide"
+      className="cba-settings-area clew-plugin-guide [&_.clew-plugin-guide-step.cba-settings-row]:grid-cols-[min-content_minmax(0,1fr)_auto] [&_.clew-plugin-guide-step.cba-settings-row]:items-start [&_.clew-plugin-guide-step.cba-settings-row]:gap-3 [@media(max-width:670px)]:[&_.clew-plugin-guide-step.cba-settings-row]:grid-cols-[min-content_minmax(0,1fr)] [@media(max-width:670px)]:[&_.clew-plugin-guide-status]:col-start-2"
       data-testid="plugin-guided-setup"
       aria-label={st("连接向导")}
     >
       <h3>{st("连接向导")}</h3>
-      <ol className="cba-settings-card cba-settings-group clew-plugin-guide-steps">
+      <ol className="cba-settings-card cba-settings-group clew-plugin-guide-steps m-0 list-none">
         {steps.map(({ title, state: [text, tone], body }, i) => (
           <li className="cba-settings-row clew-plugin-guide-step" key={title}>
-            <span className="clew-plugin-guide-index" aria-hidden="true">
+            <span
+              className="clew-plugin-guide-index inline-grid size-6 shrink-0 place-items-center rounded-full bg-surface text-xs font-semibold text-muted"
+              aria-hidden="true"
+            >
               {i + 1}
             </span>
-            <div className="cba-settings-row-copy clew-plugin-guide-step-content">
+            <div className="cba-settings-row-copy clew-plugin-guide-step-content grid justify-items-start gap-1 [&_h4]:m-0">
               <h4 className="cba-settings-row-title">{st(title)}</h4>
               {body}
             </div>
-            <span role="status" className="clew-plugin-guide-status">
+            <span role="status" className="clew-plugin-guide-status mt-0.5">
               <PluginStatusBadge
                 text={text}
                 positive={tone === "positive"}

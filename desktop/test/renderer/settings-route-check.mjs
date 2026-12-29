@@ -241,6 +241,37 @@ try {
   await entry.click();
   await settingsPage.waitFor();
   await active("通用");
+  const divider = settingsPage
+    .getByRole("tabpanel", { name: "通用", exact: true })
+    .locator(".cba-settings-row + .cba-settings-row")
+    .first();
+  await divider.waitFor();
+  assert.deepEqual(
+    await divider.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return [
+        style.borderTopWidth,
+        style.borderRightWidth,
+        style.borderBottomWidth,
+        style.borderLeftWidth,
+      ].map(parseFloat);
+    }),
+    [1, 0, 0, 0],
+    "settings row divider must be a single top rule, not default medium borders",
+  );
+  assert.deepEqual(
+    await divider.evaluate((el) => {
+      const style = getComputedStyle(el.closest(".cba-settings-group"));
+      return [
+        style.paddingTop,
+        style.paddingRight,
+        style.paddingBottom,
+        style.paddingLeft,
+      ].map(parseFloat);
+    }),
+    [0, 0, 0, 0],
+    "grouped settings rows own their gutters; card padding must not be duplicated",
+  );
   await category("模型与接入").click();
   await active("模型与接入");
   assert.equal(

@@ -193,7 +193,7 @@ try {
   await area.getByRole("heading", { name: "内置目录", exact: true }).click();
   await take("04-Clew内置原位布局.png");
   await by("plugin-more-context7").click();
-  const menu = area.getByRole("menu", { name: /Context7/ });
+  const menu = page.getByRole("menu", { name: /Context7/ });
   assert.deepEqual(await menu.getByRole("menuitem").allTextContents(), [
     "停用",
     "设置",

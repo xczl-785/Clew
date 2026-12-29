@@ -85,7 +85,7 @@ try {
   };
   const workspaceAction = async (label) => {
     await by("plugin-more-workspace-notes").click();
-    await area.getByRole("menuitem", { name: label, exact: true }).click();
+    await page.getByRole("menuitem", { name: label, exact: true }).click();
   };
   const button = (name) => area.getByRole("button", { name, exact: true });
   const take = async (name) => {
@@ -149,19 +149,19 @@ try {
   await button("选择目录并预览").click();
   await by("external-install-preview").waitFor();
   const lock = by("external-source-lock");
-  await lock.locator("summary").click();
+  await lock.getByRole("button").click();
   assert.match(
     await lock.locator(".clew-plugin-full-origin").innerText(),
     /^[a-f0-9]{64}$/,
   );
-  await lock.locator("summary").click();
+  await lock.getByRole("button").click();
   const provenance = by("external-local-source");
-  await provenance.locator("summary").click();
+  await provenance.getByRole("button").click();
   assert.equal(
     await provenance.locator(".clew-plugin-full-origin").innerText(),
     plugin,
   );
-  await provenance.locator("summary").click();
+  await provenance.getByRole("button").click();
   await area
     .getByText("https://example.invalid/mcp", { exact: true })
     .waitFor();
@@ -200,16 +200,22 @@ try {
     "approved package should be materialized",
   );
   await area
-    .getByText("还没有允许使用的工具。先检查，再勾选需要的工具。", {
+    .getByText("默认使用可用工具", {
       exact: true,
     })
     .waitFor();
   await take("clew-m4-external-detail.png");
   await button("检查可用工具").click();
-  await area
-    .getByText(/无法解析服务域名|DNS 未返回可校验|未返回工具|未能通过代理/)
-    .waitFor();
+  const probeFeedback = by("external-tools-workspace_notes").getByRole(
+    "status",
+  );
+  await probeFeedback.waitFor();
+  assert.match(
+    await probeFeedback.innerText(),
+    /无法解析服务域名|DNS 未返回可校验|未返回工具|未能通过代理|无法连接服务|无法连接这个服务|没有找到工具|连接或请求超时/,
+  );
   assert.equal(await button("保存所选工具").count(), 0);
+  assert.equal(await button("保存工具").count(), 0);
   await button("配置服务认证").click();
   await button("输入 Bearer 令牌").click();
   const field = area.locator('[data-protected-key-field="true"]');
@@ -271,7 +277,7 @@ try {
   await button("返回插件").click();
   await by("plugin-more-workspace-notes").click();
   assert.ok(
-    await area.getByRole("menuitem", { name: "停用", exact: true }).isVisible(),
+    await page.getByRole("menuitem", { name: "停用", exact: true }).isVisible(),
   );
   await page.keyboard.press("Escape");
   assert.ok(confirmations.records().length >= 3);

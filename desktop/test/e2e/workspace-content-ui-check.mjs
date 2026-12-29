@@ -88,6 +88,22 @@ try {
     );
   };
   await matchBounds("browser", "browser-preview-viewport");
+  const toolbarBorder = await page
+    .locator(".browser-preview-tools")
+    .evaluate((node) => {
+      const css = getComputedStyle(node);
+      return [
+        css.borderTopWidth,
+        css.borderRightWidth,
+        css.borderBottomWidth,
+        css.borderLeftWidth,
+      ];
+    });
+  assert.deepEqual(
+    toolbarBorder,
+    ["0px", "0px", "1px", "0px"],
+    "toolbar uses only its intended divider",
+  );
   const label = page.locator(".browser-ask-clew span");
   assert(await label.isVisible());
   await page.setViewportSize({ width: 390, height: 520 });

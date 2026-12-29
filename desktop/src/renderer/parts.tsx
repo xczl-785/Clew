@@ -477,11 +477,14 @@ export const Message = memo(function Message({
     </Disclosure>
   ) : item.kind === "status" ? (
     item.statusFact === "context-compacted" ? (
-      <p className="fact" data-testid="context-compacted">
+      <p
+        className="fact py-1 text-xs text-muted tabular-nums"
+        data-testid="context-compacted"
+      >
         {t("上下文已压缩", "Context compacted", "上下文已壓縮")}
       </p>
     ) : (
-      <p className="fact">{item.text}</p>
+      <p className="fact py-1 text-xs text-muted tabular-nums">{item.text}</p>
     )
   ) : (
     <>

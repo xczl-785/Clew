@@ -125,6 +125,7 @@ try {
           mock.status[id]?.state === "ready" ? ["mcp__fixture__lookup"] : [],
       }),
       pluginsSettings: async () => ({ version: "1", items: [] }),
+      pluginsExternalUpdateStatus: async () => [],
       mcpSettings: async () => snapshot(),
       mcpRuntimeStatus: async (id) => {
         mock.reads.push(id);
@@ -163,9 +164,11 @@ try {
   const by = (id) => page.getByTestId(id);
   const openRuntimeDetails = async () => {
     const details = page.locator(".cba-mcp-runtime-details");
-    if ((await details.getAttribute("open")) === null) {
-      await details.locator("summary").click();
+    const trigger = details.locator("[data-ui=disclosure-trigger]");
+    if ((await trigger.getAttribute("aria-expanded")) !== "true") {
+      await trigger.click();
     }
+    await details.locator("[data-ui=disclosure-content]").waitFor();
   };
   const openSettings = async () => {
     await by("settings").click();

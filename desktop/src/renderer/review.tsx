@@ -342,7 +342,7 @@ export function ReviewPane({
           if (active) position.bodyTop = e.currentTarget.scrollTop;
         }}
       >
-        <div className="review-scope flex min-h-8 shrink-0 items-center justify-between gap-2 ps-3 pe-2 py-0.5 text-xs leading-[18px] text-muted max-[750px]:min-h-7 max-[750px]:py-0 @max-[285px]/review:gap-1 @max-[285px]/review:px-2">
+        <div className="review-scope flex min-h-8 shrink-0 items-center justify-between gap-2 ps-3 pe-2 py-0.5 text-xs leading-[18px] text-muted [@media(max-width:750px)]:min-h-7 [@media(max-width:750px)]:py-0 @max-[285px]/review:gap-1 @max-[285px]/review:px-2">
           <span
             className="review-scope-label flex min-w-0 items-center gap-2 [&>svg]:shrink-0 @max-[285px]/review:gap-1 @max-[285px]/review:[&>svg]:hidden"
             title={tx(
@@ -414,7 +414,7 @@ export function ReviewPane({
             data-selected={Boolean(selected)}
           >
             <div
-              className="review-file-list max-h-[min(24vh,168px)] overflow-auto overscroll-contain px-2 pb-1 [scrollbar-gutter:stable] [&[hidden]]:hidden max-[720px]:max-h-[min(65px,10vh)] max-[750px]:group-data-[selected=true]/files:max-h-[min(52px,10vh)]"
+              className="review-file-list max-h-[min(24vh,168px)] overflow-auto overscroll-contain px-2 pb-1 [scrollbar-gutter:stable] [&[hidden]]:hidden max-[720px]:max-h-[min(65px,10vh)] [@media(max-width:750px)]:group-data-[selected=true]/files:max-h-[min(52px,10vh)]"
               id="review-file-list"
               hidden={!showFiles}
             >
@@ -428,7 +428,7 @@ export function ReviewPane({
                     aria-pressed={file === f.path}
                     variant="ghost"
                     size="sm"
-                    className="review-file-option h-auto min-h-7 w-full justify-start gap-2 rounded-[6px] px-2 py-1 text-start font-normal leading-[18px] aria-pressed:bg-workbench-selected max-[750px]:group-data-[selected=true]/files:min-h-6 max-[750px]:group-data-[selected=true]/files:py-0.5"
+                    className="review-file-option h-auto min-h-7 w-full justify-start gap-2 rounded-[6px] px-2 py-1 text-start font-normal leading-[18px] aria-pressed:bg-workbench-selected [@media(max-width:750px)]:group-data-[selected=true]/files:min-h-6 [@media(max-width:750px)]:group-data-[selected=true]/files:py-0.5"
                     onClick={() => select(f.path)}
                     key={f.path}
                     title={f.path}

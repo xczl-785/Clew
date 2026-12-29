@@ -46,4 +46,4 @@ V3 的刷新和截图仍属于原主进程 浏览器 Guest / 手动源会话路�
 
 `desktop/src/renderer/ui/index.ts` 是标准件统一入口，颜色、排版、尺寸及语义层级由 `styles/tokens.css` 定义；`styles/index.css` 将其映射为 Tailwind 工具类。构建与预览共用 `scripts/renderer-styles.mjs` 编译，不引入第二套渲染或状态所有者。Radix 管理浮层焦点与键盘语义；内部浮层 context 只让子 portal 继承父层级，避免 Select 被承载它的 Popover/Dialog 遮盖。
 
-渐进迁移仍保留旧 CSS 和语义/测试钩子；`check:ui-boundaries` 以逐处签名和计数约束旧债，迁移后 `--prune-baseline` 只能删减。新增控件用标准件、图标用 lucide-react。标准件使用及开发验收入口见 [预览说明](../../desktop/preview/README.md#ui-标准件验收页)。
+旧 29 个业务 CSS 已整文件删除，仅保留两份地基 CSS 与原第三方 xterm 样式（components layer）；语义与测试钩子不作为旧样式入口。check:ui-boundaries 拒绝新增业务 CSS、裸选择控件、硬编码颜色/层级，基线已清零，仅保留精确上下文容量数据圆环。常规浮层使用 Radix，承载活跃原生 Guest/PTY 的 RightWorkspace 通过 ui/Dialog.tsx 的最小 PersistentDialogSurface 保持同一个持久子树与原生 top-layer；不改变资源所有权和焦点策略。新增控件用标准件、图标用 lucide-react。标准件使用及开发验收入口见 [预览说明](../../desktop/preview/README.md#ui-标准件验收页)。

@@ -870,7 +870,7 @@ export function RightWorkspace({
   return (
     <PersistentDialogSurface
       ref={container}
-      className="right-workspace m-0 min-h-0 min-w-0 overflow-hidden rounded-none border-0 border-s border-solid border-workbench-rule bg-workbench-conversation p-0 text-workbench-text shadow-none [&:not([open])]:hidden open:flex open:flex-col [&:not(:modal)]:relative [&:not(:modal)]:col-[-2/-1] [&:not(:modal)]:row-start-1 [&:not(:modal)]:h-full [&:not(:modal)]:w-full [&:not(:modal)]:max-h-none [&:not(:modal)]:max-w-none [&:modal]:inset-[0_0_0_auto] [&:modal]:h-full [&:modal]:w-[min(100%,640px)] [&:modal]:max-h-full [&:modal]:max-w-full backdrop:bg-scrim data-expanded:border-s-0 min-[751px]:[.app.nav-on_&[data-expanded=true]]:border-s"
+      className="right-workspace m-0 min-h-0 min-w-0 overflow-hidden rounded-none border-0 border-s border-solid border-workbench-rule bg-workbench-conversation p-0 text-workbench-text shadow-none [&:not([open])]:hidden open:flex open:flex-col [&:not(:modal)]:relative [&:not(:modal)]:col-[-2/-1] [&:not(:modal)]:row-start-1 [&:not(:modal)]:h-full [&:not(:modal)]:w-full [&:not(:modal)]:max-h-none [&:not(:modal)]:max-w-none [&:modal]:inset-[0_0_0_auto] [&:modal]:h-full [&:modal]:w-[min(100%,640px)] [&:modal]:max-h-full [&:modal]:max-w-full backdrop:bg-scrim data-expanded:border-s-0 [@media(width>750px)]:[.app.nav-on_&[data-expanded=true]]:border-s"
       aria-label={t("右侧工作区", "Right workspace", "右側工作區")}
       data-testid="right-workspace"
       data-expanded={open && workspace.expanded ? true : undefined}
@@ -891,7 +891,7 @@ export function RightWorkspace({
           close();
       }}
     >
-      <header className="right-workspace-bar flex h-[var(--ui-titlebar-height)] min-w-0 shrink-0 items-center gap-[3px] border-0 border-b border-solid border-workbench-rule px-[9px] py-1.5 [[data-expanded=true]_&]:h-[52px] [[data-expanded=true]_&]:gap-2 [[data-expanded=true]_&]:px-4 [:root:not([data-cba-window-chrome=inline])_.app:not(.nav-on)_.right-workspace[data-expanded=true]_&]:ps-[51px] max-[750px]:[:root:not([data-cba-window-chrome=inline])_.app.nav-on_.right-workspace[data-expanded=true]_&]:ps-[51px]">
+      <header className="right-workspace-bar flex h-[var(--ui-titlebar-height)] min-w-0 shrink-0 items-center gap-[3px] border-0 border-b border-solid border-workbench-rule px-[9px] py-1.5 [[data-expanded=true]_&]:h-[52px] [[data-expanded=true]_&]:gap-2 [[data-expanded=true]_&]:px-4 [:root:not([data-cba-window-chrome=inline])_.app:not(.nav-on)_.right-workspace[data-expanded=true]_&]:ps-[51px] [@media(max-width:750px)]:[:root:not([data-cba-window-chrome=inline])_.app.nav-on_.right-workspace[data-expanded=true]_&]:ps-[51px]">
         {workspace.expanded && (
           <div className="right-workspace-breadcrumb flex min-w-0 max-w-[min(32%,36ch)] flex-[0_2_auto] items-center gap-2 text-workbench-muted [&>h1]:m-0 [&>h1]:min-w-0 [&>h1]:truncate [&>h1]:text-base [&>h1]:font-semibold [&>h1]:text-workbench-text [&>svg]:shrink-0">
             <h1

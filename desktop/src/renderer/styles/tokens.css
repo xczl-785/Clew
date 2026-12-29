@@ -1,4 +1,4 @@
-/* Single semantic palette. No legacy aliases; existing pages retain their old tokens until migration. */
+/* Single semantic palette for the desktop renderer. */
 :root {
   --cba-caption-bottom: calc(
     env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px)

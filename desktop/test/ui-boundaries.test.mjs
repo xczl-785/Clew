@@ -65,11 +65,12 @@ test("file moves and rule substitutions cannot borrow another occurrence's allow
   ]);
 });
 
-test("new foo.css is blocked, styles is the only CSS home, and third-party imports remain legal", () => {
+test("new CSS is blocked outside the two foundation files; third-party imports remain legal", () => {
   assert.deepEqual(addedRules("foo.css", ".a { display: flex }"), [
     "legacy-css",
   ]);
   assert.deepEqual(addedRules("nested/foo.css", ""), ["legacy-css"]);
+  assert.deepEqual(addedRules("styles/foo.css", ""), ["legacy-css"]);
   assert.deepEqual(
     addedRules(
       "styles/index.css",

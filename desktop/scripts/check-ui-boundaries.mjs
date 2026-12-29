@@ -51,7 +51,8 @@ export function scanSource(file, source) {
       );
   };
   if (file.endsWith(".css")) {
-    if (!file.startsWith("styles/")) add("legacy-css", 0, file);
+    if (file !== "styles/index.css" && file !== "styles/tokens.css")
+      add("legacy-css", 0, file);
     if (file === "styles/tokens.css") return found;
     try {
       postcss.parse(source, { from: file }).walkDecls((decl) => {

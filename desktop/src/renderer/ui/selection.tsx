@@ -149,6 +149,8 @@ export const TabsContent = React.forwardRef<
 export type SegmentedControlOption = {
   value: string;
   label: React.ReactNode;
+  testId?: string;
+  className?: string;
   disabled?: boolean;
 };
 export type SegmentedControlProps = Omit<
@@ -222,6 +224,7 @@ export const SegmentedControl = React.forwardRef<
           key={option.value}
           type="button"
           role="radio"
+          data-testid={option.testId}
           aria-checked={value === option.value}
           disabled={disabled || option.disabled}
           tabIndex={
@@ -235,6 +238,7 @@ export const SegmentedControl = React.forwardRef<
             "m-0 font-sans inline-flex h-control-sm items-center justify-center rounded-control border border-solid border-transparent bg-transparent px-3 py-1 text-sm font-medium leading-normal text-muted shadow-none hover:bg-hover aria-checked:border-subtle aria-checked:bg-canvas aria-checked:text-primary",
             focusRing,
             disabledStyle,
+            option.className,
           )}
           onClick={() => onValueChange(option.value)}
         >

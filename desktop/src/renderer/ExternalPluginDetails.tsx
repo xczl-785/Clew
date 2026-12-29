@@ -1,3 +1,4 @@
+import { Button, Checkbox } from "./ui";
 import { githubSourcePinned } from "./plugin-ux-surface";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -265,7 +266,7 @@ export function ExternalDetails({
       pending={operating}
     >
       <div
-        className="clew-plugin-external-head"
+        className="clew-plugin-external-head flex flex-wrap items-center justify-between gap-2"
         data-testid="external-plugin-detail"
       >
         <span>
@@ -295,7 +296,8 @@ export function ExternalDetails({
             positive={installed && !packageMissing && !cleanupPending}
           />
         </span>
-        <button
+        <Button
+          variant="danger"
           className="cba-settings-danger"
           type="button"
           disabled={operating}
@@ -304,29 +306,34 @@ export function ExternalDetails({
           }
         >
           {st(cleanupPending ? "重试卸载" : "卸载插件")}
-        </button>
+        </Button>
       </div>
       {remove && (
-        <section className="clew-plugin-confirm" aria-label={st("卸载插件")}>
+        <section
+          className="clew-plugin-confirm rounded-control border border-danger bg-danger-tint px-3 py-2.5 [&_h3]:mt-0 [&_h3]:mb-1.5 [&_p]:mt-0 [&_p]:mb-1.5"
+          aria-label={st("卸载插件")}
+        >
           <h3>{st("卸载插件")}</h3>
           <p>{st("将移除此插件及它自己的工具和技能。手动配置不受影响。")}</p>
-          <div className="clew-plugin-actions">
-            <button
+          <div className="clew-plugin-actions flex flex-wrap items-center justify-end gap-2">
+            <Button
               type="button"
-              className="cba-settings-secondary"
+              variant="secondary"
+              className="cba-settings-secondary aria-busy:cursor-progress"
               disabled={operating}
               onClick={() => setRemove(false)}
             >
               {st("取消")}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="danger"
               className="cba-settings-danger"
               disabled={operating}
               onClick={() => void action("uninstall")}
             >
               {st("确认卸载")}
-            </button>
+            </Button>
           </div>
         </section>
       )}
@@ -344,15 +351,16 @@ export function ExternalDetails({
                     : "比较 GitHub 跟踪版本与当前插件的内容。检查不会更改锁定提交。",
                 )}
               </p>
-              <button
+              <Button
                 type="button"
-                className="cba-settings-secondary"
+                variant="secondary"
+                className="cba-settings-secondary aria-busy:cursor-progress"
                 data-testid="external-check-update"
                 disabled={operating}
                 onClick={checkUpdate}
               >
                 {st("检查更新")}
-              </button>
+              </Button>
             </div>
           </section>
         )}
@@ -367,15 +375,16 @@ export function ExternalDetails({
             <p className="cba-settings-row-description">
               {st("本机还没有这个版本的插件。恢复后可查看它的工具和技能。")}
             </p>
-            <button
+            <Button
               type="button"
-              className="cba-settings-primary"
+              variant="primary"
+              className="cba-settings-primary h-auto min-h-control-md justify-self-start px-3 py-1 font-semibold aria-busy:cursor-progress"
               aria-busy={pending}
               disabled={operating}
               onClick={restore}
             >
               {st(pending ? "正在读取…" : "恢复插件包")}
-            </button>
+            </Button>
           </div>
         </section>
       )}
@@ -409,7 +418,7 @@ export function ExternalDetails({
               <h3>
                 {st("允许的工具")} · {service.id}
               </h3>
-              <div className="cba-settings-card clew-plugin-external-facts">
+              <div className="cba-settings-card clew-plugin-external-facts m-0 grid gap-2 px-3 py-3 [&>p]:wrap-anywhere">
                 {service.transport !== "stdio" && (
                   <p className="cba-settings-row-description">
                     {st("认证")} ·{" "}
@@ -436,7 +445,7 @@ export function ExternalDetails({
                       : st("默认使用可用工具")}
                   </p>
                 ) : service.enabledTools.length ? (
-                  <ul className="clew-plugin-tool-tokens">
+                  <ul className="clew-plugin-tool-tokens m-0 flex list-none flex-wrap gap-2 p-0 [&_code]:wrap-anywhere">
                     {service.enabledTools.map((name) => (
                       <li key={name}>
                         <code>{name}</code>
@@ -479,24 +488,26 @@ export function ExternalDetails({
                   </p>
                 )}
                 {result?.tools.length ? (
-                  <fieldset className="clew-plugin-option" disabled={operating}>
+                  <fieldset
+                    className="clew-plugin-option m-0 min-w-0 border-0 px-3.5 pt-2.5 pb-[13px] [&_legend]:p-0 [&_legend]:font-[550]"
+                    disabled={operating}
+                  >
                     <legend>
                       {defaultAdmission ? st("可用工具") : st("选择允许的工具")}
                     </legend>
-                    <div className="clew-plugin-external-tools">
+                    <div className="clew-plugin-external-tools mt-2 grid min-w-0 gap-2 [&_label]:flex [&_label]:items-baseline [&_label]:gap-2 [&_label>span]:grid [&_label>span]:min-w-0 [&_label>span]:wrap-anywhere [&_small]:text-muted">
                       {result.tools.map((tool) => (
                         <label key={tool.name}>
-                          <input
-                            type="checkbox"
+                          <Checkbox
                             checked={
                               tool.schemaSupported &&
                               (defaultAdmission
                                 ? !chosen.includes(tool.name)
                                 : chosen.includes(tool.name))
                             }
-                            disabled={!tool.schemaSupported}
-                            onChange={(event) => {
-                              const enabled = event.currentTarget.checked;
+                            disabled={operating || !tool.schemaSupported}
+                            onCheckedChange={(checked) => {
+                              const enabled = checked === true;
                               const next = new Set(chosen);
                               if (enabled === defaultAdmission)
                                 next.delete(tool.name);
@@ -528,11 +539,12 @@ export function ExternalDetails({
                 {enabled &&
                   (service.auth !== "not_applicable" ||
                     service.hasCredential) && (
-                    <div className="clew-plugin-external-auth">
-                      <button
+                    <div className="clew-plugin-external-auth grid gap-1 wrap-anywhere">
+                      <Button
                         type="button"
                         aria-expanded={credentialService === service.id}
-                        className="clew-plugin-guide-link"
+                        variant="ghost"
+                        className="clew-plugin-guide-link inline h-auto whitespace-normal justify-start rounded-none border-0 bg-transparent p-0 text-left font-normal text-accent hover:bg-transparent hover:underline"
                         disabled={operating}
                         onClick={() => {
                           setEditingKey(undefined);
@@ -545,10 +557,11 @@ export function ExternalDetails({
                         }}
                       >
                         {st("配置服务认证")}
-                      </button>
+                      </Button>
                       {oauthTicket?.server === service.id && (
-                        <button
-                          className="cba-settings-secondary"
+                        <Button
+                          variant="secondary"
+                          className="cba-settings-secondary aria-busy:cursor-progress"
                           type="button"
                           onClick={() =>
                             void window.clew
@@ -557,7 +570,7 @@ export function ExternalDetails({
                           }
                         >
                           {st("取消授权")}
-                        </button>
+                        </Button>
                       )}
                       {credentialService === service.id && !oauthTicket && (
                         <>
@@ -572,7 +585,7 @@ export function ExternalDetails({
                           )}
                           {editingKey === service.id ? (
                             <form
-                              className="clew-plugin-key"
+                              className="clew-plugin-key grid gap-2 px-3 py-2.5"
                               onSubmit={(event) => {
                                 event.preventDefault();
                                 if (hasKey)
@@ -587,29 +600,32 @@ export function ExternalDetails({
                                 disabled={operating}
                                 onChange={setHasKey}
                               />
-                              <div className="clew-plugin-actions">
-                                <button
+                              <div className="clew-plugin-actions flex flex-wrap items-center justify-end gap-2">
+                                <Button
                                   type="button"
-                                  className="cba-settings-secondary"
+                                  variant="secondary"
+                                  className="cba-settings-secondary aria-busy:cursor-progress"
                                   disabled={operating}
                                   onClick={() => setEditingKey(undefined)}
                                 >
                                   {st("取消")}
-                                </button>
-                                <button
+                                </Button>
+                                <Button
                                   type="submit"
-                                  className="cba-settings-primary"
+                                  variant="primary"
+                                  className="cba-settings-primary h-auto min-h-control-md justify-self-start px-3 py-1 font-semibold aria-busy:cursor-progress"
                                   disabled={operating || !hasKey}
                                 >
                                   {st("保存凭证")}
-                                </button>
+                                </Button>
                               </div>
                             </form>
                           ) : (
-                            <div className="clew-plugin-actions">
-                              <button
+                            <div className="clew-plugin-actions flex flex-wrap items-center justify-end gap-2">
+                              <Button
                                 type="button"
-                                className="cba-settings-secondary"
+                                variant="secondary"
+                                className="cba-settings-secondary aria-busy:cursor-progress"
                                 disabled={
                                   operating ||
                                   service.authorization === "authorized"
@@ -617,19 +633,21 @@ export function ExternalDetails({
                                 onClick={() => void auth(service.id, "oauth")}
                               >
                                 {st("登录并授权")}
-                              </button>
-                              <button
+                              </Button>
+                              <Button
                                 type="button"
-                                className="cba-settings-secondary"
+                                variant="secondary"
+                                className="cba-settings-secondary aria-busy:cursor-progress"
                                 disabled={operating}
                                 onClick={() => setEditingKey(service.id)}
                               >
                                 {st("输入 Bearer 令牌")}
-                              </button>
+                              </Button>
                               {service.hasCredential && (
-                                <button
+                                <Button
                                   type="button"
-                                  className="cba-settings-secondary"
+                                  variant="secondary"
+                                  className="cba-settings-secondary aria-busy:cursor-progress"
                                   disabled={operating}
                                   onClick={() =>
                                     void auth(
@@ -641,7 +659,7 @@ export function ExternalDetails({
                                   }
                                 >
                                   {st("清除凭证")}
-                                </button>
+                                </Button>
                               )}
                             </div>
                           )}
@@ -649,30 +667,33 @@ export function ExternalDetails({
                       )}
                     </div>
                   )}
-                <div className="clew-plugin-actions">
+                <div className="clew-plugin-actions flex flex-wrap items-center justify-end gap-2">
                   {(defaultAdmission || service.enabledTools.length > 0) && (
-                    <button
+                    <Button
                       type="button"
-                      className="cba-settings-secondary"
+                      variant="secondary"
+                      className="cba-settings-secondary aria-busy:cursor-progress"
                       disabled={operating}
                       onClick={() => void save(service, "disable")}
                     >
                       {st("停用所有工具")}
-                    </button>
+                    </Button>
                   )}
                   {!defaultAdmission && !service.enabledTools.length && (
-                    <button
+                    <Button
                       type="button"
-                      className="cba-settings-secondary"
+                      variant="secondary"
+                      className="cba-settings-secondary aria-busy:cursor-progress"
                       disabled={!enabled || operating}
                       onClick={() => void save(service, "enable")}
                     >
                       {st("默认使用可用工具")}
-                    </button>
+                    </Button>
                   )}
-                  <button
+                  <Button
                     type="button"
-                    className="cba-settings-secondary"
+                    variant="secondary"
+                    className="cba-settings-secondary aria-busy:cursor-progress"
                     disabled={!enabled || operating}
                     aria-busy={
                       busyId === service.id && busyOperation === "probe"
@@ -684,11 +705,12 @@ export function ExternalDetails({
                         ? "正在处理…"
                         : "检查可用工具",
                     )}
-                  </button>
+                  </Button>
                   {result?.tools.some((tool) => tool.schemaSupported) ? (
-                    <button
+                    <Button
                       type="button"
-                      className="cba-settings-primary"
+                      variant="primary"
+                      className="cba-settings-primary h-auto min-h-control-md justify-self-start px-3 py-1 font-semibold aria-busy:cursor-progress"
                       disabled={operating}
                       aria-busy={
                         busyId === service.id && busyOperation === "save"
@@ -702,7 +724,7 @@ export function ExternalDetails({
                             ? "保存工具"
                             : "保存所选工具",
                       )}
-                    </button>
+                    </Button>
                   ) : null}
                 </div>
                 {noticeId === service.id && notice ? (
@@ -714,9 +736,10 @@ export function ExternalDetails({
             </section>
           );
         })}
-      <div className="clew-plugin-actions">
-        <button
+      <div className="clew-plugin-actions flex flex-wrap items-center justify-end gap-2">
+        <Button
           type="button"
+          variant={enabled ? "secondary" : "primary"}
           className={
             enabled ? "cba-settings-secondary" : "cba-settings-primary"
           }
@@ -724,7 +747,7 @@ export function ExternalDetails({
           onClick={() => void action(enabled ? "disable" : "enable")}
         >
           {st(enabled ? "停用插件" : "启用插件")}
-        </button>
+        </Button>
       </div>
     </ExternalPane>
   );

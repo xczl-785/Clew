@@ -3,7 +3,6 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import type { TerminalEvent } from "../shared";
 import { useI18n } from "./i18n";
-import "@xterm/xterm/css/xterm.css";
 
 type Status =
   | { kind: "running" }

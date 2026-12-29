@@ -16,6 +16,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
 import { setTimeout as pause } from "node:timers/promises";
 import { _electron } from "playwright-core";
 import {
@@ -30,6 +31,9 @@ const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const [artifacts, cargoHome, toolchain] = process.argv.slice(2);
 const npm = process.env.CLEW_QA_NPM;
 const buildTemp = process.env.CLEW_QA_BUILD_TMPDIR;
+// Explicitly opt in only when the caller has built the current checkout and
+// staged its matching CLI. Default remains the full npm dev build.
+const existingArtifacts = process.env.CLEW_QA_EXISTING_ARTIFACTS === "1";
 for (const value of [
   artifacts,
   cargoHome,
@@ -114,14 +118,27 @@ try {
 
   const shellQuote = (a) => "'" + a.replace(/'/g, "'\\''") + "'";
   const wrapper = path.join(f.root, "npm-dev");
-  await writeFile(
-    wrapper,
-    "#!/bin/sh\nexec " + shellQuote(npm) + ' run dev -- "$@"\n',
-  );
-  await chmod(wrapper, 0o755);
+  if (!existingArtifacts) {
+    await writeFile(
+      wrapper,
+      "#!/bin/sh\nexec " + shellQuote(npm) + ' run dev -- "$@"\n',
+    );
+    await chmod(wrapper, 0o755);
+  } else {
+    await access(path.join(desktop, "dist", "main.cjs"));
+    await access(path.join(desktop, "dist", "renderer", "index.html"));
+    await access(path.join(desktop, "resources", "bin", "clew"));
+    console.log(
+      "Using explicitly supplied current checkout build (no build validation implied).",
+    );
+  }
   app = await _electron.launch({
-    executablePath: wrapper,
-    args: ["--user-data-dir=" + f.userData],
+    executablePath: existingArtifacts
+      ? createRequire(import.meta.url)("electron")
+      : wrapper,
+    args: existingArtifacts
+      ? [desktop, "--user-data-dir=" + f.userData]
+      : ["--user-data-dir=" + f.userData],
     cwd: desktop,
     timeout: 240000,
     env: {
@@ -146,9 +163,20 @@ try {
   page = await app.firstWindow();
   page.on("pageerror", (event) => faults.push(event.message));
   page.setDefaultTimeout(9000);
-  await app.evaluate(({ dialog }, dir) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
-  }, f.repo);
+  await app.evaluate(
+    ({ app, dialog }, fixture) => {
+      if (
+        app.getPath("userData") !== fixture.userData ||
+        process.env.HOME !== fixture.home
+      )
+        throw Error("MCP test must use its isolated userData and HOME");
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [fixture.repo],
+      });
+    },
+    { repo: f.repo, userData: f.userData, home: f.home },
+  );
   let allowCheck = false;
   const confirmation = await observeConfirmations(app, {
     accept: ({ message }) =>
@@ -457,7 +485,24 @@ try {
       await by("mcp-server-name").fill(id);
       await by("mcp-type-http").click();
       await by("mcp-http-url").fill("https://oauth-layout.example.invalid/mcp");
-      await by("mcp-http-auth").selectOption("oauth");
+      const authentication = by("mcp-http-auth");
+      const oauthOption = page.getByRole("option", {
+        name: "OAuth",
+        exact: true,
+      });
+      await authentication.click();
+      await oauthOption.waitFor();
+      await page.keyboard.press("Escape");
+      await oauthOption.waitFor({ state: "hidden" });
+      assert(await by("mcp-editor").isVisible());
+      assert.equal(await by("mcp-server-name").inputValue(), id);
+      await eventually(
+        () =>
+          authentication.evaluate((node) => node === document.activeElement),
+        "closing the authentication menu lost focus",
+      );
+      await authentication.click();
+      await oauthOption.click();
     }
     await by("mcp-back").click();
     await draft();
@@ -506,9 +551,18 @@ try {
     // otherwise grants discovery by default.
     cli(["disable", id]);
     cli(["set-tools", id, "--clear"]);
+    // An external CLI write is durable immediately. The MCP settings panel
+    // reads the saved snapshot on entry (or on a CAS conflict), not by
+    // polling the local configuration file. Re-enter it before checking UI.
+    assert.equal(saved().enabled, false);
+    assert.deepEqual(saved().enabledTools, []);
+    assert.equal(saved().deniedTools, undefined);
+    assert.equal(saved().allowResources, false);
+    await section("display");
+    await section("mcp");
     await eventually(
       async () => !(await toggle.isEnabled()),
-      "resource-only policy was not reloaded",
+      "resource-only policy was not read on settings re-entry",
     );
     assert.equal(saved().enabled, false);
     await entry.getByTestId("mcp-details").click();

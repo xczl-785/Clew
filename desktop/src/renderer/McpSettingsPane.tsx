@@ -16,8 +16,23 @@ import type {
   McpRuntimeStatus,
   McpSettings,
 } from "../shared";
-import { Icon } from "./parts";
-import "./mcp-settings.css";
+import { ArrowLeft, Plus, Settings, X } from "lucide-react";
+import {
+  Button,
+  Checkbox,
+  Disclosure,
+  DisclosureContent,
+  DisclosureTrigger,
+  IconButton,
+  Input,
+  SegmentedControl,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
+} from "./ui";
 
 type Server = McpSettings["servers"][number];
 type Transport = McpDestination["transport"];
@@ -228,16 +243,18 @@ function AuthorizationButton({
       ? st("重新授权")
       : st("授权");
   return (
-    <button
+    <Button
       type="button"
-      className="cba-settings-secondary cba-mcp-auth-action"
+      variant="secondary"
+      size="sm"
+      className="cba-settings-secondary cba-mcp-auth-action h-[30px] whitespace-nowrap px-2.5 text-sm"
       aria-label={label + " " + id}
       data-testid={(attempt ? "mcp-oauth-cancel-" : "mcp-authenticate-") + id}
       disabled={attempt ? attempt.cancelling : working}
       onClick={attempt ? actions.cancel : () => actions.login(id)}
     >
       {label}
-    </button>
+    </Button>
   );
 }
 
@@ -257,10 +274,14 @@ function OptionalValues({
   onChange: (values: string[]) => void;
 }) {
   return (
-    <div className="cba-mcp-optional-values">
+    <div className="cba-mcp-optional-values grid min-w-0 gap-[7px] [&_.cba-settings-secondary]:justify-self-stretch">
       {values.map((value, index) => (
-        <div className="cba-mcp-value-row" key={index}>
-          <input
+        <div
+          className="cba-mcp-value-row flex min-w-0 items-center justify-between gap-2.5"
+          key={index}
+        >
+          <Input
+            className="h-[33px] min-w-0 border-subtle bg-raised px-[9px] py-[5px] select-text"
             aria-label={title + " " + (index + 1)}
             type="text"
             value={value}
@@ -276,25 +297,28 @@ function OptionalValues({
               )
             }
           />
-          <button
+          <IconButton
             type="button"
-            className="cba-mcp-icon-button"
+            size="sm"
+            className="cba-mcp-icon-button size-7 text-muted hover:text-primary"
             aria-label={st("移除") + title + " " + (index + 1)}
             onClick={() => onChange(values.filter((_, i) => i !== index))}
           >
-            <Icon n="close" size={14} />
-          </button>
+            <X size={14} aria-hidden="true" />
+          </IconButton>
         </div>
       ))}
-      <button
+      <Button
         type="button"
-        className="cba-settings-secondary"
+        variant="secondary"
+        size="sm"
+        className="cba-settings-secondary h-[30px] px-2.5 text-sm"
         disabled={values.length >= max}
         onClick={() => onChange([...values, ""])}
       >
         {st("添加")}
         {title}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -404,24 +428,32 @@ function DestinationForm({
 
   return (
     <form
-      className="cba-mcp-editor"
+      className="cba-mcp-editor grid min-w-0 gap-2"
       onSubmit={submit}
       aria-labelledby={heading}
     >
-      <span id={heading} className="cba-settings-sr">
+      <span id={heading} className="cba-settings-sr sr-only">
         {server ? st("替换服务连接配置") : st("添加 MCP 服务")}
       </span>
-      <fieldset className="cba-mcp-fields" disabled={pending}>
+      <fieldset
+        className="cba-mcp-fields m-0 grid min-w-0 gap-2 border-0 p-0"
+        disabled={pending}
+      >
         {server ? (
-          <p className="cba-mcp-note" data-mcp-focus tabIndex={-1}>
+          <p
+            className="cba-mcp-note m-0 text-xs leading-[1.5] text-muted [overflow-wrap:anywhere]"
+            data-mcp-focus
+            tabIndex={-1}
+          >
             {st(
               "请完整填写新的连接配置。更改地址、认证方式或启动参数会停用服务，并清除原工具选择。",
             )}
           </p>
         ) : (
-          <label className="cba-mcp-field cba-mcp-field-card">
+          <label className="cba-mcp-field cba-mcp-field-card grid min-w-0 gap-1.5 text-sm font-medium text-primary [&>small]:m-0 [&>small]:text-xs [&>small]:font-normal [&>small]:leading-[1.5] [&>small]:text-muted [&>small]:[overflow-wrap:anywhere] rounded-[10px] border border-solid border-subtle bg-surface px-3 py-2.5">
             <span>{st("服务名称")}</span>
-            <input
+            <Input
+              className="h-[33px] min-w-0 border-subtle bg-raised px-[9px] py-[5px] select-text"
               data-mcp-focus
               data-testid="mcp-server-name"
               value={name}
@@ -435,33 +467,39 @@ function DestinationForm({
             <small>{st("最多 32 个字符；以字母或数字开头，可含 . _ -")}</small>
           </label>
         )}
-        <fieldset className="cba-mcp-transport">
-          <legend className="cba-settings-sr">{st("类型")}</legend>
-          <div>
-            {(["stdio", "streamable_http"] as const).map((kind) => (
-              <label key={kind}>
-                <input
-                  type="radio"
-                  name="mcp-transport"
-                  checked={transport === kind}
-                  data-testid={
-                    kind === "stdio" ? "mcp-type-stdio" : "mcp-type-http"
-                  }
-                  onChange={() => {
-                    setTransport(kind);
-                    setValidation("");
-                  }}
-                />
-                <span>{transportName(kind)}</span>
-              </label>
-            ))}
-          </div>
+        <fieldset className="cba-mcp-transport m-0 min-w-0 border-0 p-0">
+          <legend className="cba-settings-sr sr-only">{st("类型")}</legend>
+          <SegmentedControl
+            aria-label={st("类型")}
+            options={[
+              {
+                value: "stdio",
+                label: transportName("stdio"),
+                testId: "mcp-type-stdio",
+              },
+              {
+                value: "streamable_http",
+                label: transportName("streamable_http"),
+                testId: "mcp-type-http",
+              },
+            ]}
+            value={transport}
+            disabled={pending}
+            className="grid grid-cols-2 gap-[3px] rounded-[9px] border border-solid border-subtle bg-surface p-[3px] [&>button]:min-h-[27px] [&>button]:h-auto [&>button]:rounded-[6px] [&>button]:px-[5px] [&>button]:py-[3px] [&>button]:whitespace-normal [&>button]:[overflow-wrap:anywhere] [&>button[aria-checked=true]]:font-semibold"
+            onValueChange={(kind) => {
+              setTransport(
+                kind === "streamable_http" ? "streamable_http" : "stdio",
+              );
+              setValidation("");
+            }}
+          />
         </fieldset>
         {transport === "streamable_http" ? (
-          <div className="cba-mcp-field-card cba-mcp-http-body">
-            <label className="cba-mcp-field">
+          <div className="cba-mcp-field-card cba-mcp-http-body rounded-[10px] border border-solid border-subtle bg-surface px-3 py-2.5 grid min-w-0 gap-2.5">
+            <label className="cba-mcp-field grid min-w-0 gap-1.5 text-sm font-medium text-primary [&>small]:m-0 [&>small]:text-xs [&>small]:font-normal [&>small]:leading-[1.5] [&>small]:text-muted [&>small]:[overflow-wrap:anywhere]">
               <span>URL</span>
-              <input
+              <Input
+                className="h-[33px] min-w-0 border-subtle bg-raised px-[9px] py-[5px] select-text"
                 type="url"
                 data-testid="mcp-http-url"
                 aria-describedby={heading + "-url"}
@@ -479,62 +517,78 @@ function DestinationForm({
                 {st("不填认证信息。")}
               </small>
             </label>
-            <label className="cba-mcp-detail-row cba-mcp-field">
-              <span>{st("认证方式")}</span>
-              <select
-                className="cba-settings-select"
-                data-testid="mcp-http-auth"
+            <div className="cba-mcp-detail-row cba-mcp-field flex min-w-0 items-center justify-between gap-2.5 border-0 border-t border-solid border-subtle pt-2 text-sm font-medium text-primary">
+              <span id={heading + "-auth"}>{st("认证方式")}</span>
+              <Select
                 value={httpAuth}
-                onChange={(event) => {
-                  setHttpAuth(
-                    event.target.value === "oauth" ? "oauth" : "none",
-                  );
+                disabled={pending}
+                onValueChange={(value) => {
+                  setHttpAuth(value === "oauth" ? "oauth" : "none");
                   setValidation("");
                 }}
               >
-                <option value="none">{st("无认证")}</option>
-                <option value="oauth">OAuth</option>
-              </select>
-            </label>
+                <SelectTrigger
+                  className="cba-settings-select h-control-md max-w-full"
+                  data-testid="mcp-http-auth"
+                  aria-labelledby={heading + "-auth"}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">{st("无认证")}</SelectItem>
+                  <SelectItem value="oauth">OAuth</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
             {httpAuth === "oauth" && (
-              <details className="cba-mcp-oauth-options">
-                <summary>{st("OAuth 高级选项")}</summary>
-                <label className="cba-mcp-field">
-                  <span>{st("发行者（Issuer，可选）")}</span>
-                  <input
-                    type="url"
-                    value={issuer}
-                    maxLength={4096}
-                    autoComplete="off"
-                    spellCheck={false}
-                    data-testid="mcp-oauth-issuer"
-                    onChange={(event) => setIssuer(event.target.value)}
-                  />
-                </label>
-                <label className="cba-mcp-field">
-                  <span>{st("公共客户端 ID（可选）")}</span>
-                  <input
-                    value={clientId}
-                    maxLength={512}
-                    autoComplete="off"
-                    spellCheck={false}
-                    data-testid="mcp-oauth-client-id"
-                    onChange={(event) => setClientId(event.target.value)}
-                  />
-                  <small>
-                    {st(
-                      "留空使用自动注册。使用预注册的公共客户端时，须同时填写发行者，不填写客户端密钥。",
-                    )}
-                  </small>
-                </label>
-              </details>
+              <Disclosure className="cba-mcp-oauth-options grid min-w-0 gap-2.5 text-sm text-muted">
+                <DisclosureTrigger
+                  className="min-h-7 w-fit max-w-full p-0 text-sm font-normal text-muted hover:text-primary"
+                  disabled={pending}
+                >
+                  {st("OAuth 高级选项")}
+                </DisclosureTrigger>
+                <DisclosureContent className="grid min-w-0 gap-2.5 p-0">
+                  <label className="cba-mcp-field grid min-w-0 gap-1.5 text-sm font-medium text-primary [&>small]:m-0 [&>small]:text-xs [&>small]:font-normal [&>small]:leading-[1.5] [&>small]:text-muted [&>small]:[overflow-wrap:anywhere]">
+                    <span>{st("发行者（Issuer，可选）")}</span>
+                    <Input
+                      className="h-[33px] min-w-0 border-subtle bg-raised px-[9px] py-[5px] select-text"
+                      type="url"
+                      value={issuer}
+                      maxLength={4096}
+                      autoComplete="off"
+                      spellCheck={false}
+                      data-testid="mcp-oauth-issuer"
+                      onChange={(event) => setIssuer(event.target.value)}
+                    />
+                  </label>
+                  <label className="cba-mcp-field grid min-w-0 gap-1.5 text-sm font-medium text-primary [&>small]:m-0 [&>small]:text-xs [&>small]:font-normal [&>small]:leading-[1.5] [&>small]:text-muted [&>small]:[overflow-wrap:anywhere]">
+                    <span>{st("公共客户端 ID（可选）")}</span>
+                    <Input
+                      className="h-[33px] min-w-0 border-subtle bg-raised px-[9px] py-[5px] select-text"
+                      value={clientId}
+                      maxLength={512}
+                      autoComplete="off"
+                      spellCheck={false}
+                      data-testid="mcp-oauth-client-id"
+                      onChange={(event) => setClientId(event.target.value)}
+                    />
+                    <small>
+                      {st(
+                        "留空使用自动注册。使用预注册的公共客户端时，须同时填写发行者，不填写客户端密钥。",
+                      )}
+                    </small>
+                  </label>
+                </DisclosureContent>
+              </Disclosure>
             )}
           </div>
         ) : (
-          <div className="cba-mcp-field-card cba-mcp-stdio-body">
-            <label className="cba-mcp-field">
+          <div className="cba-mcp-field-card cba-mcp-stdio-body rounded-[10px] border border-solid border-subtle bg-surface px-3 py-2.5 [&>.cba-mcp-field+.cba-mcp-field]:mt-2.5 [&>.cba-mcp-field+.cba-mcp-field]:border-0 [&>.cba-mcp-field+.cba-mcp-field]:border-t [&>.cba-mcp-field+.cba-mcp-field]:border-solid [&>.cba-mcp-field+.cba-mcp-field]:border-subtle [&>.cba-mcp-field+.cba-mcp-field]:pt-[9px]">
+            <label className="cba-mcp-field grid min-w-0 gap-1.5 text-sm font-medium text-primary [&>small]:m-0 [&>small]:text-xs [&>small]:font-normal [&>small]:leading-[1.5] [&>small]:text-muted [&>small]:[overflow-wrap:anywhere]">
               <span>{st("启动命令")}</span>
-              <input
+              <Input
+                className="h-[33px] min-w-0 border-subtle bg-raised px-[9px] py-[5px] select-text"
                 data-testid="mcp-stdio-command"
                 value={command}
                 required
@@ -547,7 +601,7 @@ function DestinationForm({
                 {st("受信任的本机可执行文件绝对路径。不经过 Shell。")}
               </small>
             </label>
-            <div className="cba-mcp-field">
+            <div className="cba-mcp-field grid min-w-0 gap-1.5 text-sm font-medium text-primary [&>small]:m-0 [&>small]:text-xs [&>small]:font-normal [&>small]:leading-[1.5] [&>small]:text-muted [&>small]:[overflow-wrap:anywhere]">
               <span>{st("参数（可选）")}</span>
               <OptionalValues
                 title={st("参数")}
@@ -559,7 +613,7 @@ function DestinationForm({
               />
               <small>{st("每项按原样传给程序，不按空格拆分。")}</small>
             </div>
-            <div className="cba-mcp-field">
+            <div className="cba-mcp-field grid min-w-0 gap-1.5 text-sm font-medium text-primary [&>small]:m-0 [&>small]:text-xs [&>small]:font-normal [&>small]:leading-[1.5] [&>small]:text-muted [&>small]:[overflow-wrap:anywhere]">
               <span>{st("环境变量传递（可选）")}</span>
               <OptionalValues
                 title={st("环境变量名称")}
@@ -572,9 +626,10 @@ function DestinationForm({
                 {st("只填写要传递的名称，不存值；请勿把凭据写进命令参数。")}
               </small>
             </div>
-            <label className="cba-mcp-field">
+            <label className="cba-mcp-field grid min-w-0 gap-1.5 text-sm font-medium text-primary [&>small]:m-0 [&>small]:text-xs [&>small]:font-normal [&>small]:leading-[1.5] [&>small]:text-muted [&>small]:[overflow-wrap:anywhere]">
               <span>{st("工作目录（可选）")}</span>
-              <input
+              <Input
+                className="h-[33px] min-w-0 border-subtle bg-raised px-[9px] py-[5px] select-text"
                 data-testid="mcp-stdio-cwd"
                 value={cwd}
                 maxLength={4096}
@@ -588,19 +643,21 @@ function DestinationForm({
         )}
       </fieldset>
       {(validation || problem) && (
-        <p className="cba-mcp-error" role="alert">
+        <p className="cba-mcp-error m-0 text-sm text-danger" role="alert">
           {validation || problem}
         </p>
       )}
-      <div className="cba-mcp-footer">
-        <button
+      <div className="cba-mcp-footer flex min-w-0 items-center justify-between gap-2.5 flex-wrap justify-end">
+        <Button
           type="submit"
-          className="cba-mcp-primary"
+          variant="primary"
+          size="sm"
+          className="cba-mcp-primary h-7 rounded-[8px] px-2.5 text-sm font-normal"
           disabled={pending || missingRequired}
           data-testid="mcp-save"
         >
           {pending ? st("正在保存…") : st("保存")}
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -681,17 +738,21 @@ function ServerDetails({
     !(server.allowResources && resources === "advertised");
 
   return (
-    <div className="cba-mcp-editor">
-      <div className="cba-mcp-field-card cba-mcp-detail-row">
+    <div className="cba-mcp-editor grid min-w-0 gap-2">
+      <div className="cba-mcp-field-card cba-mcp-detail-row rounded-[10px] border border-solid border-subtle bg-surface px-3 py-2.5 flex min-w-0 items-center justify-between gap-2.5 [&>div]:min-w-0 [&>div]:[overflow-wrap:anywhere] [&_b]:m-0 [&_b]:text-sm [&_b]:font-semibold [&_.cba-mcp-note]:mt-[3px]">
         <div>
           <b>{transportName(server.transport)}</b>
           {server.httpOrigin && (
-            <div className="cba-mcp-note">{server.httpOrigin}</div>
+            <div className="cba-mcp-note m-0 text-xs leading-[1.5] text-muted [overflow-wrap:anywhere]">
+              {server.httpOrigin}
+            </div>
           )}
         </div>
-        <button
+        <Button
           type="button"
-          className="cba-settings-secondary"
+          variant="secondary"
+          size="sm"
+          className="cba-settings-secondary h-[30px] px-2.5 text-sm"
           disabled={working || view === "remove"}
           data-testid="mcp-replace"
           onClick={replace}
@@ -699,24 +760,24 @@ function ServerDetails({
           {server.transport === "stdio"
             ? st("替换启动配置")
             : st("替换连接地址")}
-        </button>
+        </Button>
       </div>
       {authorization && (
         <section
-          className="cba-mcp-field-card cba-mcp-detail-row cba-mcp-oauth-detail"
+          className="cba-mcp-field-card cba-mcp-detail-row cba-mcp-oauth-detail rounded-[10px] border border-solid border-subtle bg-surface px-3 py-2.5 flex min-w-0 items-center justify-between gap-2.5 [@media(max-width:470px)]:flex-col [@media(max-width:470px)]:items-start [&>div]:min-w-0 [&>div]:[overflow-wrap:anywhere] [&_h3]:m-0 [&_h3]:text-sm [&_h3]:font-semibold [&_.cba-mcp-note]:mt-[3px]"
           aria-label={st("本机 OAuth 授权")}
         >
           <div>
             <h3>{st("本机 OAuth 授权")}</h3>
             <p
-              className="cba-mcp-note"
+              className="cba-mcp-note m-0 text-xs leading-[1.5] text-muted [overflow-wrap:anywhere]"
               role="status"
               tabIndex={-1}
               data-testid={"mcp-oauth-status-" + server.id}
             >
               {authorizationLabel(authorization, loginAttempt)}
             </p>
-            <p className="cba-mcp-note">
+            <p className="cba-mcp-note m-0 text-xs leading-[1.5] text-muted [overflow-wrap:anywhere]">
               {loginAttempt
                 ? st("请在系统浏览器完成授权，或在这里取消。")
                 : authorization === "authorized"
@@ -724,7 +785,7 @@ function ServerDetails({
                   : st("授权不调用工具，也不启用服务。")}
             </p>
           </div>
-          <div className="cba-mcp-controls">
+          <div className="cba-mcp-controls flex shrink-0 items-center gap-2">
             <AuthorizationButton
               id={server.id}
               status={authorization}
@@ -734,28 +795,30 @@ function ServerDetails({
             {!loginAttempt &&
               (authorization === "authorized" ||
                 authorization === "reauthorizationRequired") && (
-                <button
+                <Button
                   type="button"
-                  className="cba-settings-secondary"
+                  variant="secondary"
+                  size="sm"
+                  className="cba-settings-secondary h-[30px] px-2.5 text-sm"
                   data-testid="mcp-oauth-logout"
                   aria-label={st("移除 ") + server.id + st(" 的本机授权")}
                   disabled={working || view === "remove"}
                   onClick={() => authorizationActions.logout(server.id)}
                 >
                   {st("移除本机授权")}
-                </button>
+                </Button>
               )}
           </div>
         </section>
       )}
       <section
-        className="cba-mcp-field-card cba-mcp-detail-work"
+        className="cba-mcp-field-card cba-mcp-detail-work rounded-[10px] border border-solid border-subtle bg-surface px-3 py-2.5 grid min-w-0 gap-2"
         aria-label={st("检查与工具")}
       >
-        <div className="cba-mcp-detail-row">
+        <div className="cba-mcp-detail-row flex min-w-0 items-center justify-between gap-2.5 [&>div]:min-w-0 [&>div]:[overflow-wrap:anywhere] [&_h3]:m-0 [&_h3]:text-sm [&_h3]:font-semibold [&_.cba-mcp-note]:mt-[3px]">
           <div>
             <h3>{st("检查与工具")}</h3>
-            <p className="cba-mcp-note">
+            <p className="cba-mcp-note m-0 text-xs leading-[1.5] text-muted [overflow-wrap:anywhere]">
               {server.transport === "stdio" && !projectId
                 ? st(stdioProjectRequired)
                 : pending === "check"
@@ -767,9 +830,11 @@ function ServerDetails({
                       )}
             </p>
           </div>
-          <button
+          <Button
             type="button"
-            className="cba-settings-secondary"
+            variant="secondary"
+            size="sm"
+            className="cba-settings-secondary h-[30px] px-2.5 text-sm"
             disabled={
               working ||
               (server.transport === "stdio" && !projectId) ||
@@ -779,11 +844,11 @@ function ServerDetails({
             onClick={check}
           >
             {pending === "check" ? st("检查中…") : st("检查连接")}
-          </button>
+          </Button>
         </div>
         {report && pending !== "check" && (
           <p
-            className="cba-mcp-note"
+            className="cba-mcp-note m-0 text-xs leading-[1.5] text-muted [overflow-wrap:anywhere]"
             role="status"
             data-testid="mcp-check-result"
           >
@@ -796,10 +861,12 @@ function ServerDetails({
         {choices.length > 0 && (
           <>
             <fieldset
-              className="cba-settings-card cba-settings-group cba-mcp-tools"
+              className="cba-settings-card cba-settings-group cba-mcp-tools m-0 grid min-w-0 gap-0 rounded-[11px] border border-solid border-subtle bg-raised p-0 [.cba-settings-page_&.cba-mcp-tools]:gap-0 [.cba-settings-page_&.cba-mcp-tools]:p-0"
               disabled={working || view === "remove"}
             >
-              <legend className="cba-settings-sr">{st("允许的工具")}</legend>
+              <legend className="cba-settings-sr sr-only">
+                {st("允许的工具")}
+              </legend>
               {choices.map((name) => {
                 const tool = discovered.get(name);
                 const unavailable = !tool?.schemaSupported;
@@ -807,7 +874,10 @@ function ServerDetails({
                   ? !selection.has(name) && !unavailable
                   : selection.has(name);
                 return (
-                  <label className="cba-mcp-tool" key={name}>
+                  <label
+                    className="cba-mcp-tool flex min-w-0 items-center justify-between gap-2.5 px-2.5 py-[7px] [overflow-wrap:anywhere] [&+label]:border-0 [&+label]:border-t [&+label]:border-solid [&+label]:border-subtle [&_span]:min-w-0 [&_b]:m-0 [&_b]:text-sm [&_b]:font-semibold [&_small]:block [&_small]:text-xs [&_small]:text-muted"
+                    key={name}
+                  >
                     <span>
                       <b>{name}</b>
                       {tool?.description && <small>{tool.description}</small>}
@@ -821,15 +891,16 @@ function ServerDetails({
                         </small>
                       )}
                     </span>
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       data-testid={"mcp-tool-" + name}
                       checked={selected}
                       disabled={
-                        unavailable && !selected && !selection.has(name)
+                        working ||
+                        view === "remove" ||
+                        (unavailable && !selected && !selection.has(name))
                       }
-                      onChange={(event) => {
-                        const enabled = event.currentTarget.checked;
+                      onCheckedChange={(checked) => {
+                        const enabled = checked === true;
                         setSelection((before) => {
                           const next = new Set(before);
                           if (enabled === defaultAdmission) next.delete(name);
@@ -842,7 +913,7 @@ function ServerDetails({
                 );
               })}
             </fieldset>
-            <p className="cba-mcp-note">
+            <p className="cba-mcp-note m-0 text-xs leading-[1.5] text-muted [overflow-wrap:anywhere]">
               {clearingLastGrant
                 ? st("请先停用服务，再清空最后的工具许可。")
                 : (defaultAdmission ? st("已排除 ") : st("已选 ")) +
@@ -851,12 +922,12 @@ function ServerDetails({
             </p>
           </>
         )}
-        <div className="cba-mcp-detail-row cba-mcp-resource-permission">
+        <div className="cba-mcp-detail-row cba-mcp-resource-permission flex min-w-0 items-center justify-between gap-2.5 mt-0.5 items-start border-0 border-t border-solid border-subtle pt-2.5 [&>div]:min-w-0 [&>div]:[overflow-wrap:anywhere] [&_h3]:m-0 [&_h3]:text-sm [&_h3]:font-semibold [&_.cba-mcp-note]:mt-[3px]">
           <div>
             <h3>{st("允许会话访问资源")}</h3>
             {resources && pending !== "check" && (
               <p
-                className="cba-mcp-note"
+                className="cba-mcp-note m-0 text-xs leading-[1.5] text-muted [overflow-wrap:anywhere]"
                 role="status"
                 data-testid="mcp-resource-capability"
               >
@@ -865,7 +936,10 @@ function ServerDetails({
                   : st("服务未声明资源能力。")}
               </p>
             )}
-            <p className="cba-mcp-note" id={resourceHelp}>
+            <p
+              className="cba-mcp-note m-0 text-xs leading-[1.5] text-muted [overflow-wrap:anywhere]"
+              id={resourceHelp}
+            >
               {lastResourceGrant
                 ? st("请先停用服务，再关闭最后的资源许可。")
                 : st(
@@ -873,84 +947,98 @@ function ServerDetails({
                   )}
             </p>
           </div>
-          <input
-            className="cba-settings-switch"
-            type="checkbox"
-            role="switch"
+          <Switch
+            className="cba-settings-switch mt-0.5 shrink-0 disabled:opacity-60"
             aria-label={st("允许会话访问资源")}
             aria-describedby={resourceHelp}
             data-testid="mcp-allow-resources"
             checked={server.allowResources}
             disabled={working || view === "remove" || lastResourceGrant}
-            onChange={(event) => allowResources(event.target.checked)}
+            onCheckedChange={allowResources}
           />
         </div>
       </section>
       {notice && (
-        <p className="cba-mcp-note" role="status">
+        <p
+          className="cba-mcp-note m-0 text-xs leading-[1.5] text-muted [overflow-wrap:anywhere]"
+          role="status"
+        >
           {notice}
         </p>
       )}
       {problem && (
-        <p className="cba-mcp-error" role="alert">
+        <p className="cba-mcp-error m-0 text-sm text-danger" role="alert">
           {problem}
         </p>
       )}
       {view === "remove" && (
-        <p className="cba-mcp-note" role="status">
+        <p
+          className="cba-mcp-note m-0 text-xs leading-[1.5] text-muted [overflow-wrap:anywhere]"
+          role="status"
+        >
           {st("移除「")}
           {server.id}
           {st("」的共享登记及工具选择。不删除本机程序或会话。")}
         </p>
       )}
-      <div className="cba-mcp-footer cba-mcp-detail-footer">
+      <div className="cba-mcp-footer cba-mcp-detail-footer flex min-w-0 items-center justify-between gap-2.5 flex-wrap justify-end [&>.cba-mcp-remove:first-child]:me-auto">
         {view === "remove" ? (
           <>
-            <button
+            <Button
               type="button"
-              className="cba-settings-secondary"
+              variant="secondary"
+              size="sm"
+              className="cba-settings-secondary h-[30px] px-2.5 text-sm"
               disabled={working}
               onClick={() => setView("details")}
             >
               {st("取消")}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="cba-settings-secondary cba-mcp-remove"
+              variant="ghost"
+              size="sm"
+              className="cba-settings-secondary cba-mcp-remove h-[30px] px-2.5 text-sm text-danger [.cba-settings-page_&.cba-mcp-remove]:text-danger"
               data-testid="mcp-confirm-remove"
               disabled={working}
               onClick={() => write({ action: "remove", id: server.id })}
             >
               {st("确认移除")}
-            </button>
+            </Button>
           </>
         ) : (
           <>
-            <button
+            <Button
               type="button"
-              className="cba-settings-secondary cba-mcp-remove"
+              variant="ghost"
+              size="sm"
+              className="cba-settings-secondary cba-mcp-remove h-[30px] px-2.5 text-sm text-danger [.cba-settings-page_&.cba-mcp-remove]:text-danger"
               data-testid="mcp-remove"
               disabled={working}
               onClick={() => setView("remove")}
             >
               {st("移除服务")}
-            </button>
+            </Button>
             {!defaultAdmission && !server.enabledTools.length && (
-              <button
+              <Button
                 type="button"
-                className="cba-settings-secondary"
+                variant="secondary"
+                size="sm"
+                className="cba-settings-secondary h-[30px] px-2.5 text-sm"
                 disabled={working}
                 onClick={() =>
                   write({ action: "update", id: server.id, deniedTools: [] })
                 }
               >
                 {st("默认使用可用工具")}
-              </button>
+              </Button>
             )}
             {choices.length > 0 && (
-              <button
+              <Button
                 type="button"
-                className="cba-mcp-primary"
+                variant="primary"
+                size="sm"
+                className="cba-mcp-primary h-7 rounded-[8px] px-2.5 text-sm font-normal"
                 data-testid="mcp-save-tools"
                 disabled={working || !changed || clearingLastGrant}
                 onClick={() =>
@@ -964,7 +1052,7 @@ function ServerDetails({
                 }
               >
                 {st("保存工具")}
-              </button>
+              </Button>
             )}
           </>
         )}
@@ -1124,7 +1212,12 @@ export function McpSettingsPane({
         event.key !== "Escape" ||
         event.isComposing ||
         event.keyCode === 229 ||
-        event.defaultPrevented
+        event.defaultPrevented ||
+        // The authentication menu owns its first Escape. Unlike a native
+        // select, its Radix popup receives that key through a portal.
+        pane.current?.querySelector(
+          '[data-ui="select-trigger"][data-state="open"]',
+        )
       )
         return;
       event.preventDefault();
@@ -1328,20 +1421,25 @@ export function McpSettingsPane({
   };
 
   return (
-    <div className="cba-mcp-pane" ref={pane}>
+    <div
+      className="cba-mcp-pane relative mx-auto grid w-[min(100%,672px)] min-w-0 gap-9 [@media(max-width:680px)]:gap-[23px] [@media(max-width:680px)]:has-[.cba-mcp-back]:pt-[25px]"
+      ref={pane}
+    >
       {editor && (
-        <button
+        <Button
           type="button"
-          className="cba-mcp-back"
+          variant="ghost"
+          size="sm"
+          className="cba-mcp-back absolute start-0 top-[-45px] h-7 w-max gap-1.5 rounded-[6px] px-2 py-1 text-sm text-muted hover:text-primary [@media(max-width:680px)]:top-[-11px]"
           data-testid="mcp-back"
           onClick={close}
           disabled={working}
         >
-          <Icon n="back" size={15} />
+          <ArrowLeft size={15} aria-hidden="true" />
           {" " + st("返回")}
-        </button>
+        </Button>
       )}
-      <header className="cba-settings-section-head cba-mcp-heading">
+      <header className="cba-settings-section-head cba-mcp-heading m-0 [&>p]:mt-1.5 [&>p]:mb-0 [&>p]:text-sm [&>p]:leading-[1.5] [&>p]:text-muted">
         <h2
           tabIndex={-1}
           data-mcp-focus={
@@ -1375,37 +1473,44 @@ export function McpSettingsPane({
       </header>
       {!editor && (
         <section
-          className="cba-settings-area cba-mcp-list"
+          className="cba-settings-area cba-mcp-list grid min-w-0 gap-[9px]"
           aria-labelledby="cba-mcp-list-heading"
           aria-busy={working || undefined}
         >
-          <div className="cba-settings-group-head cba-mcp-list-head">
+          <div className="cba-settings-group-head cba-mcp-list-head flex min-w-0 items-center justify-between gap-2.5 gap-3">
             <h3 id="cba-mcp-list-heading">
               {t("已配置的服务", "Configured servers", "已設定的服務")}
             </h3>
-            <button
+            <Button
               ref={add}
               type="button"
-              className="cba-settings-secondary cba-mcp-add"
+              variant="ghost"
+              size="sm"
+              className="cba-settings-secondary cba-mcp-add h-[30px] justify-self-end gap-[5px] rounded-[9px] border-transparent px-2.5 text-sm"
               data-testid="mcp-add"
               disabled={working || !snapshot}
               onClick={() => open({ kind: "add" })}
             >
-              <Icon n="plus" size={14} />
+              <Plus size={14} aria-hidden="true" />
               {" " + st("添加服务")}
-            </button>
+            </Button>
           </div>
           <div className="cba-settings-card cba-settings-group">
             {!snapshot && pending === "read" && (
-              <p className="cba-mcp-empty" role="status">
+              <p
+                className="cba-mcp-empty m-0 px-3 py-[13px] text-sm leading-[1.5] text-muted"
+                role="status"
+              >
                 {st("正在读取本机配置…")}
               </p>
             )}
             {!snapshot && pending !== "read" && (
-              <p className="cba-mcp-empty">{st("未能载入服务列表。")}</p>
+              <p className="cba-mcp-empty m-0 px-3 py-[13px] text-sm leading-[1.5] text-muted">
+                {st("未能载入服务列表。")}
+              </p>
             )}
             {snapshot?.servers.length === 0 && (
-              <p className="cba-mcp-empty">
+              <p className="cba-mcp-empty m-0 px-3 py-[13px] text-sm leading-[1.5] text-muted">
                 {t(
                   "还没有添加 MCP 服务。点击右上角「添加服务」连接外部工具或数据源。",
                   "No MCP servers configured yet. Click Add server to connect external tools or data sources.",
@@ -1453,19 +1558,19 @@ export function McpSettingsPane({
                 summaryParts.push(checkLabel(report));
               return (
                 <div
-                  className="cba-mcp-server"
+                  className="cba-mcp-server flex min-w-0 items-center justify-between gap-2.5 min-h-[53px] px-3 py-[7px] leading-[1.35] [&+div]:border-0 [&+div]:border-t [&+div]:border-solid [&+div]:border-subtle"
                   data-testid={"mcp-server-" + server.id}
                   key={server.id}
                 >
-                  <div className="cba-mcp-server-copy">
-                    <div className="cba-mcp-server-title">
+                  <div className="cba-mcp-server-copy grid min-w-0 gap-[3px] [overflow-wrap:anywhere] [&_b]:m-0 [&_b]:text-sm [&_b]:font-semibold [&_span:not(.cba-mcp-pill)]:m-0 [&_span:not(.cba-mcp-pill)]:text-xs [&_span:not(.cba-mcp-pill)]:leading-[1.5] [&_span:not(.cba-mcp-pill)]:text-muted">
+                    <div className="cba-mcp-server-title flex flex-wrap items-center gap-1.5">
                       <b>{server.id}</b>
-                      <span className="cba-mcp-pill">
+                      <span className="cba-mcp-pill rounded-full border border-solid border-subtle bg-surface px-1.5 py-px text-[11px] font-medium text-muted">
                         {transportName(server.transport)}
                       </span>
                       {authorization && (
                         <span
-                          className="cba-mcp-pill"
+                          className="cba-mcp-pill rounded-full border border-solid border-subtle bg-surface px-1.5 py-px text-[11px] font-medium text-muted"
                           tabIndex={-1}
                           role="status"
                           data-testid={"mcp-oauth-status-" + server.id}
@@ -1476,14 +1581,18 @@ export function McpSettingsPane({
                     </div>
                     <span id={description}>{summaryParts.join(" · ")}</span>
                   </div>
-                  <div className="cba-mcp-controls">
+                  <div className="cba-mcp-controls flex shrink-0 items-center gap-2">
                     {pluginOwner(server.owner) ? (
                       <>
-                        <span className="cba-mcp-pill">{st("由插件添加")}</span>
+                        <span className="cba-mcp-pill rounded-full border border-solid border-subtle bg-surface px-1.5 py-px text-[11px] font-medium text-muted">
+                          {st("由插件添加")}
+                        </span>
                         {onPlugin && (
-                          <button
+                          <Button
                             type="button"
-                            className="cba-settings-secondary"
+                            variant="secondary"
+                            size="sm"
+                            className="cba-settings-secondary h-[30px] px-2.5 text-sm"
                             disabled={working}
                             onClick={(event) =>
                               onPlugin(
@@ -1493,7 +1602,7 @@ export function McpSettingsPane({
                             }
                           >
                             {st("管理插件")}
-                          </button>
+                          </Button>
                         )}
                       </>
                     ) : (
@@ -1507,9 +1616,11 @@ export function McpSettingsPane({
                           />
                         )}
                         {needsSetup ? (
-                          <button
+                          <Button
                             type="button"
-                            className="cba-settings-secondary cba-mcp-setup-btn"
+                            variant="secondary"
+                            size="sm"
+                            className="cba-settings-secondary cba-mcp-setup-btn h-[26px] px-[9px] text-xs"
                             aria-label={st("配置 ") + server.id}
                             title={st("服务详情")}
                             data-testid="mcp-details"
@@ -1519,11 +1630,12 @@ export function McpSettingsPane({
                             }
                           >
                             {t("配置", "Configure", "設定")}
-                          </button>
+                          </Button>
                         ) : (
-                          <button
+                          <IconButton
                             type="button"
-                            className="cba-mcp-icon-button"
+                            size="sm"
+                            className="cba-mcp-icon-button size-7 text-muted hover:text-primary"
                             aria-label={st("配置 ") + server.id}
                             title={st("服务详情")}
                             data-testid="mcp-details"
@@ -1532,13 +1644,11 @@ export function McpSettingsPane({
                               open({ kind: "details", id: server.id })
                             }
                           >
-                            <Icon n="settings" size={16} />
-                          </button>
+                            <Settings size={16} aria-hidden="true" />
+                          </IconButton>
                         )}
-                        <input
-                          className="cba-settings-switch"
-                          type="checkbox"
-                          role="switch"
+                        <Switch
+                          className="cba-settings-switch shrink-0"
                           aria-label={st("启用 ") + server.id}
                           aria-describedby={description}
                           data-testid={"mcp-enabled-" + server.id}
@@ -1553,11 +1663,11 @@ export function McpSettingsPane({
                                 )
                               : undefined
                           }
-                          onChange={(event) =>
+                          onCheckedChange={(enabled) =>
                             write({
                               action: "setEnabled",
                               id: server.id,
-                              enabled: event.target.checked,
+                              enabled,
                             })
                           }
                         />
@@ -1577,9 +1687,11 @@ export function McpSettingsPane({
             <div className="cba-settings-error" role="alert">
               <p>{problem}</p>
               {!snapshot && (
-                <button
+                <Button
                   type="button"
-                  className="cba-settings-secondary"
+                  variant="secondary"
+                  size="sm"
+                  className="cba-settings-secondary h-[30px] px-2.5 text-sm"
                   disabled={working}
                   onClick={() =>
                     void act("read", async () => {
@@ -1589,7 +1701,7 @@ export function McpSettingsPane({
                   }
                 >
                   {st("重新读取")}
-                </button>
+                </Button>
               )}
             </div>
           )}
@@ -1600,8 +1712,8 @@ export function McpSettingsPane({
           className="cba-settings-area"
           aria-label={st("当前会话 MCP 工具")}
         >
-          <details className="cba-settings-advanced cba-mcp-runtime-details">
-            <summary>
+          <Disclosure className="cba-settings-advanced cba-mcp-runtime-details grid min-w-0 gap-[9px]">
+            <DisclosureTrigger className="w-fit min-h-7 max-w-full p-0 text-sm font-medium text-muted hover:text-primary">
               {t(
                 "当前会话运行状态",
                 "Current session runtime status",
@@ -1614,8 +1726,11 @@ export function McpSettingsPane({
               runtime.tools?.length
                 ? ` (${runtime.tools.length})`
                 : ""}
-            </summary>
-            <div className="cba-settings-card cba-mcp-runtime-card">
+            </DisclosureTrigger>
+            <DisclosureContent
+              forceMount
+              className="cba-settings-card cba-mcp-runtime-card grid min-w-0 gap-1.5 rounded-[11px] border border-solid border-subtle bg-raised p-4 data-[state=closed]:hidden [.cba-settings-page_&.cba-mcp-runtime-card]:data-[state=closed]:hidden"
+            >
               <p
                 data-testid="mcp-runtime-status"
                 data-state={runtimeStatus?.state}
@@ -1637,7 +1752,7 @@ export function McpSettingsPane({
                       )}
                     </p>
                   ) : runtime.tools.length ? (
-                    <ul className="cba-mcp-runtime-tools">
+                    <ul className="cba-mcp-runtime-tools mt-0.5 mb-0 flex list-none flex-wrap gap-1.5 p-0 [&_code]:rounded-[5px] [&_code]:border [&_code]:border-solid [&_code]:border-subtle [&_code]:bg-surface [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:text-xs">
                       {runtime.tools.map((name) => (
                         <li key={name}>
                           <code>{name}</code>
@@ -1649,8 +1764,8 @@ export function McpSettingsPane({
                   )}
                 </>
               )}
-            </div>
-          </details>
+            </DisclosureContent>
+          </Disclosure>
         </section>
       )}
       {editor?.kind === "add" && (

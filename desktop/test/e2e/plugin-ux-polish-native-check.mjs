@@ -371,11 +371,11 @@ int main(int argc, char **argv) {
         0,
       );
       const technical = by("plugin-technical-details");
-      assert.equal(await technical.getAttribute("open"), null);
-      await technical.locator("summary").click();
+      assert.equal(await technical.getAttribute("data-state"), "closed");
+      await technical.getByRole("button", { name: "技术信息" }).click();
       await visible(technical, "clew_github");
       await visible(technical, "$github-workflow");
-      await technical.locator("summary").click();
+      await technical.getByRole("button", { name: "技术信息" }).click();
       const gh = by("plugin-gh-section");
       await visible(gh, "备选方式：本机 gh 命令行");
       const ghDetect = button("检查 gh 状态", gh);

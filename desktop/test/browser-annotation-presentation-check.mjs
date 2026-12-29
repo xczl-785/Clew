@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
+import { rendererStyles } from "../scripts/renderer-styles.mjs";
 
 const { outputFiles } = await build({
   stdin: {
@@ -10,7 +11,7 @@ const { outputFiles } = await build({
       import {Message} from "./src/renderer/parts";
       import {encodeBrowserAnnotations} from "./src/renderer/browser-annotation-delivery";
       import {applyLanguage} from "./src/renderer/i18n";
-      import "./src/renderer/style.css"; import "./src/renderer/workspace-polish.css";
+      import "./src/renderer/styles/index.css";
       const anchor={tag:"button",classes:[],selector:"#count",rect:{x:0,y:0,width:80,height:30},text:"计数加一",styles:{display:"block",fontSize:"14px",color:"black",padding:"4px"}};
       const encoded=encodeBrowserAnnotations([{number:1,note:'<script>just data</script>',anchor}],"普通文字", "2026-12-11T12:00:00.000Z");
       window.qa={language:locale=>applyLanguage({locale,preference:locale,source:"test",version:"",writable:false}),encoded};
@@ -22,6 +23,7 @@ const { outputFiles } = await build({
   platform: "browser",
   jsx: "automatic",
   target: "chrome134",
+  plugins: [rendererStyles()],
 });
 const browser = await chromium.launch({
   headless: true,

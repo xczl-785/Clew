@@ -152,7 +152,8 @@ try {
   const step = (i) => guide.getByRole("listitem").nth(i - 1);
   const badge = (i, name) =>
     step(i).getByRole("status").getByText(name, { exact: true }).waitFor();
-  const check = () => action("重新检测").click();
+  const check = () =>
+    guide.getByRole("button", { name: "重新检测", exact: true }).click();
   const screenshot = async (name) => {
     await by("settings-scroll").evaluate((node) => {
       node.scrollTop = 0;
@@ -330,7 +331,14 @@ try {
   await by("guided-option-drive_write")
     .getByText("写入权限不足", { exact: true })
     .waitFor();
-  await badge(3, "本机检查通过");
+  // The current guide distinguishes confirmed read capability from missing
+  // requested write scopes; never claim full authorization in this state.
+  await badge(2, "读取已授权");
+  await badge(3, "读取检查通过");
+  assert.equal(
+    await guide.getByText("本机检查通过", { exact: true }).count(),
+    0,
+  );
   assert.equal(await gmailWrite.isChecked(), false);
   // Native application, actual Rust capability states; zoom only this fixture
   // dedicated window to fit the connection checklist and all service controls.
@@ -369,7 +377,9 @@ try {
   });
   // An explicit local re-check sees the fixture's newly granted write scopes.
   await writeFile(mode, "writable\n");
-  await check();
+  await by("guided-option-drive_write")
+    .getByRole("button", { name: "重新检测", exact: true })
+    .click();
   await by("guided-option-drive_write")
     .getByText("写入已就绪", { exact: true })
     .waitFor();

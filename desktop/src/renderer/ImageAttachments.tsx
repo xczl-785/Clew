@@ -65,7 +65,7 @@ export function ImageDraftStrip({
   if (!rows.length) return null;
   return (
     <div
-      className="image-draft-strip flex flex-wrap gap-2.5 px-4 pt-3 max-[750px]:gap-2 max-[750px]:px-3 max-[750px]:pt-2.5"
+      className="image-draft-strip flex flex-wrap gap-2.5 px-4 pt-3 [@media(max-width:750px)]:gap-2 [@media(max-width:750px)]:px-3 [@media(max-width:750px)]:pt-2.5"
       aria-label={t("待发送图片", "Image attachments", "待傳送圖片")}
       data-testid={testId}
     >
@@ -448,7 +448,7 @@ function HistoryImageViewer({
       }}
     >
       <DialogContent
-        className="history-image-viewer box-border flex h-[min(780px,calc(100dvh-var(--cba-caption-strip)-48px))] max-h-none w-[min(1060px,calc(100vw-48px))] max-w-none flex-col gap-0 overflow-hidden rounded-[14px] bg-canvas p-0 top-[calc((100dvh+var(--cba-caption-strip))/2)] max-[750px]:h-[calc(100dvh-var(--cba-caption-strip)-32px)] max-[750px]:w-[calc(100vw-24px)] [&_button[aria-disabled=true]]:cursor-default [&_button[aria-disabled=true]]:bg-transparent [&_button[aria-disabled=true]]:opacity-35"
+        className="history-image-viewer box-border flex h-[min(780px,calc(100dvh-var(--cba-caption-strip)-48px))] max-h-none w-[min(1060px,calc(100vw-48px))] max-w-none flex-col gap-0 overflow-hidden rounded-[14px] bg-canvas p-0 top-[calc((100dvh+var(--cba-caption-strip))/2)] [@media(max-width:750px)]:h-[calc(100dvh-var(--cba-caption-strip)-32px)] [@media(max-width:750px)]:w-[calc(100vw-24px)] [&_button[aria-disabled=true]]:cursor-default [&_button[aria-disabled=true]]:bg-transparent [&_button[aria-disabled=true]]:opacity-35"
         data-testid="history-image-viewer"
         ref={dialog}
         portalContainer={document.getElementById("root") ?? undefined}
@@ -485,7 +485,7 @@ function HistoryImageViewer({
         <DialogTitle className="sr-only">
           {t("图片查看器", "Image viewer", "圖片檢視器")}
         </DialogTitle>
-        <header className="history-image-viewer-toolbar flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-subtle px-3 py-1.5 max-[750px]:px-2">
+        <header className="history-image-viewer-toolbar flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-subtle px-3 py-1.5 [@media(max-width:750px)]:px-2">
           <span
             className="history-image-counter text-sm font-medium"
             aria-live="polite"
@@ -565,7 +565,7 @@ function HistoryImageViewer({
             )}
           </p>
         )}
-        <div className="history-image-viewer-content relative min-h-0 min-w-0 flex-1 bg-surface p-3.5 has-[.history-image-prev]:px-[43px] max-[750px]:p-2 max-[750px]:has-[.history-image-prev]:px-9">
+        <div className="history-image-viewer-content relative min-h-0 min-w-0 flex-1 bg-surface p-3.5 has-[.history-image-prev]:px-[43px] [@media(max-width:750px)]:p-2 [@media(max-width:750px)]:has-[.history-image-prev]:px-9">
           <GalleryPage
             key={image.id}
             project={project}
@@ -578,7 +578,7 @@ function HistoryImageViewer({
           {images.length > 1 && (
             <>
               <IconButton
-                className="ib history-image-prev absolute start-1.5 top-1/2 -translate-y-1/2 max-[750px]:start-0.5"
+                className="ib history-image-prev absolute start-1.5 top-1/2 -translate-y-1/2 [@media(max-width:750px)]:start-0.5"
                 type="button"
                 title={prev}
                 aria-label={prev}
@@ -589,7 +589,7 @@ function HistoryImageViewer({
                 <ChevronLeft size={19} />
               </IconButton>
               <IconButton
-                className="ib history-image-next absolute end-1.5 top-1/2 -translate-y-1/2 max-[750px]:end-0.5"
+                className="ib history-image-next absolute end-1.5 top-1/2 -translate-y-1/2 [@media(max-width:750px)]:end-0.5"
                 type="button"
                 title={next}
                 aria-label={next}

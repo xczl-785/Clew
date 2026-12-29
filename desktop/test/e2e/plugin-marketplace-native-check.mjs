@@ -180,7 +180,8 @@ lines.on("line", (line)=>{
   };
   await market();
   const area = by("plugin-marketplace");
-  await area.getByRole("combobox", { name: "市场来源" }).selectOption("local");
+  await area.getByRole("combobox", { name: "市场来源" }).click();
+  await page.getByRole("option", { name: "本地目录", exact: true }).click();
   await area.getByRole("button", { name: "选择市场目录" }).click();
   await area.getByText("example-notes", { exact: true }).waitFor();
   const search = area.getByRole("searchbox", { name: "搜索市场插件" });

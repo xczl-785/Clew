@@ -202,6 +202,17 @@ function RowMenu<Action extends string>({
             )
           )
             return;
+          // Radix returns focus on a deferred close. A navigation action or
+          // a subsequent user interaction may already have focused a new
+          // surface; don't move focus back from that connected destination.
+          const active = document.activeElement;
+          if (
+            active?.isConnected &&
+            active !== document.body &&
+            active !== origin.current &&
+            active !== trigger.current
+          )
+            return;
           if (origin.current?.isConnected)
             origin.current.focus({ preventScroll: true });
           else
@@ -346,7 +357,7 @@ export function WorkbenchNav({
   const mac = /mac/i.test(navigator.platform);
   return (
     <nav
-      className="sidebar nav-workbench flex h-full min-h-0 flex-col overflow-hidden border-0 bg-workbench-shell text-workbench-text max-[750px]:absolute max-[750px]:inset-y-0 max-[750px]:left-0 max-[750px]:z-drawer max-[750px]:w-[var(--navw)] max-[750px]:shadow-float"
+      className="sidebar nav-workbench flex h-full min-h-0 flex-col overflow-hidden border-0 bg-workbench-shell text-workbench-text [@media(max-width:750px)]:absolute [@media(max-width:750px)]:inset-y-0 [@media(max-width:750px)]:left-0 [@media(max-width:750px)]:z-drawer [@media(max-width:750px)]:w-[var(--navw)] [@media(max-width:750px)]:shadow-float"
       aria-label={tr("项目与会话")}
     >
       <div

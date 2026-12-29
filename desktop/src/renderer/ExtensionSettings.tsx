@@ -21,7 +21,27 @@ import type {
 } from "../shared";
 import { languageState, useI18n } from "./i18n";
 import { settingsText as st } from "./settings-locales";
-import { Icon } from "./parts";
+import {
+  ArrowLeft,
+  BookOpen,
+  Grid2X2,
+  Plug,
+  Plus,
+  Search,
+  NotebookText,
+  GitBranch,
+} from "lucide-react";
+import {
+  Button,
+  IconButton,
+  Input,
+  Switch,
+  Checkbox,
+  Disclosure,
+  DisclosureTrigger,
+  DisclosureContent,
+  cn,
+} from "./ui";
 import { CopyText } from "./rich";
 import {
   isPluginInstalled,
@@ -41,7 +61,6 @@ import { builtinPluginSkillDescription } from "./builtin-plugin-skill-copy";
 import { InstallExternal, TransferPlugins } from "./ExternalPluginSettings";
 import { PluginMarketplace } from "./PluginMarketplace";
 import { ExternalDetails } from "./ExternalPluginDetails";
-import "./extension-settings.css";
 
 const tabs = [
   { id: "plugins", title: "插件" },
@@ -95,38 +114,22 @@ const builtinCapabilities: Record<string, [tools: string, skill: string]> = {
 };
 
 function PluginIcon({ name }: { name: string }) {
+  const Glyph =
+    name === "github"
+      ? GitBranch
+      : name === "notion"
+        ? NotebookText
+        : name === "google-workspace"
+          ? Grid2X2
+          : ["documentation", "book", "context7"].includes(name)
+            ? BookOpen
+            : Plug;
   return (
-    <span className="clew-plugin-icon" aria-hidden="true">
-      <svg
-        viewBox="0 0 24 24"
-        width="18"
-        height="18"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        {name === "github" ? (
-          <>
-            <path d="M9 19c-4 1-4-2-5-2m10 4v-3a3 3 0 0 0-1-2c3-.3 5-1.4 5-5a4 4 0 0 0-1-3 4 4 0 0 0-.1-3s-1-.3-3 1a10 10 0 0 0-5 0C7 5 6 5 6 5a4 4 0 0 0 0 3 4 4 0 0 0-1 3c0 3.6 2.2 4.7 5 5a3 3 0 0 0-1 2v3" />
-            <circle cx="12" cy="12" r="11" />
-          </>
-        ) : name === "notion" ? (
-          <>
-            <rect x="4" y="4" width="16" height="16" rx="2" />
-            <path d="M9 16V8l6 8V8" />
-          </>
-        ) : name === "google-workspace" ? (
-          <path d="M4 4h7v7H4zm9 0h7v7h-7zm-9 9h7v7H4zm9 0h7v7h-7z" />
-        ) : name === "documentation" ||
-          name === "book" ||
-          name === "context7" ? (
-          <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
-        ) : (
-          <path d="M9 7V3m6 4V3M6 7h12m-2 0v4a4 4 0 0 1-8 0V7m4 8v6" />
-        )}
-      </svg>
+    <span
+      className="clew-plugin-icon inline-grid size-[34px] shrink-0 place-items-center rounded-[9px] bg-surface text-primary"
+      aria-hidden="true"
+    >
+      <Glyph size={18} strokeWidth={1.6} />
     </span>
   );
 }
@@ -192,10 +195,10 @@ function ActionResult({
     return null;
   return (
     <p
-      className={
-        "clew-plugin-inline-result" +
-        (result.phase === "failure" ? " warning" : "")
-      }
+      className={cn(
+        "clew-plugin-inline-result mt-1 mb-0 text-muted [&_p]:mt-0 [&_p]:mb-1",
+        result.phase === "failure" && "warning text-warn",
+      )}
       role={result.phase === "failure" ? "alert" : "status"}
     >
       {result.text}
@@ -373,21 +376,26 @@ function PluginDetails({
   }
 
   return (
-    <div className="clew-plugin-detail" data-testid="plugin-details">
-      <div className="clew-plugin-detail-top">
-        <button
+    <div
+      className="clew-plugin-detail grid min-w-0 gap-4 [&_.cba-settings-area>h3]:m-0 [&_.cba-settings-area>h3]:mb-[7px] [&_.cba-settings-row-control]:flex-wrap [&_.cba-settings-row-control]:gap-2"
+      data-testid="plugin-details"
+    >
+      <div className="clew-plugin-detail-top flex items-center justify-between gap-2">
+        <Button
           type="button"
-          className="clew-plugin-back"
+          variant="ghost"
+          className="clew-plugin-back h-auto justify-start gap-1.5 px-0 py-[5px] font-normal hover:bg-transparent hover:underline"
           onClick={back}
           disabled={pending}
         >
-          <Icon n="back" size={15} />
+          <ArrowLeft size={15} aria-hidden="true" />
           {st("返回扩展与插件")}
-        </button>
+        </Button>
         {guided && !plugin.installed && !plugin.cleanupPending && (
-          <button
+          <Button
             type="button"
-            className="cba-settings-primary"
+            variant="primary"
+            className="cba-settings-primary justify-self-start aria-busy:cursor-progress"
             disabled={pending}
             onClick={() => void action("install")}
           >
@@ -396,32 +404,35 @@ function PluginDetails({
                 ? "正在安装…"
                 : "安装插件",
             )}
-          </button>
+          </Button>
         )}
         {(plugin.installed || plugin.cleanupPending) && (
-          <button
+          <Button
             type="button"
+            variant="danger"
             className="cba-settings-danger"
             onClick={() => setConfirmUninstall(true)}
             disabled={pending || confirmUninstall}
           >
             {st(plugin.cleanupPending ? "重试清理" : "卸载插件")}
-          </button>
+          </Button>
         )}
       </div>
-      <header className="clew-plugin-heading">
+      <header className="clew-plugin-heading flex items-start gap-3 py-[7px] [&_h2]:m-0 [&_p]:mt-1 [&_p]:mb-[5px]">
         <PluginIcon name={plugin.icon} />
         <div>
-          <div className="clew-plugin-title">
+          <div className="clew-plugin-title flex min-w-0 flex-wrap items-center gap-2">
             <h2 tabIndex={-1} ref={heading}>
               {plugin.name}
             </h2>
             {!github && (
-              <span className="clew-plugin-muted">
+              <span className="clew-plugin-muted text-muted">
                 {st(authLabels[plugin.authKind])}
               </span>
             )}
-            <span className="clew-plugin-muted">v{plugin.version}</span>
+            <span className="clew-plugin-muted text-muted">
+              v{plugin.version}
+            </span>
           </div>
           <p className="cba-settings-row-description">{pluginCopy(plugin)}</p>
           {(!github ||
@@ -436,7 +447,7 @@ function PluginDetails({
 
       {confirmUninstall && (
         <section
-          className="clew-plugin-confirm"
+          className="clew-plugin-confirm rounded-control border border-solid border-danger bg-danger-tint px-3 py-2.5 [&_h3]:mt-0 [&_h3]:mb-1.5 [&_p]:mt-0 [&_p]:mb-1.5"
           aria-label={st("确认卸载插件")}
         >
           <h3>{st("确认卸载插件")}</h3>
@@ -447,23 +458,25 @@ function PluginDetails({
                 : "将删除这个插件的服务、技能和凭证。手动添加的服务不受影响。",
             )}
           </p>
-          <div className="clew-plugin-actions">
-            <button
+          <div className="clew-plugin-actions flex flex-wrap items-center justify-end gap-2">
+            <Button
               type="button"
-              className="cba-settings-secondary"
+              variant="secondary"
+              className="cba-settings-secondary aria-busy:cursor-progress"
               disabled={pending}
               onClick={() => setConfirmUninstall(false)}
             >
               {st("取消")}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="danger"
               className="cba-settings-danger"
               disabled={pending}
               onClick={() => void action("uninstall")}
             >
               {st("确认卸载")}
-            </button>
+            </Button>
           </div>
           <ActionResult result={outcome} actions={["uninstall"]} />
         </section>
@@ -502,34 +515,37 @@ function PluginDetails({
             </div>
             <div className="cba-settings-row-control">
               {authorizing ? (
-                <button
-                  className="cba-settings-secondary"
+                <Button
+                  variant="secondary"
+                  className="cba-settings-secondary aria-busy:cursor-progress"
                   type="button"
                   onClick={cancelAuthorization}
                 >
                   {st("取消授权")}
-                </button>
+                </Button>
               ) : (
                 <>
                   {githubLogin && (!githubConnected || expired) && (
-                    <button
-                      className="cba-settings-primary"
+                    <Button
+                      variant="primary"
+                      className="cba-settings-primary justify-self-start aria-busy:cursor-progress"
                       type="button"
                       disabled={!plugin.enabled || pending || editingKey}
                       onClick={authorize}
                     >
                       {st(githubConnected ? "重新连接" : "登录 GitHub")}
-                    </button>
+                    </Button>
                   )}
                   {githubConnected && (
-                    <button
+                    <Button
                       type="button"
-                      className="cba-settings-secondary"
+                      variant="secondary"
+                      className="cba-settings-secondary aria-busy:cursor-progress"
                       disabled={pending}
                       onClick={() => void action("credential_clear")}
                     >
                       {st("断开授权")}
-                    </button>
+                    </Button>
                   )}
                 </>
               )}
@@ -554,34 +570,36 @@ function PluginDetails({
               </div>
               {plugin.installed && !editingKey && (
                 <div className="cba-settings-row-control">
-                  <button
+                  <Button
                     type="button"
-                    className="cba-settings-secondary"
+                    variant="secondary"
+                    className="cba-settings-secondary aria-busy:cursor-progress"
                     disabled={pending}
                     onClick={() => setEditingKey(true)}
                   >
                     {st(plugin.hasCredential ? "更换" : "添加")}{" "}
                     {credentialName}
-                  </button>
+                  </Button>
                   {plugin.hasCredential && (
-                    <button
+                    <Button
                       type="button"
-                      className="clew-plugin-back"
+                      variant="ghost"
+                      className="clew-plugin-back h-auto justify-start gap-1.5 px-0 py-[5px] font-normal hover:bg-transparent hover:underline"
                       disabled={pending}
                       onClick={() => void action("credential_clear")}
                     >
                       {st("移除")} {credentialName}
-                    </button>
+                    </Button>
                   )}
                 </div>
               )}
             </div>
             {editingKey && plugin.installed && (
               <form
-                className="clew-plugin-key"
+                className="clew-plugin-key grid gap-2 px-3 py-2.5"
                 onSubmit={(event) => void saveKey(event)}
               >
-                <div className="clew-plugin-key-field">
+                <div className="clew-plugin-key-field min-w-0">
                   <ProtectedKeyField
                     api={protectedAPI}
                     version={version}
@@ -590,10 +608,11 @@ function PluginDetails({
                     onChange={setHasDraft}
                   />
                 </div>
-                <div className="clew-plugin-actions">
-                  <button
+                <div className="clew-plugin-actions flex flex-wrap items-center justify-end gap-2">
+                  <Button
                     type="button"
-                    className="cba-settings-secondary"
+                    variant="secondary"
+                    className="cba-settings-secondary aria-busy:cursor-progress"
                     disabled={pending}
                     onClick={() => {
                       setEditingKey(false);
@@ -601,14 +620,15 @@ function PluginDetails({
                     }}
                   >
                     {st("取消")}
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="submit"
-                    className="cba-settings-primary"
+                    variant="primary"
+                    className="cba-settings-primary justify-self-start aria-busy:cursor-progress"
                     disabled={!hasDraft || pending}
                   >
                     {st("保存")} {credentialName}
-                  </button>
+                  </Button>
                 </div>
               </form>
             )}
@@ -636,9 +656,10 @@ function PluginDetails({
                 )}
               </p>
             </div>
-            <button
+            <Button
               type="button"
-              className="cba-settings-secondary"
+              variant="secondary"
+              className="cba-settings-secondary aria-busy:cursor-progress"
               disabled={pending || !plugin.installed}
               aria-busy={
                 outcome?.action === "probe_gh" && outcome.phase === "working"
@@ -650,7 +671,7 @@ function PluginDetails({
                   ? "检测中…"
                   : "检查 gh 状态",
               )}
-            </button>
+            </Button>
           </div>
           <ActionResult result={outcome} actions={["probe_gh"]} />
         </section>
@@ -671,19 +692,21 @@ function PluginDetails({
             </div>
             <div className="cba-settings-row-control">
               {authorizing ? (
-                <button
+                <Button
                   type="button"
-                  className="cba-settings-secondary"
+                  variant="secondary"
+                  className="cba-settings-secondary aria-busy:cursor-progress"
                   onClick={cancelAuthorization}
                 >
                   {st("取消授权")}
-                </button>
+                </Button>
               ) : (
                 <>
                   {!connected && (
-                    <button
+                    <Button
                       type="button"
-                      className="cba-settings-primary"
+                      variant="primary"
+                      className="cba-settings-primary justify-self-start aria-busy:cursor-progress"
                       disabled={
                         pending ||
                         !plugin.installed ||
@@ -693,17 +716,18 @@ function PluginDetails({
                       onClick={authorize}
                     >
                       {st(expired ? "重新连接" : "登录并授权")}
-                    </button>
+                    </Button>
                   )}
                   {(connected || expired) && (
-                    <button
+                    <Button
                       type="button"
-                      className="cba-settings-secondary"
+                      variant="secondary"
+                      className="cba-settings-secondary aria-busy:cursor-progress"
                       disabled={pending}
                       onClick={disconnectAuthorization}
                     >
                       {st("断开授权")}
-                    </button>
+                    </Button>
                   )}
                 </>
               )}
@@ -761,7 +785,10 @@ function PluginDetails({
           )}
         </div>
         {!!plugin.toolDiagnostics?.length && (
-          <div role="status" className="clew-plugin-inline-result warning">
+          <div
+            role="status"
+            className="clew-plugin-inline-result warning mt-1 mb-0 text-warn [&_p]:mt-0 [&_p]:mb-1"
+          >
             <p>{st("以下所选工具未加载，其余可用工具不受影响：")}</p>
             <ul>
               {plugin.toolDiagnostics.map((tool) => (
@@ -864,9 +891,9 @@ function PluginDetails({
                                 : "先重新检测本机是否已有写入权限。",
                             )}
                           </p>
-                          <div className="clew-plugin-write-actions">
+                          <div className="clew-plugin-write-actions mt-2 flex min-w-0 flex-wrap items-center gap-2">
                             {writeState === "scopeInsufficient" && (
-                              <div className="clew-plugin-guide-command">
+                              <div className="clew-plugin-guide-command flex max-w-full min-w-0 items-center gap-2 rounded-control bg-surface px-2 py-1 wrap-anywhere [&_code]:min-w-0">
                                 <code>{guided.loginCommand}</code>
                                 <CopyText
                                   text={guided.loginCommand}
@@ -875,15 +902,16 @@ function PluginDetails({
                                 />
                               </div>
                             )}
-                            <button
+                            <Button
                               type="button"
-                              className="cba-settings-secondary"
+                              variant="secondary"
+                              className="cba-settings-secondary aria-busy:cursor-progress"
                               aria-busy={checking}
                               disabled={!canCheckGuided}
                               onClick={() => void check()}
                             >
                               {st(checking ? "检测中…" : "重新检测")}
-                            </button>
+                            </Button>
                           </div>
                           {checkOutcome?.phase === "failure" &&
                             checkOutcome.text && (
@@ -912,9 +940,7 @@ function PluginDetails({
                           />
                         </span>
                       )}
-                    <input
-                      type="checkbox"
-                      role="switch"
+                    <Switch
                       className="cba-settings-switch"
                       aria-label={
                         github && option.id === "readonly"
@@ -940,9 +966,9 @@ function PluginDetails({
                             ? st("先启用对应服务。")
                             : undefined
                       }
-                      onChange={(event) =>
+                      onCheckedChange={(checked) =>
                         void action("set_options", {
-                          [option.id]: event.currentTarget.checked,
+                          [option.id]: checked,
                         })
                       }
                     />
@@ -950,7 +976,7 @@ function PluginDetails({
                 </div>
               ) : (
                 <fieldset
-                  className="clew-plugin-option"
+                  className="clew-plugin-option m-0 min-w-0 border-0 px-3.5 pt-2.5 pb-[13px] [&_legend]:p-0 [&_legend]:font-[550]"
                   key={option.id}
                   disabled={pending || !plugin.installed}
                 >
@@ -964,17 +990,20 @@ function PluginDetails({
                       {catalogText(option.description, option.descriptionZh)}
                     </p>
                   )}
-                  <div className="clew-plugin-option-choices">
+                  <div className="clew-plugin-option-choices mt-[7px] flex flex-wrap gap-x-4 gap-y-1.5 [&_label]:inline-flex [&_label]:items-center [&_label]:gap-1.5">
                     {option.choices.map((choice) => (
                       <label key={choice.id}>
-                        <input
-                          type="checkbox"
+                        <Checkbox
+                          disabled={pending || !plugin.installed}
                           checked={option.value.includes(choice.id)}
-                          onChange={(event) =>
+                          onCheckedChange={(checked) =>
                             void action("set_options", {
-                              [option.id]: event.currentTarget.checked
-                                ? [...option.value, choice.id]
-                                : option.value.filter((id) => id !== choice.id),
+                              [option.id]:
+                                checked === true
+                                  ? [...option.value, choice.id]
+                                  : option.value.filter(
+                                      (id) => id !== choice.id,
+                                    ),
                             })
                           }
                         />
@@ -1015,10 +1044,13 @@ function PluginDetails({
               </p>
               <ActionResult result={checkOutcome} actions={["check"]} />
             </div>
-            <button
+            <Button
               type="button"
+              variant={checkBlocked ? "secondary" : "primary"}
               className={
-                checkBlocked ? "cba-settings-secondary" : "cba-settings-primary"
+                checkBlocked
+                  ? "cba-settings-secondary"
+                  : "cba-settings-primary justify-self-start aria-busy:cursor-progress"
               }
               disabled={pending || !!checkBlocked}
               aria-describedby="clew-plugin-check-reason"
@@ -1026,40 +1058,44 @@ function PluginDetails({
               onClick={() => void check()}
             >
               {st(checking ? "检测中…" : "测试连接")}
-            </button>
+            </Button>
           </div>
         </section>
       )}
-      <details
-        className="cba-settings-card clew-plugin-technical"
+      <Disclosure
+        className="cba-settings-card clew-plugin-technical text-xs text-muted"
         data-testid="plugin-technical-details"
       >
-        <summary>{st("技术信息")}</summary>
-        <p className="cba-settings-row-description clew-plugin-endpoint">
-          <code>{plugin.mcp.id}</code>
-          {" · "}
-          {plugin.mcp.transport === "streamable_http"
-            ? "Streamable HTTP · " + plugin.mcp.endpoint
-            : st("本机命令行") + (guided ? " · " + guided.cli : "")}
-        </p>
-        {plugin.skill && (
-          <p className="cba-settings-row-description">
-            {st("技能")}: <code>{"$" + plugin.skill.name}</code>
+        <DisclosureTrigger className="w-fit min-h-0 p-0 text-xs font-normal text-muted hover:bg-transparent">
+          {st("技术信息")}
+        </DisclosureTrigger>
+        <DisclosureContent className="grid gap-2 p-0">
+          <p className="cba-settings-row-description clew-plugin-endpoint wrap-anywhere">
+            <code>{plugin.mcp.id}</code>
+            {" · "}
+            {plugin.mcp.transport === "streamable_http"
+              ? "Streamable HTTP · " + plugin.mcp.endpoint
+              : st("本机命令行") + (guided ? " · " + guided.cli : "")}
           </p>
-        )}
-        <div className="clew-plugin-tools">
-          <p className="cba-settings-row-description">{st("允许的工具")}</p>
-          <ul>
-            {plugin.mcp.enabledTools.map((tool) => (
-              <li key={tool}>
-                <code>{tool}</code>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </details>
+          {plugin.skill && (
+            <p className="cba-settings-row-description">
+              {st("技能")}: <code>{"$" + plugin.skill.name}</code>
+            </p>
+          )}
+          <div className="clew-plugin-tools wrap-anywhere [&_ul]:m-0 [&_ul]:flex [&_ul]:list-none [&_ul]:flex-wrap [&_ul]:gap-x-5 [&_ul]:gap-y-[7px] [&_ul]:p-0 [&_li]:m-0">
+            <p className="cba-settings-row-description">{st("允许的工具")}</p>
+            <ul>
+              {plugin.mcp.enabledTools.map((tool) => (
+                <li key={tool}>
+                  <code>{tool}</code>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </DisclosureContent>
+      </Disclosure>
 
-      <div className="clew-plugin-footer">
+      <div className="clew-plugin-footer flex items-center justify-between gap-2 [&>:last-child]:ml-auto">
         {!confirmUninstall && (
           <ActionResult
             result={outcome}
@@ -1068,25 +1104,29 @@ function PluginDetails({
         )}
         {(plugin.cleanupPending || guided) &&
         !plugin.installed ? null : !plugin.installed ? (
-          <button
+          <Button
             type="button"
-            className="cba-settings-primary"
+            variant="primary"
+            className="cba-settings-primary justify-self-start aria-busy:cursor-progress"
             disabled={pending}
             onClick={() => void action("install")}
           >
             {st(plugin.authKind === "optionalKey" ? "安装并启用" : "安装插件")}
-          </button>
+          </Button>
         ) : (
-          <button
+          <Button
             type="button"
+            variant={plugin.enabled ? "secondary" : "primary"}
             className={
-              plugin.enabled ? "cba-settings-secondary" : "cba-settings-primary"
+              plugin.enabled
+                ? "cba-settings-secondary"
+                : "cba-settings-primary justify-self-start"
             }
             disabled={pending}
             onClick={() => void action(plugin.enabled ? "disable" : "enable")}
           >
             {st(plugin.enabled ? "停用插件" : "启用插件")}
-          </button>
+          </Button>
         )}
       </div>
     </div>
@@ -1769,7 +1809,7 @@ export function ExtensionSettings({
   return (
     <div
       ref={pane}
-      className="clew-extension-settings"
+      className="clew-extension-settings grid min-w-0 gap-[15px] [&>[role=tabpanel]>.cba-settings-area+.cba-settings-area]:mt-4 [&_.cba-settings-group>.clew-plugin-inline-result]:px-3 [&_.cba-settings-group>.clew-plugin-inline-result]:pb-2 [&_.clew-plugin-key+.clew-plugin-inline-result]:px-3 [&_.clew-plugin-key+.clew-plugin-inline-result]:pb-2"
       data-testid="extension-settings"
     >
       {workflow && state ? (
@@ -1893,19 +1933,21 @@ export function ExtensionSettings({
         )
       ) : !plugin ? (
         <>
-          <header className="cba-settings-heading">
+          <header className="cba-settings-heading [&_h2]:m-0 [&_p]:mt-[5px] [&_p]:mb-0 [&_p]:text-muted">
             <h2>{st("扩展与插件")}</h2>
             <p>{st("管理本机插件、技能和 MCP 服务。")}</p>
           </header>
           <div
-            className="clew-extension-tabs"
+            className="clew-extension-tabs flex w-fit max-w-full items-center gap-[3px] rounded-[10px] border border-solid border-subtle bg-surface p-1"
             role="tablist"
             aria-label={st("扩展与插件")}
           >
             {tabs.map((item, index) => (
-              <button
+              <Button
                 type="button"
                 role="tab"
+                variant="ghost"
+                className="h-auto whitespace-nowrap rounded-[6px] px-3 py-1.5 font-normal text-muted aria-selected:bg-raised aria-selected:text-primary"
                 aria-selected={tab === item.id}
                 aria-controls={uid + "-panel"}
                 aria-disabled={pending || childBusy}
@@ -1918,7 +1960,7 @@ export function ExtensionSettings({
                 onKeyDown={(event) => tabKey(event, index)}
               >
                 {st(item.title)}
-              </button>
+              </Button>
             ))}
           </div>
           <div
@@ -1928,10 +1970,15 @@ export function ExtensionSettings({
           >
             {tab === "plugins" && (
               <>
-                <div className="clew-plugin-toolbar">
-                  <label className="search-box">
-                    <Icon n="search" size={15} />
-                    <input
+                <div className="clew-plugin-toolbar mt-[3px] mb-5 flex flex-wrap items-center gap-2">
+                  <label className="relative m-0 block min-w-0 flex-[1_1_160px]">
+                    <Search
+                      className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted"
+                      size={15}
+                      aria-hidden="true"
+                    />
+                    <Input
+                      className="bg-raised pl-8"
                       aria-label={st("搜索插件")}
                       placeholder={st("搜索插件名称或能力…")}
                       value={query}
@@ -1940,22 +1987,26 @@ export function ExtensionSettings({
                   </label>
                   <div
                     aria-label={st("筛选插件")}
-                    className="clew-plugin-filters"
+                    className="clew-plugin-filters flex w-fit max-w-full items-center gap-[3px] rounded-[10px] border border-solid border-subtle bg-surface p-0.5"
                   >
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      className="h-auto whitespace-nowrap rounded-[6px] px-3 py-1.5 font-normal text-muted aria-pressed:bg-raised aria-pressed:text-primary"
                       aria-pressed={!installedOnly}
                       onClick={() => setInstalledOnly(false)}
                     >
                       {st("全部")}
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
+                      variant="ghost"
+                      className="h-auto whitespace-nowrap rounded-[6px] px-3 py-1.5 font-normal text-muted aria-pressed:bg-raised aria-pressed:text-primary"
                       aria-pressed={installedOnly}
                       onClick={() => setInstalledOnly(true)}
                     >
                       {st("已安装")}
-                    </button>
+                    </Button>
                   </div>
                   {state && (
                     <PluginActionMenu
@@ -1997,9 +2048,10 @@ export function ExtensionSettings({
                     {st("正在读取插件目录…")}
                   </p>
                 ) : !state ? (
-                  <button
+                  <Button
                     type="button"
-                    className="cba-settings-secondary"
+                    variant="secondary"
+                    className="cba-settings-secondary aria-busy:cursor-progress"
                     onClick={() => {
                       setError("");
                       setLoading(true);
@@ -2007,7 +2059,7 @@ export function ExtensionSettings({
                     }}
                   >
                     {st("重试")}
-                  </button>
+                  </Button>
                 ) : (
                   <>
                     {(installedOnly
@@ -2030,13 +2082,13 @@ export function ExtensionSettings({
                       .filter((group) => group.items.length > 0)
                       .map((group) => (
                         <section
-                          className="cba-settings-area clew-plugin-section"
+                          className="cba-settings-area clew-plugin-section [&+.clew-plugin-section]:mt-6"
                           key={group.id}
                           data-testid={"plugin-section-" + group.id}
                           aria-label={st(group.title ?? "已安装")}
                         >
                           {group.title && <h3>{st(group.title)}</h3>}
-                          <div className="clew-plugin-catalog">
+                          <div className="clew-plugin-catalog grid min-w-0 grid-cols-2 items-start gap-x-6 gap-y-1 [@media(max-width:800px)]:gap-x-2">
                             {group.items.map((item) => {
                               const { text, tone } = pluginOverview(item);
                               const isInstalled = isPluginInstalled(item);
@@ -2047,16 +2099,18 @@ export function ExtensionSettings({
                                 updateNotices.ids.has(item.id);
                               return (
                                 <div
-                                  className={
-                                    "clew-plugin-catalog-card clew-plugin-row" +
-                                    (showUpdate ? " has-update" : "")
-                                  }
+                                  className={cn(
+                                    "group clew-plugin-catalog-card clew-plugin-row grid min-h-[62px] min-w-0 grid-cols-[minmax(0,1fr)_var(--ui-control-md)] items-center gap-2 rounded-control px-2 py-1 hover:bg-hover focus-within:bg-hover [@media(max-width:800px)]:gap-x-1 [@media(max-width:800px)]:grid-cols-[minmax(0,1fr)_var(--ui-control-sm)]",
+                                    showUpdate &&
+                                      "has-update grid-cols-[minmax(0,1fr)_auto_var(--ui-control-md)] [@media(max-width:800px)]:grid-cols-[minmax(0,1fr)_auto_var(--ui-control-sm)]",
+                                  )}
                                   key={item.id}
                                   data-plugin-id={item.id}
                                 >
-                                  <button
+                                  <Button
                                     type="button"
-                                    className="clew-plugin-item"
+                                    variant="ghost"
+                                    className="clew-plugin-item grid h-auto min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-control border-0 bg-transparent px-0 py-1 text-left text-primary hover:bg-transparent [@media(max-width:800px)]:[&_.clew-plugin-icon]:size-[30px]"
                                     data-testid={
                                       item.external
                                         ? "plugin-installed-" + item.id
@@ -2069,19 +2123,19 @@ export function ExtensionSettings({
                                     }
                                   >
                                     <PluginIcon name={item.icon} />
-                                    <span className="clew-plugin-copy">
-                                      <span className="clew-plugin-title">
+                                    <span className="clew-plugin-copy grid min-w-0 gap-0.5 [&_strong]:block [&_strong]:min-w-0 [&_strong]:truncate [&_strong]:font-[575]">
+                                      <span className="clew-plugin-title flex min-w-0 flex-nowrap items-center gap-1">
                                         <strong title={item.name}>
                                           {item.name}
                                         </strong>
                                         {showStatus && (
                                           <span
-                                            className={
-                                              "clew-plugin-list-status" +
-                                              (tone === "warning"
-                                                ? " warning"
-                                                : "")
-                                            }
+                                            className={cn(
+                                              "clew-plugin-list-status max-w-1/2 min-w-0 flex-[0_1_auto] truncate text-[11px] leading-[1.3] font-normal",
+                                              tone === "warning"
+                                                ? "warning text-warn"
+                                                : "text-muted",
+                                            )}
                                           >
                                             {st(text)}
                                           </span>
@@ -2089,16 +2143,17 @@ export function ExtensionSettings({
                                       </span>
                                       <span
                                         title={pluginCopy(item)}
-                                        className="clew-plugin-list-description"
+                                        className="clew-plugin-list-description min-w-0 truncate text-xs text-muted font-normal"
                                       >
                                         {catalogSummary(item)}
                                       </span>
                                     </span>
-                                  </button>
+                                  </Button>
                                   {showUpdate && (
-                                    <button
+                                    <Button
                                       type="button"
-                                      className="clew-plugin-update-badge"
+                                      variant="ghost"
+                                      className="clew-plugin-update-badge h-auto self-center rounded-control border-0 bg-transparent px-2 py-1 text-[11px] font-normal text-warn hover:bg-hover"
                                       data-testid={"plugin-update-" + item.id}
                                       disabled={pending || childBusy}
                                       onClick={(event) => {
@@ -2110,7 +2165,7 @@ export function ExtensionSettings({
                                       }}
                                     >
                                       {st("有更新")}
-                                    </button>
+                                    </Button>
                                   )}
                                   {isInstalled ? (
                                     <PluginActionMenu
@@ -2149,9 +2204,8 @@ export function ExtensionSettings({
                                       ]}
                                     />
                                   ) : (
-                                    <button
-                                      type="button"
-                                      className="clew-plugin-catalog-add"
+                                    <IconButton
+                                      className="clew-plugin-catalog-add inline-grid size-control-md min-w-0 place-items-center rounded-control border-0 bg-transparent p-0 text-muted group-hover:bg-active group-hover:text-primary [@media(max-width:800px)]:w-control-sm"
                                       data-testid={"plugin-add-" + item.id}
                                       aria-label={st("查看插件：") + item.name}
                                       disabled={pending}
@@ -2159,8 +2213,8 @@ export function ExtensionSettings({
                                         openDetail(item.id, event.currentTarget)
                                       }
                                     >
-                                      <Icon n="plus" size={17} />
-                                    </button>
+                                      <Plus size={17} aria-hidden="true" />
+                                    </IconButton>
                                   )}
                                 </div>
                               );
@@ -2170,18 +2224,19 @@ export function ExtensionSettings({
                       ))}
                     {empty === "first_install" && (
                       <div
-                        className="cba-settings-card clew-plugin-list-empty"
+                        className="cba-settings-card clew-plugin-list-empty flex flex-wrap items-center gap-2 p-3 text-muted [&_p]:font-semibold [&_p]:text-primary"
                         data-testid="plugin-empty-installed"
                       >
                         <p>{st("尚未安装插件。")}</p>
                         {installedOnly ? (
-                          <button
+                          <Button
                             type="button"
-                            className="cba-settings-secondary"
+                            variant="secondary"
+                            className="cba-settings-secondary aria-busy:cursor-progress"
                             onClick={() => setInstalledOnly(false)}
                           >
                             {st("查看内置目录")}
-                          </button>
+                          </Button>
                         ) : (
                           <span>
                             {st("可在内置目录查看插件，或安装外部插件。")}
@@ -2201,7 +2256,7 @@ export function ExtensionSettings({
                 )}
                 {message && (
                   <p
-                    className="cba-settings-footnote clew-plugin-list-receipt"
+                    className="cba-settings-footnote clew-plugin-list-receipt mb-3"
                     role="status"
                   >
                     {message}
@@ -2243,15 +2298,16 @@ export function ExtensionSettings({
                                 {st(item.enabled ? "仅显式调用" : "已禁用")}
                               </span>
                             </div>
-                            <button
+                            <Button
                               type="button"
-                              className="cba-settings-secondary"
+                              variant="secondary"
+                              className="cba-settings-secondary aria-busy:cursor-progress"
                               onClick={(event) =>
                                 openDetail(item.id, event.currentTarget)
                               }
                             >
                               {st("管理插件")}
-                            </button>
+                            </Button>
                           </div>
                         ))
                       : [],
@@ -2274,15 +2330,16 @@ export function ExtensionSettings({
                               )}
                           </p>
                         </div>
-                        <button
+                        <Button
                           type="button"
-                          className="cba-settings-secondary"
+                          variant="secondary"
+                          className="cba-settings-secondary aria-busy:cursor-progress"
                           onClick={(event) =>
                             openDetail(item.id, event.currentTarget)
                           }
                         >
                           {st("管理插件")}
-                        </button>
+                        </Button>
                       </div>
                     ))}
                 </section>

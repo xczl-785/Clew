@@ -1,10 +1,38 @@
-import { type ComponentProps, useEffect, useId, useRef, useState } from "react";
-import { Icon } from "./parts";
+import { useEffect, useRef, useState } from "react";
+import {
+  Check,
+  ChevronDown,
+  Ellipsis,
+  File,
+  FolderOpen,
+  Plus,
+  Settings,
+  Square,
+  Trash2,
+} from "lucide-react";
+import {
+  Button,
+  IconButton,
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "./ui";
 
+const icons = {
+  "folder-open": FolderOpen,
+  plus: Plus,
+  file: File,
+  stop: Square,
+  check: Check,
+  settings: Settings,
+  trash: Trash2,
+};
 type Action = {
   id?: string;
   label: string;
-  icon?: ComponentProps<typeof Icon>["n"];
+  icon?: keyof typeof icons;
   danger?: boolean;
   disabled?: boolean;
   run: (trigger: HTMLButtonElement) => void;
@@ -25,160 +53,130 @@ export function PluginActionMenu({
 }) {
   const anchor = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  const id = useId();
-  const [position, place] = useState<{
-    top: number;
-    left: number;
-    last: boolean;
-    width: number;
-  }>();
-  const open = (last = false) => {
-    if (!anchor.current || disabled) return;
-    const rect = anchor.current.getBoundingClientRect();
-    const width = Math.min(triggerText ? 154 : 140, window.innerWidth - 16);
-    const height = actions.length * 32 + 21;
-    place({
-      top:
-        rect.bottom + height + 10 > window.innerHeight
-          ? Math.max(8, rect.top - height)
-          : rect.bottom + 5,
-      left: Math.max(
-        8,
-        Math.min(window.innerWidth - width - 8, rect.right - width),
-      ),
-      width,
-      last,
-    });
-  };
-  const close = (restore: boolean) => {
-    place(undefined);
-    if (restore) anchor.current?.focus({ preventScroll: true });
-  };
+  const focusLast = useRef(false);
+  const selected = useRef(false);
+  const [open, setOpen] = useState(false);
   useEffect(() => {
-    if (!position) return;
-    const items = menu.current?.querySelectorAll<HTMLButtonElement>(
-      'button[role="menuitem"]:not(:disabled)',
-    );
-    items?.[position.last ? items.length - 1 : 0]?.focus({
-      preventScroll: true,
-    });
-    const outside = (event: Event) => {
-      const target = event.target;
+    if (!open) return;
+    const focusFrame = requestAnimationFrame(() => {
+      const items = menu.current?.querySelectorAll<HTMLElement>(
+        '[role="menuitem"]:not([data-disabled])',
+      );
+      // Radix already enters the first item for ArrowDown. Do not reset
+      // a keyboard selection that advanced before the pointer-entry frame.
       if (
-        target instanceof Node &&
-        !menu.current?.contains(target) &&
-        !anchor.current?.contains(target)
+        items?.length &&
+        (focusLast.current ||
+          !Array.from(items).includes(document.activeElement as HTMLElement))
       )
-        place(undefined);
-    };
-    const relayout = () => place(undefined);
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("focusin", outside);
+        items[focusLast.current ? items.length - 1 : 0]?.focus({
+          preventScroll: true,
+        });
+    });
+    const relayout = () => setOpen(false);
     window.addEventListener("resize", relayout);
     window.addEventListener("scroll", relayout, true);
     return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("focusin", outside);
+      cancelAnimationFrame(focusFrame);
       window.removeEventListener("resize", relayout);
       window.removeEventListener("scroll", relayout, true);
     };
-  }, [position]);
-
+  }, [open]);
+  const triggerProps = {
+    ref: anchor,
+    "data-testid": testId,
+    title: label,
+    "aria-label": label,
+    disabled,
+    onKeyDown: (event: React.KeyboardEvent<HTMLButtonElement>) => {
+      if (event.key === "ArrowUp" && !open && !disabled) {
+        event.preventDefault();
+        focusLast.current = true;
+        selected.current = false;
+        setOpen(true);
+      }
+    },
+  };
   return (
-    <>
-      <button
-        type="button"
-        ref={anchor}
-        data-testid={testId}
-        title={label}
-        aria-label={label}
-        aria-haspopup="menu"
-        aria-expanded={!!position}
-        aria-controls={position ? id : undefined}
-        disabled={disabled}
-        className={
-          "clew-plugin-action-trigger" +
-          (triggerText ? " clew-plugin-action-trigger-label" : "")
+    <DropdownMenu
+      modal={false}
+      open={open}
+      onOpenChange={(value) => {
+        if (value) {
+          focusLast.current = false;
+          selected.current = false;
         }
-        onClick={() => (position ? close(false) : open())}
+        setOpen(value);
+      }}
+    >
+      <DropdownMenuTrigger asChild>
+        {triggerText ? (
+          <Button
+            variant="ghost"
+            className="clew-plugin-action-trigger clew-plugin-action-trigger-label gap-1 px-2 text-muted aria-expanded:bg-active aria-expanded:text-primary"
+            {...triggerProps}
+          >
+            {triggerText}
+            <ChevronDown size={16} />
+          </Button>
+        ) : (
+          <IconButton
+            className="clew-plugin-action-trigger max-[800px]:size-control-sm text-muted aria-expanded:bg-active aria-expanded:text-primary"
+            {...triggerProps}
+          >
+            <Ellipsis size={16} />
+          </IconButton>
+        )}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        ref={menu}
+        aria-label={label}
+        className={
+          "clew-plugin-action-menu min-w-0 rounded-panel bg-raised " +
+          (triggerText ? "w-[154px]" : "w-[140px]")
+        }
+        align="end"
+        collisionPadding={8}
+        loop
+        onCloseAutoFocus={(event) => {
+          if (selected.current) event.preventDefault();
+        }}
         onKeyDown={(event) => {
-          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-          event.preventDefault();
-          open(event.key === "ArrowUp");
+          if (event.key === "Tab") {
+            event.preventDefault();
+            event.stopPropagation();
+            setOpen(false);
+          }
         }}
       >
-        {triggerText}
-        <Icon n={triggerText ? "down" : "more"} size={16} />
-      </button>
-      {position && (
-        <div
-          id={id}
-          ref={menu}
-          role="menu"
-          aria-label={label}
-          className="clew-plugin-action-menu"
-          style={{
-            top: position.top,
-            left: position.left,
-            width: position.width,
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" || event.key === "Tab") {
-              if (event.key === "Escape") event.preventDefault();
-              event.stopPropagation();
-              close(true);
-              return;
-            }
-            const items = [
-              ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
-                'button[role="menuitem"]:not(:disabled)',
-              ),
-            ];
-            const index = items.indexOf(
-              document.activeElement as HTMLButtonElement,
-            );
-            const next =
-              event.key === "Home"
-                ? 0
-                : event.key === "End"
-                  ? items.length - 1
-                  : event.key === "ArrowDown"
-                    ? (index + 1) % items.length
-                    : event.key === "ArrowUp"
-                      ? (index + items.length - 1) % items.length
-                      : undefined;
-            if (next === undefined) return;
-            event.stopPropagation();
-            event.preventDefault();
-            items[next]?.focus();
-          }}
-        >
-          {actions.map((item) => (
+        {actions.map((item) => {
+          const ActionIcon = item.icon ? icons[item.icon] : undefined;
+          return (
             <div
-              className={item.danger ? "clew-plugin-menu-danger" : undefined}
               key={item.label}
               role="none"
+              className={item.danger ? "clew-plugin-menu-danger" : undefined}
             >
-              {item.danger && <div role="separator" />}
-              <button
-                type="button"
-                role="menuitem"
-                tabIndex={-1}
-                data-testid={item.id}
+              {item.danger && <DropdownMenuSeparator />}
+              <DropdownMenuItem
+                destructive={item.danger}
                 disabled={item.disabled}
-                onClick={() => {
-                  if (!anchor.current) return;
-                  close(true);
-                  item.run(anchor.current);
+                data-testid={item.id}
+                onSelect={() => {
+                  const origin = anchor.current;
+                  if (!origin) return;
+                  selected.current = true;
+                  origin.focus({ preventScroll: true });
+                  item.run(origin);
                 }}
               >
-                {item.icon && <Icon n={item.icon} size={15} />}
+                {ActionIcon && <ActionIcon size={15} />}
                 <span>{item.label}</span>
-              </button>
+              </DropdownMenuItem>
             </div>
-          ))}
-        </div>
-      )}
-    </>
+          );
+        })}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

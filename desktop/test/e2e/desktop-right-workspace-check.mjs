@@ -503,9 +503,10 @@ try {
   await settings
     .locator('[aria-controls="cba-settings-panel-archives"]')
     .click();
-  await by("settings-archive-project").selectOption({
-    label: path.basename(f.repo),
-  });
+  await by("settings-archive-project").click();
+  await page
+    .getByRole("option", { name: path.basename(f.repo), exact: true })
+    .click();
   await by("settings-archive-list")
     .getByRole("listitem")
     .filter({ hasText: question })

@@ -581,7 +581,7 @@ export function Conversation({
         }
       >
         {m.pendingSteer && !!m.attachments?.length && (
-          <p className="image-note mx-4 mt-2 mb-0 text-xs leading-[1.5] text-muted max-[750px]:mx-3">
+          <p className="image-note mx-4 mt-2 mb-0 text-xs leading-[1.5] text-muted [@media(max-width:750px)]:mx-3">
             {translate(
               `${m.attachments.length} 张图片`,
               `${m.attachments.length} image(s)`,
@@ -611,7 +611,7 @@ export function Conversation({
         {m.peerTarget && openPeerThread && !peerLinks.moved.has(m.id) && (
           <button
             type="button"
-            className="link"
+            className="link rounded-control px-[5px] py-[3px] text-xs text-accent"
             data-testid="peer-target-open"
             onClick={() =>
               openPeerThread(m.peerTarget!.threadId, m.peerTarget!.repo)
@@ -840,7 +840,7 @@ export function Conversation({
   return (
     <main
       className={
-        "conversation relative flex min-[751px]:[.nav-on_&]:rounded-ss-[10px] min-[751px]:[.nav-on_&]:before:absolute min-[751px]:[.nav-on_&]:before:inset-0 min-[751px]:[.nav-on_&]:before:border-0 min-[751px]:[.nav-on_&]:before:border-t min-[751px]:[.nav-on_&]:before:border-s min-[751px]:[.nav-on_&]:before:border-solid min-[751px]:[.nav-on_&]:before:border-workbench-rule min-[751px]:[.nav-on_&]:before:rounded-ss-[inherit] min-[751px]:[.nav-on_&]:before:pointer-events-none min-[751px]:[.nav-on_&]:before:content-[''] @container/workbench-conversation [--workbench-gutter:24px] [--dock-bottom:20px] max-[1050px]:[--workbench-gutter:16px] max-[1050px]:[.review-on_&]:[--workbench-gutter:12px] max-[750px]:[--dock-bottom:16px] [@media(max-width:750px)_and_(max-height:550px)]:[.review-on_&]:[--dock-bottom:10px] max-[750px]:h-full max-[750px]:w-full [&[hidden]]:hidden min-h-0 min-w-0 flex-col bg-workbench-conversation text-workbench-text win-inline:min-[751px]:[.nav-on_&]:before:border-t-workbench-rule/50" +
+        "conversation relative flex [@media(width>750px)]:[.nav-on_&]:rounded-ss-[10px] [@media(width>750px)]:[.nav-on_&]:before:absolute [@media(width>750px)]:[.nav-on_&]:before:inset-0 [@media(width>750px)]:[.nav-on_&]:before:border-0 [@media(width>750px)]:[.nav-on_&]:before:border-t [@media(width>750px)]:[.nav-on_&]:before:border-s [@media(width>750px)]:[.nav-on_&]:before:border-solid [@media(width>750px)]:[.nav-on_&]:before:border-workbench-rule [@media(width>750px)]:[.nav-on_&]:before:rounded-ss-[inherit] [@media(width>750px)]:[.nav-on_&]:before:pointer-events-none [@media(width>750px)]:[.nav-on_&]:before:content-[''] @container/workbench-conversation [--workbench-gutter:24px] [--dock-bottom:20px] [@media(max-width:1050px)]:[--workbench-gutter:16px] [@media(max-width:1050px)]:[.review-on_&]:[--workbench-gutter:12px] [@media(max-width:750px)]:[--dock-bottom:16px] [@media(max-width:750px)_and_(max-height:550px)]:[.review-on_&]:[--dock-bottom:10px] [@media(max-width:750px)]:h-full [@media(max-width:750px)]:w-full [&[hidden]]:hidden min-h-0 min-w-0 flex-col bg-workbench-conversation text-workbench-text win-inline:[@media(width>750px)]:[.nav-on_&]:before:border-t-workbench-rule/50" +
         (empty ? " fresh" : "") +
         (!project ? " no-project" : "")
       }
@@ -864,7 +864,7 @@ export function Conversation({
         }
       }}
     >
-      <header className="thread-head flex h-[var(--ui-titlebar-height)] max-[750px]:h-control-lg shrink-0 items-center gap-2 border-b border-transparent bg-transparent px-4 [.app:not(.nav-on)_&]:pl-[54px] max-[750px]:pl-[54px] max-[750px]:[.review-on_&]:pl-3 [.review-on_&]:border-workbench-rule">
+      <header className="thread-head flex h-[var(--ui-titlebar-height)] [@media(max-width:750px)]:h-control-lg shrink-0 items-center gap-2 border-b border-transparent bg-transparent px-4 [.app:not(.nav-on)_&]:pl-[54px] [@media(max-width:750px)]:pl-[54px] [@media(max-width:750px)]:[.review-on_&]:pl-3 [.review-on_&]:border-workbench-rule">
         <div className="title-block flex min-w-0 flex-1 items-center gap-2">
           {project && (
             <span
@@ -886,7 +886,7 @@ export function Conversation({
           )}
           {project && (
             <span
-              className="active-project block max-[750px]:hidden @max-[630px]/workbench-conversation:hidden max-w-[min(33%,20ch)] min-w-0 shrink-0 truncate border-s border-workbench-rule ps-2 text-xs leading-[18px] text-workbench-muted"
+              className="active-project block [@media(max-width:750px)]:hidden @max-[630px]/workbench-conversation:hidden max-w-[min(33%,20ch)] min-w-0 shrink-0 truncate border-s border-workbench-rule ps-2 text-xs leading-[18px] text-workbench-muted"
               title={project.name}
             >
               {project.name}
@@ -924,7 +924,7 @@ export function Conversation({
             <IconButton
               type="button"
               size="sm"
-              className="ib thread-agents-toggle h-control-sm w-auto min-w-control-sm gap-1.5 px-2 text-workbench-icon hover:bg-workbench-hover @max-[520px]/workbench-conversation:w-control-sm @max-[520px]/workbench-conversation:p-0 @max-[520px]/workbench-conversation:[&>span]:hidden max-[750px]:w-control-sm max-[750px]:p-0 max-[750px]:[&>span]:hidden"
+              className="ib thread-agents-toggle h-control-sm w-auto min-w-control-sm gap-1.5 px-2 text-workbench-icon hover:bg-workbench-hover @max-[520px]/workbench-conversation:w-control-sm @max-[520px]/workbench-conversation:p-0 @max-[520px]/workbench-conversation:[&>span]:hidden [@media(max-width:750px)]:w-control-sm [@media(max-width:750px)]:p-0 [@media(max-width:750px)]:[&>span]:hidden"
               data-testid="thread-agents"
               aria-label={tr("查看当前会话的子代理")}
               title={tr("查看当前会话的子代理")}
@@ -975,7 +975,7 @@ export function Conversation({
             <span>无法读取子代理记录。</span>
             <button
               type="button"
-              className="link"
+              className="link rounded-control px-[5px] py-[3px] text-xs text-accent"
               onClick={childCatalog.refresh}
             >
               {tr("重试")}
@@ -994,9 +994,9 @@ export function Conversation({
         {empty ? (
           <section
             className={cn(
-              "welcome mx-auto flex min-h-0 min-w-0 w-[min(100%,calc(var(--ui-reading-width)+var(--workbench-gutter)*2))] flex-1 flex-col items-center gap-2 px-[var(--workbench-gutter)] pt-6 text-center [scrollbar-gutter:stable_both-edges] [&_h2]:m-0 [&_h2]:text-[24px] [&_h2]:font-semibold [&_h2]:leading-8 [&_h2]:tracking-[-0.022em] [&_p]:max-w-[34ch] [&_p]:text-base [&_p]:leading-[22px] [&_p]:text-muted max-[750px]:[.review-on_&]:py-2 ",
+              "welcome mx-auto flex min-h-0 min-w-0 w-[min(100%,calc(var(--ui-reading-width)+var(--workbench-gutter)*2))] flex-1 flex-col items-center gap-2 px-[var(--workbench-gutter)] pt-6 text-center [scrollbar-gutter:stable_both-edges] [&_h2]:m-0 [&_h2]:text-[24px] [&_h2]:font-semibold [&_h2]:leading-8 [&_h2]:tracking-[-0.022em] [&_p]:max-w-[34ch] [&_p]:text-base [&_p]:leading-[22px] [&_p]:text-muted [@media(max-width:750px)]:[.review-on_&]:py-2 ",
               project
-                ? "welcome-project justify-end pb-[clamp(56px,23dvh,180px)] [@media(max-height:600px)]:pb-16 max-[750px]:[.review-on_&]:pb-3 [@media(max-height:580px)]:pb-2 [@media(max-height:580px)]:[&_h2]:text-xl [@media(max-height:580px)]:[&_h2]:leading-7"
+                ? "welcome-project justify-end pb-[clamp(56px,23dvh,180px)] [@media(max-height:600px)]:pb-16 [@media(max-width:750px)]:[.review-on_&]:pb-3 [@media(max-height:580px)]:pb-2 [@media(max-height:580px)]:[&_h2]:text-xl [@media(max-height:580px)]:[&_h2]:leading-7"
                 : "justify-center pb-[clamp(28px,10vh,88px)] [@media(max-height:580px)]:pb-2",
             )}
           >
@@ -1093,7 +1093,7 @@ export function Conversation({
                   {openForkSource && (
                     <button
                       type="button"
-                      className="link"
+                      className="link rounded-control px-[5px] py-[3px] text-xs text-accent"
                       onClick={openForkSource}
                     >
                       {v.forkSourceUnavailable
@@ -1118,7 +1118,7 @@ export function Conversation({
                 </button>
               )}
               {peerInboxHasMore && (
-                <p className="fact">
+                <p className="fact py-1 text-xs text-muted tabular-nums">
                   {translate(
                     "仅显示最近 12 条协作留言；较早留言仍保留。",
                     "Showing the latest 12 collaboration messages; older messages remain retained.",
@@ -1162,7 +1162,7 @@ export function Conversation({
                 editReadback ||
                 (editPending && !edit)) && (
                 <div
-                  className="fact turn-status flex items-center gap-1 pt-2 pb-1 text-muted data-[state=failed]:flex-wrap data-[state=failed]:gap-x-2 data-[state=failed]:text-danger [&>p]:m-0"
+                  className="fact turn-status text-xs tabular-nums flex items-center gap-1 pt-2 pb-1 text-muted data-[state=failed]:flex-wrap data-[state=failed]:gap-x-2 data-[state=failed]:text-danger [&>p]:m-0"
                   data-testid="edit-readback"
                 >
                   <p role="status">
@@ -1173,7 +1173,7 @@ export function Conversation({
                   {editPending && checkPendingEdit && (
                     <button
                       type="button"
-                      className="link"
+                      className="link rounded-control px-[5px] py-[3px] text-xs text-accent"
                       disabled={checkingEdit || waiting}
                       onClick={() => {
                         setCheckingEdit(true);
@@ -1222,7 +1222,7 @@ export function Conversation({
               )}
               {state === "failed" && !error && (
                 <div
-                  className="fact turn-status flex items-center gap-1 pt-2 pb-1 text-muted data-[state=failed]:flex-wrap data-[state=failed]:gap-x-2 data-[state=failed]:text-danger [&>p]:m-0"
+                  className="fact turn-status text-xs tabular-nums flex items-center gap-1 pt-2 pb-1 text-muted data-[state=failed]:flex-wrap data-[state=failed]:gap-x-2 data-[state=failed]:text-danger [&>p]:m-0"
                   data-state="failed"
                 >
                   <p role="status">
@@ -1234,7 +1234,7 @@ export function Conversation({
                   {s.failureKind === "siwc_usage_limit" && <ManageSiwcUsage />}
                   {s.failureService ? (
                     <button
-                      className="link"
+                      className="link rounded-control px-[5px] py-[3px] text-xs text-accent"
                       type="button"
                       onClick={() => repairModelService(s.failureService!)}
                     >
@@ -1246,7 +1246,7 @@ export function Conversation({
                     s.failureKind === "skills" &&
                     recallSkillFollowUp && (
                       <button
-                        className="link"
+                        className="link rounded-control px-[5px] py-[3px] text-xs text-accent"
                         type="button"
                         disabled={waiting || historyBusy}
                         onClick={() => {
@@ -1259,7 +1259,7 @@ export function Conversation({
                     )}
                   {!draft && !lockedHistory && s.initialInput && (
                     <button
-                      className="link"
+                      className="link rounded-control px-[5px] py-[3px] text-xs text-accent"
                       type="button"
                       disabled={waiting || historyBusy}
                       data-testid="recall-failed-input"
@@ -1275,7 +1275,7 @@ export function Conversation({
               )}
               {s.outcome === "已停止" && (
                 <p
-                  className="fact turn-status flex items-center gap-1 pt-2 pb-1 text-muted data-[state=failed]:flex-wrap data-[state=failed]:gap-x-2 data-[state=failed]:text-danger [&>p]:m-0"
+                  className="fact turn-status text-xs tabular-nums flex items-center gap-1 pt-2 pb-1 text-muted data-[state=failed]:flex-wrap data-[state=failed]:gap-x-2 data-[state=failed]:text-danger [&>p]:m-0"
                   data-state="stopped"
                   aria-live="polite"
                 >
@@ -1284,14 +1284,14 @@ export function Conversation({
               )}
               {s.outcome === "当前没有可压缩的内容" && (
                 <p
-                  className="fact turn-status flex items-center gap-1 pt-2 pb-1 text-muted data-[state=failed]:flex-wrap data-[state=failed]:gap-x-2 data-[state=failed]:text-danger [&>p]:m-0"
+                  className="fact turn-status text-xs tabular-nums flex items-center gap-1 pt-2 pb-1 text-muted data-[state=failed]:flex-wrap data-[state=failed]:gap-x-2 data-[state=failed]:text-danger [&>p]:m-0"
                   role="status"
                 >
                   {composerCopy(s.outcome)}
                 </p>
               )}
               {!count && readOnly && (
-                <p className="minor">
+                <p className="minor text-xs text-muted">
                   {historyBusy ? tr("正在读取会话…") : "尚无可显示的消息。"}
                 </p>
               )}
@@ -1300,14 +1300,14 @@ export function Conversation({
         )}
         {project && (
           <div
-            className="composer-wrap m-0 flex max-h-[65%] shrink-0 overflow-hidden px-[var(--workbench-gutter)] pt-2 pb-[var(--dock-bottom)] [scrollbar-width:thin] [scrollbar-gutter:stable_both-edges] max-[750px]:[[data-find-open=true]_&]:max-h-[min(63%,calc(100%_-_80px))] [@media(max-width:750px)_and_(max-height:550px)]:[.review-on_&]:pt-1"
+            className="composer-wrap m-0 flex max-h-[65%] shrink-0 overflow-hidden px-[var(--workbench-gutter)] pt-2 pb-[var(--dock-bottom)] [scrollbar-width:thin] [scrollbar-gutter:stable_both-edges] [@media(max-width:750px)]:[[data-find-open=true]_&]:max-h-[min(63%,calc(100%_-_80px))] [@media(max-width:750px)_and_(max-height:550px)]:[.review-on_&]:pt-1"
             data-phase={state}
           >
             <div className="composer-inner mx-auto flex w-[min(100%,var(--ui-reading-width))] min-h-0 min-w-0 flex-col">
               <div className="composer-context min-h-0 shrink overflow-y-auto overscroll-contain [scrollbar-width:thin] empty:hidden">
                 {archiveFailure && (
                   <div
-                    className="inline-error scoped-archive-feedback flex items-center gap-1.5 [&>span]:flex-1 [&>span]:min-w-0 [&_.ib]:size-6"
+                    className="inline-error scoped-archive-feedback mb-2 rounded-control bg-danger-tint px-2.5 py-2 text-xs text-danger wrap-anywhere flex items-center gap-1.5 [&>span]:flex-1 [&>span]:min-w-0 [&_.ib]:size-6"
                     role="alert"
                     data-testid="archive-lock-conflict"
                   >
@@ -1334,7 +1334,7 @@ export function Conversation({
                     {archived && restoreArchive && (
                       <button
                         type="button"
-                        className="link"
+                        className="link rounded-control px-[5px] py-[3px] text-xs text-accent"
                         onClick={restoreArchive}
                       >
                         {tr("恢复会话")}
@@ -1359,7 +1359,7 @@ export function Conversation({
                     {!running && (
                       <button
                         type="button"
-                        className="link"
+                        className="link rounded-control px-[5px] py-[3px] text-xs text-accent"
                         disabled={!recoverPending}
                         onClick={recoverPending}
                       >
@@ -1570,7 +1570,7 @@ export function Conversation({
                     {v?.modelSetupFailure && (
                       <button
                         type="button"
-                        className="link"
+                        className="link rounded-control px-[5px] py-[3px] text-xs text-accent"
                         data-testid="model-setup-error-action"
                         onClick={openModelManagement}
                       >
@@ -1648,7 +1648,7 @@ export function Conversation({
                   />
                   {annotationRows.length > 5 && (
                     <p
-                      className="image-note mx-4 mt-2 mb-0 text-xs leading-[1.5] text-muted max-[750px]:mx-3"
+                      className="image-note mx-4 mt-2 mb-0 text-xs leading-[1.5] text-muted [@media(max-width:750px)]:mx-3"
                       role="alert"
                     >
                       {translate(
@@ -1662,7 +1662,7 @@ export function Conversation({
                     (coldImageUnsupported ||
                       imageRows.length >= MAX_DRAFT_IMAGES) && (
                       <p
-                        className="image-note mx-4 mt-2 mb-0 text-xs leading-[1.5] text-muted max-[750px]:mx-3"
+                        className="image-note mx-4 mt-2 mb-0 text-xs leading-[1.5] text-muted [@media(max-width:750px)]:mx-3"
                         role="alert"
                       >
                         {translate(
@@ -1682,7 +1682,7 @@ export function Conversation({
                   />
                   {imageRows.length > 0 && coldImageUnsupported && (
                     <p
-                      className="image-note mx-4 mt-2 mb-0 text-xs leading-[1.5] text-muted max-[750px]:mx-3"
+                      className="image-note mx-4 mt-2 mb-0 text-xs leading-[1.5] text-muted [@media(max-width:750px)]:mx-3"
                       role="status"
                     >
                       {translate(

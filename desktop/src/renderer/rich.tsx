@@ -219,7 +219,7 @@ export const Rich = memo(function Rich({
       </Markdown>
       {text.length > limit && (
         <button
-          className="link"
+          className="link rounded-control px-[5px] py-[3px] text-xs text-accent"
           type="button"
           onClick={() => show((s) => s + 16000)}
         >

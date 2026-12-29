@@ -44,6 +44,7 @@ const actionsClass = await productionClass(
   "thread-actions ",
 );
 const toggleClass = await productionClass("App.tsx", "sidebar-toggle");
+const splitterClass = await productionClass("resize.tsx", "splitter absolute ");
 const panelClass = await productionClass(
   "RightWorkspace.tsx",
   "right-workspace ",
@@ -122,7 +123,7 @@ try {
       contentType: "text/html",
       body: `<div id="root" class="${windowRootLayout}"><div class="${workbenchLayout} nav-on" style="--userreview:250px">
       <button class="${toggleClass}">侧栏</button>
-      <div class="splitter nav" role="separator"></div>
+      <div class="${splitterClass} nav left-[calc(var(--navw)-3px)]" role="separator"></div>
       <nav class="${sidebarClass}"><div class="${chromeClass}">Clew</div></nav>
       <main class="${conversationClass}"><div class="${headClass}">
         <div class="${titleClass}"><span class="${titleIconClass}">□</span><h1 class="${headingClass}">当前会话</h1><span class="${projectClass}">Project</span></div>

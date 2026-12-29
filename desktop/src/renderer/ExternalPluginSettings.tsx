@@ -1,3 +1,12 @@
+import {
+  Button,
+  Input,
+  Disclosure,
+  DisclosureTrigger,
+  DisclosureContent,
+  SegmentedControl,
+} from "./ui";
+import { ArrowLeft, Circle, CircleDot } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { PluginStatusBadge as Badge } from "./PluginStatusBadge";
 import { settingsText as st } from "./settings-locales";
@@ -27,16 +36,17 @@ export function ExternalPane({
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => heading.current?.focus({ preventScroll: true }), []);
   return (
-    <div className="clew-plugin-detail clew-plugin-external-pane">
-      <div className="clew-plugin-detail-top">
-        <button
+    <div className="clew-plugin-detail clew-plugin-external-pane grid min-w-0 gap-4 [&_.clew-plugin-actions]:mt-3 [&_.cba-settings-area>h3]:m-0 [&_.cba-settings-area>h3]:mb-[7px]">
+      <div className="clew-plugin-detail-top flex items-center justify-between gap-2">
+        <Button
           type="button"
-          className="clew-plugin-back"
+          variant="ghost"
+          className="clew-plugin-back h-auto justify-start gap-1.5 px-0 py-[5px] font-normal hover:bg-transparent hover:underline"
           disabled={pending}
           onClick={back}
         >
-          <span aria-hidden="true">←</span> {st("返回插件")}
-        </button>
+          <ArrowLeft size={16} aria-hidden="true" /> {st("返回插件")}
+        </Button>
       </div>
       <header className="cba-settings-heading">
         <h2 tabIndex={-1} ref={heading}>
@@ -57,7 +67,7 @@ function Labeled({
   children: React.ReactNode;
 }) {
   return (
-    <div className="clew-plugin-external-fact">
+    <div className="clew-plugin-external-fact grid min-w-0 grid-cols-[minmax(92px,24%)_minmax(0,1fr)] gap-2 [&>dt]:text-muted [&>dd]:m-0 [&>dd]:grid [&>dd]:wrap-anywhere [&>dd]:select-text [&+.clew-plugin-external-fact]:border-t [&+.clew-plugin-external-fact]:border-subtle [&+.clew-plugin-external-fact]:pt-2">
       <dt>{label}</dt>
       <dd>{children}</dd>
     </div>
@@ -106,18 +116,25 @@ export function PackageFacts({ item }: { item: PackageInfo }) {
           aria-label={st("来源与锁定版本")}
         >
           <h3>{st("来源与锁定版本")}</h3>
-          <dl className="cba-settings-card clew-plugin-external-facts">
+          <dl className="cba-settings-card clew-plugin-external-facts m-0 grid gap-2 px-3 py-3 [&>p]:wrap-anywhere">
             <Labeled label={st("来源")}>
               <strong>
                 {st(source.kind === "github" ? "GitHub 仓库" : "本地目录")}
               </strong>
               {folder && location ? (
-                <details data-testid="external-local-source">
-                  <summary>
+                <Disclosure
+                  data-testid="external-local-source"
+                  className="min-w-0"
+                >
+                  <DisclosureTrigger className="inline-flex h-auto min-h-0 w-fit max-w-full justify-start gap-1 px-0 py-0 text-start font-normal [&_code]:wrap-anywhere">
                     <code>{folder}</code>
-                  </summary>
-                  <code className="clew-plugin-full-origin">{location}</code>
-                </details>
+                  </DisclosureTrigger>
+                  <DisclosureContent className="p-0">
+                    <code className="clew-plugin-full-origin mt-1 block wrap-anywhere text-muted">
+                      {location}
+                    </code>
+                  </DisclosureContent>
+                </Disclosure>
               ) : (
                 location && <code>{location}</code>
               )}
@@ -132,14 +149,21 @@ export function PackageFacts({ item }: { item: PackageInfo }) {
               label={st(source.kind === "github" ? "锁定提交" : "内容摘要")}
             >
               {lock && (
-                <details data-testid="external-source-lock">
-                  <summary>
+                <Disclosure
+                  data-testid="external-source-lock"
+                  className="min-w-0"
+                >
+                  <DisclosureTrigger className="inline-flex h-auto min-h-0 w-fit max-w-full justify-start gap-1 px-0 py-0 text-start font-normal [&_code]:wrap-anywhere">
                     <code>
                       {lock.slice(0, 16)}…{lock.slice(-8)}
                     </code>
-                  </summary>
-                  <code className="clew-plugin-full-origin">{lock}</code>
-                </details>
+                  </DisclosureTrigger>
+                  <DisclosureContent className="p-0">
+                    <code className="clew-plugin-full-origin mt-1 block wrap-anywhere text-muted">
+                      {lock}
+                    </code>
+                  </DisclosureContent>
+                </Disclosure>
               )}
             </Labeled>
             {item.version && (
@@ -156,7 +180,7 @@ export function PackageFacts({ item }: { item: PackageInfo }) {
               <div key={service.id} className="cba-settings-row">
                 <div className="cba-settings-row-copy">
                   <div className="cba-settings-row-title">{service.id}</div>
-                  <p className="cba-settings-row-description clew-plugin-endpoint">
+                  <p className="cba-settings-row-description clew-plugin-endpoint wrap-anywhere">
                     {service.transport === "streamable_http"
                       ? "Streamable HTTP"
                       : service.transport}
@@ -203,7 +227,7 @@ export function PackageFacts({ item }: { item: PackageInfo }) {
               </div>
             ))}
             {!item.skills.length && !item.services.length && (
-              <p className="cba-settings-row-description clew-plugin-external-empty">
+              <p className="cba-settings-row-description clew-plugin-external-empty m-3">
                 {st("未声明 MCP 服务或技能。")}
               </p>
             )}
@@ -270,7 +294,7 @@ export function InstallExternal({
             className="cba-settings-area"
             data-testid="external-install-preview"
           >
-            <div className="clew-plugin-external-head">
+            <div className="clew-plugin-external-head flex flex-wrap items-center justify-between gap-2">
               <div className="cba-settings-row-copy">
                 <div className="cba-settings-row-title">
                   {preview.package.name}
@@ -294,10 +318,11 @@ export function InstallExternal({
           <p className="cba-settings-footnote">
             {st("安装时不会运行插件脚本。安装后须另行确认允许的 MCP 工具。")}
           </p>
-          <div className="clew-plugin-actions">
-            <button
+          <div className="clew-plugin-actions flex flex-wrap items-center justify-end gap-2">
+            <Button
               type="button"
-              className="cba-settings-primary"
+              variant="primary"
+              className="cba-settings-primary h-auto min-h-control-md justify-self-start px-3 py-1 font-semibold aria-busy:cursor-progress"
               disabled={pending}
               aria-busy={pending && operation === "apply"}
               onClick={() => {
@@ -312,7 +337,7 @@ export function InstallExternal({
                     ? "确认并更新"
                     : "确认并安装",
               )}
-            </button>
+            </Button>
           </div>
         </>
       ) : preview?.kind === "registry" ? (
@@ -322,29 +347,39 @@ export function InstallExternal({
         >
           <h3>{st("索引中的插件")}</h3>
           {preview.entries.length ? (
-            <div className="cba-settings-card cba-settings-group">
-              {preview.entries.map((entry) => (
-                <label key={entry.id} className="cba-settings-row">
-                  <span className="cba-settings-row-copy">
-                    <strong>{entry.name}</strong>
-                  </span>
-                  <input
-                    type="radio"
-                    name="external-registry-entry"
-                    disabled={pending}
-                    checked={selected === entry.id}
-                    onChange={() => setSelected(entry.id)}
-                  />
-                </label>
-              ))}
-            </div>
+            <SegmentedControl
+              className="cba-settings-card cba-settings-group grid w-full gap-0 bg-raised p-0"
+              aria-label={st("索引中的插件")}
+              aria-orientation="vertical"
+              value={selected ?? ""}
+              disabled={pending}
+              onValueChange={setSelected}
+              options={preview.entries.map((entry) => ({
+                value: entry.id,
+                label: (
+                  <>
+                    <strong className="min-w-0 wrap-anywhere">
+                      {entry.name}
+                    </strong>
+                    {selected === entry.id ? (
+                      <CircleDot aria-hidden="true" size={16} />
+                    ) : (
+                      <Circle aria-hidden="true" size={16} />
+                    )}
+                  </>
+                ),
+                className:
+                  "h-auto min-h-12 w-full justify-between rounded-none border-0 border-b border-subtle px-4 py-2 text-start whitespace-normal last:border-b-0 aria-checked:bg-active aria-checked:text-primary",
+              }))}
+            />
           ) : (
             <p className="cba-settings-footnote">{st("索引中没有插件。")}</p>
           )}
-          <div className="clew-plugin-actions">
-            <button
+          <div className="clew-plugin-actions flex flex-wrap items-center justify-end gap-2">
+            <Button
               type="button"
-              className="cba-settings-primary"
+              variant="primary"
+              className="cba-settings-primary h-auto min-h-control-md justify-self-start px-3 py-1 font-semibold aria-busy:cursor-progress"
               disabled={pending || !selected}
               aria-busy={pending && operation === "choose"}
               onClick={() => {
@@ -359,16 +394,19 @@ export function InstallExternal({
                   ? "正在读取…"
                   : "预览所选插件",
               )}
-            </button>
+            </Button>
           </div>
         </section>
       ) : (
         <form
           onSubmit={submit}
-          className="cba-settings-area clew-plugin-external-input"
+          className="cba-settings-area clew-plugin-external-input grid gap-2"
         >
           <h3>{st("选择来源")}</h3>
-          <div className="clew-plugin-filters" aria-label={st("选择来源")}>
+          <div
+            className="clew-plugin-filters flex w-fit max-w-full flex-wrap items-center gap-[3px] rounded-[10px] border border-subtle bg-surface p-0.5"
+            aria-label={st("选择来源")}
+          >
             {(
               [
                 ["github", "GitHub 仓库"],
@@ -376,9 +414,11 @@ export function InstallExternal({
                 ["local", "本地目录"],
               ] as const
             ).map(([id, label]) => (
-              <button
+              <Button
                 key={id}
                 type="button"
+                variant="ghost"
+                className="h-auto rounded-control border-0 px-3 py-1.5 text-muted aria-pressed:bg-raised aria-pressed:text-primary"
                 aria-pressed={kind === id}
                 disabled={pending}
                 onClick={() => {
@@ -387,7 +427,7 @@ export function InstallExternal({
                 }}
               >
                 {st(label)}
-              </button>
+              </Button>
             ))}
           </div>
           {kind === "local" ? (
@@ -397,11 +437,11 @@ export function InstallExternal({
               )}
             </p>
           ) : (
-            <label className="clew-plugin-external-url">
+            <label className="clew-plugin-external-url grid gap-2">
               <span>
                 {st(kind === "github" ? "GitHub 仓库 URL" : "GitHub 索引 URL")}
               </span>
-              <input
+              <Input
                 type="url"
                 required
                 maxLength={2048}
@@ -416,10 +456,11 @@ export function InstallExternal({
               />
             </label>
           )}
-          <div className="clew-plugin-actions">
-            <button
+          <div className="clew-plugin-actions flex flex-wrap items-center justify-end gap-2">
+            <Button
               type="submit"
-              className="cba-settings-primary"
+              variant="primary"
+              className="cba-settings-primary h-auto min-h-control-md justify-self-start px-3 py-1 font-semibold aria-busy:cursor-progress"
               disabled={pending || (kind !== "local" && !value.trim())}
               aria-busy={pending}
             >
@@ -430,7 +471,7 @@ export function InstallExternal({
                     ? "选择目录并预览"
                     : "读取并预览",
               )}
-            </button>
+            </Button>
           </div>
         </form>
       )}
@@ -470,7 +511,7 @@ function DetailValue({ value }: { value: PluginPortableDetail["before"] }) {
 }
 function PortableChanges({ details }: { details: PluginPortableDetail[] }) {
   return (
-    <dl className="clew-plugin-portable-diff">
+    <dl className="clew-plugin-portable-diff m-0 mt-1 grid min-w-0 gap-1 wrap-anywhere [&_small]:text-muted [&_dt]:m-0 [&_dd]:m-0">
       {details.map((detail) => (
         <div key={detail.field + ":" + (detail.serverId ?? "")}>
           <dt>
@@ -533,14 +574,15 @@ export function TransferPlugins({
           data-testid="external-export-state"
         >
           <h3>{st("导出内容")}</h3>
-          <div className="cba-settings-card clew-plugin-external-facts">
+          <div className="cba-settings-card clew-plugin-external-facts m-0 grid gap-2 px-3 py-3 [&>p]:wrap-anywhere">
             <p className="cba-settings-row-description">
               {st("保存插件及其来源、版本、开启状态、选项和已允许的工具。")}
             </p>
           </div>
-          <div className="clew-plugin-actions">
-            <button
-              className="cba-settings-primary"
+          <div className="clew-plugin-actions flex flex-wrap items-center justify-end gap-2">
+            <Button
+              variant="primary"
+              className="cba-settings-primary h-auto min-h-control-md justify-self-start px-3 py-1 font-semibold aria-busy:cursor-progress"
               type="button"
               disabled={pending}
               aria-busy={pending && operation === "save"}
@@ -554,7 +596,7 @@ export function TransferPlugins({
                   ? "正在保存…"
                   : "保存 JSON 文件",
               )}
-            </button>
+            </Button>
           </div>
         </section>
       ) : preview ? (
@@ -631,14 +673,15 @@ export function TransferPlugins({
               </div>
             ))}
             {!preview.changes.length && (
-              <p className="cba-settings-row-description clew-plugin-external-empty">
+              <p className="cba-settings-row-description clew-plugin-external-empty m-3">
                 {st("没有需要应用的更改。")}
               </p>
             )}
           </div>
-          <div className="clew-plugin-actions">
-            <button
-              className="cba-settings-secondary"
+          <div className="clew-plugin-actions flex flex-wrap items-center justify-end gap-2">
+            <Button
+              variant="secondary"
+              className="cba-settings-secondary aria-busy:cursor-progress"
               type="button"
               disabled={pending}
               aria-busy={pending && operation === "choose"}
@@ -652,9 +695,10 @@ export function TransferPlugins({
                   ? "正在读取…"
                   : "选择其他 JSON 文件",
               )}
-            </button>
-            <button
-              className="cba-settings-primary"
+            </Button>
+            <Button
+              variant="primary"
+              className="cba-settings-primary h-auto min-h-control-md justify-self-start px-3 py-1 font-semibold aria-busy:cursor-progress"
               type="button"
               disabled={
                 pending ||
@@ -672,7 +716,7 @@ export function TransferPlugins({
               {st(
                 pending && operation === "apply" ? "正在应用…" : "确认并应用",
               )}
-            </button>
+            </Button>
           </div>
         </section>
       ) : (
@@ -681,8 +725,9 @@ export function TransferPlugins({
             <p className="cba-settings-row-description">
               {st("读取文件后先核对差异，不会立即更改本机设置。")}
             </p>
-            <button
-              className="cba-settings-secondary"
+            <Button
+              variant="secondary"
+              className="cba-settings-secondary aria-busy:cursor-progress"
               type="button"
               disabled={pending}
               aria-busy={pending && operation === "choose"}
@@ -696,7 +741,7 @@ export function TransferPlugins({
                   ? "正在读取…"
                   : "选择 JSON 文件",
               )}
-            </button>
+            </Button>
           </div>
         </section>
       )}

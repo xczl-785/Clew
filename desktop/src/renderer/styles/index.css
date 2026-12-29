@@ -1,9 +1,9 @@
-/* Equivalent to @import "tailwindcss" without global Preflight. During migration
-   a reset would alter untouched business pages. Each ui/ component sets its own
-   base styles. Important utilities outrank the temporary unlayered legacy CSS. */
+/* Intentional small base instead of Preflight: preserve desktop form and
+   document semantics; standard controls own their presentation. */
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
-@import "tailwindcss/utilities.css" layer(utilities) source("../") important;
+@import "tailwindcss/utilities.css" layer(utilities) source("../");
+@import "@xterm/xterm/css/xterm.css" layer(components);
 @import "./tokens.css";
 
 @theme inline {
@@ -106,3 +106,83 @@
 @custom-variant win-inset (&:where([data-cba-window-chrome="inset"] *));
 @custom-variant ui-scaled (&:where([data-desktop-ui-scaled] *));
 @custom-variant code-scaled (&:where([data-desktop-code-scaled] *));
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+    font: var(--ui-text-base)/var(--ui-leading-sm) var(--ui-font-sans);
+    scrollbar-color: var(--ui-scroll-thumb) transparent;
+  }
+  *,
+  ::before,
+  ::after {
+    box-sizing: border-box;
+    border-width: 0;
+  }
+  body,
+  #root {
+    width: 100%;
+    height: 100dvh;
+    margin: 0;
+    overflow: hidden;
+    color: var(--ui-primary);
+    background: var(--ui-canvas);
+  }
+  ::selection {
+    color: var(--ui-primary);
+    background: var(--ui-selection);
+  }
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+    color: inherit;
+  }
+  button {
+    border: 0;
+    border-radius: var(--ui-radius-control);
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  button:not(:disabled):hover {
+    background: var(--ui-hover);
+  }
+  button:disabled,
+  textarea:disabled {
+    opacity: 0.46;
+    cursor: default;
+  }
+  button:focus-visible,
+  [tabindex]:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--ui-focus);
+    outline-offset: 2px;
+  }
+  svg {
+    flex-shrink: 0;
+    vertical-align: middle;
+  }
+  h1,
+  h2,
+  h3,
+  p {
+    margin: 0;
+  }
+  kbd,
+  code,
+  pre {
+    font-family: var(--ui-font-mono);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      scroll-behavior: auto !important;
+      animation: none !important;
+    }
+  }
+}

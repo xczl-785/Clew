@@ -174,7 +174,10 @@ try {
       })
       .waitFor();
     const approval = page.locator(".approval-card");
-    await approval.locator("summary").click();
+    await approval
+      .locator(".approval-card-details")
+      .getByRole("button")
+      .click();
     await approval
       .getByText(english ? "Host permission scope" : "宿主權限範圍", {
         exact: true,
@@ -273,7 +276,10 @@ try {
         exact: true,
       })
       .click();
-    await approval.locator("summary").click();
+    await approval
+      .locator(".approval-card-details")
+      .getByRole("button")
+      .click();
     await page.setViewportSize({ width: 1440, height: 900 });
   }
   assert.deepEqual(errors, []);

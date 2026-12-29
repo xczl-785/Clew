@@ -1,8 +1,9 @@
+import { Button, Input, Switch } from "./ui";
 import { settingsText as st } from "./settings-locales";
 import { languageState, useI18n } from "./i18n";
 import { builtinPluginSkillDescription } from "./builtin-plugin-skill-copy";
 import { useState } from "react";
-import { Icon } from "./parts";
+import { Search } from "lucide-react";
 import { useLoad, Pending, Refresh, skillSourceLabel } from "./Extensions";
 import type { DesktopAPI } from "../shared";
 type Catalog = Awaited<ReturnType<DesktopAPI["skills"]>>;
@@ -99,14 +100,17 @@ export function Skills({
   return (
     <div
       className={
-        "ext-body ext-surface grid min-w-0 gap-3 overflow-visible" +
-        (inSettings ? " clew-skills-settings" : "")
+        "ext-body ext-surface grid min-w-0 overflow-visible" +
+        (inSettings
+          ? " clew-skills-settings gap-2 [&_.ext-toolbar:empty]:hidden [@media(max-width:740px)]:[&_.clew-skill-row.cba-settings-row]:grid-cols-1 [@media(max-width:740px)]:[&_.clew-skill-row.cba-settings-row]:gap-2 [@media(max-width:740px)]:[&_.clew-skill-controls.cba-settings-row-control]:w-full [@media(max-width:740px)]:[&_.clew-skill-controls.cba-settings-row-control]:justify-between"
+          : " gap-3")
       }
     >
       <div className="ext-toolbar flex min-w-0 items-center justify-between gap-2.5 [&>label]:min-w-0 [&>label]:flex-1">
-        <label className="search-box">
-          <Icon n="search" size={16} />
-          <input
+        <label className="search-box m-0 flex min-h-control-md items-center gap-2 rounded-control border border-subtle bg-raised px-2 text-muted focus-within:border-focus">
+          <Search size={16} className="shrink-0" />
+          <Input
+            className="min-w-0 flex-1 border-0 bg-transparent p-0 focus-visible:ring-0 focus-visible:ring-offset-0"
             data-dialog-focus
             placeholder={st("查找技能")}
             aria-label={st("查找技能")}
@@ -118,17 +122,23 @@ export function Skills({
       </div>
       <div className="ext-toolbar flex min-w-0 items-center justify-between gap-2.5 [&>label]:min-w-0 [&>label]:flex-1">
         {clear && (
-          <button type="button" className="secondary" onClick={clear}>
+          <Button
+            type="button"
+            variant="secondary"
+            className="secondary"
+            onClick={clear}
+          >
             {t(
               "清除草稿技能引用",
               "Clear draft skill references",
               "清除草稿技能引用",
             )}
-          </button>
+          </Button>
         )}
         {sessionId && (
-          <button
+          <Button
             type="button"
+            variant="secondary"
             className="secondary"
             disabled={pending}
             onClick={() =>
@@ -156,7 +166,7 @@ export function Skills({
               "Refresh current session skills",
               "重新整理目前工作階段技能",
             )}
-          </button>
+          </Button>
         )}
       </div>
       {notice && (
@@ -205,7 +215,7 @@ export function Skills({
             <ul
               className={
                 inSettings
-                  ? "cba-settings-card cba-settings-group clew-skills-list"
+                  ? "cba-settings-card cba-settings-group clew-skills-list m-0 list-none p-0"
                   : "ext-list m-0 list-none p-0 [&>li]:border-t [&>li]:border-control [&>li]:py-2.5 [&>li:first-child]:border-t-0 [&_p]:my-1 [&_p]:text-xs [&_p]:text-muted [&_p]:wrap-anywhere"
               }
               role="list"
@@ -265,19 +275,20 @@ export function Skills({
                 );
                 const manage =
                   s.source === "plugin" && onPlugin && s.pluginId ? (
-                    <button
+                    <Button
                       type="button"
+                      variant={inSettings ? "secondary" : "ghost"}
                       className={
                         inSettings
-                          ? "cba-settings-secondary clew-skill-action"
-                          : "link"
+                          ? "cba-settings-secondary clew-skill-action shrink-0"
+                          : "link h-auto px-1 py-0.5 text-accent"
                       }
                       onClick={(event) =>
                         onPlugin(s.pluginId!, event.currentTarget)
                       }
                     >
                       {st("管理插件")}
-                    </button>
+                    </Button>
                   ) : null;
                 return inSettings ? (
                   <li key={s.id} className="cba-settings-row clew-skill-row">
@@ -291,21 +302,19 @@ export function Skills({
                         </p>
                       )}
                     </div>
-                    <div className="cba-settings-row-control clew-skill-controls">
-                      <div className="clew-skill-tags">{metadata}</div>
+                    <div className="cba-settings-row-control clew-skill-controls items-center gap-3">
+                      <div className="clew-skill-tags flex min-w-0 flex-wrap items-center justify-end gap-1 [&>span]:rounded-control [&>span]:bg-surface [&>span]:px-2 [&>span]:py-0.5 [&>span]:text-xs [&>span]:text-muted max-[740px]:justify-start">
+                        {metadata}
+                      </div>
                       {s.source === "plugin" ? (
                         manage
                       ) : (
-                        <input
-                          type="checkbox"
-                          role="switch"
+                        <Switch
                           className="cba-settings-switch clew-skill-action"
                           checked={s.enabled}
                           aria-label={switchLabel}
                           disabled={pending || !data.version}
-                          onChange={(event) =>
-                            setEnabled(event.currentTarget.checked)
-                          }
+                          onCheckedChange={setEnabled}
                         />
                       )}
                     </div>
@@ -319,23 +328,23 @@ export function Skills({
                         {s.source === "plugin" ? (
                           manage
                         ) : (
-                          <button
-                            type="button"
-                            className="link"
-                            role="switch"
-                            aria-checked={s.enabled}
+                          <Switch
+                            checked={s.enabled}
                             aria-label={switchLabel}
                             disabled={pending || !data.version}
-                            onClick={() => setEnabled(!s.enabled)}
-                          >
-                            {s.enabled
-                              ? t("禁用", "Disable", "停用")
-                              : t("启用", "Enable", "啟用")}
-                          </button>
+                            onCheckedChange={setEnabled}
+                            title={
+                              s.enabled
+                                ? t("禁用", "Disable", "停用")
+                                : t("启用", "Enable", "啟用")
+                            }
+                          />
                         )}
                         {canInsert(s) && (
-                          <button
-                            className="link ext-skill-insert"
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="link ext-skill-insert h-auto px-1 py-0.5 text-accent"
                             type="button"
                             aria-label={st("插入 $") + s.name}
                             onClick={() =>
@@ -343,7 +352,7 @@ export function Skills({
                             }
                           >
                             {st("插入")}
-                          </button>
+                          </Button>
                         )}
                       </div>
                     </div>

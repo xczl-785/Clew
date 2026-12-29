@@ -52,7 +52,8 @@ test("production omits showcase code, preview includes it; both compile the same
     assert.match(css, /--ui-canvas:/);
     assert.match(css, /\.z-modal\{/);
     assert.match(css, /\.h-control-md\{/);
-    assert.match(css, /!important/);
+    assert.doesNotMatch(css, /\.z-modal\{[^}]*!important/);
+    assert.match(css, /\.xterm \.xterm-viewport\{/);
     results.push(css);
   }
   assert.equal(

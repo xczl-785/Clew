@@ -3,6 +3,8 @@
 // CLEW_QA_TMPDIR=<isolated absolute folder> node test/e2e/extension-settings-native-check.mjs <output>
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +23,25 @@ const fixture = await newFixture();
 const live = process.env.CLEW_QA_CONTEXT7_LIVE === "1";
 const configFile = path.join(fixture.home, ".clew", "config.json");
 let app;
+// Owner-managed plugin checks no longer use conversation network permissions.
+// Retain a deterministic offline rejection using a local non-forwarding proxy.
+const proxy = createServer((_req, res) => res.writeHead(502).end());
+const proxySockets = new Set();
+const rejectedConnections = [];
+proxy.on("connection", (socket) => {
+  proxySockets.add(socket);
+  socket.once("close", () => proxySockets.delete(socket));
+});
+proxy.on("connect", (req, socket) => {
+  rejectedConnections.push(req.url);
+  socket.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
+});
 try {
+  if (!live) {
+    proxy.listen(0, "127.0.0.1");
+    await once(proxy, "listening");
+  }
+  const proxyUrl = !live ? "http://127.0.0.1:" + proxy.address().port : null;
   if (live) {
     const config = JSON.parse(await readFile(configFile, "utf8"));
     config.permissions.network = "allow";
@@ -36,7 +56,17 @@ try {
       "--disable-background-networking",
     ],
     cwd: desktop,
-    env: fixture.env,
+    env: live
+      ? fixture.env
+      : {
+          ...fixture.env,
+          HTTPS_PROXY: proxyUrl,
+          https_proxy: proxyUrl,
+          HTTP_PROXY: proxyUrl,
+          http_proxy: proxyUrl,
+          NO_PROXY: "",
+          no_proxy: "",
+        },
   });
   await app.evaluate(({ BrowserWindow, dialog }, repo) => {
     dialog.showOpenDialog = async () => ({
@@ -106,9 +136,8 @@ try {
     path: path.join(out, "clew-extensions-list.png"),
     animations: "disabled",
   });
-  await by("extension-settings")
-    .getByRole("button", { name: "配置", exact: true })
-    .click();
+  await by("plugin-more-context7").click();
+  await by("plugin-configure-context7").click();
   await page.screenshot({
     path: path.join(out, "clew-context7-detail.png"),
     animations: "disabled",
@@ -136,9 +165,22 @@ try {
   if (!live) {
     await detail.getByRole("button", { name: "测试连接", exact: true }).click();
     await by("extension-settings")
-      .getByText(/当前项目禁止联网。未发送测试请求/)
+      .getByText(
+        /未能通过代理|无法解析服务域名|连接测试未通过|未连接服务|无法连接服务/,
+      )
       .waitFor();
     assert.equal(await detail.getByText("已加载", { exact: true }).count(), 1);
+    assert.equal(await detail.getByText("已连接", { exact: true }).count(), 0);
+    assert.equal(
+      await by("plugin-network-check")
+        .getByText(/项目禁止联网|permissions\.network/)
+        .count(),
+      0,
+    );
+    assert(
+      rejectedConnections.some((host) => /context7/i.test(host)),
+      "offline check must be rejected by the non-forwarding proxy",
+    );
   }
   await detail.getByRole("button", { name: "停用插件", exact: true }).click();
   await detail.getByRole("button", { name: "启用插件", exact: true }).waitFor();
@@ -216,5 +258,7 @@ try {
   );
 } finally {
   await app?.close();
+  for (const socket of proxySockets) socket.destroy();
+  if (proxy.listening) await new Promise((resolve) => proxy.close(resolve));
   await fixture.clean();
 }

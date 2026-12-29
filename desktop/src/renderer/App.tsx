@@ -1,5 +1,5 @@
 import { workbenchLayout } from "./workbench-layout";
-import { Button, IconButton } from "./ui";
+import { Button, IconButton, cn } from "./ui";
 import { windowsPathSpelling } from "../path-spelling";
 import { canClaimPeerThread } from "./peer-thread-admission.ts";
 import { ForkDialog } from "./ConversationFork";
@@ -160,6 +160,8 @@ function withDraft(
   else delete draftSkills[key];
   return { ...state, drafts, draftSkills };
 }
+const toastSurface =
+  "toast fixed z-toast left-1/2 -translate-x-1/2 flex max-w-[min(660px,90%)] items-center gap-1.5 rounded-[10px] border border-solid border-control bg-canvas px-2.5 py-[7px] text-sm text-danger shadow-float wrap-anywhere";
 // Some interaction surfaces are local to a child or portal. A native click
 // must not unmount one, especially a review draft or native reference picker.
 const notificationNavigationBlockers = [
@@ -3725,7 +3727,7 @@ export function App() {
     >
       <IconButton
         ref={sidebarToggle}
-        className="sidebar-toggle ib absolute z-drawer-control left-2 top-[9px] size-[30px] text-workbench-icon max-[750px]:[.review-on:not(.nav-on)_&]:top-[3px] win-inline:top-[calc((var(--cba-caption-strip)+30px)/-2)] win-inline:[app-region:no-drag]"
+        className="sidebar-toggle ib absolute z-drawer-control left-2 top-[9px] size-[30px] text-workbench-icon [@media(max-width:750px)]:[.review-on:not(.nav-on)_&]:top-[3px] win-inline:top-[calc((var(--cba-caption-strip)+30px)/-2)] win-inline:[app-region:no-drag]"
         title={tr("切换侧栏")}
         aria-label={tr("切换侧栏")}
         aria-expanded={nav}
@@ -3751,7 +3753,7 @@ export function App() {
       {nav && (
         <>
           <button
-            className="nav-backdrop hidden max-[750px]:block absolute inset-0 z-sticky rounded-none bg-scrim"
+            className="nav-backdrop hidden [@media(max-width:750px)]:block absolute inset-0 z-sticky rounded-none bg-scrim"
             aria-label={tr("关闭侧栏")}
             tabIndex={-1}
             onClick={() => openNav(false)}
@@ -4385,19 +4387,24 @@ export function App() {
         />
       )}
       {problem && (
-        <div className="toast" role="alert" inert={drawerOpen}>
+        <div
+          className={cn(toastSurface, "bottom-[15px]")}
+          role="alert"
+          inert={drawerOpen}
+        >
           {problem}
           <IB n="close" label={tr("关闭提示")} onClick={() => fail("")} />
         </div>
       )}
       {((archiveFailure && !inlineArchiveFailure) || catalogNotice) && (
         <div
-          className={
-            "toast catalog-feedback top-[62px] bottom-auto pointer-events-none [&>button]:pointer-events-auto" +
-            (catalogNoticeVisible && catalogNotice?.lifetime === "transient"
-              ? " catalog-success text-primary border-subtle"
-              : "")
-          }
+          className={cn(
+            toastSurface,
+            "catalog-feedback top-[62px] bottom-auto pointer-events-none [&>button]:pointer-events-auto",
+            catalogNoticeVisible &&
+              catalogNotice?.lifetime === "transient" &&
+              "catalog-success text-primary border-subtle",
+          )}
           role={
             !catalogNoticeVisible || catalogNotice?.lifetime === "persistent"
               ? "alert"
