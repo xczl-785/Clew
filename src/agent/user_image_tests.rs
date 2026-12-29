@@ -1005,6 +1005,15 @@ async fn explicit_input_rejection_compacts_once_unless_an_attempt_may_have_gener
             .run_turn_with_steering(input(), &TurnCancellation::new())
             .await;
         assert_eq!(result.is_err(), uncertain, "{result:?}");
-        assert_eq!(summarized.lock().unwrap().len(), usize::from(!uncertain));
+        let summarized = summarized.lock().unwrap();
+        assert_eq!(summarized.len(), usize::from(!uncertain));
+        if !uncertain {
+            assert!(
+                summarized[0]
+                    .history()
+                    .iter()
+                    .any(|entry| matches!(entry, HistoryEntry::FunctionCallOutput(_)))
+            );
+        }
     }
 }

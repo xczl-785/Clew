@@ -18,6 +18,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 mod context_compaction;
+use context_compaction::CompactionTrigger;
 mod context_limit;
 mod diagnostics;
 mod mcp_images;
@@ -1434,7 +1435,7 @@ where
                 mcp_images.discard_attachments();
                 self.compact_context(
                     turn_id,
-                    Some(*step_sequence),
+                    CompactionTrigger::Threshold(*step_sequence),
                     &plain,
                     cancellation,
                     user_images,
@@ -1514,7 +1515,7 @@ where
                 mcp_images.discard_attachments();
                 self.compact_context(
                     turn_id,
-                    Some(*step_sequence),
+                    CompactionTrigger::InputRejected(*step_sequence),
                     &prepared,
                     cancellation,
                     user_images,

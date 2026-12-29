@@ -7,6 +7,12 @@ use std::collections::HashSet;
 // Provider-neutral local estimate; not billed tokens or a total context cap.
 const COMPACTION_TAIL_ESTIMATED_TOKENS: u64 = 20_000;
 
+pub(super) enum CompactionTrigger {
+    Manual,
+    Threshold(u64),
+    InputRejected(u64),
+}
+
 struct ReplacementInput<'a> {
     turn_id: TurnId,
     request: &'a ModelRequest,
@@ -30,11 +36,17 @@ where
     pub(super) async fn compact_context(
         &mut self,
         turn_id: TurnId,
-        after_step: Option<u64>,
+        trigger: CompactionTrigger,
         prepared: &PreparedModelRequest,
         cancellation: &TurnCancellation,
         user_images: &mut UserTurnImages,
     ) -> Result<crate::thread_store::CompactionReceipt, TurnError> {
+        let after_step = match trigger {
+            CompactionTrigger::Manual => None,
+            CompactionTrigger::Threshold(step) | CompactionTrigger::InputRejected(step) => {
+                Some(step)
+            }
+        };
         // Snapshot only already-recorded input. Messages arriving while the compactor
         // awaits remain queued and are recorded at the next normal boundary.
         let recorded = self
@@ -105,8 +117,12 @@ where
             .filter(|reference| reference.is_exact())
             .map(|reference| reference.sequence)
             .collect();
+        // After an explicit remote overflow the local estimate has already
+        // failed to predict capacity. Summarize the optional tool tail too,
+        // while keeping pinned inputs and host execution evidence intact.
         let tool_window = source
             .as_ref()
+            .filter(|_| !matches!(trigger, CompactionTrigger::InputRejected(_)))
             .filter(|source| source.aligns_with(request.history()))
             .and_then(|source| {
                 let image_source = preserved_images
