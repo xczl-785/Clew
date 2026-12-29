@@ -78,15 +78,28 @@ export function LocalPagePreview({
     ),
   };
   return (
-    <div className="browser-preview" data-testid="local-page">
-      <div className="browser-preview-tools local-page-label">
-        <bdi title={state.title}>{state.title}</bdi>
-        <span>{t("本机页面", "Local page", "本機頁面")}</span>
+    <div
+      className="browser-preview flex h-full min-h-0 min-w-0 flex-col"
+      data-testid="local-page"
+    >
+      <div className="browser-preview-tools local-page-label flex min-h-8 shrink-0 items-center justify-between gap-2.5 border-b border-solid border-workbench-rule px-2 py-[5px] text-xs text-workbench-muted">
+        <bdi
+          title={state.title}
+          className="min-w-0 truncate text-workbench-text"
+        >
+          {state.title}
+        </bdi>
+        <span className="shrink-0">
+          {t("本机页面", "Local page", "本機頁面")}
+        </span>
       </div>
       {(state.notice ||
         bridgeProblem ||
         Object.values(state.omissions).some(Boolean)) && (
-        <div className="browser-preview-status" role="status">
+        <div
+          className="browser-preview-status shrink-0 bg-workbench-hover px-2.5 py-[7px] text-xs text-workbench-muted"
+          role="status"
+        >
           {bridgeProblem
             ? notices.load
             : state.notice
@@ -100,7 +113,7 @@ export function LocalPagePreview({
       )}
       <div
         ref={viewport}
-        className="browser-preview-viewport"
+        className="browser-preview-viewport min-h-0 flex-1 overflow-auto"
         data-testid="local-page-viewport"
       >
         {state.content === "loading" && (

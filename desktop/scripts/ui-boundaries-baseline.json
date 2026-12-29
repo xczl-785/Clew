@@ -1088,83 +1088,6 @@
       "count": 1
     },
     {
-      "file": "review-polish.css",
-      "rule": "legacy-css",
-      "line": 1,
-      "signature": "review-polish.css",
-      "count": 1
-    },
-    {
-      "file": "right-workspace.css",
-      "rule": "legacy-css",
-      "line": 1,
-      "signature": "right-workspace.css",
-      "count": 1
-    },
-    {
-      "file": "right-workspace.css",
-      "rule": "hardcoded-color",
-      "line": 50,
-      "signature": "background: rgb(12 17 25 / 27%) :: rgb(12 17 25 / 27%)",
-      "count": 1
-    },
-    {
-      "file": "right-workspace.css",
-      "rule": "hardcoded-color",
-      "line": 222,
-      "signature": "box-shadow: 0 5px 14px rgb(12 17 25 / 4%) :: rgb(12 17 25 / 4%)",
-      "count": 1
-    },
-    {
-      "file": "right-workspace.css",
-      "rule": "hardcoded-color",
-      "line": 594,
-      "signature": "border-color: #2788ef66 :: #2788ef66",
-      "count": 1
-    },
-    {
-      "file": "right-workspace.css",
-      "rule": "hardcoded-color",
-      "line": 594,
-      "signature": "background: #2788ef21 :: #2788ef21",
-      "count": 1
-    },
-    {
-      "file": "right-workspace.css",
-      "rule": "hardcoded-color",
-      "line": 595,
-      "signature": "color: #2788ef :: #2788ef",
-      "count": 1
-    },
-    {
-      "file": "right-workspace.css",
-      "rule": "hardcoded-color",
-      "line": 597,
-      "signature": "color: #168450 :: #168450",
-      "count": 1
-    },
-    {
-      "file": "right-workspace.css",
-      "rule": "hardcoded-color",
-      "line": 600,
-      "signature": "background: color-mix(in srgb,#2788ef 14%,transparent) :: #2788ef",
-      "count": 1
-    },
-    {
-      "file": "right-workspace.css",
-      "rule": "hardcoded-color",
-      "line": 601,
-      "signature": "border: 1px solid #2788ef66 :: #2788ef66",
-      "count": 1
-    },
-    {
-      "file": "RightWorkspace.tsx",
-      "rule": "native-dialog",
-      "line": 840,
-      "signature": "<dialog ref={container} className=\"right-workspace\" aria-label={t(\"右侧工作区\", \"Right workspace\", \"右側工作區\")} data-testid=\"right-workspace\" data-expanded={open && workspace.expanded ? true : undefined} inert={drawerOpen && workspace.expanded} onCancel={(e) => { e.preventDefault(); close(); }} onClick={(e) => { if (!modal || e.target !== e.currentTarget) return; const r = e.currentTarget.getBoundingClientRect(); if ( e.clientX < r.left || e.clientX >= r.right || e.clientY < r.top || e.clientY >= r.bottom ) close(); }} >",
-      "count": 1
-    },
-    {
       "file": "settings-pane.css",
       "rule": "legacy-css",
       "line": 1,
@@ -1456,20 +1379,6 @@
       "rule": "magic-z-index",
       "line": 1196,
       "signature": "z-index: 2",
-      "count": 1
-    },
-    {
-      "file": "workspace-files.css",
-      "rule": "legacy-css",
-      "line": 1,
-      "signature": "workspace-files.css",
-      "count": 1
-    },
-    {
-      "file": "workspace-polish.css",
-      "rule": "legacy-css",
-      "line": 1,
-      "signature": "workspace-polish.css",
       "count": 1
     }
   ],

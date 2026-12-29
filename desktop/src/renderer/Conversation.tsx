@@ -840,7 +840,7 @@ export function Conversation({
   return (
     <main
       className={
-        "conversation relative flex @container/workbench-conversation [--workbench-gutter:24px] [--dock-bottom:20px] max-[1050px]:[--workbench-gutter:16px] max-[1050px]:[.review-on_&]:[--workbench-gutter:12px] max-[750px]:[--dock-bottom:16px] [@media(max-width:750px)_and_(max-height:550px)]:[.review-on_&]:[--dock-bottom:10px] max-[750px]:h-full max-[750px]:w-full [&[hidden]]:hidden min-h-0 min-w-0 flex-col bg-workbench-conversation text-workbench-text win-inline:before:border-t-workbench-rule/50" +
+        "conversation relative flex min-[751px]:[.nav-on_&]:rounded-ss-[10px] min-[751px]:[.nav-on_&]:before:absolute min-[751px]:[.nav-on_&]:before:inset-0 min-[751px]:[.nav-on_&]:before:border-0 min-[751px]:[.nav-on_&]:before:border-t min-[751px]:[.nav-on_&]:before:border-s min-[751px]:[.nav-on_&]:before:border-solid min-[751px]:[.nav-on_&]:before:border-workbench-rule min-[751px]:[.nav-on_&]:before:rounded-ss-[inherit] min-[751px]:[.nav-on_&]:before:pointer-events-none min-[751px]:[.nav-on_&]:before:content-[''] @container/workbench-conversation [--workbench-gutter:24px] [--dock-bottom:20px] max-[1050px]:[--workbench-gutter:16px] max-[1050px]:[.review-on_&]:[--workbench-gutter:12px] max-[750px]:[--dock-bottom:16px] [@media(max-width:750px)_and_(max-height:550px)]:[.review-on_&]:[--dock-bottom:10px] max-[750px]:h-full max-[750px]:w-full [&[hidden]]:hidden min-h-0 min-w-0 flex-col bg-workbench-conversation text-workbench-text win-inline:min-[751px]:[.nav-on_&]:before:border-t-workbench-rule/50" +
         (empty ? " fresh" : "") +
         (!project ? " no-project" : "")
       }
@@ -864,7 +864,7 @@ export function Conversation({
         }
       }}
     >
-      <header className="thread-head flex h-[var(--ui-titlebar-height)] max-[750px]:h-control-lg shrink-0 items-center gap-2 border-b border-solid border-transparent bg-transparent px-4 [.app:not(.nav-on)_&]:pl-[54px] max-[750px]:pl-[54px] max-[750px]:[.review-on_&]:pl-3 [.review-on_&]:border-workbench-rule">
+      <header className="thread-head flex h-[var(--ui-titlebar-height)] max-[750px]:h-control-lg shrink-0 items-center gap-2 border-b border-transparent bg-transparent px-4 [.app:not(.nav-on)_&]:pl-[54px] max-[750px]:pl-[54px] max-[750px]:[.review-on_&]:pl-3 [.review-on_&]:border-workbench-rule">
         <div className="title-block flex min-w-0 flex-1 items-center gap-2">
           {project && (
             <span
@@ -886,7 +886,7 @@ export function Conversation({
           )}
           {project && (
             <span
-              className="active-project block max-[750px]:hidden @max-[630px]/workbench-conversation:hidden max-w-[min(33%,20ch)] min-w-0 shrink-0 truncate border-s border-solid border-workbench-rule ps-2 text-xs leading-[18px] text-workbench-muted"
+              className="active-project block max-[750px]:hidden @max-[630px]/workbench-conversation:hidden max-w-[min(33%,20ch)] min-w-0 shrink-0 truncate border-s border-workbench-rule ps-2 text-xs leading-[18px] text-workbench-muted"
               title={project.name}
             >
               {project.name}

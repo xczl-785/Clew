@@ -12,7 +12,8 @@ import type {
   BrowserPreviewState,
 } from "../shared";
 import { useI18n } from "./i18n";
-import { IB, Icon } from "./parts";
+import { ArrowLeft, ArrowRight, Globe, RefreshCw, Square } from "lucide-react";
+import { Button, IconButton, Input, cn } from "./ui";
 import {
   useBrowserAnnotation,
   type AnnotationDelivery,
@@ -120,7 +121,12 @@ export function BrowserControlBar({
   const identity = target ? target + " · " + status.origin : status.origin;
   return (
     <section
-      className="browser-control-bar"
+      className={cn(
+        "browser-control-bar flex min-h-8 min-w-0 shrink-0 items-center gap-1.5 bg-workbench-shell px-[9px] py-[3px] text-xs text-workbench-muted",
+        background
+          ? "w-[min(100%,290px)] self-start rounded-control border border-solid border-workbench-rule [.thread-actions>&]:w-[min(32vw,235px)] [.thread-actions>&]:self-center [.thread-actions>&]:px-[5px] [.nav-workbench>&]:mx-2 [.nav-workbench>&]:my-1.5 [.nav-workbench>&]:w-[min(calc(100%_-_16px),290px)] [.right-workspace>&]:mx-2 [.right-workspace>&]:my-1.5 [.right-workspace>&]:w-[min(calc(100%_-_16px),290px)] [.nav-workbench>&]:grid [.nav-workbench>&]:grid-cols-[minmax(0,1fr)_auto] [.nav-workbench>&]:gap-x-[5px] [.nav-workbench>&]:gap-y-px [.nav-workbench>&>svg]:hidden [.nav-workbench>&>bdi]:row-start-2 [.nav-workbench>&>button]:col-start-2 [.nav-workbench>&>button]:row-start-1 [.nav-workbench>&>button]:row-span-2"
+          : "border-b border-solid border-workbench-rule",
+      )}
       data-placement={background ? "background" : "preview"}
       aria-label={t(
         "浏览器 Agent 控制",
@@ -129,9 +135,9 @@ export function BrowserControlBar({
       )}
       data-testid="browser-control-bar"
     >
-      <Icon n="globe" size={14} />
+      <Globe size={14} className="shrink-0" aria-hidden="true" />
       <span
-        className="browser-control-state"
+        className="browser-control-state shrink-0 whitespace-nowrap"
         role="status"
         title={t(
           "Agent 查看网页时，有限的可见内容会进入当前模型和会话。",
@@ -141,33 +147,42 @@ export function BrowserControlBar({
       >
         {background && !paused ? backgroundLabel : label}
       </span>
-      <bdi title={identity}>
+      <bdi
+        title={identity}
+        className="flex min-w-0 flex-[1_1_auto] gap-1 whitespace-nowrap"
+      >
         {target && <span>{target}</span>}
-        <span className="browser-control-origin">
+        <span className="browser-control-origin min-w-0 truncate">
           {target && "· "}
           {status.origin}
         </span>
       </bdi>
       {!background && status.phase !== "opening" && (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
+          className="h-[26px] gap-[5px] rounded-[6px] bg-workbench-selected px-2 text-workbench-text hover:bg-workbench-hover aria-pressed:bg-workbench-hover [app-region:no-drag]"
           data-testid="browser-control-handoff"
           aria-pressed={paused}
           onClick={() => handoff(!paused)}
         >
           {handoffLabel}
-        </button>
+        </Button>
       )}
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="sm"
+        className="h-[26px] gap-[5px] rounded-[6px] bg-workbench-selected px-2 text-workbench-text hover:bg-workbench-hover [app-region:no-drag]"
         data-testid="browser-control-stop"
         aria-label={stopLabel}
         title={stopLabel}
         onClick={stop}
       >
-        <Icon n="stop" size={13} />
+        <Square size={13} aria-hidden="true" />
         {t("停止", "Stop", "停止")}
-      </button>
+      </Button>
     </section>
   );
 }
@@ -307,34 +322,48 @@ export function BrowserPreview({
   }, [state.loading, state.attempted]);
 
   return (
-    <div className="browser-preview">
-      <div className="browser-preview-tools">
-        <IB
-          n="back"
-          label={t("后退", "Back", "返回")}
+    <div className="browser-preview @container/browser-preview flex h-full min-h-0 min-w-0 flex-col [&>.browser-preview-status]:shrink-0 [&>.browser-preview-status]:bg-workbench-hover [&>.browser-preview-status]:px-2.5 [&>.browser-preview-status]:py-[7px] [&>.browser-preview-status]:text-xs [&>.browser-preview-status]:text-workbench-muted [&>.browser-preview-status[role=alert]]:bg-warn-tint [&>.browser-preview-status[role=alert]]:text-warn">
+      <div className="browser-preview-tools flex shrink-0 items-center gap-[3px] border-b border-solid border-workbench-rule px-2 py-[5px] @max-[430px]/browser-preview:[&_.browser-ask-clew_span]:hidden">
+        <IconButton
+          size="sm"
+          className="ib size-7 text-workbench-icon"
+          title={t("后退", "Back", "返回")}
+          aria-label={t("后退", "Back", "返回")}
           disabled={!state.canBack}
           onClick={() => run("back")}
-        />
-        <IB
-          n="forward"
-          label={t("前进", "Forward", "前進")}
+        >
+          <ArrowLeft size={16} aria-hidden="true" />
+        </IconButton>
+        <IconButton
+          size="sm"
+          className="ib size-7 text-workbench-icon"
+          title={t("前进", "Forward", "前進")}
+          aria-label={t("前进", "Forward", "前進")}
           disabled={!state.canForward}
           onClick={() => run("forward")}
-        />
-        <IB
-          n="refresh"
-          label={t("刷新网页", "Reload page", "重新整理網頁")}
+        >
+          <ArrowRight size={16} aria-hidden="true" />
+        </IconButton>
+        <IconButton
+          size="sm"
+          className="ib size-7 text-workbench-icon"
+          title={t("刷新网页", "Reload page", "重新整理網頁")}
+          aria-label={t("刷新网页", "Reload page", "重新整理網頁")}
           disabled={!state.attempted}
           onClick={() => run("reload")}
-        />
+        >
+          <RefreshCw size={16} aria-hidden="true" />
+        </IconButton>
         {annotation.pickButton}
         <form
+          className="flex min-h-[30px] min-w-0 flex-1 items-center rounded-[8px] border border-solid border-workbench-rule px-[9px] focus-within:border-workbench-focus"
           onSubmit={(event) => {
             event.preventDefault();
             run("address", address.current?.value);
           }}
         >
-          <input
+          <Input
+            className="h-auto min-w-0 rounded-none border-0 bg-transparent p-0 text-xs text-workbench-text focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
             ref={address}
             type="text"
             autoComplete="off"
@@ -370,15 +399,17 @@ export function BrowserPreview({
       )}
       <div
         ref={viewport}
-        className="browser-preview-viewport"
+        className="browser-preview-viewport min-h-0 flex-1 overflow-auto"
         data-testid="browser-preview-viewport"
         role="region"
         aria-label={t("网页内容", "Page content", "網頁內容")}
       >
         {!state.url && !state.loading && (
-          <div className="browser-preview-empty">
-            <Icon n="globe" size={27} />
-            <h2>{t("网页预览", "Web preview", "網頁預覽")}</h2>
+          <div className="browser-preview-empty mx-auto mt-[min(17vh,115px)] mb-6 max-w-[360px] px-5 text-center text-xs leading-[1.55] text-workbench-muted">
+            <Globe size={27} aria-hidden="true" />
+            <h2 className="mt-2 mb-1 text-[15px] text-workbench-text">
+              {t("网页预览", "Web preview", "網頁預覽")}
+            </h2>
             <p>{addressHelp}</p>
           </div>
         )}

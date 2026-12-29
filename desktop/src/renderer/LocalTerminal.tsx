@@ -37,7 +37,8 @@ export class TerminalTab {
     readonly shell: string,
     readonly project: string,
   ) {
-    this.box.className = "local-terminal-emulator";
+    this.box.className =
+      "local-terminal-emulator size-full [&_.xterm]:size-full";
     this.terminal.loadAddon(this.fit);
     // Terminal output is untrusted. Do not interpret the shell's hyperlinks
     // or clipboard requests as browser/desktop actions.
@@ -202,8 +203,8 @@ export function TerminalPane({
     if (active && host.current) return terminal.show(host.current);
   }, [active, terminal]);
   return (
-    <div className="local-terminal">
-      <div className="local-terminal-header">
+    <div className="local-terminal flex h-full min-h-0 min-w-0 flex-col bg-workbench-conversation text-workbench-text">
+      <div className="local-terminal-header flex shrink-0 items-center justify-between gap-2 border-b border-solid border-workbench-rule px-3 py-[5px] text-xs text-workbench-muted">
         <bdi>{terminal.shell}</bdi>
         <span data-testid="terminal-status" role="status">
           {status.kind === "running"
@@ -218,13 +219,16 @@ export function TerminalPane({
         </span>
       </div>
       {status.kind === "error" && (
-        <p className="local-terminal-error" role="alert">
+        <p
+          className="local-terminal-error mx-3 my-1 text-danger [overflow-wrap:anywhere]"
+          role="alert"
+        >
           {status.message}
         </p>
       )}
       <div
         ref={host}
-        className="local-terminal-host"
+        className="local-terminal-host min-h-0 min-w-0 flex-1 overflow-hidden bg-workbench-conversation px-2 py-1.5 text-workbench-text [&_.xterm-viewport]:bg-workbench-conversation"
         data-testid="terminal-screen"
       />
     </div>

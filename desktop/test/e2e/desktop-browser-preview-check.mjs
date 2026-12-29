@@ -556,14 +556,14 @@ try {
   await urlShows(origin + "/one");
   const searchShortcut = process.platform === "darwin" ? "Meta+k" : "Control+k";
   await page.keyboard.press(searchShortcut);
-  await page.locator("dialog.desktop-dialog[open]").waitFor();
+  await page.locator("[data-ui=dialog-content][data-state=open]").waitFor();
   await until(
     async () => !(await visible()),
     "preview yields to workbench modal",
   );
   await page.keyboard.press("Escape");
   await page
-    .locator("dialog.desktop-dialog[open]")
+    .locator("[data-ui=dialog-content][data-state=open]")
     .waitFor({ state: "hidden" });
   await urlShows(origin + "/one");
   await guestKey(a.id, "Escape");
@@ -834,9 +834,7 @@ try {
   );
   assert.ok(originalProject);
   await by("project-menu-" + originalProject.id).click();
-  await page
-    .getByRole("menuitem", { name: "从桌面移除", exact: true })
-    .click();
+  await page.getByRole("menuitem", { name: "从桌面移除", exact: true }).click();
   const removal = page.getByRole("dialog", { name: "从桌面移除项目" });
   await removal.getByTestId("project-remove-confirm").click();
   await by("project-" + originalProject.id)
@@ -874,9 +872,15 @@ try {
   await launch(1);
   await go(origin + "/two");
   const reopened = await urlShows(origin + "/two");
-  assert.notEqual(reopened.id, c.id, "reopened project uses a new native guest");
+  assert.notEqual(
+    reopened.id,
+    c.id,
+    "reopened project uses a new native guest",
+  );
   assert.equal(await js(reopened.id, "document.cookie"), "");
-  mark("project removal destroys hidden guest; re-register creates a clean preview");
+  mark(
+    "project removal destroys hidden guest; re-register creates a clean preview",
+  );
   assert.equal(await app.evaluate(() => globalThis.previewExtraWindows), 0);
   assert.equal(f.seen.length, 1, "no web data or actions sent to Agent");
   assert.deepEqual(rendererErrors, []);

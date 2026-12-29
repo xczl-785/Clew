@@ -1,6 +1,7 @@
 /** Progressive UI guardrail. Baseline entries match occurrences, never whole source files.
  * Run --prune-baseline after migration: it can only remove/reduce existing allowances.
- * ui/ has no blanket exemption: Radix renders the native implementation at runtime.
+ * ui/ has no blanket exemption: ordinary dialogs use Radix; the persistent
+ * workspace adapter alone owns its native top-layer element.
  * Only styles/tokens.css owns literal colors/z-indices. The three native helper HTML
  * windows are outside this React migration. Data SVG exceptions are exact, explained records.
  */
@@ -83,8 +84,17 @@ export function scanSource(file, source) {
     const visit = (node) => {
       if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
         const name = node.tagName.getText(tree);
-        if (["select", "dialog", "details"].includes(name))
+        const persistentSurface =
+          file === "ui/Dialog.tsx" &&
+          normalize(node.getText(tree)) ===
+            '<dialog {...props} ref={ref} data-ui="persistent-dialog" />';
+        if (
+          ["select", "dialog", "details"].includes(name) &&
+          !persistentSurface
+        )
           add(`native-${name}`, node.getStart(tree), node.getText(tree));
+        if (name === "PersistentDialogSurface" && file !== "RightWorkspace.tsx")
+          add("persistent-dialog-use", node.getStart(tree), node.getText(tree));
         if (name === "svg")
           add(
             "inline-svg",

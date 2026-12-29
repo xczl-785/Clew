@@ -17,9 +17,19 @@ import type {
   WorkspaceLineStatus,
 } from "../shared";
 import { useI18n, translate } from "./i18n";
-import { IB, Icon } from "./parts";
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronRight,
+  File,
+  Folder,
+  FolderOpen,
+  RefreshCw,
+  Search,
+  ListTree,
+} from "lucide-react";
+import { Button, IconButton, Input } from "./ui";
 import { Rich, CopyText } from "./rich";
-import "./workspace-files.css";
 
 export const fileName = (path: string) => path.split("/").at(-1) ?? path;
 export const parentFolder = (path: string) =>
@@ -91,23 +101,24 @@ export function FileResult({
   line?: number;
 }) {
   return (
-    <button
+    <Button
       type="button"
-      className="file-result"
+      variant="ghost"
+      className="file-result h-auto min-h-[30px] w-full justify-start gap-[7px] rounded-[5px] px-2 py-[5px] text-start font-normal leading-[1.37] text-workbench-text hover:bg-workbench-hover data-[picked=true]:bg-workbench-hover"
       data-file-result={path}
       data-picked={picked || undefined}
       title={line === undefined ? path : `${path}:${line}`}
       onClick={() => open(path)}
     >
-      <Icon n="file" size={16} />
-      <span>
-        <bdi>{fileName(path)}</bdi>
-        <small>
+      <File size={16} className="shrink-0 text-workbench-muted" />
+      <span className="block min-w-0 flex-1 overflow-hidden">
+        <bdi className="block truncate">{fileName(path)}</bdi>
+        <small className="block truncate text-workbench-muted">
           <bdi>{path}</bdi>
           {line !== undefined && <span>:{line}</span>}
         </small>
       </span>
-    </button>
+    </Button>
   );
 }
 type TreeProps = {
@@ -166,22 +177,31 @@ export function WorkspaceTree({
   const label = t("筛选文件", "Find files", "篩選檔案");
   return (
     <section
-      className="workspace-tree"
+      className="workspace-tree flex size-full min-h-0 min-w-0 flex-col text-sm text-workbench-text"
       data-testid="workspace-tree"
       aria-label={t("文件目录", "File tree", "檔案目錄")}
     >
-      <header className="workspace-tree-heading">
-        <Icon n="folder-open" size={16} />
-        <bdi title={project.name}>{project.name}</bdi>
-        <IB
-          n="refresh"
-          label={t("刷新目录", "Refresh folders", "重新整理資料夾")}
+      <header className="workspace-tree-heading flex h-10 min-w-0 shrink-0 items-center gap-2 border-b border-workbench-rule px-3">
+        <FolderOpen size={16} className="shrink-0" />
+        <bdi
+          title={project.name}
+          className="min-w-0 flex-1 truncate font-medium"
+        >
+          {project.name}
+        </bdi>
+        <IconButton
+          className="ib size-control-sm text-workbench-icon hover:bg-workbench-hover"
+          aria-label={t("刷新目录", "Refresh folders", "重新整理資料夾")}
+          title={t("刷新目录", "Refresh folders", "重新整理資料夾")}
           onClick={() => refresh((e) => e + 1)}
-        />
+        >
+          <RefreshCw size={16} />
+        </IconButton>
       </header>
-      <label className="workspace-tree-filter">
-        <Icon n="search" size={14} />
-        <input
+      <label className="workspace-tree-filter m-2 flex min-h-8 items-center gap-[7px] rounded-[6px] border border-solid border-workbench-rule px-2 text-workbench-muted focus-within:border-workbench-focus">
+        <Search size={14} className="shrink-0" />
+        <Input
+          className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 text-sm text-workbench-text focus-visible:ring-0 focus-visible:ring-offset-0"
           ref={field}
           type="search"
           placeholder={label}
@@ -197,7 +217,7 @@ export function WorkspaceTree({
           }}
         />
       </label>
-      <div className="workspace-tree-scroll">
+      <div className="workspace-tree-scroll min-h-0 min-w-0 flex-1 overflow-auto px-2 pb-2.5 [&>p]:block [&>p]:p-[7px] [&>p]:text-xs [&>p]:text-workbench-muted">
         {filter.trim() ? (
           <>
             {results.map((item, i) => (
@@ -270,23 +290,31 @@ function Directory({
   }, [project.id, dir, retry]);
   if (issue)
     return (
-      <div className="workspace-files-status" role="status">
+      <div
+        className="workspace-files-status block p-[7px] text-xs text-workbench-muted"
+        role="status"
+      >
         <span>{problem(issue)}</span>
-        <button
+        <Button
           type="button"
-          className="link"
+          variant="ghost"
+          size="sm"
+          className="link h-auto px-1 py-0.5 text-accent"
           onClick={() => {
             setIssue(undefined);
             refresh((n) => n + 1);
           }}
         >
           {t("重试", "Retry", "重試")}
-        </button>
+        </Button>
       </div>
     );
   if (!list)
     return (
-      <p className="workspace-files-status" role="status">
+      <p
+        className="workspace-files-status block p-[7px] text-xs text-workbench-muted"
+        role="status"
+      >
         {t("正在读取目录…", "Loading folder…", "正在讀取資料夾…")}
       </p>
     );
@@ -294,7 +322,9 @@ function Directory({
     <>
       {!!list.items.length ? (
         <ul
-          className="workspace-directory"
+          className={
+            "workspace-directory m-0 list-none p-0 " + (dir ? "ps-[13px]" : "")
+          }
           aria-label={dir ? fileName(dir) : project.name}
           role="list"
         >
@@ -303,8 +333,10 @@ function Directory({
             const folder = row.kind === "directory";
             return (
               <li key={row.path}>
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  className="h-auto min-h-[30px] w-full justify-start gap-[7px] rounded-[5px] px-2 py-[3px] text-start font-normal text-workbench-text hover:bg-workbench-hover aria-[current=true]:bg-workbench-hover aria-[current=true]:font-semibold"
                   data-tree-path={row.path}
                   ref={selected === row.path ? selectedEntry : undefined}
                   aria-current={selected === row.path ? "true" : undefined}
@@ -314,15 +346,33 @@ function Directory({
                     folder ? toggleFolder(row.path) : openFile(row.path)
                   }
                 >
-                  <span className="file-tree-disclosure">
-                    {folder && <Icon n={open ? "down" : "right"} size={13} />}
+                  <span className="file-tree-disclosure grid w-[13px] shrink-0 place-items-center text-workbench-muted">
+                    {folder &&
+                      (open ? (
+                        <ChevronDown size={13} />
+                      ) : (
+                        <ChevronRight size={13} />
+                      ))}
                   </span>
-                  <Icon
-                    n={folder ? (open ? "folder-open" : "folder") : "file"}
-                    size={16}
-                  />
-                  <bdi>{fileName(row.path)}</bdi>
-                </button>
+                  {folder ? (
+                    open ? (
+                      <FolderOpen
+                        size={16}
+                        className="shrink-0 text-workbench-muted"
+                      />
+                    ) : (
+                      <Folder
+                        size={16}
+                        className="shrink-0 text-workbench-muted"
+                      />
+                    )
+                  ) : (
+                    <File size={16} className="shrink-0 text-workbench-muted" />
+                  )}
+                  <bdi className="block min-w-0 truncate">
+                    {fileName(row.path)}
+                  </bdi>
+                </Button>
                 {folder && open && (
                   <Directory
                     dir={row.path}
@@ -342,13 +392,19 @@ function Directory({
         </ul>
       ) : (
         !list.limited && (
-          <p className="workspace-files-status" role="status">
+          <p
+            className="workspace-files-status block p-[7px] text-xs text-workbench-muted"
+            role="status"
+          >
             {t("此文件夹为空", "This folder is empty", "此資料夾是空的")}
           </p>
         )
       )}
       {list.limited && (
-        <p className="workspace-files-status" role="status">
+        <p
+          className="workspace-files-status block p-[7px] text-xs text-workbench-muted"
+          role="status"
+        >
           {t(
             "此目录只显示部分条目，可用文件名查找。",
             "This folder shows only some entries. Find a file by name.",
@@ -451,7 +507,7 @@ function WorkspaceSourceText({
 }) {
   return (
     <pre
-      className="workspace-file-source-text"
+      className="workspace-file-source-text m-0 select-text whitespace-pre-wrap wrap-anywhere px-[17px] py-4 font-mono text-sm leading-[1.65] [tab-size:4]"
       data-testid="workspace-file-source"
     >
       {line && range ? (
@@ -459,6 +515,7 @@ function WorkspaceSourceText({
           {text.slice(0, range.start)}
           <span
             ref={marker}
+            className="rounded-[2px] bg-workbench-selected outline outline-1 outline-workbench-focus [box-decoration-break:clone] empty:before:content-['\00a0']"
             data-source-line={line}
             data-source-line-request={request}
           >
@@ -517,11 +574,11 @@ export function WorkspaceExternalFileView({
   }, [imageState, onContent, preview.kind]);
   return (
     <div
-      className="workspace-file-view"
+      className="workspace-file-view flex size-full min-h-0 min-w-0 flex-col text-sm text-workbench-text"
       data-testid="workspace-external-file-view"
     >
-      <header className="workspace-file-toolbar">
-        <span className="workspace-file-identity">
+      <header className="workspace-file-toolbar flex h-10 min-w-0 shrink-0 items-center gap-2 border-b border-workbench-rule px-3">
+        <span className="workspace-file-identity flex min-w-0 flex-1 items-center gap-1 truncate font-medium [&>svg]:shrink-0 [&>bdi]:min-w-0 [&>bdi]:truncate [&>bdi:not(:last-child)]:text-workbench-muted">
           <bdi>{name}</bdi>
         </span>
         <small>
@@ -532,11 +589,17 @@ export function WorkspaceExternalFileView({
           )}
         </small>
       </header>
-      <div ref={viewport} className="workspace-file-scroll">
+      <div
+        ref={viewport}
+        className="workspace-file-scroll min-h-0 min-w-0 flex-1 overflow-auto"
+      >
         {text !== undefined ? (
           <>
             {jump && !range && (
-              <p className="workspace-file-line-status" role="status">
+              <p
+                className="workspace-file-line-status sticky top-0 m-0 bg-workbench-review px-4 py-[9px] text-xs text-workbench-muted"
+                role="status"
+              >
                 {t(
                   `文件没有第 ${jump.line} 行。`,
                   `This file has no line ${jump.line}.`,
@@ -553,14 +616,17 @@ export function WorkspaceExternalFileView({
           </>
         ) : preview.kind === "image" && imageState !== "failed" ? (
           <img
-            className="workspace-file-image"
+            className="workspace-file-image mx-auto my-4 block max-h-[calc(100%-32px)] max-w-[calc(100%-32px)] object-contain"
             src={preview.data}
             alt={name}
             onLoad={() => setImageState("ready")}
             onError={() => setImageState("failed")}
           />
         ) : (
-          <div className="workspace-file-empty" role="status">
+          <div
+            className="workspace-file-empty flex h-[min(65%,410px)] min-h-[180px] min-w-0 flex-col items-center justify-center gap-2 wrap-anywhere p-3 text-center text-workbench-muted [&>strong]:text-workbench-text"
+            role="status"
+          >
             {preview.kind === "large"
               ? t(
                   "文件过大，无法预览。",
@@ -735,7 +801,7 @@ export function WorkspaceFileView({
   };
   return (
     <div
-      className="workspace-file-view"
+      className="workspace-file-view flex size-full min-h-0 min-w-0 flex-col text-sm text-workbench-text"
       data-testid="workspace-file-view"
       data-workspace-source-request={active ? jump?.request : undefined}
       data-workspace-source-state={
@@ -763,24 +829,29 @@ export function WorkspaceFileView({
         }
       }}
     >
-      <header className="workspace-file-toolbar">
-        <span className="workspace-file-identity" title={path}>
+      <header className="workspace-file-toolbar flex h-10 min-w-0 shrink-0 items-center gap-2 border-b border-workbench-rule px-3">
+        <span
+          className="workspace-file-identity flex min-w-0 flex-1 items-center gap-1 truncate font-medium [&>svg]:shrink-0 [&>bdi]:min-w-0 [&>bdi]:truncate [&>bdi:not(:last-child)]:text-workbench-muted"
+          title={path}
+        >
           <bdi>{project.name}</bdi>
           {parentFolder(path) && (
             <>
-              <Icon n="right" size={12} />
+              <ChevronRight size={12} />
               <bdi>{parentFolder(path)}</bdi>
             </>
           )}
-          <Icon n="right" size={12} />
+          <ChevronRight size={12} />
           <bdi>{fileName(path)}</bdi>
         </span>
         {!inFolder && (
-          <div className="workspace-file-actions">
+          <div className="workspace-file-actions inline-flex shrink-0 items-center gap-[3px]">
             {entry?.kind === "markdown" && (
-              <button
+              <Button
                 type="button"
-                className="workspace-file-source"
+                variant="ghost"
+                size="sm"
+                className="workspace-file-source h-auto rounded-[6px] px-2 py-1 text-workbench-text hover:bg-workbench-hover"
                 aria-pressed={sourceVisible}
                 onClick={() => {
                   priorScroll.current = 0;
@@ -791,7 +862,7 @@ export function WorkspaceFileView({
                 {sourceVisible
                   ? t("渲染预览", "Preview", "渲染預覽")
                   : t("源码", "Source", "原始碼")}
-              </button>
+              </Button>
             )}
             {entry &&
               "text" in entry &&
@@ -812,34 +883,41 @@ export function WorkspaceFileView({
             />
           </div>
         )}
-        <button
+        <IconButton
           type="button"
           ref={treeButton}
-          className={!compact && showTree ? "ib active" : "ib"}
+          className={
+            "ib size-control-sm text-workbench-icon hover:bg-workbench-hover" +
+            (!compact && showTree ? " active bg-workbench-selected" : "")
+          }
           title={title}
           aria-label={title}
           aria-expanded={showTree}
           aria-controls={showTree ? id : undefined}
           onClick={toggle}
         >
-          <Icon n={inFolder ? "back" : "file-tree"} size={16} />
-        </button>
+          {inFolder ? <ArrowLeft size={16} /> : <ListTree size={16} />}
+        </IconButton>
       </header>
       <div
         className={
-          "workspace-file-body" + (showTree && !compact ? " with-tree" : "")
+          "workspace-file-body flex min-h-0 flex-1" +
+          (showTree && !compact ? " with-tree" : "")
         }
       >
         {!inFolder && (
           <div
-            className="workspace-file-scroll"
+            className="workspace-file-scroll min-h-0 min-w-0 flex-1 overflow-auto"
             ref={scroll}
             onScroll={(e) => {
               priorScroll.current = e.currentTarget.scrollTop;
             }}
           >
             {jump && entry && !issue && !target && (
-              <p className="workspace-file-line-status" role="status">
+              <p
+                className="workspace-file-line-status sticky top-0 m-0 bg-workbench-review px-4 py-[9px] text-xs text-workbench-muted"
+                role="status"
+              >
                 {"text" in entry
                   ? t(
                       `文件没有第 ${jump.line} 行。`,
@@ -854,40 +932,53 @@ export function WorkspaceFileView({
               </p>
             )}
             {issue ? (
-              <div className="workspace-file-empty" role="status">
-                <Icon n="file" size={28} />
+              <div
+                className="workspace-file-empty flex h-[min(65%,410px)] min-h-[180px] min-w-0 flex-col items-center justify-center gap-2 wrap-anywhere p-3 text-center text-workbench-muted [&>strong]:text-workbench-text"
+                role="status"
+              >
+                <File size={28} />
                 <span>{problem(issue)}</span>
-                <button type="button" className="link" onClick={retry}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="link h-auto px-1 py-0.5 text-accent"
+                  onClick={retry}
+                >
                   {t("重试", "Retry", "重試")}
-                </button>
+                </Button>
               </div>
             ) : !entry ? (
-              <p className="workspace-files-status" role="status">
+              <p
+                className="workspace-files-status block p-[7px] text-xs text-workbench-muted"
+                role="status"
+              >
                 {t("正在读取文件…", "Loading file…", "正在讀取檔案…")}
               </p>
             ) : entry.kind === "image" && !badImage ? (
               <img
-                className="workspace-file-image"
+                className="workspace-file-image mx-auto my-4 block max-h-[calc(100%-32px)] max-w-[calc(100%-32px)] object-contain"
                 src={entry.data}
                 alt={fileName(path)}
                 onError={() => setBadImage(true)}
               />
             ) : entry.kind === "text" || entry.kind === "markdown" ? (
               entry.kind === "markdown" && !sourceVisible ? (
-                <article className="workspace-file-markdown">
+                <article className="workspace-file-markdown m-0 px-[17px] py-4 text-sm leading-[1.65]">
                   <Rich
                     text={text}
                     onLocalLink={(href, children) => {
                       const target = workspaceMarkdownTarget(path, href);
                       return target ? (
-                        <button
+                        <Button
                           type="button"
-                          className="markdown-link"
+                          variant="ghost"
+                          className="markdown-link inline h-auto whitespace-normal rounded-none border-0 bg-transparent p-0 text-accent underline underline-offset-2 [font:inherit] hover:bg-transparent"
                           title={target}
                           onClick={() => openFile(target)}
                         >
                           {children}
-                        </button>
+                        </Button>
                       ) : (
                         <span>{children}</span>
                       );
@@ -904,8 +995,8 @@ export function WorkspaceFileView({
                 />
               )
             ) : (
-              <div className="workspace-file-empty">
-                <Icon n="file" size={30} />
+              <div className="workspace-file-empty flex h-[min(65%,410px)] min-h-[180px] min-w-0 flex-col items-center justify-center gap-2 wrap-anywhere p-3 text-center text-workbench-muted [&>strong]:text-workbench-text">
+                <File size={30} />
                 <strong>{fileName(path)}</strong>
                 <span>
                   {entry.kind === "large"
@@ -921,9 +1012,11 @@ export function WorkspaceFileView({
                       )}
                 </span>
                 <small>{new Intl.NumberFormat().format(entry.size)} B</small>
-                <button
+                <Button
                   type="button"
-                  className="workspace-file-reveal"
+                  variant="ghost"
+                  size="sm"
+                  className="workspace-file-reveal h-auto rounded-[6px] bg-workbench-hover px-2 py-1 text-workbench-text hover:bg-workbench-selected"
                   onClick={reveal}
                 >
                   {t(
@@ -931,14 +1024,22 @@ export function WorkspaceFileView({
                     "Show in file manager",
                     "在檔案管理員中顯示",
                   )}
-                </button>
+                </Button>
                 {revealProblem && <span role="alert">{revealProblem}</span>}
               </div>
             )}
           </div>
         )}
         {active && showTree && (
-          <div className="workspace-file-tree-slot" id={id}>
+          <div
+            className={
+              "workspace-file-tree-slot min-h-0 min-w-0 flex-1 [&_.workspace-tree-heading]:border-b-0" +
+              (!compact && showTree
+                ? " basis-[min(38%,270px)] grow-0 shrink-0 border-s border-workbench-rule"
+                : "")
+            }
+            id={id}
+          >
             <WorkspaceTree
               {...tree}
               selected={path}

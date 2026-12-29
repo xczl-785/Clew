@@ -2,7 +2,6 @@ import { windowRootLayout } from "./workbench-layout";
 import "./styles/index.css";
 // Keep the existing stylesheet cascade independent of how views are split.
 import "./dialogs-polish.css";
-import "./review-polish.css";
 import "./protected-key-field.css";
 import "./model-management.css";
 import "./mcp-settings.css";
@@ -10,10 +9,7 @@ import "./markdown-rules-editor.css";
 import "./global-rules-settings.css";
 import "./settings-pane.css";
 import "@xterm/xterm/css/xterm.css";
-import "./workspace-files.css";
-import "./right-workspace.css";
 import "./style.css";
-import "./workspace-polish.css";
 import "./windows-chrome";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";

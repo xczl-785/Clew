@@ -20,7 +20,22 @@ import type {
   WorkspaceFileSnapshot,
 } from "../shared";
 import { useI18n } from "./i18n";
-import { IB, Icon } from "./parts";
+import {
+  ChevronRight,
+  Plus,
+  Terminal,
+  Globe,
+  Folder,
+  FileText,
+  FileDiff,
+  X,
+  Maximize,
+  Minimize,
+  PanelRightClose,
+  Search,
+} from "lucide-react";
+import { Button, IconButton, Input, cn } from "./ui";
+import { PersistentDialogSurface } from "./ui/Dialog";
 import { ReviewPane, errText, type ReviewPosition } from "./review";
 import {
   openTerminal,
@@ -50,7 +65,23 @@ import {
   lineRange,
   useWorkspaceFileSearch,
 } from "./WorkspaceFiles";
-import "./right-workspace.css";
+const tabIcon = {
+  home: Plus,
+  terminal: Terminal,
+  browser: Globe,
+  local_page: Globe,
+  files: Folder,
+  file: FileText,
+  external_file: FileText,
+  changes: FileDiff,
+  turn: FileDiff,
+};
+const railIcon =
+  "ib size-[27px] min-w-[27px] text-workbench-icon hover:bg-workbench-hover [&>svg]:size-[15px]";
+const problem =
+  "right-workspace-terminal-problem flex items-center justify-between gap-1 bg-danger-tint px-2.5 py-[5px] text-xs text-danger wrap-anywhere";
+const launch =
+  "grid h-auto min-h-[82px] min-w-0 justify-items-start content-start gap-3.5 whitespace-normal rounded-composer bg-workbench-hover px-[clamp(8px,3vw,18px)] py-4 text-sm text-workbench-text hover:bg-workbench-selected wrap-anywhere";
 
 type Page = (
   | { id: string; kind: "home" }
@@ -837,9 +868,9 @@ export function RightWorkspace({
       [next]?.focus({ preventScroll: true });
   };
   return (
-    <dialog
+    <PersistentDialogSurface
       ref={container}
-      className="right-workspace"
+      className="right-workspace m-0 min-h-0 min-w-0 overflow-hidden rounded-none border-0 border-s border-solid border-workbench-rule bg-workbench-conversation p-0 text-workbench-text shadow-none [&:not([open])]:hidden open:flex open:flex-col [&:not(:modal)]:relative [&:not(:modal)]:col-[-2/-1] [&:not(:modal)]:row-start-1 [&:not(:modal)]:h-full [&:not(:modal)]:w-full [&:not(:modal)]:max-h-none [&:not(:modal)]:max-w-none [&:modal]:inset-[0_0_0_auto] [&:modal]:h-full [&:modal]:w-[min(100%,640px)] [&:modal]:max-h-full [&:modal]:max-w-full backdrop:bg-scrim data-expanded:border-s-0 min-[751px]:[.app.nav-on_&[data-expanded=true]]:border-s"
       aria-label={t("右侧工作区", "Right workspace", "右側工作區")}
       data-testid="right-workspace"
       data-expanded={open && workspace.expanded ? true : undefined}
@@ -860,30 +891,32 @@ export function RightWorkspace({
           close();
       }}
     >
-      <header className="right-workspace-bar">
+      <header className="right-workspace-bar flex h-[var(--ui-titlebar-height)] min-w-0 shrink-0 items-center gap-[3px] border-0 border-b border-solid border-workbench-rule px-[9px] py-1.5 [[data-expanded=true]_&]:h-[52px] [[data-expanded=true]_&]:gap-2 [[data-expanded=true]_&]:px-4 [:root:not([data-cba-window-chrome=inline])_.app:not(.nav-on)_.right-workspace[data-expanded=true]_&]:ps-[51px] max-[750px]:[:root:not([data-cba-window-chrome=inline])_.app.nav-on_.right-workspace[data-expanded=true]_&]:ps-[51px]">
         {workspace.expanded && (
-          <div className="right-workspace-breadcrumb">
+          <div className="right-workspace-breadcrumb flex min-w-0 max-w-[min(32%,36ch)] flex-[0_2_auto] items-center gap-2 text-workbench-muted [&>h1]:m-0 [&>h1]:min-w-0 [&>h1]:truncate [&>h1]:text-base [&>h1]:font-semibold [&>h1]:text-workbench-text [&>svg]:shrink-0">
             <h1
               title={conversationTitle}
               data-testid="right-workspace-conversation-title"
             >
               {conversationTitle}
             </h1>
-            <Icon n="right" size={14} />
+            <ChevronRight aria-hidden="true" size={14} />
           </div>
         )}
         <div
-          className="right-workspace-tablist"
+          className="right-workspace-tablist flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:thin]"
           role="tablist"
           aria-label={t("工作区标签页", "Workspace tabs", "工作區分頁")}
         >
           {workspace.items.map((p, i) => (
             <div
-              className="right-workspace-tab"
+              className="right-workspace-tab flex min-w-[100px] max-w-[225px] flex-[0_1_auto] items-center rounded-lg bg-transparent data-[selected=true]:bg-workbench-hover [[data-expanded=true]_&]:min-w-[clamp(104px,16vw,230px)] [[data-expanded=true]_&]:max-w-[240px]"
               key={p.id}
               data-selected={workspace.active === p.id}
             >
-              <button
+              <Button
+                variant="ghost"
+                className="h-[31px] min-w-0 flex-1 justify-start gap-[7px] py-[5px] pr-1.5 pl-2.5 text-left text-xs font-normal text-workbench-text [&>svg]:shrink-0 [&>span]:truncate focus-visible:ring-inset"
                 type="button"
                 role="tab"
                 data-workspace-tab-id={p.tabId ?? p.id}
@@ -895,22 +928,10 @@ export function RightWorkspace({
                 onKeyDown={(e) => handleSwitch(e, i)}
                 title={p.kind === "file" ? p.path : title(p)}
               >
-                <Icon
-                  n={
-                    p.kind === "home"
-                      ? "plus"
-                      : p.kind === "terminal"
-                        ? "terminal"
-                        : p.kind === "browser" || p.kind === "local_page"
-                          ? "globe"
-                          : p.kind === "files"
-                            ? "folder"
-                            : p.kind === "file" || p.kind === "external_file"
-                              ? "file"
-                              : "diff"
-                  }
-                  size={14}
-                />
+                {(() => {
+                  const TabIcon = tabIcon[p.kind];
+                  return <TabIcon size={14} aria-hidden="true" />;
+                })()}
                 <span>
                   {p.kind === "external_file" || p.kind === "local_page" ? (
                     <bdi>{title(p)}</bdi>
@@ -918,7 +939,7 @@ export function RightWorkspace({
                     title(p)
                   )}
                 </span>
-              </button>
+              </Button>
               {p.kind === "terminal" ? (
                 <TerminalCloseButton
                   terminal={p.terminal}
@@ -926,8 +947,8 @@ export function RightWorkspace({
                   onClose={() => void closeTab(p)}
                 />
               ) : (
-                <IB
-                  n="close"
+                <WorkspaceIcon
+                  icon={X}
                   label={
                     t("关闭此标签页", "Close this tab", "關閉此分頁") +
                     ": " +
@@ -939,36 +960,38 @@ export function RightWorkspace({
             </div>
           ))}
         </div>
-        <IB
-          n="plus"
+        <WorkspaceIcon
+          icon={Plus}
           test="workspace-add-tab"
           label={t("新标签页", "New tab", "新分頁")}
           onClick={workspace.openHome}
         />
-        <div className="right-workspace-actions">
+        <div className="right-workspace-actions ms-auto flex shrink-0 items-center gap-1">
           {workspace.expanded ? (
-            <button
+            <Button
               type="button"
-              className="right-workspace-exit"
+              variant="ghost"
+              className="right-workspace-exit min-h-8 gap-1.5 rounded-full bg-workbench-hover px-[11px] text-xs font-normal text-workbench-icon hover:bg-workbench-selected"
               aria-keyshortcuts="Escape"
               onClick={() => workspace.setExpanded(false)}
             >
-              <Icon n="collapse" size={15} />
+              <Minimize aria-hidden="true" size={15} />
               {t("退出全屏视图", "Exit full-screen view", "退出全螢幕檢視")}
-            </button>
+            </Button>
           ) : (
             <>
-              <button
+              <Button
                 type="button"
-                className="ib right-workspace-expand"
+                variant="ghost"
+                className={cn(railIcon, "right-workspace-expand")}
                 aria-label={t("扩大工作区", "Expand workspace", "擴大工作區")}
                 title={t("扩大工作区", "Expand workspace", "擴大工作區")}
                 onClick={() => workspace.setExpanded(true)}
               >
-                <Icon n="expand" size={15} />
-              </button>
-              <IB
-                n="right-side"
+                <Maximize aria-hidden="true" size={15} />
+              </Button>
+              <WorkspaceIcon
+                icon={PanelRightClose}
                 label={
                   workspace.active === changes.id
                     ? t("关闭审阅", "Close review", "關閉審閱")
@@ -986,30 +1009,31 @@ export function RightWorkspace({
       </header>
       {backgroundBrowserActivity}
       {terminalProblem && (
-        <div className="right-workspace-terminal-problem" role="alert">
+        <div className={problem} role="alert">
           {t("终端操作失败", "Terminal action failed", "終端機操作失敗")} ·{" "}
           {terminalProblem}
-          <IB
-            n="close"
+          <WorkspaceIcon
+            icon={X}
             label={t("关闭提示", "Dismiss error", "關閉提示")}
             onClick={() => setTerminalProblem("")}
           />
         </div>
       )}
       {browserProblem && (
-        <div className="right-workspace-terminal-problem" role="alert">
+        <div className={problem} role="alert">
           {browserProblem}
-          <IB
-            n="close"
+          <WorkspaceIcon
+            icon={X}
             label={t("关闭提示", "Dismiss error", "關閉提示")}
             onClick={() => setBrowserProblem("")}
           />
         </div>
       )}
       {(modal || workspace.expanded) && awaitingApproval && (
-        <button
+        <Button
           type="button"
-          className="right-workspace-approval-link"
+          variant="ghost"
+          className="right-workspace-approval-link h-auto rounded-none border-0 border-b border-solid border-warn-edge bg-warn-tint px-3 py-2 text-left text-warn justify-start hover:bg-warn-tint"
           onClick={close}
         >
           {t(
@@ -1017,14 +1041,14 @@ export function RightWorkspace({
             "Conversation awaits approval · Return to chat",
             "目前對話等待審批 · 返回對話",
           )}
-        </button>
+        </Button>
       )}
       {workspace.items.map((p, i) => (
         <section
           role="tabpanel"
           id={id + "-panel-" + i}
           aria-labelledby={id + "-tab-" + i}
-          className="right-workspace-page"
+          className="right-workspace-page min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain [&[hidden]]:hidden"
           hidden={workspace.active !== p.id}
           key={p.id}
         >
@@ -1043,7 +1067,6 @@ export function RightWorkspace({
               creatingBrowser={creatingBrowser}
             />
           ) : p.kind === "files" ? (
-            open &&
             open &&
             workspace.active === p.id && (
               <WorkspaceTree
@@ -1120,7 +1143,31 @@ export function RightWorkspace({
           )}
         </section>
       ))}
-    </dialog>
+    </PersistentDialogSurface>
+  );
+}
+
+function WorkspaceIcon({
+  icon: Glyph,
+  label,
+  test,
+  onClick,
+}: {
+  icon: typeof X;
+  label: string;
+  test?: string;
+  onClick: () => void;
+}) {
+  return (
+    <IconButton
+      className={railIcon}
+      aria-label={label}
+      title={label}
+      data-testid={test}
+      onClick={onClick}
+    >
+      <Glyph size={15} aria-hidden="true" />
+    </IconButton>
   );
 }
 
@@ -1145,7 +1192,7 @@ function TerminalCloseButton({
           " (stops programs running in this terminal)",
           "（會停止在此終端機執行的程式）",
         );
-  return <IB n="close" label={action + effect} onClick={onClose} />;
+  return <WorkspaceIcon icon={X} label={action + effect} onClick={onClose} />;
 }
 
 function WorkspaceHome({
@@ -1240,8 +1287,8 @@ function WorkspaceHome({
     } else if (!invalidLine && !choice && files.length) openFile(files[0].path);
   };
   return (
-    <div className="right-workspace-home">
-      <div className="right-workspace-launch">
+    <div className="right-workspace-home flex min-h-full items-start px-[clamp(18px,5%,38px)] pt-[clamp(45px,22vh,200px)] pb-7 [[data-expanded=true]_&]:pt-[clamp(40px,19.5vh,180px)]">
+      <div className="right-workspace-launch mx-auto w-[min(100%,630px)] [[data-expanded=true]_&]:w-[min(100%,576px)]">
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -1261,9 +1308,10 @@ function WorkspaceHome({
             }
           }}
         >
-          <label className="right-workspace-address">
-            <Icon n="search" size={15} />
-            <input
+          <label className="right-workspace-address flex h-[46px] w-full items-center gap-[9px] rounded-full border border-solid border-workbench-rule px-[15px] text-workbench-muted shadow-composer focus-within:border-workbench-focus">
+            <Search aria-hidden="true" size={15} />
+            <Input
+              className="h-auto min-w-0 flex-1 border-0 bg-transparent p-0 text-sm text-workbench-text focus-visible:ring-0 focus-visible:ring-offset-0"
               data-testid="workspace-home-input"
               type="text"
               value={query}
@@ -1302,8 +1350,11 @@ function WorkspaceHome({
             />
           </label>
           {!!query.trim() && (
-            <div className="workspace-home-results" ref={results}>
-              <span role="status" className="workspace-file-announcer">
+            <div
+              className="workspace-home-results max-h-[220px] overflow-y-auto p-[5px] [&>small]:block [&>small]:p-[7px] [&>small]:text-xs [&>small]:text-workbench-muted"
+              ref={results}
+            >
+              <span role="status" className="workspace-file-announcer sr-only">
                 {choice && choice === siteOption
                   ? t("打开网页", "Open website", "開啟網頁") + ": " + address
                   : choice}
@@ -1318,9 +1369,10 @@ function WorkspaceHome({
                 />
               ))}
               {address && (
-                <button
+                <Button
                   type="button"
-                  className="right-workspace-address-result"
+                  variant="ghost"
+                  className="right-workspace-address-result mt-2 flex h-auto w-full justify-start gap-2 p-1.5 text-left text-sm font-normal hover:bg-workbench-hover data-[picked]:bg-workbench-hover [&>svg]:shrink-0 [&>span]:min-w-0 [&>span]:flex-1 [&_bdi]:block [&_bdi]:truncate [&_bdi]:text-xs [&_bdi]:text-workbench-muted"
                   data-picked={
                     (!!siteOption && choice === siteOption) || undefined
                   }
@@ -1328,12 +1380,12 @@ function WorkspaceHome({
                   title={address}
                   onClick={openSite}
                 >
-                  <Icon n="globe" size={15} />
+                  <Globe aria-hidden="true" size={15} />
                   <span>
                     {t("打开网页", "Open website", "開啟網頁")}
                     <bdi>{address}</bdi>
                   </span>
-                </button>
+                </Button>
               )}
               {explicit ? (
                 !address && (
@@ -1407,28 +1459,39 @@ function WorkspaceHome({
             </div>
           )}
         </form>
-        <h2>{t("打开", "Open", "開啟")}</h2>
-        <div className="right-workspace-launches">
-          <button type="button" onClick={onFiles}>
-            <Icon n="folder" size={16} />
+        <h2 className="mt-8 mb-3.5 text-sm font-medium text-workbench-muted">
+          {t("打开", "Open", "開啟")}
+        </h2>
+        <div className="right-workspace-launches grid grid-cols-3 gap-2">
+          <Button
+            type="button"
+            onClick={onFiles}
+            variant="ghost"
+            className={launch}
+          >
+            <Folder aria-hidden="true" size={16} />
             {t("文件", "Files", "檔案")}
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="ghost"
+            className={launch}
             type="button"
             disabled={creatingTerminal}
             onClick={onTerminal}
           >
-            <Icon n="terminal" size={16} />
+            <Terminal aria-hidden="true" size={16} />
             {t("终端", "Terminal", "終端機")}
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="ghost"
+            className={launch}
             type="button"
             disabled={creatingBrowser}
             onClick={() => onBrowser()}
           >
-            <Icon n="globe" size={16} />
+            <Globe aria-hidden="true" size={16} />
             {t("浏览器", "Browser", "瀏覽器")}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

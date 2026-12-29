@@ -7,8 +7,18 @@ import {
   useState,
 } from "react";
 import type { Patch, Project, Review, WorkspaceContentState } from "../shared";
-import { Icon, IB } from "./parts";
-import "./review-polish.css";
+import {
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Diff,
+  File,
+  GitBranch,
+  Plus,
+  RefreshCw,
+} from "lucide-react";
+import { Button, IconButton, Textarea } from "./ui";
 import { useExecutionText } from "./execution-copy";
 import { useI18n } from "./i18n";
 
@@ -110,8 +120,16 @@ function ReviewEmpty({
   description: string;
 }) {
   return (
-    <div className="review-empty">
-      <Icon n={icon} size={20} />
+    <div className="review-empty grid justify-items-start gap-[5px] px-[13px] py-[19px] text-sm [&>svg]:text-muted [&>p]:m-0 [&>p]:text-xs [&>p]:text-muted">
+      {icon === "branch" ? (
+        <GitBranch size={20} />
+      ) : icon === "check" ? (
+        <Check size={20} />
+      ) : icon === "diff" ? (
+        <Diff size={20} />
+      ) : (
+        <File size={20} />
+      )}
       <strong>{title}</strong>
       <p>{description}</p>
     </div>
@@ -293,42 +311,56 @@ export function ReviewPane({
   }
 
   return (
-    <aside className="review-panel review-polish" aria-label={tx("改动审阅")}>
-      <header className="pane-head review-bar">
-        <h2 className="review-tab">
-          <Icon n="diff" size={16} />
+    <aside
+      className="review-panel review-polish @container/review static flex size-full min-h-0 min-w-0 flex-col border-0 bg-workbench-review text-workbench-text shadow-none"
+      aria-label={tx("改动审阅")}
+    >
+      <header className="pane-head review-bar flex h-[31px] shrink-0 items-center justify-between gap-1 border-b border-workbench-rule px-3">
+        <h2 className="review-tab m-0 flex items-center gap-2 text-xs font-medium leading-5 text-workbench-muted [&>svg]:text-muted">
+          <Diff size={16} />
           {tx("更改")}
         </h2>
         <div
-          className="review-actions"
+          className="review-actions flex shrink-0 items-center gap-1"
           role="group"
           aria-label={tx("审阅工具")}
         >
-          <IB n="refresh" label={tx("刷新更改")} onClick={refreshNow} />
+          <IconButton
+            className="ib size-control-sm text-workbench-icon hover:bg-workbench-hover"
+            aria-label={tx("刷新更改")}
+            title={tx("刷新更改")}
+            onClick={refreshNow}
+          >
+            <RefreshCw size={16} />
+          </IconButton>
         </div>
       </header>
       <div
-        className="review-body review-flow"
+        className="review-body review-flow flex min-h-0 flex-1 flex-col overflow-auto overscroll-contain p-0"
         ref={body}
         onScroll={(e) => {
           if (active) position.bodyTop = e.currentTarget.scrollTop;
         }}
       >
-        <div className="review-scope">
+        <div className="review-scope flex min-h-8 shrink-0 items-center justify-between gap-2 ps-3 pe-2 py-0.5 text-xs leading-[18px] text-muted max-[750px]:min-h-7 max-[750px]:py-0 @max-[285px]/review:gap-1 @max-[285px]/review:px-2">
           <span
-            className="review-scope-label"
+            className="review-scope-label flex min-w-0 items-center gap-2 [&>svg]:shrink-0 @max-[285px]/review:gap-1 @max-[285px]/review:[&>svg]:hidden"
             title={tx(
               "整个本地工作树的未提交更改，包括你和 Clew 的改动，不只这一轮。",
             )}
           >
-            <Icon n="branch" size={16} />
+            <GitBranch size={16} />
             <span>{tx("整个本地工作树")}</span>
-            <span className="review-scope-kind">{tx("未提交")}</span>
+            <span className="review-scope-kind whitespace-nowrap before:me-1 before:content-['·']">
+              {tx("未提交")}
+            </span>
           </span>
           {!!review?.files.length && (
-            <button
+            <Button
               type="button"
-              className="review-files-toggle"
+              variant="ghost"
+              size="sm"
+              className="review-files-toggle gap-1 px-2 text-xs text-primary tabular-nums"
               aria-expanded={showFiles}
               aria-controls="review-file-list"
               onClick={() => show((v) => !v)}
@@ -338,17 +370,27 @@ export function ReviewPane({
                 {review.files.length}
                 {review.truncated ? "+" : ""}
               </span>
-              <Icon n={showFiles ? "down" : "right"} size={13} />
-            </button>
+              {showFiles ? (
+                <ChevronDown size={13} />
+              ) : (
+                <ChevronRight size={13} />
+              )}
+            </Button>
           )}
         </div>
         {listProblem && (
-          <p className="review-alert" role="alert">
+          <p
+            className="review-alert m-0 wrap-anywhere bg-diff-del px-3 py-2 text-xs text-danger"
+            role="alert"
+          >
             {listProblem}
           </p>
         )}
         {!review && !listProblem && (
-          <p className="review-helper" role="status">
+          <p
+            className="review-helper m-0 px-3 py-2 text-xs text-muted"
+            role="status"
+          >
             {tx("正在读取更改…")}
           </p>
         )}
@@ -367,9 +409,12 @@ export function ReviewPane({
           />
         )}
         {!!review?.files.length && (
-          <div className="review-files" data-selected={Boolean(selected)}>
+          <div
+            className="review-files group/files shrink-0"
+            data-selected={Boolean(selected)}
+          >
             <div
-              className="review-file-list"
+              className="review-file-list max-h-[min(24vh,168px)] overflow-auto overscroll-contain px-2 pb-1 [scrollbar-gutter:stable] [&[hidden]]:hidden max-[720px]:max-h-[min(65px,10vh)] max-[750px]:group-data-[selected=true]/files:max-h-[min(52px,10vh)]"
               id="review-file-list"
               hidden={!showFiles}
             >
@@ -377,31 +422,36 @@ export function ReviewPane({
                 const display = pathParts(f.path),
                   label = statusLabel(f);
                 return (
-                  <button
+                  <Button
                     type="button"
                     data-testid="review-file"
                     aria-pressed={file === f.path}
-                    className="review-file-option"
+                    variant="ghost"
+                    size="sm"
+                    className="review-file-option h-auto min-h-7 w-full justify-start gap-2 rounded-[6px] px-2 py-1 text-start font-normal leading-[18px] aria-pressed:bg-workbench-selected max-[750px]:group-data-[selected=true]/files:min-h-6 max-[750px]:group-data-[selected=true]/files:py-0.5"
                     onClick={() => select(f.path)}
                     key={f.path}
                     title={f.path}
                   >
-                    <Icon n="file" size={14} />
-                    <span className="review-file-path">
+                    <File size={14} className="shrink-0 text-muted" />
+                    <span className="review-file-path flex min-w-0 flex-1 items-baseline gap-2 text-sm [&>bdi]:flex-[0_1_auto] [&>bdi]:truncate [&>small]:min-w-0 [&>small]:flex-[1_1_18px] [&>small]:truncate [&>small]:text-xs [&>small]:text-muted @max-[285px]/review:[&>small]:hidden">
                       <bdi>{display.name}</bdi>
                       {display.parent && (
                         <small dir="auto">{display.parent}</small>
                       )}
                     </span>
-                    <small className="review-file-status" data-status={label}>
+                    <small
+                      className="review-file-status shrink-0 text-xs leading-[18px] text-muted data-[status=新增]:text-positive data-[status=未跟踪]:text-positive data-[status=已删除]:text-danger data-[status=冲突]:text-warn"
+                      data-status={label}
+                    >
                       {tx(label)}
                     </small>
-                  </button>
+                  </Button>
                 );
               })}
             </div>
             {showFiles && review.truncated && (
-              <p className="review-helper">
+              <p className="review-helper m-0 px-3 py-2 text-xs text-muted">
                 {tx("文件太多，清单仅显示一部分。")}
               </p>
             )}
@@ -415,10 +465,13 @@ export function ReviewPane({
           />
         ) : null}
         {selected && path && (
-          <section className="review-diff" aria-label={tx("当前文件")}>
-            <header className="review-diff-header">
-              <div className="review-diff-identity">
-                <div className="review-file-heading">
+          <section
+            className="review-diff flex min-h-[145px] flex-1 flex-col border-t border-workbench-rule max-[720px]:min-h-[123px]"
+            aria-label={tx("当前文件")}
+          >
+            <header className="review-diff-header shrink-0 border-b border-workbench-rule bg-workbench-review ps-3 pe-2 @min-[460px]/review:flex @min-[460px]/review:items-center @min-[460px]/review:gap-3 @max-[285px]/review:px-2">
+              <div className="review-diff-identity flex min-h-[31px] min-w-0 items-center gap-2 @min-[460px]/review:flex-1">
+                <div className="review-file-heading flex min-w-0 flex-1 items-baseline gap-[7px] [&>h3]:m-0 [&>h3]:flex-[0_1_auto] [&>h3]:truncate [&>h3]:text-sm [&>h3]:font-semibold [&>h3]:leading-[18px] [&>span]:flex-[1_1_24px] [&>span]:truncate [&>span]:text-xs [&>span]:text-muted @max-[285px]/review:[&>span]:hidden">
                   <h3 title={selected.path}>
                     <bdi>{path.name}</bdi>
                   </h3>
@@ -426,7 +479,7 @@ export function ReviewPane({
                 </div>
                 {!!(added || removed) && (
                   <span
-                    className="review-summary"
+                    className="review-summary inline-flex gap-[5px] whitespace-nowrap text-xs tabular-nums"
                     title={
                       displayedPatch?.truncated
                         ? tx("仅统计已加载的差异")
@@ -434,25 +487,32 @@ export function ReviewPane({
                     }
                   >
                     {displayedPatch?.truncated && (
-                      <span className="review-count-label">{tx("预览")}</span>
+                      <span className="review-count-label text-muted">
+                        {tx("预览")}
+                      </span>
                     )}
-                    {added > 0 && <span className="addition">+{added}</span>}
+                    {added > 0 && (
+                      <span className="addition text-positive">+{added}</span>
+                    )}
                     {removed > 0 && (
-                      <span className="deletion">−{removed}</span>
+                      <span className="deletion text-danger">−{removed}</span>
                     )}
                   </span>
                 )}
                 {editable && (
-                  <IB
-                    n="arrow"
-                    label={tx("在编辑器打开")}
-                    test="review-open-editor"
+                  <IconButton
+                    className="ib size-control-sm text-workbench-icon hover:bg-workbench-hover"
+                    aria-label={tx("在编辑器打开")}
+                    title={tx("在编辑器打开")}
+                    data-testid="review-open-editor"
                     disabled={editorPending}
                     onClick={() => void openEditor()}
-                  />
+                  >
+                    <ArrowUpRight size={16} />
+                  </IconButton>
                 )}
               </div>
-              <div className="review-diff-meta">
+              <div className="review-diff-meta flex min-h-7 flex-wrap items-center gap-x-2 text-xs leading-[18px] text-muted @min-[460px]/review:shrink-0">
                 <span>
                   {selected.status === "??"
                     ? tx("未跟踪")
@@ -464,34 +524,48 @@ export function ReviewPane({
                         .join(" · ")}
                 </span>
                 {displayedPatch?.truncated && (
-                  <span className="review-limit" title={tx("部分内容未加载。")}>
+                  <span
+                    className="review-limit text-warn"
+                    title={tx("部分内容未加载。")}
+                  >
                     {tx("预览已截断")}
                   </span>
                 )}
                 {lines.length > 0 && !displayedPatch?.binary && (
-                  <button
+                  <Button
                     type="button"
                     aria-pressed={wrap}
-                    className="review-wrap"
+                    variant="ghost"
+                    size="sm"
+                    className="review-wrap ms-auto px-2 text-xs font-normal text-muted aria-pressed:bg-active aria-pressed:text-primary"
                     onClick={() => setWrap((v) => !v)}
                   >
                     {tx("长行换行")}
-                  </button>
+                  </Button>
                 )}
               </div>
             </header>
             {patchProblem && (
-              <p className="review-alert" role="alert">
+              <p
+                className="review-alert m-0 wrap-anywhere bg-diff-del px-3 py-2 text-xs text-danger"
+                role="alert"
+              >
                 {patchProblem}
               </p>
             )}
             {editorProblem && (
-              <p className="review-alert" role="alert">
+              <p
+                className="review-alert m-0 wrap-anywhere bg-diff-del px-3 py-2 text-xs text-danger"
+                role="alert"
+              >
                 {editorProblem}
               </p>
             )}
             {!displayedPatch && !patchProblem && (
-              <p className="review-helper" role="status">
+              <p
+                className="review-helper m-0 px-3 py-2 text-xs text-muted"
+                role="status"
+              >
                 {tx("正在读取差异…")}
               </p>
             )}
@@ -503,13 +577,15 @@ export function ReviewPane({
               />
             )}
             {displayedPatch && !displayedPatch.binary && lines.length === 0 && (
-              <p className="review-helper">{tx("没有可显示的文本差异。")}</p>
+              <p className="review-helper m-0 px-3 py-2 text-xs text-muted">
+                {tx("没有可显示的文本差异。")}
+              </p>
             )}
             {displayedPatch && !displayedPatch.binary && lines.length > 0 && (
               <>
                 <div
                   ref={code}
-                  className="review-code"
+                  className="review-code group/code min-h-16 flex-1 overflow-auto overscroll-contain bg-canvas [tab-size:4]"
                   data-wrap={wrap}
                   tabIndex={0}
                   aria-label={tx("文件差异")}
@@ -525,17 +601,38 @@ export function ReviewPane({
                       active = note?.row === l.i && note.file === selected.path;
                     return (
                       <Fragment key={l.i}>
-                        <div className={"code-line review-line " + l.kind}>
-                          <span className="review-line-col" aria-hidden="true">
+                        <div
+                          className={
+                            "code-line review-line group/line grid w-max min-w-full grid-cols-[3em_3em_18px_minmax(max-content,1fr)] items-baseline font-mono text-xs leading-[1.6] group-data-[wrap=true]/code:w-full group-data-[wrap=true]/code:grid-cols-[3em_3em_18px_minmax(0,1fr)] " +
+                            l.kind +
+                            (l.kind === "add"
+                              ? " bg-diff-add"
+                              : l.kind === "del"
+                                ? " bg-diff-del"
+                                : l.kind === "meta"
+                                  ? " text-muted"
+                                  : l.kind === "chunk"
+                                    ? " bg-active text-accent"
+                                    : "")
+                          }
+                        >
+                          <span
+                            className="review-line-col select-none pe-1 text-end text-xs text-muted tabular-nums"
+                            aria-hidden="true"
+                          >
                             {l.old}
                           </span>
-                          <span className="review-line-col" aria-hidden="true">
+                          <span
+                            className="review-line-col select-none pe-1 text-end text-xs text-muted tabular-nums"
+                            aria-hidden="true"
+                          >
                             {l.now}
                           </span>
                           {line && onNote ? (
-                            <button
+                            <IconButton
+                              variant="ghost"
                               type="button"
-                              className="review-line-action"
+                              className="review-line-action h-4 w-[17px] translate-y-px select-none rounded text-accent opacity-0 group-hover/line:bg-canvas group-hover/line:opacity-100 focus-visible:bg-canvas focus-visible:opacity-100 aria-expanded:bg-canvas aria-expanded:opacity-100 [@media(hover:none)]:opacity-100"
                               aria-expanded={active}
                               aria-label={t(
                                 `给第 ${line} 行写反馈${l.now ? "（新）" : "（旧）"}`,
@@ -562,19 +659,22 @@ export function ReviewPane({
                                 });
                               }}
                             >
-                              +
-                            </button>
+                              <Plus size={12} />
+                            </IconButton>
                           ) : (
                             <span />
                           )}
-                          <code dir="ltr">
+                          <code
+                            dir="ltr"
+                            className="whitespace-pre pe-2.5 group-data-[wrap=true]/code:whitespace-pre-wrap group-data-[wrap=true]/code:wrap-anywhere"
+                          >
                             {l.text.slice(0, 4096)}
                             {l.text.length > 4096 ? " …" : ""}
                           </code>
                         </div>
                         {active && note && onNote && (
                           <form
-                            className="review-note"
+                            className="review-note m-0 border-y border-subtle bg-raised py-2 ps-[26px] pe-3 pb-[9px] text-xs [&>label]:block [&>label]:font-medium"
                             onSubmit={(e) => {
                               e.preventDefault();
                               if (!note.body.trim()) return;
@@ -597,7 +697,8 @@ export function ReviewPane({
                                 `對 ${note.line.replace("旧 ", "舊 ")} 行的回饋`,
                               )}
                             </label>
-                            <textarea
+                            <Textarea
+                              className="my-[5px] block min-h-[55px] resize-y rounded-[6px] px-[7px] py-[5px] text-xs"
                               id="review-note-input"
                               ref={noteInput}
                               aria-label={t(
@@ -617,21 +718,30 @@ export function ReviewPane({
                                   e.key === "Escape" &&
                                   !e.nativeEvent.isComposing
                                 ) {
+                                  e.preventDefault();
                                   e.stopPropagation();
                                   dismissNote();
                                 }
                               }}
                             />
-                            <div className="review-note-actions">
-                              <button type="button" onClick={dismissNote}>
+                            <div className="review-note-actions flex flex-wrap justify-end gap-1.5">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={dismissNote}
+                              >
                                 {tx("取消")}
-                              </button>
-                              <button
+                              </Button>
+                              <Button
+                                type="submit"
+                                size="sm"
+                                variant="primary"
                                 className="primary"
                                 disabled={!note.body.trim()}
                               >
                                 {tx("加入对话草稿")}
-                              </button>
+                              </Button>
                             </div>
                           </form>
                         )}
@@ -641,27 +751,31 @@ export function ReviewPane({
                 </div>
                 {lines.length > PAGE_SIZE && (
                   <div
-                    className="pager review-pager"
+                    className="pager review-pager flex min-h-[30px] shrink-0 items-center justify-between border-t border-subtle bg-raised px-[9px] py-[3px] [&>small]:text-muted"
                     aria-label={tx("差异分页")}
                   >
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="sm"
                       disabled={range === 0}
                       onClick={() => page(range - PAGE_SIZE)}
                     >
                       {tx("上页")}
-                    </button>
+                    </Button>
                     <small>
                       {range + 1}–{Math.min(lines.length, range + PAGE_SIZE)} /{" "}
                       {lines.length}
                     </small>
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="sm"
                       disabled={range + PAGE_SIZE >= lines.length}
                       onClick={() => page(range + PAGE_SIZE)}
                     >
                       {tx("下页")}
-                    </button>
+                    </Button>
                   </div>
                 )}
               </>

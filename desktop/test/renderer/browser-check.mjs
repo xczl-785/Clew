@@ -202,6 +202,10 @@ await page.addInitScript(() => {
     ui: () => ui,
   };
   window.clew = {
+    onBrowserPreview: () => () => {},
+    messageActions: async () => [],
+    peerInbox: async () => ({ items: [], hasMore: false }),
+
     projects: async () => {
       if (new URLSearchParams(location.search).has("holdStartup"))
         await startupGate;
@@ -489,12 +493,23 @@ try {
   await page.evaluate(() => {
     window.fixture.incompleteSkills = false;
   });
+  await skillsDialog.waitFor({ state: "hidden" });
+  // Let the closing overlay finish its queued focus restoration before
+  // starting a separate keyboard-resize interaction.
+  await page.evaluate(
+    () =>
+      new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+  );
   const splitter = page.getByRole("separator", { name: "项目侧栏宽度" });
   await splitter.focus();
   const oldWidth = await page
     .locator(".sidebar")
     .evaluate((n) => n.clientWidth);
   await page.keyboard.press("ArrowRight");
+  await page.waitForFunction(
+    (width) => document.querySelector(".sidebar").clientWidth > width,
+    oldWidth,
+  );
   assert.ok(
     (await page.locator(".sidebar").evaluate((n) => n.clientWidth)) > oldWidth,
   );
@@ -896,9 +911,7 @@ try {
   await by("composer-input").fill("");
   await by("settings").click();
   const settingsPage = by("settings-page");
-  await settingsPage
-    .getByRole("tab", { name: "桌面外观", exact: true })
-    .click();
+  await settingsPage.getByRole("tab", { name: "外观", exact: true }).click();
   await settingsPage.getByRole("button", { name: "深色", exact: true }).click();
   await page.keyboard.press("Escape");
   await settingsPage.waitFor({ state: "hidden" });

@@ -47,5 +47,5 @@ Clew是面向任意本地代码库、长期用于个人本地日常开发的通�
 
 ## Desktop UI 原语与样式
 
-- 新界面及迁移改动复用 `desktop/src/renderer/ui/` 标准件、`styles/tokens.css` 语义 Token 与 `lucide-react` 图标；禁止新增裸 `select/dialog/details`、checkbox/radio、硬编码色值、业务局部 CSS 或补丁覆盖 CSS。`ui/` 本身也不豁免，原生实现交给 Radix；色值和层级数字只由 `styles/tokens.css` 定义。
+- 新界面及迁移改动复用 `desktop/src/renderer/ui/` 标准件、`styles/tokens.css` 语义 Token 与 `lucide-react` 图标；禁止新增裸 `select/dialog/details`、checkbox/radio、硬编码色值、业务局部 CSS 或补丁覆盖 CSS。`ui/` 本身也不豁免，常规弹窗走 Radix Dialog，持久分栏/顶层切换工作区走 `ui/Dialog` 的 `PersistentDialogSurface`；色值和层级数字只由 `styles/tokens.css` 定义。
 - 修改渲染层后在 `desktop/` 执行 `npm run check:ui-boundaries`。旧债按逐处签名和数量登记，不能给整个文件免检；迁移 Wave 整文件删除对应旧 CSS 后运行 `npm run check:ui-boundaries -- --prune-baseline` 收紧白名单，该命令不能接纳新增违规。数据可视化 SVG 仅凭带原因的精确记录保留，不豁免文件。三个独立原生辅助 HTML 窗口不在本次 React 迁移范围。

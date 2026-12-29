@@ -1,6 +1,7 @@
 import { ChevronRight, Reply, Terminal, Layers } from "lucide-react";
 import {
   Button,
+  IconButton,
   Disclosure,
   DisclosureTrigger,
   DisclosureContent,
@@ -283,9 +284,11 @@ export function IB({
   disabled?: boolean;
 }) {
   return (
-    <button
-      type="button"
-      className={"ib" + (active ? " active" : "")}
+    <IconButton
+      className={cn(
+        "ib h-8 w-8 rounded-control text-workbench-icon hover:text-workbench-text hover:bg-workbench-hover aria-pressed:bg-workbench-selected aria-pressed:text-workbench-text focus-visible:ring-offset-1 [&>svg]:size-4",
+        active && "active",
+      )}
       aria-label={label}
       aria-pressed={active}
       title={label}
@@ -294,7 +297,7 @@ export function IB({
       disabled={disabled}
     >
       <Icon n={n} />
-    </button>
+    </IconButton>
   );
 }
 export function Dialog({

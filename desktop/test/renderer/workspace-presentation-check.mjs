@@ -89,6 +89,8 @@ try {
       childAgents: async () => ({ items: [], truncated: false }),
       messageActions: async () => [],
       onBeforeClose: () => () => {},
+      onBrowserPreview: () => () => {},
+      peerInbox: async () => [],
       onFrame: (f) => {
         receive = f;
         return () => {};
@@ -232,6 +234,10 @@ try {
   await by("thread-display-source").click();
   await closed();
   await page.setViewportSize({ width: 700, height: 800 });
+  // A remembered visible sidebar becomes the narrow navigation drawer. Close
+  // that real obstruction before testing the separate narrow-window policy.
+  if (await page.locator("[data-nav-drawer=true]").isVisible())
+    await page.locator(".sidebar-toggle").click();
   const { workspace: narrow } = await open("too-narrow.txt", "show", 1);
   assert.equal(narrow.panel_visible, false);
   assert.equal(narrow.presentation_reason, "narrow_window");

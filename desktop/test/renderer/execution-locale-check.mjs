@@ -2,6 +2,7 @@
 // No real application profile, provider, files or approval actions are used.
 import assert from "node:assert/strict";
 import { build } from "esbuild";
+import { rendererStyles } from "../../scripts/renderer-styles.mjs";
 import { chromium } from "playwright-core";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -14,6 +15,7 @@ const bundle = path.join(out, "locale-renderer");
 await mkdir(bundle, { recursive: true });
 await build({
   absWorkingDir: cwd,
+  plugins: [rendererStyles()],
   stdin: {
     contents: `import './src/renderer/index'; import {applyLanguage} from './src/renderer/i18n'; window.localeFixture = (locale) => applyLanguage({preference:locale,locale,source:'fixture',version:'fixture',writable:false});`,
     resolveDir: cwd,
@@ -24,7 +26,7 @@ await build({
   platform: "browser",
   jsx: "automatic",
   target: "chrome134",
-  define: { "process.env.NODE_ENV": '"production"' },
+  define: { "process.env.NODE_ENV": '"production"', __CLEW_UI_KIT__: "false" },
   logLevel: "silent",
 });
 await writeFile(
@@ -46,7 +48,10 @@ try {
   });
   page.setDefaultTimeout(7000);
   const errors = [];
-  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("pageerror", (e) => {
+    errors.push(e.message);
+    console.error(e.message);
+  });
   await page.addInitScript(() => {
     const p = { id: "fixture", name: "Presentation fixture", path: "/fixture" };
     let receiver,
@@ -59,6 +64,9 @@ try {
       readUI: async () => ({ theme: "light", drafts: {} }),
       saveUI: async () => {},
       onBeforeClose: () => () => {},
+      onBrowserPreview: () => () => {},
+      peerInbox: async () => [],
+      messageActions: async () => [],
       onFrame: (f) => {
         receiver = f;
         return () => {};

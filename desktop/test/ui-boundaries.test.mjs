@@ -157,6 +157,35 @@ test("only tokens.css allows colors and layer numbers; ui/ is not a blanket esca
   );
 });
 
+test("only the persistent workspace surface owns a native top-layer dialog", () => {
+  const adapter = '<dialog {...props} ref={ref} data-ui="persistent-dialog" />';
+  assert.deepEqual(
+    addedRules("ui/Dialog.tsx", "const surface = " + adapter),
+    [],
+  );
+  assert.deepEqual(
+    addedRules(
+      "RightWorkspace.tsx",
+      "const surface = <PersistentDialogSurface />;",
+    ),
+    [],
+  );
+  assert.deepEqual(
+    addedRules("Other.tsx", "const surface = <PersistentDialogSurface />;"),
+    ["persistent-dialog-use"],
+  );
+  assert.deepEqual(
+    addedRules("RightWorkspace.tsx", "const surface = " + adapter),
+    ["native-dialog"],
+  );
+  assert.deepEqual(addedRules("ui/Dialog.tsx", "const extra = <dialog />;"), [
+    "native-dialog",
+  ]);
+  assert.deepEqual(addedRules("ui/Other.tsx", "const surface = " + adapter), [
+    "native-dialog",
+  ]);
+});
+
 test("Tailwind numeric z-index utilities cannot bypass the semantic layer tokens", () => {
   const source = `const a=<div className="z-50 z-[9999] -z-10 z-[-1] hover:z-50 md:!z-[9999] [&:focus]:-z-20 z-30! [z-index:500]"/>;`;
   assert.deepEqual(

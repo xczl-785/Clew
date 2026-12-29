@@ -48,6 +48,66 @@ const panelClass = await productionClass(
   "RightWorkspace.tsx",
   "right-workspace ",
 );
+const sidebarClass = await productionClass(
+  "WorkbenchNav.tsx",
+  "sidebar nav-workbench ",
+);
+const chromeClass = await productionClass("WorkbenchNav.tsx", "nav-chrome ");
+const projectClass = await productionClass(
+  "Conversation.tsx",
+  "active-project ",
+);
+const titleIconClass = await productionClass(
+  "Conversation.tsx",
+  "thread-title-icon ",
+);
+const headingClass = await productionClass(
+  "ConversationTitle.tsx",
+  "conversation-title ",
+);
+const chatButtonClass = await productionClass("parts.tsx", "ib h-8 w-8 ");
+const workspaceBar = await productionClass(
+  "RightWorkspace.tsx",
+  "right-workspace-bar ",
+);
+const workspaceBreadcrumb = await productionClass(
+  "RightWorkspace.tsx",
+  "right-workspace-breadcrumb ",
+);
+const workspaceTablist = await productionClass(
+  "RightWorkspace.tsx",
+  "right-workspace-tablist ",
+);
+const workspaceTab = await productionClass(
+  "RightWorkspace.tsx",
+  "right-workspace-tab ",
+);
+const workspaceActions = await productionClass(
+  "RightWorkspace.tsx",
+  "right-workspace-actions ",
+);
+const workspaceExit = await productionClass(
+  "RightWorkspace.tsx",
+  "right-workspace-exit ",
+);
+const workspacePage = await productionClass(
+  "RightWorkspace.tsx",
+  "right-workspace-page ",
+);
+const workspaceIcon = await productionClass(
+  "RightWorkspace.tsx",
+  "ib size-\\[27px\\] ",
+);
+const reviewPanel = await productionClass(
+  "review.tsx",
+  "review-panel review-polish ",
+);
+const reviewBar = await productionClass("review.tsx", "pane-head review-bar ");
+const reviewTitle = await productionClass("review.tsx", "review-tab ");
+const reviewActions = await productionClass("review.tsx", "review-actions ");
+const reviewButton = await productionClass("review.tsx", "ib size-control-sm ");
+const buttonBase =
+  "m-0 font-sans inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap border border-solid border-transparent bg-transparent p-0";
 const browser = await chromium.launch({
   executablePath: bin,
   headless: true,
@@ -63,24 +123,22 @@ try {
       body: `<div id="root" class="${windowRootLayout}"><div class="${workbenchLayout} nav-on" style="--userreview:250px">
       <button class="${toggleClass}">侧栏</button>
       <div class="splitter nav" role="separator"></div>
-      <nav class="sidebar nav-workbench"><div class="nav-chrome">Clew</div></nav>
+      <nav class="${sidebarClass}"><div class="${chromeClass}">Clew</div></nav>
       <main class="${conversationClass}"><div class="${headClass}">
-        <div class="${titleClass}"><span class="thread-title-icon">□</span><h1>当前会话</h1><span class="active-project">Project</span></div>
-        <div class="${actionsClass}"><button class="ib">查找</button><button class="ib" aria-label="查看差异">◇</button><div class="thread-owner-actions"><button class="nav-thread-more ib">⋯</button></div></div>
+        <div class="${titleClass}"><span class="${titleIconClass}">□</span><h1 class="${headingClass}">当前会话</h1><span class="${projectClass}">Project</span></div>
+        <div class="${actionsClass}"><button class="${buttonBase} ${chatButtonClass}">查找</button><button class="${buttonBase} ${chatButtonClass}" aria-label="查看差异">◇</button><div class="thread-owner-actions"><button class="${buttonBase} ${chatButtonClass}">⋯</button></div></div>
       </div></main>
-      <aside class="review-panel review-polish"><header class="pane-head review-bar">
-        <h2 class="review-tab">更改</h2><div class="review-actions" role="group">
-          <button class="ib">刷新</button><button class="ib">关闭</button>
-        </div>
-      </header></aside>
       <dialog><input aria-label="测试对话框"></dialog>
       <dialog class="${panelClass}" data-expanded="true">
-        <header class="right-workspace-bar">
-          <div class="right-workspace-breadcrumb"><h1>当前会话</h1><span>›</span></div>
-          <div class="right-workspace-tablist"><div class="right-workspace-tab" data-selected="true"><button role="tab" aria-selected="true"><span>新标签页</span></button></div></div>
-          <div class="right-workspace-actions"><button class="right-workspace-exit">退出全屏视图</button></div>
+        <header class="${workspaceBar}">
+          <div class="${workspaceBreadcrumb}" data-expanded-only="true"><h1>当前会话</h1><span>›</span></div>
+          <div class="${workspaceTablist}"><div class="${workspaceTab}" data-selected="true"><button class="${buttonBase} h-[31px] min-w-0 flex-1 justify-start gap-[7px] py-[5px] pr-1.5 pl-2.5 text-left text-xs font-normal text-workbench-text" role="tab" aria-selected="true"><span>新标签页</span></button></div></div>
+          <button class="${buttonBase} ${workspaceIcon}">+</button>
+          <div class="${workspaceActions}"><button class="${buttonBase} ${workspaceExit}" data-expanded-only="true">退出全屏视图</button><button class="${buttonBase} ${workspaceIcon}" style="display:none!important" data-split-only="true">扩大</button><button class="${buttonBase} ${workspaceIcon}" style="display:none!important" data-split-only="true">关闭</button></div>
         </header>
-        <section class="right-workspace-page">工作区</section>
+        <section class="${workspacePage}">
+          <aside class="${reviewPanel}"><header class="${reviewBar}"><h2 class="${reviewTitle}">更改</h2><div class="${reviewActions}" role="group"><button class="${buttonBase} ${reviewButton}">刷新</button></div></header></aside>
+        </section>
       </dialog>
     </div></div>`,
     }),
@@ -155,17 +213,44 @@ try {
   const actionGeometry = (selector) =>
     page.locator(selector).evaluate((group) => ({
       gap: getComputedStyle(group).gap,
-      sizes: Array.from(group.querySelectorAll("button"), (button) => {
-        const box = button.getBoundingClientRect();
-        return [box.width, box.height, box.y + box.height / 2];
-      }),
+      sizes: Array.from(
+        [...group.querySelectorAll("button")].filter(
+          (button) => button.getClientRects().length,
+        ),
+        (button) => {
+          const box = button.getBoundingClientRect();
+          return [
+            box.width,
+            box.height,
+            box.y + box.height / 2,
+            box.left,
+            box.right,
+          ];
+        },
+      ),
     }));
-  const checkActionBar = async (selector) => {
+  const checkActionBar = async (selector, expectedSize = 32) => {
     const { gap, sizes } = await actionGeometry(selector);
     assert.equal(gap, "4px");
+    const expectedCount =
+      selector === ".review-actions"
+        ? 1
+        : selector === ".right-workspace-actions"
+          ? 2
+          : 3;
+    assert.equal(sizes.length, expectedCount, selector);
     assert(
-      sizes.every(([w, h, cy]) => w >= 32 && h === 32 && cy === sizes[0][2]),
+      sizes.every(
+        ([w, h, cy]) =>
+          w >= expectedSize && h === expectedSize && cy === sizes[0][2],
+      ),
       JSON.stringify({ selector, gap, sizes }),
+    );
+    assert(
+      sizes.every(
+        (box, index) => index === 0 || box[3] >= sizes[index - 1][4] + 3,
+      ),
+      `no overlapping ${selector} actions`,
     );
   };
   const constrain = async (selector, width, reserve) => {
@@ -247,6 +332,12 @@ try {
       app.classList.add("review-on");
       const panel = app.querySelector(".right-workspace");
       panel.removeAttribute("data-expanded");
+      panel
+        .querySelectorAll("[data-expanded-only]")
+        .forEach((e) => e.style.setProperty("display", "none", "important"));
+      panel
+        .querySelectorAll("[data-split-only]")
+        .forEach((e) => e.style.removeProperty("display"));
       panel.show();
     });
     const inSplit = await chatHeader();
@@ -264,19 +355,41 @@ try {
       const panel = app.querySelector(".right-workspace");
       panel.close();
       panel.setAttribute("data-expanded", "true");
+      panel
+        .querySelectorAll("[data-expanded-only]")
+        .forEach((e) => e.style.removeProperty("display"));
+      panel
+        .querySelectorAll("[data-split-only]")
+        .forEach((e) => e.style.setProperty("display", "none", "important"));
     });
     assert.deepEqual(await chatHeader(), hidden);
   }
-  await page.locator(".app").evaluate((app) => app.classList.add("review-on"));
+  await page.locator(".app").evaluate((app) => {
+    app.classList.add("review-on");
+    const panel = app.querySelector(".right-workspace");
+    panel.removeAttribute("data-expanded");
+    panel
+      .querySelectorAll("[data-expanded-only]")
+      .forEach((e) => e.style.setProperty("display", "none", "important"));
+    panel
+      .querySelectorAll("[data-split-only]")
+      .forEach((e) => e.style.removeProperty("display"));
+    panel.show();
+  });
+  // Review lives inside the tabbed workspace page. Its 31px inner bar is
+  // beneath the adjacent 48px workspace/chat headers, not a standalone pane.
   for (const colorScheme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme });
     await constrain(close, 1330, 0);
-    assert.equal((await box(".review-bar")).y, 36);
+    assert.equal((await box(".right-workspace-bar")).y, 36);
     assert.equal(
-      (await box(".review-bar")).height,
+      (await box(".right-workspace-bar")).height,
       (await box(".thread-head")).height,
     );
-    await checkActionBar(".review-actions");
+    assert.equal((await box(".review-bar")).y, 36 + 48);
+    assert.equal((await box(".review-bar")).height, 31);
+    await checkActionBar(".review-actions", 28);
+    await checkActionBar(".right-workspace-actions", 27);
   }
   await page
     .locator("dialog:not(.right-workspace)")
@@ -286,21 +399,30 @@ try {
 
   await page.setViewportSize({ width: 680, height: 510 });
   await setOverlay({ visible: true });
+  await page.locator(".app").evaluate((app) => {
+    app.classList.remove("review-on");
+    app.setAttribute("data-right-overlay", "true");
+    const panel = app.querySelector(".right-workspace");
+    panel.close();
+    panel.showModal();
+  });
+  // Narrow explicitly-opened workspace is top-layer, not a stale stacked aside.
   await constrain(close, 680, 0);
-  assert.equal((await box(".review-bar")).y, 36);
-  assert.ok((await box(".thread-head")).y > 36);
-  assert.equal(
-    (await box(".review-bar")).height,
-    (await box(".thread-head")).height,
-  );
-  await checkActionBar(".review-actions");
+  assert.equal((await box(".right-workspace-bar")).y, 36);
+  assert.equal((await box(".review-bar")).y, 36 + 48);
+  assert.equal((await box(".review-bar")).height, 31);
+  await checkActionBar(".review-actions", 28);
+  await checkActionBar(".right-workspace-actions", 27);
   assert.notEqual(await drag(".review-actions"), "drag");
-  await page
-    .locator(".app")
-    .evaluate((app) => app.setAttribute("data-nav-drawer", "true"));
   assert.notEqual(await drag("#root", "::before"), "drag");
   await page.emulateMedia({ forcedColors: "active" });
   await constrain(close, 680, 0);
+  await page.locator(".app").evaluate((app) => {
+    app.removeAttribute("data-right-overlay");
+    app.querySelector(".right-workspace").close();
+    app.setAttribute("data-nav-drawer", "true");
+  });
+  assert.notEqual(await drag("#root", "::before"), "drag");
 
   await setOverlay({ offsetX: 68 });
   assert.equal(await mode(), "inset");
@@ -313,9 +435,16 @@ try {
     app.removeAttribute("data-nav-drawer");
     app.classList.remove("review-on");
     app.setAttribute("data-right-expanded", "true");
-    app.querySelector(".review-panel").remove();
     app.querySelector(".conversation").hidden = true;
-    app.querySelector(".right-workspace").show();
+    const panel = app.querySelector(".right-workspace");
+    panel.setAttribute("data-expanded", "true");
+    panel
+      .querySelectorAll("[data-expanded-only]")
+      .forEach((e) => e.style.removeProperty("display"));
+    panel
+      .querySelectorAll("[data-split-only]")
+      .forEach((e) => e.style.setProperty("display", "none", "important"));
+    panel.show();
   });
   for (const width of [1466, 900, 680, 420]) {
     await page.setViewportSize({ width, height: 913 });
@@ -356,6 +485,12 @@ try {
     const panel = app.querySelector(".right-workspace");
     panel.close();
     panel.removeAttribute("data-expanded");
+    panel
+      .querySelectorAll("[data-expanded-only]")
+      .forEach((e) => e.style.setProperty("display", "none", "important"));
+    panel
+      .querySelectorAll("[data-split-only]")
+      .forEach((e) => e.style.removeProperty("display"));
     panel.showModal();
   });
   for (const width of [690, 420]) {
@@ -373,7 +508,7 @@ try {
         const safe = mode === "inset" ? Math.max(48, height) : height;
         const header = await box(".right-workspace-bar");
         const work = await box(".right-workspace");
-        const exit = await box(".right-workspace-exit");
+        const exit = await box(".right-workspace-actions");
         assert.equal(header.y, safe);
         assert.equal(work.y + work.height, 913);
         assert(exit.y >= safe && exit.x + exit.width <= width);
