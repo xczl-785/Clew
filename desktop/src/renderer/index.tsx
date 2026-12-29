@@ -1,3 +1,4 @@
+import { windowRootLayout } from "./workbench-layout";
 import "./styles/index.css";
 // Keep the existing stylesheet cascade independent of how views are split.
 import "./rich.css";
@@ -8,7 +9,6 @@ import "./review-polish.css";
 import "./image-attachments.css";
 import "./edit-sent-message.css";
 import "./browser-annotation-attachment.css";
-import "./nav-polish.css";
 import "./extensions.css";
 import "./composer-choice-popovers.css";
 import "./context-meter.css";
@@ -26,13 +26,14 @@ import "./conversation-find.css";
 import "./usage.css";
 import "./style.css";
 import "./workspace-polish.css";
-import "./desktop-preferences.css";
 import "./windows-chrome";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 
 declare const __CLEW_UI_KIT__: boolean;
-const root = createRoot(document.getElementById("root")!);
+const container = document.getElementById("root")!;
+container.className = windowRootLayout;
+const root = createRoot(container);
 if (__CLEW_UI_KIT__ && window.location.hash === "#ui-kit") {
   // Constant-folded out of packaged builds, including the showcase module.
   void import("./ui/UiKitPreview").then(({ UiKitPreview }) =>

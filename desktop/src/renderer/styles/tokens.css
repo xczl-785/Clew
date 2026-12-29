@@ -1,5 +1,15 @@
 /* Single semantic palette. No legacy aliases; existing pages retain their old tokens until migration. */
 :root {
+  --cba-caption-bottom: calc(
+    env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px)
+  );
+  --cba-caption-right: max(
+    0px,
+    calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 0px))
+  );
+  --cba-caption-strip: max(36px, var(--cba-caption-bottom));
+  --ui-titlebar-height: 48px;
+  --ui-nav-selected: light-dark(#e9ecef, #394250);
   --ui-canvas: light-dark(#fcfcfd, #1b1d21);
   --ui-raised: light-dark(#ffffff, #24272d);
   --ui-rail: light-dark(#f3f4f6, #202329);
@@ -63,6 +73,7 @@
   --ui-z-base: 0;
   --ui-z-sticky: 10;
   --ui-z-drawer: 20;
+  --ui-z-drawer-control: 21;
   --ui-z-dropdown: 30;
   --ui-z-popover: 40;
   --ui-z-modal: 50;

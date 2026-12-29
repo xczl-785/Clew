@@ -13,7 +13,10 @@ try {
   });
   page.setDefaultTimeout(5000);
   const errors = [];
-  page.on("pageerror", (error) => errors.push(String(error)));
+  page.on("pageerror", (error) => {
+    errors.push(String(error));
+    console.error("RENDERER", error.message);
+  });
   await page.addInitScript(() => {
     const projects = [
       { id: "alpha", name: "Alpha", path: "/fixture/alpha" },
@@ -33,6 +36,7 @@ try {
         window.fixture.saved = value;
       },
       onFrame: () => () => {},
+      onBrowserPreview: () => () => {},
       onBeforeClose: () => () => {},
       settings: async () => ({
         profiles: [
@@ -89,6 +93,11 @@ try {
     await page.getByRole("menu", { name: "项目操作" }).waitFor();
     assert.equal(await beta.getAttribute("aria-expanded"), "false");
     await page.keyboard.press("Escape");
+    await page.waitForFunction(
+      () =>
+        document.activeElement?.getAttribute("data-testid") ===
+        "project-menu-beta",
+    );
     await page.mouse.move(1000, 300);
     await page.keyboard.press("Tab");
     assert.equal(
@@ -201,6 +210,53 @@ try {
       }),
     );
   }
+  // Actual App drawer focus containment must yield to portaled Radix surfaces.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  const toggle = page.locator(".sidebar-toggle");
+  if (!(await page.locator("[data-nav-drawer]").count())) await toggle.click();
+  await by("project-menu-beta").click();
+  await page.getByRole("menu", { name: "项目操作" }).waitFor();
+  await page.keyboard.press("ArrowDown");
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.getAttribute("role")),
+    "menuitem",
+  );
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(
+    () =>
+      document.activeElement?.getAttribute("data-testid") ===
+      "project-menu-beta",
+  );
+  const find = page.getByRole("button", { name: /查找会话/ });
+  await find.click();
+  const search = page.getByRole("dialog", { name: "查找会话" });
+  await search.waitFor();
+  await page.waitForFunction(
+    () =>
+      document.activeElement?.getAttribute("aria-label") === "标题或最初提问",
+  );
+  await page.keyboard.press("Tab");
+  assert.equal(
+    await search.evaluate((el) => el.contains(document.activeElement)),
+    true,
+  );
+  await page.keyboard.press("Escape");
+  await search.waitFor({ state: "hidden" });
+  await page.waitForFunction(() =>
+    document.activeElement?.textContent?.includes("查找会话"),
+  );
+  assert.equal(await page.locator("[data-nav-drawer]").count(), 1);
+  await toggle.click();
+  assert.equal(await page.locator("[data-nav-drawer]").count(), 0);
+  console.log(
+    "PASS real App 390px drawer yields focus to portaled menu/dialog and restores drawer on Escape",
+  );
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

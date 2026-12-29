@@ -4,7 +4,7 @@
 
 ## Desktop UI 地基迁移（独立分支）
 
-`refactor/desktop-ui-foundation` 从 `cc5adae7` 开始。当前仅完成 Step 1 的地基、标准件、构建接线、渐进护栏及开发验收页，等待共享指令板审核；没有迁移业务页面或删除旧 CSS，没有合入 master。后续 Wave 由同一指令板派发，不凭路线图自行开工。证据见 [Step 1 交付记录](archive/deliveries/2026-12-29-desktop-ui-foundation-step1.md)。
+`refactor/desktop-ui-foundation` 从 `cc5adae7` 开始。Step 1 已获 LC 放行；Wave 1 导航与主壳迁移完成，旧 CSS 29→26，护栏266→258，默认隔离路径与相关键盘/布局实测通过。按共享指令板授权连续推进 Wave 2–6，最终统一两遍审计；不合 master、不替换应用。证据见 [Wave 1 交付记录](archive/deliveries/2026-12-29-desktop-ui-foundation-wave1.md) 与 [Step 1](archive/deliveries/2026-12-29-desktop-ui-foundation-step1.md)。
 
 ## 实际使用与当前重点
 

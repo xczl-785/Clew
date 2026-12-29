@@ -1,11 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type {
   DesktopAPI,
   ForkChoices,
   ForkResult,
   PendingFork,
 } from "../shared";
-import { Dialog } from "./parts";
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from "./ui";
 import { translate, tr } from "./i18n";
 import { errText } from "./review";
 
@@ -103,6 +113,8 @@ export function ForkDialog({
     [error, setError] = useState(""),
     [attempted, setAttempted] = useState(false),
     [reload, setReload] = useState(0);
+  const previousFocus = useRef(document.activeElement);
+  const pointLabel = useId();
   const inFlight = useRef(false),
     started = useRef(false),
     mounted = useRef(true);
@@ -167,120 +179,154 @@ export function ForkDialog({
     };
   }, [choosing, reload]);
   return (
-    <Dialog label={tr("分叉会话")} size="regular" close={close}>
-      <div
-        className="nav-meta-form"
-        aria-busy={busy || undefined}
-        data-testid="fork-dialog"
+    <Dialog
+      open
+      onOpenChange={(isOpen) => {
+        if (!isOpen) close();
+      }}
+    >
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (
+            previousFocus.current instanceof HTMLElement &&
+            previousFocus.current.isConnected
+          )
+            previousFocus.current.focus({ preventScroll: true });
+        }}
+        className="max-w-[640px]"
+        aria-describedby={undefined}
+        closeLabel={tr("关闭")}
       >
-        <strong>{source.title}</strong>
-        <p className="nav-meta-help">
-          {translate(
-            "创建独立会话，保留原会话。两边共用当前项目文件，不回滚文件，也不自动开始任务。",
-            "Create an independent conversation and keep the source. Both use the current project files; files are not rolled back and no task starts automatically.",
-            "建立獨立對話，保留原對話。兩邊共用目前專案檔案，不回復檔案，也不自動開始任務。",
-          )}
-        </p>
-        {choosing && (
-          <>
-            <label className="nav-meta-field">
-              <span>
-                {translate(
-                  "包含所选已结束轮，不带后续内容",
-                  "Include the selected completed turn, excluding everything after it",
-                  "包含所選已結束輪，不帶後續內容",
-                )}
-              </span>
-              <select
-                className="fork-point-select"
-                data-dialog-focus
-                data-testid="fork-point"
-                value={cutoff ?? ""}
-                disabled={busy || attempted}
-                onChange={(e) =>
-                  setCutoff(e.target.value ? Number(e.target.value) : undefined)
-                }
-              >
-                <option value="">{tr("选择历史轮")}</option>
-                {choices?.points.map((p) => (
-                  <option key={p.sequence} value={p.sequence}>
-                    #{p.ordinal} · {p.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {!choices && !error && <p role="status">{tr("正在读取会话…")}</p>}
-            {choices?.active && (
-              <p className="nav-meta-help">
-                {translate(
-                  "原会话仍在运行。这里只复制已结束的历史，不接管或停止它。",
-                  "The source is still running. Only completed history is copied; its task is not taken over or stopped.",
-                  "原對話仍在執行。這裡只複製已結束的歷史，不接管或停止它。",
-                )}
-              </p>
+        <DialogTitle>{tr("分叉会话")}</DialogTitle>
+        <div
+          className="mt-3 grid min-w-0 gap-2.5 text-sm text-primary"
+          aria-busy={busy || undefined}
+          data-testid="fork-dialog"
+        >
+          <strong className="min-w-0 wrap-anywhere">{source.title}</strong>
+          <p className="m-0 text-xs leading-[1.55] text-muted">
+            {translate(
+              "创建独立会话，保留原会话。两边共用当前项目文件，不回滚文件，也不自动开始任务。",
+              "Create an independent conversation and keep the source. Both use the current project files; files are not rolled back and no task starts automatically.",
+              "建立獨立對話，保留原對話。兩邊共用目前專案檔案，不回復檔案，也不自動開始任務。",
             )}
-            {choices && !choices.points.length && (
-              <p role="status">{forkFailure("fork_no_completed_turn")}</p>
-            )}
-            {choices?.truncated && (
-              <p role="status">
-                {translate(
-                  "仅列出最近可用的一组已结束轮，更早位置未列出。",
-                  "Only the most recent available completed turns are listed; earlier boundaries are not shown.",
-                  "僅列出最近可用的一組已結束輪，更早位置未列出。",
-                )}
-              </p>
-            )}
-          </>
-        )}
-        {busy && <p role="status">{tr("正在创建分叉…")}</p>}
-        {error && (
-          <p className="inline-error nav-meta-error" role="alert">
-            {error}
           </p>
-        )}
-        <footer className="nav-meta-actions">
-          <button type="button" onClick={close}>
-            {tr("关闭")}
-          </button>
-          {choosing && !busy && (
-            <button
-              type="button"
-              onClick={() => {
-                setAttempted(false);
-                setCutoff(undefined);
-                setReload((n) => n + 1);
-              }}
-            >
-              {tr("刷新")}
-            </button>
+          {choosing && (
+            <>
+              <div className="grid min-w-0 gap-[5px] text-sm font-medium">
+                <span id={pointLabel}>
+                  {translate(
+                    "包含所选已结束轮，不带后续内容",
+                    "Include the selected completed turn, excluding everything after it",
+                    "包含所選已結束輪，不帶後續內容",
+                  )}
+                </span>
+                <Select
+                  value={cutoff === undefined ? "" : String(cutoff)}
+                  disabled={busy || attempted}
+                  onValueChange={(value) =>
+                    setCutoff(value ? Number(value) : undefined)
+                  }
+                >
+                  <SelectTrigger
+                    className="fork-point-select w-full [&>span]:truncate"
+                    aria-labelledby={pointLabel}
+                    data-dialog-focus
+                    data-testid="fork-point"
+                  >
+                    <SelectValue placeholder={tr("选择历史轮")} />
+                  </SelectTrigger>
+                  <SelectContent className="max-w-[calc(100vw-48px)]">
+                    {choices?.points.map((p) => (
+                      <SelectItem
+                        key={p.sequence}
+                        value={String(p.sequence)}
+                        data-sequence={p.sequence}
+                        className="max-w-[calc(100vw-64px)] [&>span:first-child]:truncate"
+                      >
+                        #{p.ordinal} · {p.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {!choices && !error && <p role="status">{tr("正在读取会话…")}</p>}
+              {choices?.active && (
+                <p className="m-0 text-xs leading-[1.55] text-muted">
+                  {translate(
+                    "原会话仍在运行。这里只复制已结束的历史，不接管或停止它。",
+                    "The source is still running. Only completed history is copied; its task is not taken over or stopped.",
+                    "原對話仍在執行。這裡只複製已結束的歷史，不接管或停止它。",
+                  )}
+                </p>
+              )}
+              {choices && !choices.points.length && (
+                <p role="status">{forkFailure("fork_no_completed_turn")}</p>
+              )}
+              {choices?.truncated && (
+                <p role="status">
+                  {translate(
+                    "仅列出最近可用的一组已结束轮，更早位置未列出。",
+                    "Only the most recent available completed turns are listed; earlier boundaries are not shown.",
+                    "僅列出最近可用的一組已結束輪，更早位置未列出。",
+                  )}
+                </p>
+              )}
+            </>
           )}
-          {!choosing && fixedCutoff === undefined && error && (
-            <button
-              type="button"
-              onClick={() => {
-                setAttempted(false);
-                setChoosing(true);
-              }}
+          {busy && <p role="status">{tr("正在创建分叉…")}</p>}
+          {error && (
+            <p
+              className="m-0 rounded-md bg-danger-tint px-2 py-1.5 text-sm text-danger"
+              role="alert"
             >
-              {tr("选择历史轮")}
-            </button>
+              {error}
+            </p>
           )}
-          {(choosing || error) && (
-            <button
-              type="button"
-              className="primary"
-              data-testid="fork-submit"
-              disabled={busy || (choosing && cutoff === undefined)}
-              onClick={() => void submit(choosing ? cutoff : fixedCutoff)}
-            >
-              {attempted || pending(choosing ? cutoff : fixedCutoff)
-                ? tr("重试同一次分叉")
-                : tr("从此轮分叉")}
-            </button>
-          )}
-        </footer>
-      </div>
+          <footer className="nav-meta-actions mt-0.5 flex flex-wrap items-center justify-end gap-2">
+            <Button type="button" onClick={close}>
+              {tr("关闭")}
+            </Button>
+            {choosing && !busy && (
+              <Button
+                type="button"
+                onClick={() => {
+                  setAttempted(false);
+                  setCutoff(undefined);
+                  setReload((n) => n + 1);
+                }}
+              >
+                {tr("刷新")}
+              </Button>
+            )}
+            {!choosing && fixedCutoff === undefined && error && (
+              <Button
+                type="button"
+                onClick={() => {
+                  setAttempted(false);
+                  setChoosing(true);
+                }}
+              >
+                {tr("选择历史轮")}
+              </Button>
+            )}
+            {(choosing || error) && (
+              <Button
+                type="button"
+                variant="primary"
+                data-testid="fork-submit"
+                disabled={busy || (choosing && cutoff === undefined)}
+                onClick={() => void submit(choosing ? cutoff : fixedCutoff)}
+              >
+                {attempted || pending(choosing ? cutoff : fixedCutoff)
+                  ? tr("重试同一次分叉")
+                  : tr("从此轮分叉")}
+              </Button>
+            )}
+          </footer>
+        </div>
+      </DialogContent>
     </Dialog>
   );
 }

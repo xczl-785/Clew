@@ -61,23 +61,26 @@ export function ConversationTitle({ title }: { title: string }) {
   return (
     <h1
       ref={heading}
-      className="conversation-title"
+      className="conversation-title relative m-0 min-w-0 max-w-[30em] flex-[0_1_auto] overflow-hidden text-base font-semibold leading-5 whitespace-nowrap text-workbench-text"
       title={title}
       aria-label={title}
     >
       <span
         ref={intrinsic}
-        className="conversation-title-intrinsic"
+        className="conversation-title-intrinsic invisible block w-max [font:inherit] tracking-[inherit] text-inherit text-clip"
         aria-hidden="true"
       >
         {title}
       </span>
-      <span className="conversation-title-label" aria-hidden="true">
+      <span
+        className="conversation-title-label absolute inset-0 [font:inherit] tracking-[inherit] text-inherit text-clip"
+        aria-hidden="true"
+      >
         {label}
       </span>
       <span
         ref={probe}
-        className="conversation-title-probe"
+        className="conversation-title-probe invisible absolute top-0 left-0 block w-max [font:inherit] tracking-[inherit] text-inherit text-clip"
         aria-hidden="true"
       />
     </h1>

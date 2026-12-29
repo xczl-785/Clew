@@ -8,6 +8,7 @@
 
 @theme inline {
   --color-*: initial;
+  --color-nav-selected: var(--ui-nav-selected);
   --color-canvas: var(--ui-canvas);
   --color-raised: var(--ui-raised);
   --color-rail: var(--ui-rail);
@@ -78,6 +79,9 @@
 @utility z-drawer {
   z-index: var(--ui-z-drawer);
 }
+@utility z-drawer-control {
+  z-index: var(--ui-z-drawer-control);
+}
 @utility z-dropdown {
   z-index: var(--ui-z-dropdown);
 }
@@ -96,3 +100,8 @@
 @utility ring-accent {
   --tw-ring-color: var(--ui-focus);
 }
+
+@custom-variant win-inline (&:where([data-cba-window-chrome="inline"] *));
+@custom-variant win-inset (&:where([data-cba-window-chrome="inset"] *));
+@custom-variant ui-scaled (&:where([data-desktop-ui-scaled] *));
+@custom-variant code-scaled (&:where([data-desktop-code-scaled] *));

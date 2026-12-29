@@ -72,7 +72,12 @@ export function Divider({
     !!expand && x < start.x && n > bounds()[1] + 12;
   return (
     <div
-      className={"splitter " + side}
+      className={
+        "splitter absolute z-sticky inset-y-0 w-[7px] cursor-col-resize touch-none select-none max-[750px]:hidden before:content-[''] before:block before:w-px before:h-full before:mx-auto hover:before:bg-focus focus-visible:before:bg-focus " +
+        (side === "nav"
+          ? "nav left-[calc(var(--navw)-3px)]"
+          : "review right-[calc(var(--revieww)-3px)]")
+      }
       role="separator"
       aria-label={side === "nav" ? "项目侧栏宽度" : "审阅面板宽度"}
       aria-orientation="vertical"

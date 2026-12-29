@@ -1,3 +1,7 @@
+import {
+  workbenchLayout,
+  windowRootLayout,
+} from "../../src/renderer/workbench-layout.ts";
 // Layout/DOM regression only; not a Windows native window simulation.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -6,7 +10,8 @@ import { build } from "esbuild";
 import { chromium } from "playwright-core";
 
 const bin = process.env.CLEW_CHROME_BIN;
-if (!bin) throw Error("Set CLEW_CHROME_BIN to an installed Chromium or Chrome.");
+if (!bin)
+  throw Error("Set CLEW_CHROME_BIN to an installed Chromium or Chrome.");
 const css = await readFile(
   new URL("../../dist/renderer/index.css", import.meta.url),
   "utf8",
@@ -19,6 +24,20 @@ const bundle = await build({
   write: false,
 });
 const js = bundle.outputFiles.find((f) => f.path.endsWith(".js")).text;
+// Pull migrated utility classes from the actual component; assertions below
+// still measure geometry, safe areas and interaction, not style text.
+async function productionClass(file, hook) {
+  const source = await readFile(
+    new URL(`../../src/renderer/${file}`, import.meta.url),
+    "utf8",
+  );
+  return source.match(new RegExp(`className="(${hook}[^"\\n]*)"`))?.[1] ?? hook;
+}
+const toggleClass = await productionClass("App.tsx", "sidebar-toggle");
+const panelClass = await productionClass(
+  "RightWorkspace.tsx",
+  "right-workspace ",
+);
 const browser = await chromium.launch({
   executablePath: bin,
   headless: true,
@@ -31,11 +50,11 @@ try {
   await page.route("**/*", (route) =>
     route.fulfill({
       contentType: "text/html",
-      body: `<div id="root"><div class="app nav-on" style="--userreview:250px">
-      <button class="sidebar-toggle ib">侧栏</button>
+      body: `<div id="root" class="${windowRootLayout}"><div class="${workbenchLayout} nav-on" style="--userreview:250px">
+      <button class="${toggleClass}">侧栏</button>
       <div class="splitter nav" role="separator"></div>
       <nav class="sidebar nav-workbench"><div class="nav-chrome">Clew</div></nav>
-      <main class="conversation"><div class="thread-head">
+      <main class="conversation win-inline:before:border-t-workbench-rule/50"><div class="thread-head">
         <div class="title-block"><span class="thread-title-icon">□</span><h1>当前会话</h1><span class="active-project">Project</span></div>
         <div class="thread-actions"><button class="ib">查找</button><button class="ib" aria-label="查看差异">◇</button><div class="thread-owner-actions"><button class="nav-thread-more ib">⋯</button></div></div>
       </div></main>
@@ -45,7 +64,7 @@ try {
         </div>
       </header></aside>
       <dialog><input aria-label="测试对话框"></dialog>
-      <dialog class="right-workspace" data-expanded="true">
+      <dialog class="${panelClass}" data-expanded="true">
         <header class="right-workspace-bar">
           <div class="right-workspace-breadcrumb"><h1>当前会话</h1><span>›</span></div>
           <div class="right-workspace-tablist"><div class="right-workspace-tab" data-selected="true"><button role="tab" aria-selected="true"><span>新标签页</span></button></div></div>

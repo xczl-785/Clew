@@ -137,11 +137,8 @@ try {
     .getByTestId("fork-dialog")
     .getByRole("button", { name: "选择历史轮", exact: true })
     .click();
-  await page
-    .getByTestId("fork-point")
-    .locator("option")
-    .nth(2)
-    .waitFor({ state: "attached" });
+  await page.getByTestId("fork-point").click();
+  await page.getByRole("option").nth(1).waitFor({ state: "attached" });
   const points = await page.evaluate(
     async ({ projectId, sourceId }) =>
       window.clew.forkChoices(projectId, sourceId),
@@ -150,7 +147,7 @@ try {
   assert(points.active);
   assert.equal(points.points.length, 2);
   const earliest = Math.min(...points.points.map((p) => p.sequence));
-  await page.getByTestId("fork-point").selectOption(String(earliest));
+  await page.locator(`[role="option"][data-sequence="${earliest}"]`).click();
   if (artifacts)
     await page.screenshot({
       path: path.join(artifacts, "fork-history-picker.png"),
@@ -313,45 +310,24 @@ try {
     .getByRole("button", { name: "选择历史轮", exact: true });
   await chooseHistory.focus();
   await page.keyboard.press("Enter");
-  await page
-    .getByTestId("fork-point")
-    .locator("option")
-    .nth(70)
-    .waitFor({ state: "attached" });
-  assert.equal(
-    await page.getByTestId("fork-point").locator("option").count(),
-    71,
-  );
-  assert.match(
-    await page.getByTestId("fork-point").locator("option").last().textContent(),
-    /^#1 ·/,
-  );
   await page.getByTestId("fork-point").focus();
-  assert(
-    await page
-      .getByTestId("fork-point")
-      .evaluate((el) => el === document.activeElement),
+  await page.keyboard.press("Enter");
+  await page.getByRole("option").nth(69).waitFor({ state: "attached" });
+  assert.equal(await page.getByRole("option").count(), 70);
+  const oldest = page.getByRole("option").last();
+  assert.match(await oldest.textContent(), /^#1 ·/);
+  const oldestSequence = await oldest.getAttribute("data-sequence");
+  // Radix owns keyboard navigation uniformly across desktop platforms.
+  await page.keyboard.press("End");
+  await page.waitForFunction(
+    (sequence) =>
+      document.activeElement?.getAttribute("data-sequence") === sequence,
+    oldestSequence,
   );
-  // Native select key maps are OS-owned; the inclusive oldest boundary is
-  // selected through Chromium's supported selectOption, not an invented End map.
-  await page
-    .getByTestId("fork-point")
-    .selectOption(
-      await page
-        .getByTestId("fork-point")
-        .locator("option")
-        .last()
-        .getAttribute("value"),
-    );
-  const selected = await page.getByTestId("fork-point").inputValue();
-  assert.equal(
-    selected,
-    await page
-      .getByTestId("fork-point")
-      .locator("option")
-      .last()
-      .getAttribute("value"),
-  );
+  await page.keyboard.press("Enter");
+  await page.getByRole("listbox").waitFor({ state: "detached" });
+  assert.match(await page.getByTestId("fork-point").innerText(), /^#1 ·/);
+  const selected = oldestSequence;
   const rect = await page
     .getByTestId("fork-dialog")
     .evaluate((el) => ({ width: el.clientWidth, scroll: el.scrollWidth }));

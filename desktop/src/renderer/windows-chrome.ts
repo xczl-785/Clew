@@ -1,5 +1,3 @@
-import "./windows-chrome.css";
-
 type Overlay = EventTarget & {
   visible: boolean;
   getTitlebarAreaRect(): Pick<DOMRectReadOnly, "x" | "y" | "width" | "height">;

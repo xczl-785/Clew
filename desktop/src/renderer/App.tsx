@@ -1,3 +1,5 @@
+import { workbenchLayout } from "./workbench-layout";
+import { IconButton } from "./ui";
 import { windowsPathSpelling } from "../path-spelling";
 import { canClaimPeerThread } from "./peer-thread-admission.ts";
 import { ForkDialog } from "./ConversationFork";
@@ -1523,7 +1525,12 @@ export function App() {
         return;
       if (settingsRoute) {
         // Modal editors and the rename dialog own Escape before this route.
-        if (document.querySelector("dialog:modal")) return;
+        if (
+          document.querySelector(
+            'dialog:modal, [data-ui="dialog-content"][data-state="open"]',
+          )
+        )
+          return;
         if (e.key === "Escape") {
           e.preventDefault();
           closeSettings();
@@ -3643,7 +3650,11 @@ export function App() {
   };
   if (!hydrated)
     return (
-      <main className="hydrating" aria-busy="true" role="status">
+      <main
+        className="hydrating flex h-full w-full items-center justify-center gap-2 text-muted"
+        aria-busy="true"
+        role="status"
+      >
         <Mark />
         {tr("正在打开本地工作区…")}
       </main>
@@ -3699,7 +3710,7 @@ export function App() {
   const workbench = (
     <div
       className={
-        "app" +
+        workbenchLayout +
         (nav ? " nav-on" : "") +
         (rightOpen && !rightModal && !rightExpanded ? " review-on" : "")
       }
@@ -3711,16 +3722,16 @@ export function App() {
       data-right-overlay={rightOpen && rightModal ? "true" : undefined}
       data-right-expanded={rightExpanded ? "true" : undefined}
     >
-      <button
+      <IconButton
         ref={sidebarToggle}
-        className="sidebar-toggle ib"
+        className="sidebar-toggle ib absolute z-drawer-control left-2 top-[9px] size-[30px] text-workbench-icon max-[750px]:[.review-on:not(.nav-on)_&]:top-[3px] win-inline:top-[calc((var(--cba-caption-strip)+30px)/-2)] win-inline:[app-region:no-drag]"
         title={tr("切换侧栏")}
         aria-label={tr("切换侧栏")}
         aria-expanded={nav}
         onClick={() => openNav((x) => !x)}
       >
         <Icon n="side" />
-      </button>
+      </IconButton>
       {nav && (
         <Divider
           side="nav"
@@ -3739,7 +3750,7 @@ export function App() {
       {nav && (
         <>
           <button
-            className="nav-backdrop"
+            className="nav-backdrop hidden max-[750px]:block absolute inset-0 z-sticky rounded-none bg-scrim"
             aria-label={tr("关闭侧栏")}
             tabIndex={-1}
             onClick={() => openNav(false)}
@@ -4381,9 +4392,9 @@ export function App() {
       {((archiveFailure && !inlineArchiveFailure) || catalogNotice) && (
         <div
           className={
-            "toast catalog-feedback" +
+            "toast catalog-feedback top-[62px] bottom-auto pointer-events-none [&>button]:pointer-events-auto" +
             (catalogNoticeVisible && catalogNotice?.lifetime === "transient"
-              ? " catalog-success"
+              ? " catalog-success text-primary border-subtle"
               : "")
           }
           role={
@@ -4537,8 +4548,8 @@ export function App() {
         }))
     : [];
   return (
-    <>
-      <div className="workbench-root">{workbench}</div>
+    <div className="contents ui-scaled:[&_.transcript_.rich]:text-[length:var(--desktop-ui-font)] ui-scaled:[&_.transcript_.rich]:leading-[1.55] ui-scaled:[&_.composer_textarea]:text-[length:var(--desktop-ui-font)] ui-scaled:[&_.composer_textarea]:leading-[1.55] ui-scaled:[&_.cba-settings-card_p]:text-[length:var(--desktop-ui-font)] ui-scaled:[&_.cba-settings-card_label]:text-[length:var(--desktop-ui-font)] ui-scaled:[&_.cba-settings-facts]:text-[length:var(--desktop-ui-font)] ui-scaled:[&_.rich_:is(h1,h2,h3,h4)]:text-[length:calc(var(--desktop-ui-font)+2px)] ui-scaled:[&_.rich_:is(h1,h2,h3,h4)]:leading-[1.45] code-scaled:[&_.rich_:is(code,pre)]:text-[length:var(--desktop-code-font)] code-scaled:[&_.approval_pre]:text-[length:var(--desktop-code-font)] code-scaled:[&_.review-code]:text-[length:var(--desktop-code-font)] code-scaled:[&_.patch-code]:text-[length:var(--desktop-code-font)]">
+      <div className="workbench-root h-full min-h-0">{workbench}</div>
       {settingsRoute && (
         <SettingsPane
           browserActivity={
@@ -4796,6 +4807,6 @@ export function App() {
           close={() => dialog("")}
         />
       )}
-    </>
+    </div>
   );
 }

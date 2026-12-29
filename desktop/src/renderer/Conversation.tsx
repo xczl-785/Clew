@@ -827,7 +827,7 @@ export function Conversation({
   return (
     <main
       className={
-        "conversation" +
+        "conversation win-inline:before:border-t-workbench-rule/50" +
         (empty ? " fresh" : "") +
         (!project ? " no-project" : "")
       }
@@ -1252,7 +1252,7 @@ export function Conversation({
               <div className="composer-context">
                 {archiveFailure && (
                   <div
-                    className="inline-error scoped-archive-feedback"
+                    className="inline-error scoped-archive-feedback flex items-center gap-1.5 [&>span]:flex-1 [&>span]:min-w-0 [&_.ib]:size-6"
                     role="alert"
                     data-testid="archive-lock-conflict"
                   >
@@ -1266,7 +1266,7 @@ export function Conversation({
                 )}
                 {lockedHistory && (
                   <div
-                    className="read-badge archived-badge"
+                    className="read-badge archived-badge border-l-2 border-control [&_span]:leading-[1.4]"
                     data-testid="archived-readonly"
                     role="status"
                   >
@@ -1599,7 +1599,7 @@ export function Conversation({
                       )}
                     </p>
                   )}
-                  <span className="desktop-sr-only" id="compose-hint">
+                  <span className="desktop-sr-only sr-only" id="compose-hint">
                     {sendHint}
                   </span>
                   <textarea
