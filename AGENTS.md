@@ -42,6 +42,7 @@ Clew是面向任意本地代码库、长期用于个人本地日常开发的通�
 
 ## 文档维护
 
+- 任务或阶段交付、用户验收、延期项解决、方案替换或暂停时，按 [clew-docs-closeout](.agents/skills/clew-docs-closeout/SKILL.md) 收口本次文档。仅登记计划时直接更新计划清单。
 - 各能力的入口、专属规则和回归范围由根目录 `capabilities/` 维护。多项能力共同遵守的约束只在 `docs/contracts/` 定义，各能力引用对应章节。
 - 项目目标、架构、计划、进度、延期与历史材料按[文档导航](docs/README.md)归位。
 - 不在 `AGENTS.md`、`README.md` 和稳定契约中复制当前进度；统一链接到唯一事实来源。
