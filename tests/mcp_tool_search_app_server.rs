@@ -294,6 +294,15 @@ async fn production_stdio_direct_and_deferred_catalogs() {
 
 #[tokio::test]
 async fn cold_resume_restores_unchanged_loaded_mcp_tools_and_skips_revoked_or_drifted() {
+    changed_catalog_between_turns(true).await;
+}
+
+#[tokio::test]
+async fn live_turn_retires_revoked_tools_and_can_search_updated_definitions_again() {
+    changed_catalog_between_turns(false).await;
+}
+
+async fn changed_catalog_between_turns(cold_resume: bool) {
     use std::sync::atomic::AtomicBool;
 
     const KEEP: &str = "mcp__fixture__keep_me";
@@ -456,6 +465,15 @@ async fn cold_resume_restores_unchanged_loaded_mcp_tools_and_skips_revoked_or_dr
                         last_tool_msg.contains("error"),
                         "drifted tool must fail: {last_tool_msg}"
                     );
+                    Some(("tool_search", json!({"query": DRIFT, "limit": 1})))
+                }
+                4 => {
+                    let result = messages.iter().rev().find(|m| m["role"] == "tool").unwrap();
+                    assert!(
+                        result["content"].as_str().unwrap().contains("loaded"),
+                        "{result}"
+                    );
+                    assert!(body_text.contains("Drifted description after server update"));
                     None
                 }
                 _ => panic!("unexpected turn 2 step {step}"),
@@ -526,7 +544,7 @@ async fn cold_resume_restores_unchanged_loaded_mcp_tools_and_skips_revoked_or_dr
         Client::spawn(proc, 256).unwrap()
     };
 
-    // Session 1: search & load keep_me, revoke_me, drift_me; then close cleanly.
+    // Search and load keep_me, revoke_me and drift_me.
     let mut client1 = spawn_client(None);
     timeout(Duration::from_secs(15), async {
         client1
@@ -550,7 +568,6 @@ async fn cold_resume_restores_unchanged_loaded_mcp_tools_and_skips_revoked_or_dr
                 break;
             }
         }
-        client1.close().await.unwrap();
     })
     .await
     .unwrap();
@@ -568,17 +585,29 @@ async fn cold_resume_restores_unchanged_loaded_mcp_tools_and_skips_revoked_or_dr
         .expect("persisted thread jsonl");
 
     // Mutate config (revoke revoke_me) and MCP server (drift drift_me schema/description)
-    // before cold-resuming in a brand new app-server process.
+    // before either reusing the active session or resuming in a new process.
+    let client2 = if cold_resume {
+        client1.close().await.unwrap();
+        None
+    } else {
+        Some(client1)
+    };
     write_config(vec!["revoke_me"]);
     drifted.store(true, Ordering::SeqCst);
     phase.store(2, Ordering::SeqCst);
 
-    let mut client2 = spawn_client(Some(&thread_id));
     timeout(Duration::from_secs(15), async {
-        client2
-            .request(Command::Hello { version: VERSION })
-            .await
-            .unwrap();
+        let mut client2 = match client2 {
+            Some(client) => client,
+            None => {
+                let client = spawn_client(Some(&thread_id));
+                client
+                    .request(Command::Hello { version: VERSION })
+                    .await
+                    .unwrap();
+                client
+            }
+        };
         client2
             .request(Command::Start {
                 desktop_user: false,
@@ -602,7 +631,7 @@ async fn cold_resume_restores_unchanged_loaded_mcp_tools_and_skips_revoked_or_dr
     .unwrap();
 
     assert_eq!(turn1_step.load(Ordering::SeqCst), 4);
-    assert_eq!(turn2_step.load(Ordering::SeqCst), 4);
+    assert_eq!(turn2_step.load(Ordering::SeqCst), 5);
     let calls: Vec<_> = mcp_server
         .requests()
         .into_iter()

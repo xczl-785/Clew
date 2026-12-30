@@ -25,6 +25,7 @@ pub struct SkillDiagnostic {
 #[derive(Debug, Clone)]
 pub struct SkillCatalog {
     pub(super) discovery_stamp: Option<(u64, u64)>,
+    pub(super) observed_disabled: Option<Vec<PathBuf>>,
     entries: Vec<SkillEntry>,
     diagnostics: Vec<SkillDiagnostic>,
     complete: bool,
@@ -43,6 +44,7 @@ impl SkillCatalog {
         check_cancel(cancellation)?;
         let mut catalog = Self {
             discovery_stamp: None,
+            observed_disabled: None,
             entries: Vec::new(),
             diagnostics: Vec::new(),
             complete: true,
@@ -384,6 +386,13 @@ pub(super) fn check_access(entry: &SkillEntry, access: SkillAccess) -> Result<()
         Err(SkillError::Disabled)
     } else if access == SkillAccess::Implicit && !entry.package.allow_implicit_invocation {
         Err(SkillError::ExplicitOnly)
+    } else if entry.source == SkillSource::Plugin
+        && crate::plugins::skill_identity(&entry.package.root).is_some()
+        && !crate::plugins::skill_enabled(&entry.package.root)
+    {
+        // Like external snapshots, an installed built-in may have been turned
+        // off since discovery, before its filesystem notification arrives.
+        Err(SkillError::SelectionChanged)
     } else {
         package::ensure_current_external(&entry.package.root)
     }

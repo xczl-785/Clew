@@ -332,30 +332,13 @@ impl SessionFactory {
         let Some(environment) = &self.skill_environment else {
             return Ok(None);
         };
-        let current = match std::fs::read_to_string(&environment.config_path) {
-            Ok(text) => AppConfig::parse_text(&text)?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                self.startup_settings.clone()
-            }
-            Err(_) => return Err(messages::skills_config_unavailable().into()),
-        };
-        let settings = current.skills();
-        let roots = clew::skills::discover_roots(
-            &self.repository,
-            &environment.discovery_directory,
-            &environment.home,
-            &environment.application,
-            &settings.extra_roots,
-        )
-        .map_err(|error| Text::from(messages::skills_error(error.to_string())))?;
-        clew::skills::SkillsSession::new(roots, settings.disabled.clone(), Default::default())
-            .inspect(|session| {
-                if let Err(error) = session.start_watching() {
-                    tracing::warn!(event = "skills_watcher_unavailable", reason = %error);
-                }
-            })
+        environment
+            .session_at(
+                &self.repository,
+                &environment.discovery_directory,
+                &self.startup_settings,
+            )
             .map(Some)
-            .map_err(|error| messages::skills_error(error.to_string()).into())
     }
 
     pub fn tool_runtime(&self) -> ToolExecutionRuntime {

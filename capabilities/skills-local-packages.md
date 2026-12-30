@@ -62,6 +62,8 @@ TUI 和 Desktop 共享目录来源。界面可显示上次完整扫描的结果�
 
 同一 `SkillsSession` 的 `refresh` 一次只在 ToolExecutionRuntime 中运行一个发现任务；并发请求合并等待，取消或丢弃等待者后，实际worker及其刷新许可仍由执行域持有至退出。每个新Turn完整核对来源以补偿静默丢事件；普通Step只在有失效意图时刷新，Steer及压缩准备沿安全边界核对。普通模型请求重试冻结已有请求，不再扫描或注入新目录。
 
+应用中的根会话、受管子会话和空白工作区在发现时重读已保存的禁用列表，目录及对应策略一起接纳。读取失败沿用上次策略，迟到的扫描不得覆盖本会话刚保存的选择。安装或更新插件后，下一普通回合按当前包身份发现技能，禁用的技能不会因换版本而自动开启。内置插件停用后，旧目录里的技能即使还未刷新也不能再读。参见 `src/model_runtime/tests.rs` 的 `existing_parent_and_child_follow_installed_plugin_skills_and_saved_choices`。
+
 所属 Thread 的普通 Exclusive 占用或显式 Worker 容量不足时，刷新返回 Deferred 并保留意图；已交付的续接命令不是 Exclusive 占用。不能依据稍后的执行域快照猜测拒绝原因，也不能绕过保护或每 tick 循环提交失败任务。协调续接可以暂用保留视图，显式包加载和资源读取仍受原Worker与权限校验。
 
 监控是应用装配的显式能力，纯库创建SkillsSession不自动启动。应用 SkillEnvironment/SessionFactory 为普通、恢复及子方来源通过 `skills/watch.rs` 启用 notify 8.2.1 原生监控；事件在约200ms窗口内合并，只标记发现失效，不在回调读包、安装目录、写History或启动Turn。观察来源根、已发现包入口及相关父层；缺失路径观察最近存在祖先，目录创建、删除和链接替换后调整观察布局。need_rescan及监控错误触发完整核对；监控启动失败记诊断，不把已经成功扫描的目录降为失效，仍保留每Turn核对和手动刷新。退出通过弱回调和关闭标志收回观察线程；不承诺任意文件系统实时无遗漏。

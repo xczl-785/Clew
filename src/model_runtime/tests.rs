@@ -988,6 +988,90 @@ fn system_skills_share_cli_tui_desktop_factory_and_survive_reopen_and_child_crea
 }
 
 #[test]
+fn existing_parent_and_child_follow_installed_plugin_skills_and_saved_choices() {
+    use clew::approvals::{ApprovalBroker, ApprovalMode};
+    use clew::subagent_context::{ForkHistory, SubagentOrigin};
+    use clew::{TurnCancellation, local_data_root::LocalDataRoot, skills::SkillsSession};
+
+    let f = Fixture::new();
+    let app = LocalDataRoot::new(f.root.join("app"));
+    let factory = f.factory.clone().with_skill_environment(SkillEnvironment {
+        application: app.clone(),
+        home: f.root.join("home"),
+        discovery_directory: f.factory.repository.root().to_owned(),
+        config_path: app.config_path(),
+    });
+    let snapshot = ModelSnapshot::prepare(f.model.clone()).unwrap();
+    let parent = factory
+        .assemble(f.catalog.create("plugin-parent").unwrap(), &snapshot)
+        .unwrap();
+    let child = factory
+        .with_parent_permissions(parent.permissions.clone())
+        .with_parent_approval_broker(Some(ApprovalBroker::new(ApprovalMode::Ask, 8)))
+        .prepare_subagent(
+            &f.catalog,
+            SessionIdentity::new("plugin-child", "first").unwrap(),
+            &snapshot,
+            SubagentOrigin::from_history("plugin-parent", "reader", ForkHistory::None, &[])
+                .unwrap(),
+        )
+        .unwrap();
+    let sessions = [
+        parent.agent.skills_session().unwrap(),
+        child.agent.skills_session().unwrap(),
+    ];
+    let token = TurnCancellation::new();
+    let plugin = clew::plugins::by_id("context7").unwrap();
+    let check = |session: &SkillsSession, visible: bool| {
+        session.install_catalog(session.discover(&token).unwrap());
+        assert_eq!(
+            session.render_catalog().unwrap().contains(plugin.skill),
+            visible
+        );
+    };
+    for session in &sessions {
+        check(session, false);
+    }
+    for (file, bytes) in plugin.package() {
+        let path = plugin.directory(&app).join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    let skill = plugin
+        .skill_root(&app)
+        .join("SKILL.md")
+        .canonicalize()
+        .unwrap();
+    let save = |enabled, disabled: &[PathBuf]| {
+        let config = serde_json::json!({
+            "plugins":{"installed":{"context7":{"enabled":enabled}}},
+            "skills":{"disabled":disabled}
+        });
+        fs::write(app.config_path(), config.to_string()).unwrap();
+    };
+    for muted in [false, true, false] {
+        save(
+            true,
+            if muted {
+                std::slice::from_ref(&skill)
+            } else {
+                &[]
+            },
+        );
+        for session in &sessions {
+            check(session, !muted);
+            assert_eq!(session.read_main(&skill, &token).is_ok(), !muted);
+        }
+    }
+    save(false, &[]);
+    for session in &sessions {
+        // No new discovery or file notification is needed to reject the old identity.
+        assert!(session.read_main(&skill, &token).is_err());
+        check(session, false);
+    }
+}
+
+#[test]
 fn skills_new_thread_saves_discovery_directory_and_reopen_ignores_new_cwd() {
     let mut fixture = Fixture::new();
     fs::create_dir_all(fixture.root.join("repo/module")).unwrap();

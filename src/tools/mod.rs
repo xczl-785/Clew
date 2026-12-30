@@ -1181,8 +1181,20 @@ impl ToolExecutor for ToolRegistry {
         };
         let mcp = mcp.clone();
         if let Some(source) = self.mcp_source.clone() {
+            let registry = self.clone();
             return Some(Box::pin(async move {
                 mcp.reload(&source, &broker, version, &cancellation).await;
+                // The prior Turn's search results belong to the old catalog.
+                // Keep matching declarations, freeing changed names for a new
+                // search. Small catalogs return to direct publication.
+                let mut loaded = registry.mcp_search_loaded.lock().unwrap();
+                if !loaded.is_empty() {
+                    let current = registry.eligible_mcp_search_catalog();
+                    loaded.retain(|spec| {
+                        current.len() > mcp_search::DIRECT_THRESHOLD
+                            && current.iter().any(|tool| tool.specification() == spec)
+                    });
+                }
             }));
         }
         Some(Box::pin(async move {

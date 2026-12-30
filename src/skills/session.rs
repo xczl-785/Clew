@@ -64,6 +64,7 @@ pub struct PreparedSkills {
 #[derive(Clone)]
 pub struct SkillsSession {
     state: Arc<RwLock<State>>,
+    disabled_source: Option<Arc<dyn Fn() -> Option<Vec<PathBuf>> + Send + Sync>>,
     refresh_gate: Arc<tokio::sync::Mutex<()>>,
     watcher: Arc<Mutex<WatchState>>,
 }
@@ -123,6 +124,7 @@ impl SkillsSession {
     ) -> Result<Self, SkillError> {
         limits.validate()?;
         Ok(Self {
+            disabled_source: None,
             refresh_gate: Arc::new(tokio::sync::Mutex::new(())),
             watcher: Arc::new(Mutex::new(WatchState::default())),
             state: Arc::new(RwLock::new(State {
@@ -140,10 +142,26 @@ impl SkillsSession {
             })),
         })
     }
+    /// Application sessions follow saved choices across windows. An unreadable
+    /// source retains the last policy rather than implicitly enabling every Skill.
+    pub fn with_disabled_source(
+        mut self,
+        source: impl Fn() -> Option<Vec<PathBuf>> + Send + Sync + 'static,
+    ) -> Self {
+        self.disabled_source = Some(Arc::new(source));
+        self
+    }
+
     pub fn discover(&self, cancellation: &TurnCancellation) -> Result<SkillCatalog, SkillError> {
         let state = self.state.read().expect("skills state poisoned").clone();
-        let mut catalog =
-            SkillCatalog::discover(&state.roots, &state.disabled, state.limits, cancellation)?;
+        let disabled = self.disabled_source.as_ref().and_then(|read| read());
+        let mut catalog = SkillCatalog::discover(
+            &state.roots,
+            disabled.as_deref().unwrap_or(&state.disabled),
+            state.limits,
+            cancellation,
+        )?;
+        catalog.observed_disabled = disabled;
         catalog.discovery_stamp = Some((state.instance, state.revision));
         Ok(catalog)
     }
@@ -151,12 +169,15 @@ impl SkillsSession {
     pub fn install_catalog(&self, catalog: SkillCatalog) {
         self.install(catalog);
     }
-    fn install(&self, catalog: SkillCatalog) -> SkillRefreshOutcome {
+    fn install(&self, mut catalog: SkillCatalog) -> SkillRefreshOutcome {
         let mut state = self.state.write().expect("skills state poisoned");
         if catalog.discovery_stamp != Some((state.instance, state.revision)) {
             return SkillRefreshOutcome::Superseded;
         }
         let before = render_catalog_view(&state).ok();
+        if let Some(disabled) = catalog.observed_disabled.take() {
+            state.disabled = disabled;
+        }
         let complete = catalog.is_complete();
         if complete {
             state.last_complete_catalog = Some(catalog.clone());
@@ -351,6 +372,7 @@ impl SkillsSession {
         state.refresh_requested = true;
         Self {
             state: Arc::new(RwLock::new(state)),
+            disabled_source: self.disabled_source.clone(),
             refresh_gate: Arc::new(tokio::sync::Mutex::new(())),
             watcher: Arc::new(Mutex::new(WatchState::default())),
         }
