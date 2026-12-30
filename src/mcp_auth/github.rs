@@ -13,7 +13,7 @@ pub(crate) fn is_github_device(reference: &str) -> bool {
 enum Step {
     Ready(OAuthAccess),
     Busy,
-    Refresh(String, AuthorizationLock),
+    Refresh(Tokens, AuthorizationLock),
 }
 
 #[derive(Clone)]
@@ -21,6 +21,10 @@ struct Device {
     reference: String,
     key: String,
     id: &'static str,
+}
+
+fn can_refresh(tokens: &Tokens, now: u64) -> bool {
+    tokens.refresh_token.is_some() && tokens.refresh_token_expires_at.is_some_and(|t| t > now)
 }
 
 impl McpAuthVault {
@@ -107,12 +111,13 @@ impl McpAuthVault {
         reference: &str,
     ) -> Result<bool, OAuthError> {
         let device = self.device(id, endpoint, reference)?;
-        if matches!(self.refresh_flight(id)?, RefreshFlight::Active) {
-            return Ok(false);
-        }
-        Ok(self
-            .read_device(&device)?
-            .is_none_or(|(client, _)| Some(client.as_str()) != github_device::client_id()))
+        let flight = self.refresh_flight(id)?;
+        let Some((client, tokens)) = self.read_device(&device)? else {
+            return Ok(!matches!(flight, RefreshFlight::Active));
+        };
+        let now = time_now();
+        Ok(Some(client.as_str()) != github_device::client_id()
+            || (tokens.expires_at.is_some_and(|t| t <= now) && !can_refresh(&tokens, now)))
     }
 
     pub(super) fn reject_device(
@@ -126,10 +131,15 @@ impl McpAuthVault {
         let _state = self.state_lock(id)?;
         self.check_device(&device)?;
         // An earlier request may receive a 401 after rotation under the same reference.
-        if let Some((_, tokens)) = self.read_device(&device)?
+        if let Some((client, mut tokens)) = self.read_device(&device)?
             && sent.matches_token(&tokens.access_token)
         {
-            self.storage.clear(&device.key)?;
+            if can_refresh(&tokens, time_now()) {
+                tokens.expires_at = Some(0);
+                self.store_device(&device, &client, &tokens)?;
+            } else {
+                self.storage.clear(&device.key)?;
+            }
         }
         Ok(())
     }
@@ -152,7 +162,11 @@ impl McpAuthVault {
             return Err(OAuthError::BindingChanged);
         }
         let now = time_now();
-        let margin = if refresh { RENEW_EARLY } else { 0 };
+        let margin = if refresh && can_refresh(&tokens, now) {
+            RENEW_EARLY
+        } else {
+            0
+        };
         if tokens
             .expires_at
             .is_none_or(|expires| expires > now + margin)
@@ -162,14 +176,51 @@ impl McpAuthVault {
         if !refresh {
             return Err(OAuthError::Required);
         }
-        // Retire the rotating pair before transmission. A lost response or a
-        // cancelled operation must never replay the old refresh token.
-        self.storage.clear(&device.key)?;
-        let refresh_token = tokens
-            .refresh_token
-            .filter(|_| tokens.refresh_token_expires_at.is_some_and(|end| end > now))
-            .ok_or(OAuthError::RefreshRejected)?;
-        Ok(Step::Refresh(refresh_token, flight))
+        if !can_refresh(&tokens, now) {
+            return Err(OAuthError::RefreshRejected);
+        }
+        Ok(Step::Refresh(tokens, flight))
+    }
+
+    fn claim_device(&self, device: &Device, client: &str, old: &Tokens) -> Result<(), OAuthError> {
+        let _state = self.state_lock(device.id)?;
+        self.check_device(device)?;
+        let (saved, current) = self.read_device(device)?.ok_or(OAuthError::Required)?;
+        if saved != client || current != *old {
+            return Err(OAuthError::BindingChanged);
+        }
+        // The unique device reference and exclusive flight identify this claim.
+        // Logout deletes the entire record, including this token-free marker.
+        self.storage.put(&device.key, b"null")
+    }
+
+    fn settle_device(
+        &self,
+        device: &Device,
+        client: &str,
+        old: Tokens,
+        update: Result<Tokens, OAuthError>,
+    ) -> Result<Option<OAuthAccess>, OAuthError> {
+        let _state = self.state_lock(device.id)?;
+        self.check_device(device)?;
+        if self.storage.get(&device.key)?.as_deref() != Some(b"null") {
+            return Err(OAuthError::BindingChanged);
+        }
+        match update {
+            Ok(tokens) => self.store_device(device, client, &tokens).map(Some),
+            Err(e @ (OAuthError::RefreshRejected | OAuthError::RefreshUnconfirmed)) => {
+                self.storage.clear(&device.key)?;
+                Err(e)
+            }
+            Err(e) => {
+                let access = self.store_device(device, client, &old)?;
+                if old.expires_at.is_some_and(|end| end > time_now()) {
+                    Ok(Some(access))
+                } else {
+                    Err(e)
+                }
+            }
+        }
     }
 
     /// Use only the current, exact built-in GitHub device grant. Package intake
@@ -249,19 +300,23 @@ impl McpAuthVault {
                     _ = tokio::time::sleep_until(deadline) => return Err(OAuthError::Timeout),
                     _ = tokio::time::sleep(Duration::from_millis(40)) => {}
                 },
-                Step::Refresh(token, flight) => {
-                    let tokens = github_device::refresh(client, &token)
-                        .await
-                        .map_err(|error| match error {
-                            "github_refresh_invalid" => OAuthError::RefreshRejected,
-                            _ => OAuthError::RefreshUnconfirmed,
-                        })?;
+                Step::Refresh(old, flight) => {
                     let db = self.clone();
-                    return blocking(move || {
-                        let _flight = flight;
-                        let _state = db.state_lock(device.id)?;
-                        db.check_device(&device)?;
-                        db.store_device(&device, client, &tokens).map(Some)
+                    return owned_refresh(async move {
+                        let vault = db.clone();
+                        let key = device.clone();
+                        let old = blocking(move || {
+                            vault.claim_device(&key, client, &old)?;
+                            Ok(old)
+                        })
+                        .await?;
+                        let token = old.refresh_token.as_deref().ok_or(OAuthError::Required)?;
+                        let update = github_device::refresh(client, token).await;
+                        blocking(move || {
+                            let _flight = flight;
+                            db.settle_device(&device, client, old, update)
+                        })
+                        .await
                     })
                     .await;
                 }
@@ -370,18 +425,21 @@ mod tests {
         let Step::Refresh(token, flight) = db.device_step(&key, "client", true).unwrap() else {
             panic!("expected rotation");
         };
-        assert_eq!(token, "synthetic-refresh");
+        assert_eq!(token.refresh_token.as_deref(), Some("synthetic-refresh"));
+        db.claim_device(&key, "client", &token).unwrap();
         assert!(db.read_device(&key).unwrap().is_none());
         assert!(matches!(
             db.device_step(&key, "client", true),
             Ok(Step::Busy)
         ));
         let new = db
-            .store_device(
+            .settle_device(
                 &key,
                 "client",
-                &fixture_tokens("synthetic-new", time_now() + 200),
+                token,
+                Ok(fixture_tokens("synthetic-new", time_now() + 200)),
             )
+            .unwrap()
             .unwrap();
         drop(flight);
         db.reject_device(id, &row.url, reference, &old).unwrap();
@@ -390,11 +448,63 @@ mod tests {
         };
         assert!(current.matches_token("synthetic-new"));
         db.reject_device(id, &row.url, reference, &new).unwrap();
-        assert!(matches!(
-            db.device_step(&key, "client", true),
-            Err(OAuthError::Required)
-        ));
-        assert!(db.bearer_rejected(id, &row.url, reference));
+        let Step::Refresh(next, _flight) = db.device_step(&key, "client", true).unwrap() else {
+            panic!("401 must retain the valid refresh token");
+        };
+        assert_eq!(next.refresh_token.as_deref(), Some("synthetic-refresh"));
+        assert_eq!(next.expires_at, Some(0));
+    }
+
+    #[test]
+    fn device_renewal_restores_only_unsent_requests_and_never_revives_logout() {
+        let f = super::super::tests::Fixture::new();
+        let db = &f.vault;
+        let id = "clew_github";
+        let reference = "mcp-bearer-github-device-rotation";
+        let (row, _) = super::super::tests::managed_fixture_server(
+            &f,
+            id,
+            McpTransport::BearerHttp(reference.into()),
+        );
+        let key = db.device(id, &row.url, reference).unwrap();
+        let client = github_device::client_id().unwrap_or("client");
+        for error in [
+            OAuthError::NetworkDns,
+            OAuthError::NetworkProxy,
+            OAuthError::RefreshRejected,
+            OAuthError::RefreshUnconfirmed,
+        ] {
+            db.store_device(&key, client, &fixture_tokens("old", 0))
+                .unwrap();
+            let Step::Refresh(old, _guard) = db.device_step(&key, client, true).unwrap() else {
+                panic!()
+            };
+            db.claim_device(&key, client, &old).unwrap();
+            assert_eq!(
+                db.settle_device(&key, client, old, Err(error)).err(),
+                Some(error)
+            );
+            let eligible = matches!(error, OAuthError::NetworkDns | OAuthError::NetworkProxy);
+            assert_eq!(db.read_device(&key).unwrap().is_some(), eligible);
+        }
+        db.store_device(&key, client, &fixture_tokens("old", 0))
+            .unwrap();
+        let Step::Refresh(old, _guard) = db.device_step(&key, client, true).unwrap() else {
+            panic!()
+        };
+        db.claim_device(&key, client, &old).unwrap();
+        db.clear_device(id, &row.url, reference).unwrap();
+        assert_eq!(
+            db.settle_device(
+                &key,
+                client,
+                old,
+                Ok(fixture_tokens("new", time_now() + 600))
+            )
+            .err(),
+            Some(OAuthError::BindingChanged)
+        );
+        assert!(db.read_device(&key).unwrap().is_none());
     }
 
     #[test]

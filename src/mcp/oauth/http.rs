@@ -154,6 +154,17 @@ impl Http {
         headers: reqwest::header::HeaderMap,
         body: Vec<u8>,
     ) -> Result<Response, OAuthError> {
+        self.send_inner(method, url, headers, body, false).await
+    }
+
+    pub(super) async fn send_inner(
+        &self,
+        method: Method,
+        url: &Url,
+        headers: reqwest::header::HeaderMap,
+        body: Vec<u8>,
+        rotating: bool,
+    ) -> Result<Response, OAuthError> {
         // Validate immediately before sending, even for deserialized stores.
         self.endpoint(url.as_str())?;
         if body.len() > MAX_REQUEST {
@@ -169,9 +180,19 @@ impl Http {
             .send(request)
             .with_subscriber(quiet())
             .await
-            .map_err(http_failure)?;
+            .map_err(|error| {
+                if rotating {
+                    rotation_failure(error)
+                } else {
+                    http_failure(error)
+                }
+            })?;
         if response.status().is_redirection() {
-            return Err(OAuthError::PolicyDenied);
+            return Err(if rotating {
+                OAuthError::RefreshUnconfirmed
+            } else {
+                OAuthError::PolicyDenied
+            });
         }
         Ok(response)
     }
@@ -179,17 +200,39 @@ impl Http {
     pub(super) async fn oauth2(
         &self,
         request: oauth2::HttpRequest,
+        rotating: bool,
     ) -> Result<oauth2::HttpResponse, OAuthError> {
         let (parts, body) = request.into_parts();
         let url = self.endpoint(&parts.uri.to_string())?;
-        let response = self.send(parts.method, &url, parts.headers, body).await?;
+        let response = self
+            .send_inner(parts.method, &url, parts.headers, body, rotating)
+            .await?;
         let mut reply = oauth2::http::Response::builder().status(response.status());
         if let Some(content_type) = response.headers().get(reqwest::header::CONTENT_TYPE) {
             reply = reply.header(reqwest::header::CONTENT_TYPE, content_type);
         }
+        let failed = if rotating {
+            OAuthError::RefreshUnconfirmed
+        } else {
+            OAuthError::DiscoveryUnavailable
+        };
         reply
-            .body(bytes(response).await?)
-            .map_err(|_| OAuthError::DiscoveryUnavailable)
+            .body(bytes(response).await.map_err(|_| failed)?)
+            .map_err(|_| failed)
+    }
+}
+
+// Only connector failures prove that no grant reached the token endpoint.
+// A proxy error after CONNECT, like a truncated response, is ambiguous.
+fn rotation_failure(error: Failure) -> OAuthError {
+    match error {
+        Failure::Dns
+        | Failure::NonPublic
+        | Failure::UnsupportedProxy
+        | Failure::Proxy
+        | Failure::Connect
+        | Failure::ConnectTimeout => http_failure(error),
+        _ => OAuthError::RefreshUnconfirmed,
     }
 }
 
@@ -197,9 +240,11 @@ fn http_failure(error: Failure) -> OAuthError {
     match error {
         Failure::Dns => OAuthError::NetworkDns,
         Failure::NonPublic => OAuthError::NetworkPublicDns,
-        Failure::Proxy | Failure::UnsupportedProxy => OAuthError::NetworkProxy,
-        Failure::Timeout => OAuthError::Timeout,
-        Failure::Unavailable => OAuthError::DiscoveryUnavailable,
+        Failure::Proxy | Failure::ProxyResponse | Failure::UnsupportedProxy => {
+            OAuthError::NetworkProxy
+        }
+        Failure::Timeout | Failure::ConnectTimeout => OAuthError::Timeout,
+        Failure::Connect | Failure::Unavailable => OAuthError::DiscoveryUnavailable,
     }
 }
 
@@ -394,6 +439,27 @@ impl Resolve for PublicResolver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_proven_pre_dispatch_failures_allow_rotation_retry() {
+        for failure in [
+            Failure::Timeout,
+            Failure::Unavailable,
+            Failure::ProxyResponse,
+        ] {
+            assert_eq!(rotation_failure(failure), OAuthError::RefreshUnconfirmed);
+        }
+        for failure in [
+            Failure::Dns,
+            Failure::NonPublic,
+            Failure::Connect,
+            Failure::ConnectTimeout,
+            Failure::UnsupportedProxy,
+            Failure::Proxy,
+        ] {
+            assert_eq!(rotation_failure(failure), http_failure(failure));
+        }
+    }
 
     #[test]
     fn fake_ip_is_a_dns_only_exception_for_the_two_tunnel_ranges() {

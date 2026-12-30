@@ -239,6 +239,14 @@ async fn blocking<T: Send + 'static>(
         .map_err(|_| OAuthError::Storage)?
 }
 
+// Dropping a request waiter must not cancel a provider exchange or its
+// durable commit. The provider clients bound their own network waits.
+async fn owned_refresh<T: Send + 'static>(
+    work: impl std::future::Future<Output = Result<T, OAuthError>> + Send + 'static,
+) -> Result<T, OAuthError> {
+    tokio::spawn(work).await.map_err(|_| OAuthError::Storage)?
+}
+
 impl McpAuthVault {
     pub(crate) const fn supported() -> bool {
         cfg!(any(target_os = "macos", windows))
@@ -511,16 +519,20 @@ impl McpAuthVault {
     ) -> Result<(), OAuthError> {
         let id = binding.server_id();
         let _state = self.lock(id, "state-lock-v1")?.ok_or(OAuthError::Storage)?;
-        let row = self.managed_server(id, AuthKind::Oauth)?;
-        if OAuthBinding::for_server(id, &row)?.as_ref() != Some(binding) {
-            return Err(OAuthError::BindingChanged);
-        }
-        let base = self.read(id)?;
+        self.validate(binding, None)?;
+        let mut base = self.read(id)?;
+        let Phase::Ready { grant } = &mut base.phase else {
+            return Ok(());
+        };
         if base.epoch != access.grant_epoch()
-            || !matches!(&base.phase, Phase::Ready { grant }
-                if grant.binding() == binding && access.matches_token(grant.access_token()))
+            || grant.binding() != binding
+            || !access.matches_token(grant.access_token())
         {
             return Ok(()); // A late rejection cannot expire a newer rotated token.
+        }
+        if grant.refresh_token().is_some() {
+            grant.expire_access();
+            return self.write(id, &base);
         }
         self.write(
             id,
@@ -1174,11 +1186,20 @@ impl McpAuthVault {
     fn access_step(&self, binding: &OAuthBinding) -> Result<Access, OAuthError> {
         self.validate(binding, None)?;
         let id = binding.server_id();
+        let fresh = |grant: &OAuthGrant| {
+            grant.binding() == binding
+                && usable(
+                    grant,
+                    if grant.refresh_token().is_some() {
+                        RENEW_EARLY
+                    } else {
+                        0
+                    },
+                )
+        };
         let base = self.read(id)?;
         match base.phase {
-            Phase::Ready { ref grant }
-                if grant.binding() == binding && usable(grant, RENEW_EARLY) =>
-            {
+            Phase::Ready { ref grant } if fresh(grant) => {
                 return OAuthAccess::new(grant.access_token(), base.epoch).map(Access::Ready);
             }
             Phase::Ready { ref grant }
@@ -1193,26 +1214,16 @@ impl McpAuthVault {
         let owner = self.validate(binding, None)?;
         let base = self.read(id)?;
         match base.phase {
-            Phase::Ready { ref grant }
-                if grant.binding() == binding && usable(grant, RENEW_EARLY) =>
-            {
+            Phase::Ready { ref grant } if fresh(grant) => {
                 OAuthAccess::new(grant.access_token(), base.epoch).map(Access::Ready)
             }
             Phase::Ready { ref grant }
                 if grant.binding() == binding && grant.refresh_token().is_some() =>
             {
-                let refreshing = Record {
-                    epoch: base.epoch,
-                    phase: Phase::Refreshing {
-                        binding: binding.clone(),
-                    },
-                };
-                // No old refresh token remains in durable state once transmission may happen.
-                self.write(id, &refreshing)?;
                 Ok(Access::Refresh {
                     old: grant.clone(),
                     owner,
-                    epoch: refreshing.epoch,
+                    epoch: base.epoch,
                     _flight: flight,
                 })
             }
@@ -1228,6 +1239,51 @@ impl McpAuthVault {
                 Err(OAuthError::RefreshUnconfirmed)
             }
             _ => Ok(Access::Missing),
+        }
+    }
+
+    fn claim_refresh(&self, old: &OAuthGrant, epoch: u64) -> Result<(), OAuthError> {
+        let binding = old.binding();
+        let id = binding.server_id();
+        let _state = self.state_lock(id)?;
+        self.validate(binding, None)?;
+        let base = self.read(id)?;
+        if base.epoch != epoch || !matches!(base.phase, Phase::Ready { ref grant } if grant == old)
+        {
+            return Err(OAuthError::BindingChanged);
+        }
+        // A crash after this write cannot replay a possibly consumed token.
+        self.write(
+            id,
+            &Record {
+                epoch,
+                phase: Phase::Refreshing {
+                    binding: binding.clone(),
+                },
+            },
+        )
+    }
+
+    fn finish_exchange(
+        &self,
+        old: OAuthGrant,
+        epoch: u64,
+        update: Result<OAuthGrant, OAuthError>,
+        cancel: &TurnCancellation,
+    ) -> Result<Option<OAuthAccess>, OAuthError> {
+        let binding = old.binding().clone();
+        match update {
+            Err(e)
+                if !matches!(
+                    e,
+                    OAuthError::RefreshUnconfirmed | OAuthError::RefreshRejected
+                ) =>
+            {
+                let valid = usable(&old, 0);
+                let access = self.settle_refresh(&binding, epoch, Ok(old), cancel)?;
+                if valid { Ok(access) } else { Err(e) }
+            }
+            result => self.settle_refresh(&binding, epoch, result, cancel),
         }
     }
 
@@ -1354,19 +1410,31 @@ impl OAuthAuthContext for McpAuthVault {
                         epoch,
                         _flight,
                     } => {
-                        let update = match OAuthClient::for_binding(binding, &owner) {
-                            Ok(client) => client.refresh(&old, cancel).await,
-                            Err(error) => Err(error),
-                        };
+                        let client = OAuthClient::for_binding(binding, &owner)?;
                         let db = self.clone();
-                        let key = binding.clone();
-                        let cancel = cancel.clone();
-                        return blocking(move || {
-                            // Keep the cross-process flight lock until state settles.
-                            let _flight = _flight;
-                            db.settle_refresh(&key, epoch, update, &cancel)
-                        })
-                        .await;
+                        let waiter = cancel.clone();
+                        // Claim and exchange must live in the same owned task.
+                        let work = async move {
+                            let transaction = TurnCancellation::new();
+                            let prepared = tokio::select! {
+                                biased;
+                                _ = waiter.cancelled() => return Err(OAuthError::Cancelled),
+                                result = client.prepare_refresh(&old, &transaction) => result?,
+                            };
+                            let vault = db.clone();
+                            let prior = old.clone();
+                            blocking(move || vault.claim_refresh(&prior, epoch)).await?;
+                            let update = prepared.send().await;
+                            blocking(move || {
+                                let _flight = _flight;
+                                db.finish_exchange(old, epoch, update, &waiter)
+                            })
+                            .await
+                        };
+                        return tokio::select! {
+                            _ = cancel.cancelled() => Err(OAuthError::Cancelled),
+                            result = owned_refresh(work) => result,
+                        };
                     }
                 }
             }

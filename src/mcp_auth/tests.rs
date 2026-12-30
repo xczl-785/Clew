@@ -205,6 +205,89 @@ async fn mcp_oauth_lazy_status_superseeds_stale_ticket_and_never_exposes_secret(
 
 #[cfg(any(target_os = "macos", windows))]
 #[tokio::test]
+async fn discovery_and_unsent_failures_allow_retry_but_a_lost_reply_does_not() {
+    let f = Fixture::new();
+    f.install(Some(0));
+    let cancel = TurnCancellation::new();
+    let before = f.vault.read("fixture").unwrap().epoch;
+    // Interrupted discovery leaves the protected grant byte-for-byte intact.
+    let saved = f.memory.get(&f.vault.record_name("fixture")).unwrap();
+    drop(f.vault.access_step(&f.binding).unwrap());
+    assert_eq!(
+        f.memory.get(&f.vault.record_name("fixture")).unwrap(),
+        saved
+    );
+    for error in [
+        OAuthError::NetworkDns,
+        OAuthError::NetworkProxy,
+        OAuthError::RefreshUnconfirmed,
+    ] {
+        let Access::Refresh {
+            old,
+            epoch,
+            _flight,
+            ..
+        } = f.vault.access_step(&f.binding).unwrap()
+        else {
+            panic!("the old grant should still be eligible");
+        };
+        assert_eq!(epoch, before);
+        f.vault.claim_refresh(&old, epoch).unwrap();
+        let result = f.vault.finish_exchange(old, epoch, Err(error), &cancel);
+        assert_eq!(result.err(), Some(error));
+    }
+    assert_eq!(
+        f.vault.status(&f.binding),
+        AuthorizationStatus::ReauthorizationRequired
+    );
+    assert!(matches!(
+        f.vault.access_step(&f.binding),
+        Ok(Access::Missing)
+    ));
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[tokio::test]
+async fn aborting_a_waiter_keeps_the_flight_until_the_replacement_is_saved() {
+    let f = Fixture::new();
+    f.install(Some(0));
+    let Access::Refresh {
+        old,
+        epoch,
+        _flight,
+        ..
+    } = f.vault.access_step(&f.binding).unwrap()
+    else {
+        panic!("expected a refresh");
+    };
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let (release, response) = tokio::sync::oneshot::channel();
+    let db = f.vault.clone();
+    let rotated = f.grant_with_refresh(None, "NEW_ACCESS", "NEW_REFRESH");
+    let waiter = tokio::spawn(owned_refresh(async move {
+        let _guard = _flight;
+        db.claim_refresh(&old, epoch)?;
+        started.send(()).unwrap();
+        response.await.unwrap();
+        db.finish_exchange(old, epoch, Ok(rotated), &TurnCancellation::new())
+    }));
+    ready.await.unwrap();
+    waiter.abort();
+    assert!(waiter.await.is_err());
+    assert!(matches!(f.vault.access_step(&f.binding), Ok(Access::Wait)));
+    release.send(()).unwrap();
+    let access = f
+        .vault
+        .access(&f.binding, &TurnCancellation::new())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(access.matches_token("NEW_ACCESS"));
+    assert_eq!(access.grant_epoch(), epoch);
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[tokio::test]
 async fn mcp_oauth_refresh_rotates_same_epoch_and_abandoned_rotation_is_not_retried() {
     let f = Fixture::new();
     f.install(Some(time_now().saturating_sub(1)));
@@ -221,6 +304,7 @@ async fn mcp_oauth_refresh_rotates_same_epoch_and_abandoned_rotation_is_not_retr
     };
     assert_eq!(old.refresh_token(), Some("SYNTHETIC_ROTATION_SECRET"));
     assert_eq!(epoch, pinned);
+    f.vault.claim_refresh(&old, epoch).unwrap();
     assert!(f.vault.current(&f.binding, pinned).await.unwrap());
     assert_eq!(f.vault.status(&f.binding), AuthorizationStatus::Authorized);
     assert!(matches!(
@@ -256,6 +340,7 @@ async fn mcp_oauth_refresh_rotates_same_epoch_and_abandoned_rotation_is_not_retr
     f.vault.logout(&f.binding, &f.version).unwrap();
     f.install(Some(time_now().saturating_sub(1)));
     let Access::Refresh {
+        old,
         epoch,
         _flight: guard,
         ..
@@ -263,6 +348,7 @@ async fn mcp_oauth_refresh_rotates_same_epoch_and_abandoned_rotation_is_not_retr
     else {
         panic!("must enter in-flight refresh");
     };
+    f.vault.claim_refresh(&old, epoch).unwrap();
     drop(guard); // simulated disappearance; persistent record retains uncertainty.
     assert!(matches!(
         f.vault.access_step(&f.binding),
@@ -284,9 +370,16 @@ async fn mcp_oauth_refresh_rotates_same_epoch_and_abandoned_rotation_is_not_retr
 async fn mcp_oauth_abandoned_refresh_can_explicitly_reauthorize_without_replaying() {
     let f = Fixture::new();
     f.install(Some(time_now().saturating_sub(1)));
-    let Access::Refresh { epoch, _flight, .. } = f.vault.access_step(&f.binding).unwrap() else {
+    let Access::Refresh {
+        old,
+        epoch,
+        _flight,
+        ..
+    } = f.vault.access_step(&f.binding).unwrap()
+    else {
         panic!("must start refresh");
     };
+    f.vault.claim_refresh(&old, epoch).unwrap();
     let other = f.vault.clone();
     drop(_flight); // Persistent state was saved, but no worker remains.
     let lock_path = f
@@ -352,6 +445,7 @@ async fn mcp_oauth_confirmed_rotation_is_persisted_even_when_caller_cancels() {
     };
     assert_eq!(old.refresh_token(), Some("SYNTHETIC_ROTATION_SECRET"));
 
+    f.vault.claim_refresh(&old, epoch).unwrap();
     let cancel = TurnCancellation::new();
     cancel.cancel();
     assert!(matches!(
@@ -506,9 +600,16 @@ fn managed_oauth_late_401_never_expires_same_epoch_rotated_access() {
             &cancel,
         )
         .unwrap();
-    let Access::Refresh { epoch, _flight, .. } = f.vault.access_step(&binding).unwrap() else {
+    let Access::Refresh {
+        old,
+        epoch,
+        _flight,
+        ..
+    } = f.vault.access_step(&binding).unwrap()
+    else {
         panic!("must enter refresh");
     };
+    f.vault.claim_refresh(&old, epoch).unwrap();
     let old = OAuthAccess::new("fixture-old", epoch).unwrap();
     let new = f
         .vault
@@ -529,11 +630,12 @@ fn managed_oauth_late_401_never_expires_same_epoch_rotated_access() {
     f.vault.mark_grant_rejected(&binding, &old).unwrap();
     assert_eq!(f.vault.status(&binding), AuthorizationStatus::Authorized);
     f.vault.mark_grant_rejected(&binding, &new).unwrap();
-    assert_eq!(
-        f.vault.status(&binding),
-        AuthorizationStatus::ReauthorizationRequired
-    );
-    assert!(matches!(f.vault.access_step(&binding), Ok(Access::Missing)));
+    assert_eq!(f.vault.status(&binding), AuthorizationStatus::Authorized);
+    let Access::Refresh { old, .. } = f.vault.access_step(&binding).unwrap() else {
+        panic!("the next request must renew the rejected access token");
+    };
+    assert_eq!(old.refresh_token(), Some("fixture-new-refresh"));
+    assert!(!usable(&old, 0));
 }
 
 #[cfg(any(target_os = "macos", windows))]
@@ -748,6 +850,7 @@ async fn windows_native_vault_uses_dpapi_for_atomic_large_grant_and_exact_logout
         panic!("DPAPI record could not be reopened for rotation");
     };
     assert_eq!(old.refresh_token(), Some(refresh.as_str()));
+    reopened.claim_refresh(&old, epoch).unwrap();
     assert_eq!(vault.status(&f.binding), AuthorizationStatus::Authorized);
     assert!(matches!(
         vault.reserve(f.binding.clone(), &f.version),

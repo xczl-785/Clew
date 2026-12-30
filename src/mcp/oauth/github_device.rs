@@ -2,7 +2,7 @@
 //! Both back-channel endpoints are fixed. Only the short user code and the
 //! verification URI belong in the UI. Dropping the polling future stops it.
 
-use super::{NETWORK_DEADLINE, http, tokens};
+use super::{NETWORK_DEADLINE, OAuthError, http, tokens};
 use reqwest::{Method, header};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -37,7 +37,7 @@ pub struct Challenge {
 }
 
 /// Protected storage only. Never send this structure in a renderer response.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
 pub struct Tokens {
     pub access_token: String,
     pub refresh_token: Option<String>,
@@ -121,8 +121,9 @@ async fn post<T: DeserializeOwned>(
     client: &http::Http,
     endpoint: &str,
     fields: &[(&str, &str)],
-) -> Result<Reply<T>, &'static str> {
-    let url = client.endpoint(endpoint).map_err(|_| UNAVAILABLE)?;
+    rotating: bool,
+) -> Result<Reply<T>, OAuthError> {
+    let url = client.endpoint(endpoint)?;
     let body = url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs(fields.iter().copied())
         .finish();
@@ -138,22 +139,43 @@ async fn post<T: DeserializeOwned>(
     headers.insert(header::USER_AGENT, header::HeaderValue::from_static("Clew"));
     timeout(NETWORK_DEADLINE, async {
         let response = client
-            .send(Method::POST, &url, headers, body.into_bytes())
-            .await
-            .map_err(|_| UNAVAILABLE)?;
+            .send_inner(Method::POST, &url, headers, body.into_bytes(), rotating)
+            .await?;
         let status = response.status();
         if !status.is_success() && !status.is_client_error() {
-            return Err(UNAVAILABLE);
+            return Err(OAuthError::RefreshUnconfirmed);
         }
-        let bytes = http::bytes(response).await.map_err(|_| UNAVAILABLE)?;
-        let reply = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+        let bytes = http::bytes(response)
+            .await
+            .map_err(|_| OAuthError::RefreshUnconfirmed)?;
+        let reply = serde_json::from_slice(&bytes).map_err(|_| {
+            if rotating {
+                OAuthError::RefreshUnconfirmed
+            } else {
+                OAuthError::InvalidToken
+            }
+        })?;
         if !status.is_success() && matches!(reply, Reply::Success(_)) {
-            return Err(UNAVAILABLE);
+            return Err(OAuthError::RefreshUnconfirmed);
         }
         Ok(reply)
     })
     .await
-    .map_err(|_| "github_device_timeout")?
+    .map_err(|_| {
+        if rotating {
+            OAuthError::RefreshUnconfirmed
+        } else {
+            OAuthError::Timeout
+        }
+    })?
+}
+
+fn login_failure(error: OAuthError) -> &'static str {
+    match error {
+        OAuthError::InvalidToken => INVALID,
+        OAuthError::Timeout => "github_device_timeout",
+        _ => UNAVAILABLE,
+    }
 }
 
 pub async fn start(client_id: &str) -> Result<Challenge, &'static str> {
@@ -163,7 +185,10 @@ pub async fn start(client_id: &str) -> Result<Challenge, &'static str> {
     let http = http::Http::new(Some(http::FakeIpScope::GithubDevice)).map_err(|_| UNAVAILABLE)?;
     let started = Instant::now();
     let reply =
-        match post::<DeviceReply>(&http, DEVICE_ENDPOINT, &[("client_id", client_id)]).await? {
+        match post::<DeviceReply>(&http, DEVICE_ENDPOINT, &[("client_id", client_id)], false)
+            .await
+            .map_err(login_failure)?
+        {
             Reply::Error { error, .. } => return Err(error_code(&error)),
             Reply::Success(reply) => reply,
         };
@@ -239,8 +264,10 @@ pub async fn finish(mut challenge: Challenge) -> Result<Tokens, &'static str> {
                     ("device_code", &challenge.device_code),
                     ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
                 ],
+                false,
             )
-            .await?;
+            .await
+            .map_err(login_failure)?;
             if let Some(tokens) = reply.poll(&mut challenge.interval, started)? {
                 return Ok(tokens);
             }
@@ -250,15 +277,12 @@ pub async fn finish(mut challenge: Challenge) -> Result<Tokens, &'static str> {
     .map_err(|_| EXPIRED)?
 }
 
-pub async fn refresh(client_id: &str, refresh_token: &str) -> Result<Tokens, &'static str> {
-    if !valid_client_id(client_id) {
-        return Err(CLIENT_ERROR);
+pub async fn refresh(client_id: &str, refresh_token: &str) -> Result<Tokens, OAuthError> {
+    if !valid_client_id(client_id) || !tokens::valid_access(refresh_token) {
+        return Err(OAuthError::RefreshRejected);
     }
-    if !tokens::valid_access(refresh_token) {
-        return Err("github_refresh_invalid");
-    }
-    let client = http::Http::new(Some(http::FakeIpScope::GithubDevice)).map_err(|_| UNAVAILABLE)?;
-    let started = now()?;
+    let client = http::Http::new(Some(http::FakeIpScope::GithubDevice))?;
+    let started = now().map_err(|_| OAuthError::DiscoveryUnavailable)?;
     match post::<TokenReply>(
         &client,
         TOKEN_ENDPOINT,
@@ -267,11 +291,17 @@ pub async fn refresh(client_id: &str, refresh_token: &str) -> Result<Tokens, &'s
             ("grant_type", "refresh_token"),
             ("refresh_token", refresh_token),
         ],
+        true,
     )
     .await?
     {
-        Reply::Success(reply) => reply.grant(started),
-        Reply::Error { error, .. } => Err(error_code(&error)),
+        Reply::Success(reply) => reply
+            .grant(started)
+            .map_err(|_| OAuthError::RefreshUnconfirmed),
+        Reply::Error { error, .. } if error_code(&error) == "github_refresh_invalid" => {
+            Err(OAuthError::RefreshRejected)
+        }
+        Reply::Error { .. } => Err(OAuthError::RefreshUnconfirmed),
     }
 }
 

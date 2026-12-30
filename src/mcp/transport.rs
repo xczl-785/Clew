@@ -128,9 +128,11 @@ fn wire_failure(error: Failure) -> McpError {
     match error {
         Failure::Dns => McpError::NetworkDns,
         Failure::NonPublic => McpError::NetworkPublicDns,
-        Failure::Proxy | Failure::UnsupportedProxy => McpError::NetworkProxy,
-        Failure::Timeout => McpError::Timeout,
-        Failure::Unavailable => McpError::Unavailable,
+        Failure::Proxy | Failure::ProxyResponse | Failure::UnsupportedProxy => {
+            McpError::NetworkProxy
+        }
+        Failure::Timeout | Failure::ConnectTimeout => McpError::Timeout,
+        Failure::Connect | Failure::Unavailable => McpError::Unavailable,
     }
 }
 
@@ -200,8 +202,14 @@ impl Connection {
     }
 
     pub(super) async fn auth_current(&self) -> bool {
-        if self.bearer.is_some() {
-            return self.authorized_access().await.is_ok();
+        if let Some(bearer) = &self.bearer {
+            return matches!(
+                bearer
+                    .context
+                    .protected_bearer(&bearer.id, &self.url, &bearer.reference)
+                    .await,
+                Ok(Some(_))
+            );
         }
         let Some(auth) = &self.auth else { return true };
         let epoch = self
@@ -442,7 +450,7 @@ impl Connection {
             .await
             .map_err(wire_failure)?;
         if response.status() == StatusCode::UNAUTHORIZED
-            && self.managed
+            && (self.managed || self.auth.is_some())
             && let Some(access) = &access
         {
             // A credential was actually attached to this request. Report its
@@ -647,7 +655,7 @@ async fn cleanup_current(auth: &AuthTransport, access: Option<&OAuthAccess>) -> 
     }
 }
 
-fn auth_error(error: OAuthError) -> McpError {
+pub(super) fn auth_error(error: OAuthError) -> McpError {
     match error {
         OAuthError::Cancelled => McpError::Cancelled,
         OAuthError::Required
@@ -655,6 +663,10 @@ fn auth_error(error: OAuthError) -> McpError {
         | OAuthError::RefreshRejected
         | OAuthError::RefreshUnconfirmed => McpError::AuthRequired,
         OAuthError::InsufficientScope => McpError::InsufficientScope,
+        OAuthError::NetworkDns => McpError::NetworkDns,
+        OAuthError::NetworkPublicDns => McpError::NetworkPublicDns,
+        OAuthError::NetworkProxy => McpError::NetworkProxy,
+        OAuthError::Timeout => McpError::Timeout,
         _ => McpError::AuthUnavailable,
     }
 }

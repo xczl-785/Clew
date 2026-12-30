@@ -6,6 +6,33 @@ use clew::mcp::{
 const ID: &str = "clew_google_workspace";
 const STORAGE: &str = "plugin_credential_unavailable";
 
+#[cfg(all(test, any(windows, target_os = "macos")))]
+#[test]
+fn google_late_success_or_revocation_cannot_replace_a_new_login() {
+    let f = super::tests::Fixture::new();
+    let account = |id: &str| -> Account {
+        serde_json::from_value(serde_json::json!({
+            "client": {"clientId":"fixture", "clientSecret":"synthetic"},
+            "grant": {
+                "binding": GoogleBinding {id: id.into(), drive: true, ..Default::default()},
+                "email":"user@example.test", "access":"access", "refresh":"refresh", "expires": 0
+            }
+        }))
+        .unwrap()
+    };
+    let old = account("first");
+    f.vault.commit_google(Some(&old), || Ok(())).unwrap();
+    let new = account("second");
+    f.vault.commit_google(Some(&new), || Ok(())).unwrap();
+    for update in [None, old.grant.clone()] {
+        assert_eq!(
+            f.vault.settle_google(old.clone(), update),
+            Err(OAuthError::BindingChanged)
+        );
+        assert!(f.vault.google_account().unwrap() == Some(new.clone()));
+    }
+}
+
 impl McpAuthVault {
     fn google_key(&self) -> String {
         self.label("google-account-v1", ID)
@@ -64,8 +91,8 @@ impl McpAuthVault {
         rejected: Option<&str>,
     ) -> Result<String, OAuthError> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(16);
-        let _lock = loop {
-            if let Some(lock) = self.lock(ID, "google-grant")? {
+        let flight = loop {
+            if let Some(lock) = self.lock(ID, "refresh-lock-v1")? {
                 break lock;
             }
             if tokio::time::Instant::now() >= deadline {
@@ -73,6 +100,7 @@ impl McpAuthVault {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         };
+        let state = self.lock(ID, "google-grant")?.ok_or(OAuthError::Storage)?;
         if !self
             .selected_google(b)?
             .enabled_tools
@@ -81,33 +109,54 @@ impl McpAuthVault {
         {
             return Err(OAuthError::InsufficientScope);
         }
-        let mut account = self
+        let account = self
             .google_account()
             .map_err(|_| OAuthError::Storage)?
             .ok_or(OAuthError::Required)?;
         let grant = account
             .grant
-            .as_mut()
+            .as_ref()
             .filter(|g| g.binding == *b)
             .ok_or(OAuthError::BindingChanged)?;
         if grant.fresh() && rejected != Some(&grant.access) {
             return Ok(grant.access.clone());
         }
-        match google::refresh(&account.client, grant).await {
-            Ok(()) => {
-                self.selected_google(b)?;
-                let token = grant.access.clone();
-                self.store_google(Some(&account))
-                    .map_err(|_| OAuthError::Storage)?;
-                Ok(token)
-            }
-            Err("google_grant_revoked") => {
-                account.grant = None;
-                self.store_google(Some(&account))
-                    .map_err(|_| OAuthError::Storage)?;
-                Err(OAuthError::RefreshRejected)
-            }
-            Err(_) => Err(OAuthError::RefreshUnconfirmed),
+        let mut next = grant.clone();
+        drop(state);
+        let db = self.clone();
+        owned_refresh(async move {
+            let _flight = flight;
+            let result = google::refresh(&account.client, &mut next).await;
+            let update = match result {
+                Ok(()) => Some(next),
+                Err("google_grant_revoked") => None,
+                // Google refresh tokens remain reusable on transport failure.
+                Err(_) => return Err(OAuthError::DiscoveryUnavailable),
+            };
+            db.settle_google(account, update)
+        })
+        .await
+    }
+
+    fn settle_google(
+        &self,
+        mut original: Account,
+        update: Option<google::Grant>,
+    ) -> Result<String, OAuthError> {
+        let _state = self.lock(ID, "google-grant")?.ok_or(OAuthError::Storage)?;
+        if self
+            .google_account()
+            .map_err(|_| OAuthError::Storage)?
+            .as_ref()
+            != Some(&original)
+        {
+            return Err(OAuthError::BindingChanged);
         }
+        original.grant = update;
+        self.store_google(Some(&original))
+            .map_err(|_| OAuthError::Storage)?;
+        let grant = original.grant.ok_or(OAuthError::RefreshRejected)?;
+        self.selected_google(&grant.binding)?;
+        Ok(grant.access)
     }
 }

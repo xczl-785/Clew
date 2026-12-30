@@ -33,7 +33,9 @@ launch failures and expired codes have separate messages.
 A completed login replaces the previous credential only if the settings revision
 still matches. Cancelling before authorization leaves the old credential intact.
 Clew keeps the token pair in protected storage and refreshes it on demand.
-An interrupted rotation can require signing in again. Disconnect clears the local
+If the connection fails before the refresh request goes out, Clew keeps
+the login. If GitHub may have rotated the token and the reply was lost,
+sign in again. Disconnect clears the local
 credential. Manage remote access in GitHub's application settings.
 
 Local and release builds use [Clew by xczl-785](https://github.com/apps/clew-by-xczl-785/installations/new)
@@ -86,8 +88,12 @@ platforms supported in [MCP-006](mcp-client.md#mcp-006-http-oauth-显式授权).
 
 - Install enables the packaged Skill independently of setup, authorization expiry,
   and remote connectivity. An installed plugin that still needs a credential
-  clearly says so. Confirmed HTTP 401 rejects the exact previously sent credential;
-  connection failures, missing scopes, and 403 are not represented as expired keys.
+  clearly says so. An unreadable GitHub or Google credential store shows local
+  authorization as unavailable. Disconnecting Google keeps its client settings.
+  Disconnecting Notion keeps the plugin installed.
+  HTTP 401 rejects the specific access token sent. A usable refresh token
+  remains available for the next request. Connection failures, missing scopes
+  and 403 do not indicate an expired key.
 - Check Connection negotiates with the currently saved service and reads its
   available tool schemas; it does not execute any tool. The result is temporary,
   separate from intent and credential state. HTTP connection checks and explicit

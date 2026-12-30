@@ -14,18 +14,18 @@ const TOKEN: &str = "https://oauth2.googleapis.com/token";
 const ERROR: &str = "google_authorization_failed";
 type Result<T> = std::result::Result<T, &'static str>;
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Client {
     pub client_id: String,
     pub client_secret: String,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct Account {
     pub client: Client,
     pub grant: Option<Grant>,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct Grant {
     pub binding: GoogleBinding,
     pub email: String,

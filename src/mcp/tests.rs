@@ -2301,6 +2301,13 @@ async fn managed_unauthorized_reports_only_the_credential_actually_sent() {
         ),
         (
             "401 Unauthorized",
+            "oauth",
+            false,
+            McpError::AuthRequired,
+            &["clew_notion:42"][..],
+        ),
+        (
+            "401 Unauthorized",
             "bearer",
             false,
             McpError::AuthRequired,

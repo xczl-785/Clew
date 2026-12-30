@@ -337,7 +337,7 @@ impl Request<'_> {
                 .auth
                 .google_access(&self.conn.receipt, self.name, rejected.as_deref())
                 .await
-                .map_err(|_| McpError::AuthRequired)?;
+                .map_err(crate::mcp::transport::auth_error)?;
             let mut req = self
                 .client
                 .request(method.clone(), url.clone())

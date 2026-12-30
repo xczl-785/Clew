@@ -122,6 +122,46 @@ fn fake_client() -> OAuthClient {
     )
 }
 
+#[tokio::test]
+async fn refresh_distinguishes_connect_failure_from_a_lost_response_and_rejection() {
+    let client = fake_client();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut grant = OAuthGrant {
+        binding: OAuthBinding::new(
+            "test",
+            &Url::parse("https://example.org/mcp").unwrap(),
+            &OAuthConfig::default(),
+        )
+        .unwrap(),
+        issuer: "https://example.org".into(),
+        client_id: "test".into(),
+        token_endpoint: format!("http://{}/token", listener.local_addr().unwrap()),
+        access: "expired".into(),
+        refresh: Some("synthetic".into()),
+        expires_at: Some(0),
+        scopes: vec![],
+    };
+    drop(listener);
+    assert_eq!(
+        tokens::refresh(&client.http, &grant).await.err(),
+        Some(OAuthError::DiscoveryUnavailable)
+    );
+    let lost = peer(|_, _| String::new()).await;
+    grant.token_endpoint = format!("{}/token", lost.url);
+    assert_eq!(
+        tokens::refresh(&client.http, &grant).await.err(),
+        Some(OAuthError::RefreshUnconfirmed)
+    );
+    assert_eq!(lost.requests.lock().unwrap().len(), 1);
+    let rejected =
+        peer(|_, _| json_reply("400 Bad Request", &json!({"error":"invalid_grant"}))).await;
+    grant.token_endpoint = format!("{}/token", rejected.url);
+    assert_eq!(
+        tokens::refresh(&client.http, &grant).await.err(),
+        Some(OAuthError::RefreshRejected)
+    );
+}
+
 async fn issuer(s256: bool, require_iss: bool) -> Peer {
     issuer_with_registration(s256, require_iss, false, true).await
 }

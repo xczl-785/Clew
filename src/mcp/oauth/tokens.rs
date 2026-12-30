@@ -87,7 +87,10 @@ pub(super) async fn exchange(
         .exchange_code(code)
         .set_pkce_verifier(verifier)
         .add_extra_param("resource", binding.resource())
-        .request_async(http)
+        .request_async(&TokenHttp {
+            http,
+            rotating: false,
+        })
         .await
         .map_err(|error| match error {
             RequestTokenError::Request(error) => error.during_stage(OAuthError::ExchangeFailed),
@@ -120,7 +123,10 @@ pub(super) async fn refresh(http: &Http, previous: &OAuthGrant) -> Result<OAuthG
     let result = client
         .exchange_refresh_token(&refresh)
         .add_extra_param("resource", previous.binding.resource())
-        .request_async(http)
+        .request_async(&TokenHttp {
+            http,
+            rotating: true,
+        })
         .await
         .map_err(|error| match error {
             RequestTokenError::ServerResponse(error)
@@ -128,6 +134,7 @@ pub(super) async fn refresh(http: &Http, previous: &OAuthGrant) -> Result<OAuthG
             {
                 OAuthError::RefreshRejected
             }
+            RequestTokenError::Request(error) => error,
             _ => OAuthError::RefreshUnconfirmed,
         })?;
     let mut grant = previous.clone();
@@ -180,11 +187,16 @@ fn fill(
     Ok(())
 }
 
-impl<'a> oauth2::AsyncHttpClient<'a> for Http {
+struct TokenHttp<'a> {
+    http: &'a Http,
+    rotating: bool,
+}
+
+impl<'a> oauth2::AsyncHttpClient<'a> for TokenHttp<'_> {
     type Error = OAuthError;
     type Future = futures::future::BoxFuture<'a, Result<oauth2::HttpResponse, Self::Error>>;
 
     fn call(&'a self, request: oauth2::HttpRequest) -> Self::Future {
-        Box::pin(self.oauth2(request))
+        Box::pin(self.http.oauth2(request, self.rotating))
     }
 }

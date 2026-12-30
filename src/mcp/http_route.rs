@@ -37,6 +37,9 @@ pub(super) enum Failure {
     NonPublic,
     UnsupportedProxy,
     Proxy,
+    ProxyResponse,
+    Connect,
+    ConnectTimeout,
     Timeout,
     Unavailable,
 }
@@ -44,7 +47,11 @@ pub(super) enum Failure {
 impl Failure {
     fn reqwest(error: reqwest::Error) -> Self {
         if error.is_timeout() {
-            return Self::Timeout;
+            return if error.is_connect() {
+                Self::ConnectTimeout
+            } else {
+                Self::Timeout
+            };
         }
         if chain_has(&error, PublicDnsFailure::NonPublic) {
             return Self::NonPublic;
@@ -52,7 +59,11 @@ impl Failure {
         if chain_has(&error, PublicDnsFailure::Lookup) {
             return Self::Dns;
         }
-        Self::Unavailable
+        if error.is_connect() {
+            Self::Connect
+        } else {
+            Self::Unavailable
+        }
     }
 }
 
@@ -111,10 +122,7 @@ impl WireClient {
         let request = request.build().map_err(Failure::reqwest)?;
         match self {
             Self::Public(client) => client.execute(request).await,
-            Self::Ordinary(client) => client
-                .execute(request)
-                .await
-                .map_err(|_| Failure::Unavailable),
+            Self::Ordinary(client) => client.execute(request).await.map_err(Failure::reqwest),
         }
     }
 
@@ -224,16 +232,16 @@ fn proxy_failure(error: hyper_util::client::legacy::Error) -> Failure {
         if let Some(error) = error.downcast_ref::<ProxyError>() {
             return match error {
                 ProxyError::Unsupported => Failure::UnsupportedProxy,
-                ProxyError::Timeout => Failure::Timeout,
+                ProxyError::Timeout => Failure::ConnectTimeout,
                 ProxyError::Hop => Failure::Proxy,
             };
         }
         node = error.source();
     }
     if error.is_connect() {
-        Failure::Unavailable
+        Failure::Connect
     } else {
-        Failure::Proxy
+        Failure::ProxyResponse
     }
 }
 

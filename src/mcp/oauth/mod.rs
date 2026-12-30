@@ -141,6 +141,10 @@ impl OAuthGrant {
     pub fn refresh_token(&self) -> Option<&str> {
         self.refresh.as_deref()
     }
+    /// A resource rejected this access token. Keep the grant for the next request.
+    pub fn expire_access(&mut self) {
+        self.expires_at = Some(0);
+    }
     pub fn expires_at(&self) -> Option<u64> {
         self.expires_at
     }
@@ -416,6 +420,16 @@ impl OAuthClient {
         grant: &OAuthGrant,
         cancel: &TurnCancellation,
     ) -> Result<OAuthGrant, OAuthError> {
+        self.prepare_refresh(grant, cancel).await?.send().await
+    }
+
+    /// Acquire durable ownership only after discovery proves the issuer is
+    /// still bound. A failed discovery cannot consume a rotating token.
+    pub async fn prepare_refresh<'a>(
+        &'a self,
+        grant: &'a OAuthGrant,
+        cancel: &'a TurnCancellation,
+    ) -> Result<PreparedRefresh<'a>, OAuthError> {
         if grant.refresh.is_none() {
             return Err(OAuthError::Required);
         }
@@ -435,12 +449,11 @@ impl OAuthClient {
         {
             return Err(OAuthError::BindingChanged);
         }
-        let result = time_bound_until(cancel, deadline, tokens::refresh(&self.http, grant)).await;
-        // Cancellation or deadline could have happened after a rotating token
-        // reached the issuer. The vault must not try the old token again.
-        result.map_err(|e| match e {
-            OAuthError::Timeout | OAuthError::Cancelled => OAuthError::RefreshUnconfirmed,
-            other => other,
+        Ok(PreparedRefresh {
+            http: &self.http,
+            grant,
+            cancel,
+            deadline,
         })
     }
 
@@ -449,6 +462,31 @@ impl OAuthClient {
         Self {
             http: http::Http::for_tests(client),
             client_metadata_url: None,
+        }
+    }
+}
+
+/// One issuer-validated, bounded token exchange.
+pub struct PreparedRefresh<'a> {
+    http: &'a http::Http,
+    grant: &'a OAuthGrant,
+    cancel: &'a TurnCancellation,
+    deadline: Instant,
+}
+
+impl PreparedRefresh<'_> {
+    pub async fn send(self) -> Result<OAuthGrant, OAuthError> {
+        if self.cancel.is_cancelled() {
+            return Err(OAuthError::Cancelled);
+        }
+        if Instant::now() >= self.deadline {
+            return Err(OAuthError::Timeout);
+        }
+        tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => Err(OAuthError::RefreshUnconfirmed),
+            _ = tokio::time::sleep_until(self.deadline) => Err(OAuthError::RefreshUnconfirmed),
+            result = tokens::refresh(self.http, self.grant) => result,
         }
     }
 }
