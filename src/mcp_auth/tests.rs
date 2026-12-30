@@ -1234,3 +1234,38 @@ fn external_disconnect_fails_closed_and_retries_exact_native_delete() {
     assert!(f.memory.get(&record).unwrap().is_none());
     assert_eq!(scoped.fence(id).unwrap().registration, retired.registration);
 }
+
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn google_commit_rollback_preserves_previous_protected_client() {
+    use clew::mcp::oauth::google::{Account, Client};
+    let f = Fixture::new();
+    let client = |id: &str| Account {
+        client: Client {
+            client_id: id.into(),
+            client_secret: "not-in-settings".into(),
+        },
+        grant: None,
+    };
+    f.vault
+        .commit_google(Some(&client("prior")), || Ok(()))
+        .unwrap();
+    assert_eq!(
+        f.vault
+            .commit_google(Some(&client("candidate")), || Err::<(), _>(
+                "version_conflict"
+            )),
+        Err("version_conflict")
+    );
+    assert_eq!(
+        f.vault.google_account().unwrap().unwrap().client.client_id,
+        "prior"
+    );
+    assert!(
+        !fs::read_to_string(f.store.path())
+            .unwrap()
+            .contains("not-in-settings")
+    );
+    f.vault.commit_google(None, || Ok(())).unwrap();
+    assert!(f.vault.google_account().unwrap().is_none());
+}

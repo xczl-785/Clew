@@ -1243,13 +1243,8 @@ async fn explicit_disabled_probe_reads_actual_catalog_without_calling_or_enablin
 }
 
 #[tokio::test]
-async fn repository_free_probe_cannot_launch_stdio_or_guided_cli() {
+async fn repository_free_probe_cannot_launch_stdio_or_google() {
     let executable = std::env::current_exe().unwrap();
-    let cli_name = if cfg!(windows) {
-        "gwscli.exe"
-    } else {
-        "gwscli"
-    };
     for (id, owner, transport) in [
         (
             "fixture",
@@ -1264,14 +1259,12 @@ async fn repository_free_probe_cannot_launch_stdio_or_guided_cli() {
             }),
         ),
         (
-            guided_cli::SERVER,
-            McpOwner::Plugin(guided_cli::OWNER.into()),
-            McpTransport::GuidedLocalCli(McpGuidedCliReceipt {
-                executable: executable.with_file_name(cli_name),
-                sha256: "a".repeat(64),
-                auth_fingerprint: Some("b".repeat(64)),
-                can_drive_write: None,
-                can_gmail_write: None,
+            google::SERVER,
+            McpOwner::Plugin(google::OWNER.into()),
+            McpTransport::GoogleWorkspace(GoogleBinding {
+                id: "fixture".into(),
+                drive: true,
+                ..Default::default()
             }),
         ),
     ] {
@@ -2486,7 +2479,7 @@ async fn managed_dispatch_rechecks_policy_after_waiting_for_protected_access() {
 }
 
 #[test]
-fn guided_cli_config_requires_the_exact_managed_plugin_and_no_generic_launch_fields() {
+fn retired_google_config_never_reactivates_old_credentials() {
     let executable = if cfg!(windows) {
         r"C:\fixture\gwscli.exe"
     } else {
@@ -2499,390 +2492,14 @@ fn guided_cli_config_requires_the_exact_managed_plugin_and_no_generic_launch_fie
     let valid: McpConfig =
         serde_json::from_value(json!({"servers":{"clew_google_workspace":row}})).unwrap();
     assert!(valid.validate().is_ok());
-    assert_eq!(
-        serde_json::to_value(&valid).unwrap()["servers"]["clew_google_workspace"],
-        row
-    );
-    for (key, value) in [
-        ("owner", json!("manual")),
-        ("sha256", json!("no")),
-        ("executable", json!("gwscli")),
-        ("enabled_tools", json!(["send_email"])),
-        ("enabled_tools", json!(["send_message"])),
-        ("enabled_tools", json!(["create_file"])),
-    ] {
-        let mut bad = row.clone();
-        bad[key] = value;
-        let doc: McpConfig =
-            serde_json::from_value(json!({"servers":{"clew_google_workspace":bad}})).unwrap();
-        assert!(doc.validate().is_err());
-    }
-    let mut with_write = row.clone();
-    with_write["can_drive_write"] = json!(true);
-    with_write["can_gmail_write"] = json!(false);
-    with_write["enabled_tools"] = json!(["search_files", "upload_file"]);
-    let chosen: McpConfig =
-        serde_json::from_value(json!({"servers":{"clew_google_workspace":with_write}})).unwrap();
-    assert!(chosen.validate().is_ok());
-    assert_eq!(
-        serde_json::to_value(&chosen).unwrap()["servers"]["clew_google_workspace"],
-        with_write
-    );
-    for (key, value) in [
-        ("env_vars", json!(["GWSCLI_OAUTH_TOKEN"])),
-        ("command", json!("fake")),
-        ("allow_resources", json!(true)),
-        ("url", json!("https://fixture.invalid")),
-    ] {
-        let mut bad = row.clone();
-        bad[key] = value;
-        let decoded =
-            serde_json::from_value::<McpConfig>(json!({"servers":{"clew_google_workspace":bad}}));
-        assert!(decoded.is_err());
-    }
-}
-
-#[cfg(target_os = "macos")]
-#[tokio::test]
-async fn guided_cli_native_fixture_is_fixed_bounded_and_never_launches_on_discovery() {
-    use std::io::Write;
-    const CHILD: &str = "CLEW_GUIDED_CLI_TEST_PRIVATE_HOME";
-    if std::env::var_os(CHILD).is_none() {
-        let home_dir = tempfile::tempdir().unwrap();
-        let home = home_dir.path().canonicalize().unwrap();
-        let auth = home.join("Library/Application Support/gwscli");
-        std::fs::create_dir_all(&auth).unwrap();
-        std::fs::write(
-            auth.join("client_credentials.json"),
-            b"synthetic client fixture",
-        )
-        .unwrap();
-        std::fs::write(auth.join("token.json"), b"synthetic auth fixture").unwrap();
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "mcp::tests::guided_cli_native_fixture_is_fixed_bounded_and_never_launches_on_discovery", "--nocapture"])
-            .env("HOME", home)
-            .env(CHILD, "1")
-            .status().unwrap();
-        assert!(status.success());
-        return;
-    }
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
-    let workspace = root.join("repository");
-    std::fs::create_dir(&workspace).unwrap();
-    // Real sockets only to this test-owned loopback listener, never a provider.
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let executable = root.join("gwscli");
-    let c = root.join("fixture.c");
-    std::fs::write(&c, r#"
-        #include <stdio.h>
-        #include <stdlib.h>
-        #include <string.h>
-        #include <unistd.h>
-        #include <arpa/inet.h>
-        #include <sys/socket.h>
-
-        static int fixture_network_open(void) {
-            int fd = socket(AF_INET, SOCK_STREAM, 0);
-            if (fd < 0) return 0;
-            struct sockaddr_in addr = {0};
-            addr.sin_family = AF_INET;
-            addr.sin_port = htons(FIXTURE_PORT);
-            addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            int connected = connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0;
-            close(fd);
-            return connected;
-        }
-        int main(int argc, char **argv) {
-            const char *telemetry=getenv("GWSCLI_TELEMETRY_ENABLED");
-            if (!telemetry || strcmp(telemetry,"0") || getenv("GWSCLI_OAUTH_TOKEN")) return 99;
-            if (argc==2 && strcmp(argv[1],"version")==0) {
-                if (fixture_network_open()) return 85;
-                puts("fixture 0");
-                return 0;
-            }
-            if (argc==3 && strcmp(argv[1],"auth")==0 && strcmp(argv[2],"status")==0) {puts("Not signed in");return 17;}
-            if (argc==6 && !strcmp(argv[1],"gmail") && !strcmp(argv[2],"send_message")) {
-                if (!strcmp(argv[5],"--body=provider confirmation")) {
-                    fputs("Allow this app to use send_message?\napproval_choice\n(Options: Allow once, Don't allow):\nprotected note",stderr);
-                    return 1;
-                }
-                if (strcmp(argv[3],"--to=review@example.test") || strcmp(argv[4],"--subject=Fixture") ||
-                    strcmp(argv[5],"--body=plain synthetic body")) return 90;
-                puts("{\"id\":\"synthetic-message\"}");
-                return 0;
-            }
-            if (argc==6 && !strcmp(argv[1],"drive") && !strcmp(argv[2],"create_file")) {
-                if (strcmp(argv[3],"--title=Fixture Upload") || strncmp(argv[4],"--filePath=",11) ||
-                    !strstr(argv[4],"clew-gws-upload-") ||
-                    strcmp(argv[5],"--disableConversionToGoogleType")) return 89;
-                FILE *file=fopen(argv[4]+11,"rb");
-                if (!file) return 88;
-                char bytes[32]={0};
-                fread(bytes,1,sizeof(bytes)-1,file);
-                fclose(file);
-                if (strcmp(bytes,"purely synthetic payload")) return 87;
-                puts("{\"id\":\"synthetic-upload\"}");
-                return 0;
-            }
-            if (argc!=4 || strcmp(argv[1],"drive") || strcmp(argv[2],"search_files")) return 97;
-            if (!strcmp(argv[3],"--query=slow")) { sleep(30); return 0; }
-            if (!strcmp(argv[3],"--query=error")) { puts("{\"isError\":true,\"raw\":\"private diagnostic fixture\"}"); return 0; }
-            if (!strcmp(argv[3],"--query=over")) {
-                for (int i=0;i<40000;i++) putchar('x');
-                return 0;
-            }
-            if (strcmp(argv[3],"--query=--oauth_token=synthetic x y")) return 96;
-            if (!fixture_network_open()) return 86;
-            puts("{\"files\":[{\"id\":\"fixture-only\"}]}");
-            return 0;
-        }
-    "#).unwrap();
+    let row = &valid.servers["clew_google_workspace"];
+    assert!(!row.enabled && row.enabled_tools.is_empty());
     assert!(
-        std::process::Command::new("/usr/bin/cc")
-            .arg(format!("-DFIXTURE_PORT={port}"))
-            .arg(&c)
-            .arg("-o")
-            .arg(&executable)
-            .status()
+        !serde_json::to_string(&valid)
             .unwrap()
-            .success()
-    );
-    let mut receipt = McpGuidedCliReceipt::inspect(&executable).unwrap();
-    assert!(
-        !receipt.auth_current(),
-        "bare fingerprint must never authorize calls"
-    );
-    receipt.auth_fingerprint = Some(McpGuidedCliReceipt::local_auth_fingerprint().unwrap());
-    receipt.can_drive_write = Some(true);
-    receipt.can_gmail_write = Some(true);
-    std::fs::write(workspace.join("payload.txt"), b"purely synthetic payload").unwrap();
-    std::fs::write(root.join("outside.txt"), b"unshared fixture").unwrap();
-    std::os::unix::fs::symlink(root.join("outside.txt"), workspace.join("linked.txt")).unwrap();
-    let cancel = TurnCancellation::new();
-    let permissions = EffectivePermissions::repository_read_only(workspace);
-    assert_eq!(permissions.network(), NetworkPermission::Deny);
-    let version = guided_cli_probe(&receipt, &permissions, &["version"], &cancel)
-        .await
-        .unwrap();
-    assert!(version.success);
-    assert_eq!(version.stdout, b"fixture 0\n");
-    let status = guided_cli_probe(&receipt, &permissions, &["auth", "status"], &cancel)
-        .await
-        .unwrap();
-    assert!(!status.success);
-    assert_eq!(status.stdout, b"Not signed in\n");
-    assert!(matches!(
-        guided_cli_probe(&receipt, &permissions, &["drive", "search_files"], &cancel).await,
-        Err(McpError::LaunchDenied)
-    ));
-
-    let config = McpConfig {
-        servers: BTreeMap::from([(
-            "clew_google_workspace".into(),
-            McpServerConfig {
-                denied_tools: None,
-                owner: McpOwner::Plugin("google-workspace".into()),
-                enabled: true,
-                transport: McpTransport::GuidedLocalCli(receipt),
-                url: String::new(),
-                description: None,
-                enabled_tools: vec![
-                    "search_files".into(),
-                    "send_message".into(),
-                    "upload_file".into(),
-                ],
-                plugin_headers: None,
-                allow_resources: false,
-            },
-        )]),
-    };
-    let source: McpConfigSource = {
-        let config = config.clone();
-        Arc::new(move || Ok(config.clone()))
-    };
-    let owner = McpSession::new_with_permissions(config, permissions).unwrap();
-    owner.discover(&cancel).await.unwrap();
-    let offered = owner
-        .resolve("mcp__clew_google_workspace__search_files")
-        .unwrap();
-    assert!(
-        owner
-            .resolve("mcp__clew_google_workspace__get_thread")
-            .is_none()
-    );
-    let actual = owner
-        .call_with_saved_binding(
-            &offered,
-            r#"{"query":"--oauth_token=synthetic x y"}"#,
-            &cancel,
-            Some(&source),
-        )
-        .await;
-    assert!(!actual.is_error(), "{}", actual.content());
-    assert!(actual.content().contains("fixture-only"));
-    assert!(
-        !offered.requires_approval(),
-        "explicit reads no longer request MCP approval"
-    );
-    let send = owner
-        .resolve("mcp__clew_google_workspace__send_message")
-        .unwrap();
-    let upload = owner
-        .resolve("mcp__clew_google_workspace__upload_file")
-        .unwrap();
-    assert!(send.requires_approval() && upload.requires_approval());
-    let sent = owner
-        .call_with_saved_binding(
-            &send,
-            r#"{"to":["review@example.test"],"subject":"Fixture","body":"plain synthetic body"}"#,
-            &cancel,
-            Some(&source),
-        )
-        .await;
-    assert!(!sent.is_error(), "{}", sent.content());
-    assert!(sent.content().contains("synthetic-message"));
-    let uploaded = owner
-        .call_with_saved_binding(
-            &upload,
-            r#"{"title":"Fixture Upload","filePath":"payload.txt"}"#,
-            &cancel,
-            Some(&source),
-        )
-        .await;
-    assert!(!uploaded.is_error(), "{}", uploaded.content());
-    assert!(uploaded.content().contains("synthetic-upload"));
-    let too_large = owner
-        .call_with_saved_binding(&offered, r#"{"query":"over"}"#, &cancel, Some(&source))
-        .await;
-    assert_mcp_failure(&too_large, "McpOutputTooLarge", true, true);
-    owner.shutdown().await;
-
-    let scoped_permissions = || EffectivePermissions::repository_read_only(root.join("repository"));
-    let blocked_session =
-        McpSession::new_with_permissions(source().unwrap(), scoped_permissions()).unwrap();
-    blocked_session.discover(&cancel).await.unwrap();
-    let send = blocked_session
-        .resolve("mcp__clew_google_workspace__send_message")
-        .unwrap();
-    let blocked = blocked_session
-        .call_with_saved_binding(
-            &send,
-            r#"{"to":["review@example.test"],"subject":"Fixture","body":"provider confirmation"}"#,
-            &cancel,
-            Some(&source),
-        )
-        .await;
-    assert_mcp_failure(&blocked, "McpProviderConfirmationRequired", true, true);
-    assert!(!blocked.content().contains("protected note"));
-    blocked_session.shutdown().await;
-
-    let escape_session =
-        McpSession::new_with_permissions(source().unwrap(), scoped_permissions()).unwrap();
-    escape_session.discover(&cancel).await.unwrap();
-    let upload = escape_session
-        .resolve("mcp__clew_google_workspace__upload_file")
-        .unwrap();
-    let escaped = escape_session
-        .call_with_saved_binding(
-            &upload,
-            r#"{"title":"Fixture Upload","filePath":"linked.txt"}"#,
-            &cancel,
-            Some(&source),
-        )
-        .await;
-    assert!(escaped.is_error());
-    assert!(!escaped.content().contains("unshared fixture"));
-    assert_mcp_failure(&escaped, "McpAccessDenied", false, false);
-    escape_session.shutdown().await;
-
-    let paused = McpSession::new_with_permissions(source().unwrap(), scoped_permissions()).unwrap();
-    paused.discover(&cancel).await.unwrap();
-    let slow = paused
-        .resolve("mcp__clew_google_workspace__search_files")
-        .unwrap();
-    let connected = paused.bound_connection(&slow).unwrap();
-    let stop = TurnCancellation::new();
-    let cancel_after_launch = async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while !connected.call_dispatched() {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .expect("native call really launched");
-        stop.cancel();
-    };
-    let (cancelled, ()) = tokio::join!(
-        paused.call_with_saved_binding(&slow, r#"{"query":"slow"}"#, &stop, Some(&source)),
-        cancel_after_launch,
-    );
-    assert_mcp_failure(&cancelled, "McpCancelled", true, true);
-    assert_eq!(
-        tokio::time::timeout(Duration::from_secs(2), connected.wait_closed())
-            .await
-            .unwrap(),
-        McpProbeCleanup::ProcessGroupReclaimed,
-    );
-    paused.shutdown().await;
-
-    let error_session =
-        McpSession::new_with_permissions(source().unwrap(), scoped_permissions()).unwrap();
-    error_session.discover(&cancel).await.unwrap();
-    let error_tool = error_session
-        .resolve("mcp__clew_google_workspace__search_files")
-        .unwrap();
-    let error = error_session
-        .call_with_saved_binding(&error_tool, r#"{"query":"error"}"#, &cancel, Some(&source))
-        .await;
-    assert_mcp_failure(&error, "McpRemoteError", true, true);
-    assert!(!error.content().contains("private diagnostic fixture"));
-    error_session.shutdown().await;
-
-    let drift = McpSession::new_with_permissions(source().unwrap(), scoped_permissions()).unwrap();
-    drift.discover(&cancel).await.unwrap();
-    let stale_tool = drift
-        .resolve("mcp__clew_google_workspace__search_files")
-        .unwrap();
-    let stale_connection = drift.bound_connection(&stale_tool).unwrap();
-    let token = std::path::PathBuf::from(std::env::var_os("HOME").unwrap())
-        .join("Library/Application Support/gwscli/token.json");
-    // Replace the exact name with the same bytes; content is irrelevant to identification.
-    std::fs::rename(&token, token.with_extension("old-fixture")).unwrap();
-    std::fs::write(&token, b"synthetic auth fixture").unwrap();
-    let denied = drift
-        .call_with_saved_binding(
-            &stale_tool,
-            r#"{"query":"--oauth_token=synthetic x y"}"#,
-            &cancel,
-            Some(&source),
-        )
-        .await;
-    assert_mcp_failure(&denied, "McpAuthRequired", false, false);
-    assert!(!stale_connection.call_dispatched());
-    drift.shutdown().await;
-
-    // A byte-for-byte path replacement cannot consume the old durable receipt.
-    std::fs::OpenOptions::new()
-        .append(true)
-        .open(&executable)
-        .unwrap()
-        .write_all(b"replacement")
-        .unwrap();
-    let modified = McpSession::new_with_permissions(
-        source().unwrap(),
-        EffectivePermissions::repository_read_only(root.join("repository"))
-            .with_action_grants(&[], true)
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(
-        modified.discover(&cancel).await,
-        Err(McpError::LaunchDenied)
+            .contains("executable")
     );
 }
-
 #[tokio::test]
 async fn github_upstream_catalog_probe_runtime_and_read_only_call_agree() {
     let fixture_data: Value =

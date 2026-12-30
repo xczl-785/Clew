@@ -24,13 +24,13 @@ import {ExternalDetails} from './src/renderer/ExternalPluginDetails';
 import {PluginActionMenu} from './src/renderer/PluginActionMenu';
 import {PluginMarketplace} from './src/renderer/PluginMarketplace';
 import {Skills} from './src/renderer/SkillsPanel';
-import {GuidedPluginSetup} from './src/renderer/GuidedPluginSetup';
+import {GoogleWorkspaceSetup} from './src/renderer/GoogleWorkspaceSetup';
 import {Button} from './src/renderer/ui';
 import './src/renderer/styles/index.css';
 const candidate={id:'fixture',name:'Fixture plugin',description:'Synthetic package',source:{kind:'local',path:'/fixture/docs/example'},digest:'a'.repeat(64),version:'1.0',services:[{id:'docs',transport:'streamable-http',endpoint:'https://example.invalid/mcp',auth:'not_applicable',enabledTools:[]},{id:'blocked',transport:'stdio',blockedReason:'unsupported',auth:'not_applicable',enabledTools:[]}],skills:[]};
 const registry={kind:'registry',ticket:'index',entries:[{id:'a',name:'Alpha'},{id:'b',name:'Beta'},{id:'c',name:'Gamma'}]};
 const marketplace={version:'1',catalogs:[{id:'catalog',name:'Test Market',entries:[{id:'one',name:'One fixture'},{id:'two',name:'Two fixture'}]}]};
-const guided={cli:'gwscli',state:'ready',installUrl:'https://example.invalid/install',setupUrl:'https://example.invalid/setup',loginCommand:'gwscli auth login fixture',writeState:{drive:'scopeInsufficient',gmail:'recheck'}};
+const guided={callback:"http://127.0.0.1:42863/api/handoff/google/callback",hasClient:false,gmail:false,drive:false,writeState:{gmail:"needsAuthorization",drive:"needsAuthorization"}};
 function App(){
  const [mode,setMode]=useState('menu'),[preview,setPreview]=useState(undefined),[enabled,setEnabled]=useState(true);
  const event=(...args)=>window.events.push(args);
@@ -42,7 +42,7 @@ function App(){
  {mode==='market'&&<PluginMarketplace snapshot={marketplace} pending={false} back={back} retry={()=>{}} add={(kind,url)=>event('add',kind,url)} refresh={id=>event('refresh',id)} remove={id=>event('remove',id)} install={(id,entry)=>event('install',id,entry)}/>}
  {mode==='details'&&<ExternalDetails item={candidate} pending={false} version="1" pluginStatus="ready" installed enabled={enabled} action={async value=>{event('action',value);if(value==='disable'||value==='enable')setEnabled(value==='enable');return true}} back={back} restore={()=>event('restore')} checkUpdate={()=>event('update')} problem={e=>event('error',String(e))} update={()=>{}} onWorking={()=>{}}/>}
  {mode==='skills'&&<Skills pid="project" surface="settings"/>}
- {mode==='guide'&&<GuidedPluginSetup plugin={{installed:true,enabled:true,mcpStatus:'ready'}} setup={guided} pending={false} checking={false} onCheck={()=>event('guide-check')}/>}
+ {mode==='guide'&&<GoogleWorkspaceSetup plugin={{installed:true,enabled:true,options:[{id:'drive',value:true}]}} setup={guided} pending={false} authorizing={false} authorize={()=>event('guide-auth')}/>}
  </main>;
 }
 createRoot(document.getElementById('root')).render(<App/>);
@@ -323,10 +323,55 @@ try {
     "Skills settings standard switch keyboard and filter preserve policy/version",
   );
   await button("向导").click();
-  await button("查看官方安装指南").click();
+  await button("创建个人模式客户端").click();
   await page.getByText("无法打开文档。").waitFor();
-  await button("重新检测").click();
-  assert.deepEqual((await events()).at(-1), ["guide-check"]);
+  const pick = page.locator('input[type="file"]');
+  const googleClient = {
+    client_id: "fixture",
+    client_secret: "secret",
+    redirect_uris: ["wrong"],
+  };
+  const choose = () =>
+    pick.setInputFiles({
+      name: "web.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ web: googleClient })),
+    });
+  await choose();
+  await page
+    .getByRole("alert")
+    .getByText(/回调地址不匹配/)
+    .waitFor();
+  googleClient.redirect_uris = [
+    "http://127.0.0.1:42863/api/handoff/google/callback",
+  ];
+  await choose();
+  await page.getByRole("alert").waitFor({ state: "hidden" });
+  assert.deepEqual((await events()).at(-1), ["guide-auth"]);
+  const dropTarget = page.getByRole("button", { name: /选择或拖入 JSON/ });
+  await dropTarget.evaluate((node, client) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(
+      new File([JSON.stringify({ web: client })], "web.json", {
+        type: "application/json",
+      }),
+    );
+    node.dispatchEvent(
+      new DragEvent("drop", {
+        dataTransfer: transfer,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }, googleClient);
+  await page.waitForFunction(
+    () => window.events.filter((x) => x[0] === "guide-auth").length === 2,
+  );
+  await button("手动填写").click();
+  await page.getByPlaceholder("Client ID").fill("fixture");
+  await page.getByPlaceholder("Client Secret").fill("secret");
+  await button("连接 Google").click();
+  assert.deepEqual((await events()).at(-1), ["guide-auth"]);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
   await page.screenshot({ path: path.join(evidence, "guided-390.png") });
@@ -342,7 +387,7 @@ try {
   );
   await page.screenshot({ path: path.join(evidence, "menu-390.png") });
   pass(
-    "guide link failure copy surface, explicit check, 390 dark menu collision bounds",
+    "Google setup link failure and manual authorization, 390 dark menu collision bounds",
   );
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ passed: checks.length, checks }));

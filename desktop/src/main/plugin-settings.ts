@@ -1,6 +1,7 @@
 import { visibleExternalPackage } from "./external-plugin-settings.ts";
 import type {
-  GuidedCliSetup,
+  GoogleSetup,
+  GoogleClientInput,
   PluginAction,
   PluginOption,
   PluginOptionValue,
@@ -17,6 +18,7 @@ type Options = {
     version: string,
     server: string,
     pluginId: string,
+    google?: GoogleClientInput,
   ) => Promise<unknown>;
   cancelOAuth: (
     project: undefined,
@@ -76,23 +78,8 @@ const authKinds = [
   "optionalKey",
   "githubDevice",
   "oauth",
-  "guidedCli",
+  "googleWorkspace",
   "none",
-] as const;
-const guidedStates = [
-  "notChecked",
-  "cliMissing",
-  "needsAuthorization",
-  "scopeInsufficient",
-  "ready",
-  "unavailable",
-] as const;
-const guidedWriteStates = [
-  "disabled",
-  "readOnly",
-  "writable",
-  "recheck",
-  "scopeInsufficient",
 ] as const;
 const ghStates = [
   "notChecked",
@@ -228,42 +215,24 @@ function pluginDiagnostic(value: unknown) {
     : {};
 }
 
-function guidedDocsLink(value: unknown): string {
-  const url = new URL(text(value, 2048));
-  if (
-    url.origin !== "https://developers.google.com" ||
-    url.pathname !== "/workspace/guides/workspace-cli" ||
-    url.search ||
-    url.username ||
-    url.password ||
-    (url.hash && !/^#[a-z0-9_:-]+$/i.test(url.hash))
-  )
-    throw invalid();
-  return url.href;
-}
-
-function visibleGuidedSetup(value: unknown): GuidedCliSetup {
-  const setup = record(value);
-  const cli = state(setup.cli, ["gwscli"]);
-  const loginCommand = text(setup.loginCommand, 100);
-  // The renderer may only present and copy this fixed CLI invocation. It never runs it.
-  if (!/^gwscli auth login (?:drive(?: gmail)?|gmail)$/.test(loginCommand))
-    throw invalid();
-  const writeState = record(setup.writeState);
+function visibleGoogleSetup(value: unknown): GoogleSetup {
+  const setup = record(value),
+    write = record(setup.writeState);
+  const callback = "http://127.0.0.1:42863/api/handoff/google/callback";
+  if (setup.callback !== callback) throw invalid();
+  const choices = ["ready", "needsAuthorization"] as const;
   return {
-    cli,
-    state: state(setup.state, guidedStates),
-    installUrl: guidedDocsLink(setup.installUrl),
-    setupUrl: guidedDocsLink(setup.setupUrl),
-    loginCommand,
+    callback,
+    hasClient: flag(setup.hasClient),
+    ...(setup.email == null ? {} : { email: text(setup.email, 320) }),
+    gmail: flag(setup.gmail),
+    drive: flag(setup.drive),
     writeState: {
-      drive: state(writeState.drive, guidedWriteStates),
-      gmail: state(writeState.gmail, guidedWriteStates),
+      gmail: state(write.gmail, choices),
+      drive: state(write.drive, choices),
     },
-    ...pluginDiagnostic(setup.diagnostic),
   };
 }
-
 const usesProtectedKey = (kind: PluginSettings["items"][number]["authKind"]) =>
   kind === "optionalKey";
 
@@ -324,10 +293,10 @@ export function visiblePluginSnapshot(raw: unknown): PluginSettings {
         )
           throw invalid();
         const mcp = record(item.mcp);
-        const guided = authKind === "guidedCli";
+        const google = authKind === "googleWorkspace";
         if (
-          mcp.transport !== (guided ? "guided_cli" : "streamable_http") ||
-          (!guided && item.guided != null) ||
+          mcp.transport !== (google ? "google" : "streamable_http") ||
+          (!google && item.google != null) ||
           !Array.isArray(mcp.enabledTools)
         )
           throw invalid();
@@ -360,7 +329,7 @@ export function visiblePluginSnapshot(raw: unknown): PluginSettings {
           ...(item.homepage ? { homepage: https(item.homepage) } : {}),
           icon: item.icon ? id(item.icon) : "plug",
           authKind,
-          ...(guided ? { guided: visibleGuidedSetup(item.guided) } : {}),
+          ...(google ? { google: visibleGoogleSetup(item.google) } : {}),
           options: visibleOptions(item.options),
           ...(item.ghStatus == null
             ? {}
@@ -384,8 +353,8 @@ export function visiblePluginSnapshot(raw: unknown): PluginSettings {
           mcp: {
             id: id(mcp.id),
             enabledTools: mcp.enabledTools.map((tool) => text(tool, 128)),
-            ...(guided
-              ? { transport: "guided_cli" as const }
+            ...(google
+              ? { transport: "google" as const }
               : {
                   transport: "streamable_http" as const,
                   endpoint: https(mcp.endpoint),
@@ -492,12 +461,11 @@ export function createPluginSettingsHandlers(deps: Options) {
         version = text(revision, 256),
         pluginId = id(rawId);
       owned(owner);
-      const excludedRepos =
-        pluginId === "google-workspace" ? deps.cliExcludedRepos() : [];
+      if (pluginId === "google-workspace") throw invalid();
       const result = visiblePluginSnapshot(
         await deps.query({
           op: "pluginsCheck",
-          ...(excludedRepos.length ? { excludedRepos } : {}),
+
           version,
           pluginId,
         }),
@@ -534,6 +502,7 @@ export function createPluginSettingsHandlers(deps: Options) {
       revision: unknown,
       rawId: unknown,
       rawAttempt: unknown,
+      client?: unknown,
       ...extra: unknown[]
     ) {
       if (extra.length) throw invalid();
@@ -559,11 +528,36 @@ export function createPluginSettingsHandlers(deps: Options) {
           item.authKind === "oauth" &&
           (item.authorization === "signedOut" ||
             item.authorization === "expired");
-        if (!item.mcp || !item.enabled || (!githubLogin && !oauthLogin))
+        const isGoogle =
+          item.id === "google-workspace" &&
+          item.authKind === "googleWorkspace" &&
+          item.mcp?.id === "clew_google_workspace";
+        if (client !== undefined && !isGoogle) throw invalid();
+        let credentials: GoogleClientInput | undefined;
+        if (client !== undefined) {
+          const v = record(client);
+          credentials = {
+            clientId:
+              v.clientId === "" && item.google?.hasClient
+                ? ""
+                : text(v.clientId, 512),
+            clientSecret: text(v.clientSecret, 2048),
+          };
+        }
+        if (
+          !item.mcp ||
+          !item.enabled ||
+          (!githubLogin && !oauthLogin && !isGoogle)
+        )
           throw invalid();
         if (ticket.cancelled) throw Error("oauth_cancelled");
         ticket.server = item.mcp.id;
-        await deps.startOAuth(version, ticket.server, item.id);
+        await deps.startOAuth(
+          version,
+          ticket.server,
+          item.id,
+          ...(credentials ? [credentials] : []),
+        );
         owned(owner);
         if (ticket.cancelled) throw Error("oauth_cancelled");
         const result = await snapshot();

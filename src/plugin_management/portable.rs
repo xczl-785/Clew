@@ -1,7 +1,7 @@
 //! Transactional merge of the portable desired state, not an install/credential shortcut.
 use super::{
-    Reply, active_bearer, document, external, guided_receipt, install_package, lifecycle_lock,
-    load, owned, owned_mcp, project, remove_package, save, valid_projection, view,
+    PluginCredentials, Reply, active_bearer, document, external, google_binding, install_package,
+    lifecycle_lock, load, owned, owned_mcp, project, remove_package, save, valid_projection, view,
 };
 use crate::{
     app_config::ConfigFile,
@@ -243,14 +243,6 @@ fn add_detail(
 }
 
 fn project_builtin(doc: &mut ConfigFile, plugin: &Builtin, enabled: bool, options: PluginOptions) {
-    let services_changed = doc
-        .plugins
-        .installed
-        .get(plugin.id)
-        .is_none_or(|p| p.options.workspace_services() != options.workspace_services());
-    if services_changed && owned_mcp(doc, plugin).is_some_and(|r| guided_receipt(r).is_some()) {
-        doc.mcp.servers.remove(plugin.server);
-    }
     doc.plugins
         .installed
         .insert(plugin.id.into(), PluginInstall { enabled, options });
@@ -261,11 +253,11 @@ fn current_receipt<'a>(
     doc: &'a ConfigFile,
     plugin: &Builtin,
     root: &LocalDataRoot,
-) -> Option<&'a clew::mcp::McpGuidedCliReceipt> {
+) -> Option<&'a clew::mcp::GoogleBinding> {
     owned_mcp(doc, plugin)
         .filter(|row| valid_projection(doc, plugin, row) && plugin.mcp_present(root))
-        .and_then(guided_receipt)
-        .filter(|receipt| receipt.auth_current())
+        .and_then(google_binding)
+        .filter(|receipt| !receipt.id.is_empty())
 }
 
 fn builtin_details(
@@ -326,12 +318,16 @@ fn builtin_details(
         );
     }
     let next_receipt = current_receipt(projected, plugin, root);
-    let tools = |o: &PluginOptions, receipt: Option<&clew::mcp::McpGuidedCliReceipt>| {
-        DetailValue::Names(plugin.tools_with_workspace_write(
+    let tools = |o: &PluginOptions, receipt: Option<&clew::mcp::GoogleBinding>| {
+        let mut tools = plugin.tools_with_workspace_write(
             o,
-            receipt.is_some_and(|r| r.can_drive_write == Some(true)),
-            receipt.is_some_and(|r| r.can_gmail_write == Some(true)),
-        ))
+            receipt.is_some_and(|r| r.can_drive_write),
+            receipt.is_some_and(|r| r.can_gmail_write),
+        );
+        if plugin.auth == AuthKind::GoogleWorkspace {
+            tools.retain(|tool| receipt.is_some_and(|b| b.allows(tool)))
+        }
+        DetailValue::Names(tools)
     };
     add_detail(
         details,
@@ -343,35 +339,28 @@ fn builtin_details(
     let mut prerequisites = Vec::new();
     if enabled {
         match plugin.auth {
-            AuthKind::GuidedCli => match next_receipt {
-                None => prerequisites.push(Prerequisite::WorkspaceCheckRequired),
-                Some(receipt) => {
-                    if options.drive_enabled() && options.drive_write_requested() {
-                        match receipt.can_drive_write {
-                            Some(true) => {}
-                            Some(false) => {
-                                prerequisites.push(Prerequisite::DriveWriteScopeRequired)
-                            }
-                            None => prerequisites.push(Prerequisite::WorkspaceCheckRequired),
-                        }
+            AuthKind::GoogleWorkspace => {
+                let current = next_receipt.filter(|b| vault.google_status(Some(b)).1.is_some());
+                if current.is_none_or(|b| {
+                    (options.drive_enabled() && !b.drive) || (options.gmail_enabled() && !b.gmail)
+                }) {
+                    prerequisites.push(Prerequisite::WorkspaceCheckRequired)
+                }
+                if let Some(b) = current {
+                    if options.drive_enabled()
+                        && options.drive_write_requested()
+                        && !b.can_drive_write
+                    {
+                        prerequisites.push(Prerequisite::DriveWriteScopeRequired)
                     }
-                    if options.gmail_enabled() && options.gmail_write_requested() {
-                        match receipt.can_gmail_write {
-                            Some(true) => {}
-                            Some(false) => {
-                                prerequisites.push(Prerequisite::GmailWriteScopeRequired)
-                            }
-                            None if !prerequisites
-                                .iter()
-                                .any(|p| matches!(p, Prerequisite::WorkspaceCheckRequired)) =>
-                            {
-                                prerequisites.push(Prerequisite::WorkspaceCheckRequired)
-                            }
-                            None => {}
-                        }
+                    if options.gmail_enabled()
+                        && options.gmail_write_requested()
+                        && !b.can_gmail_write
+                    {
+                        prerequisites.push(Prerequisite::GmailWriteScopeRequired)
                     }
                 }
-            },
+            }
             AuthKind::Oauth => {
                 let authorized = owned_mcp(projected, plugin)
                     .and_then(|row| OAuthBinding::for_server(plugin.server, row).ok().flatten())

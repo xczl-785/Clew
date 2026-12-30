@@ -405,6 +405,7 @@ enum ProbeQuery {
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum LoginQuery {
     McpLogin {
+        google: Option<clew::mcp::oauth::google::Client>,
         repo: Option<PathBuf>,
         version: String,
         id: String,
@@ -488,6 +489,7 @@ pub(crate) async fn run_mcp_login(root: Option<&LocalDataRoot>) -> ExitCode {
     let result = async {
         let (
             LoginQuery::McpLogin {
+                google,
                 repo,
                 version,
                 id,
@@ -497,6 +499,25 @@ pub(crate) async fn run_mcp_login(root: Option<&LocalDataRoot>) -> ExitCode {
         ) = read_managed_request().await?;
         let root = root.ok_or("data_root_unavailable")?;
         let store = config_store(root, repo.as_deref())?;
+        if plugin_id.as_deref() == Some("google-workspace") && id == "clew_google_workspace" {
+            return crate::plugin_management::google_login(
+                &store,
+                root,
+                &version,
+                &cancellation,
+                google,
+                |url| {
+                    let mut stdout = io::stdout().lock();
+                    writeln!(stdout, "{}", json!({"kind":"authorize","url":url}))
+                        .and_then(|_| stdout.flush())
+                        .map_err(|_| "oauth_cancelled")
+                },
+            )
+            .await;
+        }
+        if google.is_some() {
+            return Err("invalid_request");
+        }
         if plugin_id.as_deref() == Some("github") {
             return crate::plugin_management::github_login(
                 &store,

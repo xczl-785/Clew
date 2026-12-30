@@ -2,8 +2,8 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "google-workspace",
   "version": "1.0.0",
-  "description": "Read Google Drive and Gmail through an explicitly configured local CLI.",
+  "description": "Read Google Drive and Gmail through Google Web OAuth.",
   "author": { "name": "Clew contributors" },
-  "homepage": "https://developers.google.com/workspace/guides/workspace-cli",
+  "homepage": "https://developers.google.com/workspace",
   "license": "Apache-2.0"
 }

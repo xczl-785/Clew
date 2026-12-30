@@ -26,7 +26,7 @@ pub enum AuthKind {
     OptionalKey,
     GithubDevice,
     Oauth,
-    GuidedCli,
+    GoogleWorkspace,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -193,21 +193,17 @@ pub static CATALOG: &[Builtin] = &[
         name: "Google Workspace",
         icon: "google-workspace",
         version: "1.0.0",
-        description: "Access selected Google Drive and Gmail tools through your local Google Workspace CLI. Starts read-only.",
-        description_zh: "通过本机 Google Workspace CLI 使用 Drive 和 Gmail 工具，默认只读。",
-        homepage: "https://developers.google.com/workspace/guides/workspace-cli",
+        description: "Access selected Google Drive and Gmail tools using Google OAuth. Starts read-only.",
+        description_zh: "通过 Google 授权 使用 Drive 和 Gmail 工具，默认只读。",
+        homepage: "https://developers.google.com/workspace",
         server: "clew_google_workspace",
         endpoint: "",
-        auth: AuthKind::GuidedCli,
+        auth: AuthKind::GoogleWorkspace,
         settings: SettingsKind::WorkspaceServices,
         local_cli: false,
         skill: "google-workspace-read",
         skill_description: "Find and read Google Drive documents and Gmail threads through the enabled read-only Clew tools.",
-        files: package!(
-            "google-workspace",
-            "google-workspace-read",
-            "guided-cli.json"
-        ),
+        files: package!("google-workspace", "google-workspace-read", "google.json"),
         tools: &[
             ToolGroup {
                 gate: ToolGate::WorkspaceDrive,
@@ -216,7 +212,7 @@ pub static CATALOG: &[Builtin] = &[
             },
             ToolGroup {
                 gate: ToolGate::WorkspaceGmail,
-                read: &["search_threads", "get_thread"],
+                read: &["search_threads", "get_thread", "extract_attachment"],
                 write: &["create_draft", "send_message", "reply"],
             },
         ],
@@ -471,8 +467,8 @@ impl Builtin {
         self.directory(root).join("skills").join(self.skill)
     }
     fn component_name(&self) -> &'static str {
-        if self.auth == AuthKind::GuidedCli {
-            "guided-cli.json"
+        if self.auth == AuthKind::GoogleWorkspace {
+            "google.json"
         } else {
             "mcp.json"
         }
@@ -500,10 +496,10 @@ impl Builtin {
         {
             return false;
         }
-        if self.auth == AuthKind::GuidedCli {
+        if self.auth == AuthKind::GoogleWorkspace {
             // This Clew bridge is not a portable stdio server supplied by Google.
             return mcp
-                == serde_json::json!({"formatVersion":1,"kind":"guided-local-cli","profile":self.id,"cli":"gwscli"});
+                == serde_json::json!({"formatVersion":1,"kind":"google-workspace","profile":self.id});
         }
         mcp["$schema"] == MCP_SCHEMA
             && mcp["mcpServers"]
@@ -514,13 +510,47 @@ impl Builtin {
     }
     pub fn skill_present(&self, root: &LocalDataRoot) -> bool {
         matches_file(&self.skill_root(root).join("SKILL.md"), self.files[2])
-            && matches_file(&self.directory(root).join("plugin.json"), self.files[0])
+            && (matches_file(&self.directory(root).join("plugin.json"), self.files[0])
+                || self.legacy_google_package(root))
+    }
+    // Accept only the exact bundled v1 package on existing installations. Its metadata never supplies commands or credentials.
+    fn legacy_google_package(&self, root: &LocalDataRoot) -> bool {
+        if self.auth != AuthKind::GoogleWorkspace {
+            return false;
+        }
+        [
+            (
+                "plugin.json",
+                [
+                    164, 61, 63, 137, 151, 120, 69, 135, 178, 158, 27, 190, 155, 234, 245, 189,
+                    174, 225, 43, 165, 153, 199, 99, 43, 9, 182, 14, 244, 4, 91, 244, 211,
+                ],
+            ),
+            (
+                "guided-cli.json",
+                [
+                    89, 155, 139, 200, 87, 10, 74, 130, 5, 215, 9, 86, 183, 248, 211, 96, 122, 112,
+                    9, 6, 88, 192, 120, 144, 147, 51, 23, 196, 70, 16, 228, 3,
+                ],
+            ),
+        ]
+        .iter()
+        .all(|(file, digest)| {
+            let path = self.directory(root).join(file);
+            direct_file(&path, 65536)
+                && fs::read_to_string(path).is_ok_and(|v| {
+                    ring::digest::digest(&ring::digest::SHA256, v.replace("\r\n", "\n").as_bytes())
+                        .as_ref()
+                        == digest
+                })
+        })
     }
     pub fn mcp_present(&self, root: &LocalDataRoot) -> bool {
-        matches_file(
-            &self.directory(root).join(self.component_name()),
-            self.files[1],
-        )
+        self.legacy_google_package(root)
+            || matches_file(
+                &self.directory(root).join(self.component_name()),
+                self.files[1],
+            )
     }
 }
 pub fn is_direct(path: &Path) -> bool {

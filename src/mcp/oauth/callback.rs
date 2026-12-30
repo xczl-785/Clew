@@ -38,8 +38,10 @@ impl Listener {
     }
 
     async fn bind_path(path: String) -> Result<Self, OAuthError> {
-        // All native redirects use a kernel-assigned IPv4 loopback port.
-        let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        Self::bind_port(path, 0).await
+    }
+    pub(super) async fn bind_port(path: String, port: u16) -> Result<Self, OAuthError> {
+        let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
             .await
             .map_err(|_| OAuthError::CallbackUnavailable)?;
         let authority = socket
@@ -57,6 +59,29 @@ impl Listener {
 
     pub(super) fn redirect_uri(&self) -> &str {
         &self.redirect_uri
+    }
+
+    // The Google browser handoff must leave the one-use code out of the final URL.
+    async fn respond(&self, peer: &mut TcpStream, success: bool) {
+        if self.redirect_uri != super::google::CALLBACK {
+            return reply(peer, success).await;
+        }
+        let redirect = concat!(
+            "HTTP/1.1 303 See Other\r\nLocation: /complete\r\n",
+            "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n",
+            "Connection: close\r\nContent-Length: 0\r\n\r\n"
+        );
+        let _ = peer.write_all(redirect.as_bytes()).await;
+        let _ = peer.shutdown().await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), async {
+            if let Ok((mut next, _)) = self.socket.accept().await
+                && let Some(request) = read_headers(&mut next).await
+                && request.starts_with(b"GET /complete ")
+            {
+                reply(&mut next, success).await
+            }
+        })
+        .await;
     }
 
     pub(super) async fn wait(
@@ -90,11 +115,11 @@ impl Listener {
                 });
             match received {
                 Some(Callback::Code(code)) => {
-                    reply(&mut peer, true).await;
+                    self.respond(&mut peer, true).await;
                     return Ok(AuthorizationCode::new(code));
                 }
                 Some(Callback::Denied) => {
-                    reply(&mut peer, false).await;
+                    self.respond(&mut peer, false).await;
                     return Err(OAuthError::CallbackDenied);
                 }
                 None => reply(&mut peer, false).await,

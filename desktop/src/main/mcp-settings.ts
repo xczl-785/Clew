@@ -1,3 +1,4 @@
+import type { GoogleClientInput } from "../shared.ts";
 import type {
   McpDestination,
   McpEdit,
@@ -27,7 +28,7 @@ type Dependencies = {
   query(request: Obj): Promise<unknown>;
   startProbe(request: ProbeRequest): McpProbeFlight;
   startLogin(
-    request: ProbeRequest & { pluginId?: string },
+    request: ProbeRequest & { pluginId?: string; google?: GoogleClientInput },
     open: (handoff: McpBrowserHandoff) => Promise<void>,
   ): McpProbeFlight;
 };
@@ -208,7 +209,7 @@ function visibleSnapshot(raw: unknown): McpSettings {
         if (
           row.transport !== "stdio" &&
           row.transport !== "streamable_http" &&
-          row.transport !== "guided_cli"
+          row.transport !== "google"
         )
           throw invalid();
         const out: McpSettings["servers"][number] = {
@@ -230,7 +231,7 @@ function visibleSnapshot(raw: unknown): McpSettings {
             throw invalid();
           out.owner = owner;
         }
-        if (row.transport === "guided_cli" && !out.owner?.startsWith("plugin:"))
+        if (row.transport === "google" && !out.owner?.startsWith("plugin:"))
           throw invalid();
         if (row.transport === "streamable_http") {
           const origin = literal(row.httpOrigin, 2048);
@@ -443,6 +444,7 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
     rawId: unknown,
     pluginId?: string,
     expectedOwner?: string,
+    google?: GoogleClientInput,
   ) {
     const version = revision(rawVersion),
       id = name(rawId),
@@ -460,6 +462,9 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
       if (!browserHandoffLive) throw Error("oauth_cancelled");
     };
     try {
+      const workspace =
+        expectedOwner === "plugin:google-workspace" &&
+        id === "clew_google_workspace";
       const owned = async () => {
         const state = await saved(version, id);
         if (
@@ -468,24 +473,30 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
           throw Error("mcp_plugin_owner_mismatch");
         return state;
       };
-      const state = await owned();
+      const state = workspace ? undefined : await owned();
       const github = expectedOwner === "plugin:github" && id === "clew_github";
       if (
-        state.transport !== "streamable_http" ||
-        (!github && !state.authorization)
+        state &&
+        (state.transport !== "streamable_http" ||
+          (!github && !state.authorization))
       )
         throw Error("oauth_invalid_configuration");
-      if (state.authorization === "authorized")
+      if (state?.authorization === "authorized")
         throw Error("oauth_already_authorized");
-      if (state.authorization === "unavailable") throw Error("oauth_storage");
+      if (state?.authorization === "unavailable") throw Error("oauth_storage");
       current();
       const checked = async () => {
         currentBrowser();
-        await owned();
+        if (!workspace) await owned();
         currentBrowser();
       };
       const started = deps.startLogin(
-        { version, id, ...(pluginId === undefined ? {} : { pluginId }) },
+        {
+          version,
+          id,
+          ...(pluginId === undefined ? {} : { pluginId }),
+          ...(google ? { google } : {}),
+        },
         async (handoff) => {
           current();
           if (github !== (typeof handoff !== "string"))
@@ -517,7 +528,7 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
       });
       const reply = await started.result;
       current();
-      if (github) {
+      if (github || workspace) {
         if (record(reply, ["authorized"]).authorized !== true)
           throw Error("invalid_data_reply");
         // The plugin route reloads its snapshot after credential rotation.
@@ -645,7 +656,7 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
       try {
         const state = await saved(version, id);
         current();
-        if (state.transport === "guided_cli" || externalManaged(state.owner))
+        if (state.transport === "google" || externalManaged(state.owner))
           throw Error("mcp_plugin_managed");
         // Only a saved local command gets a project path. The renderer
         // cannot supply a destination or LAN/STDIO execution authority.
@@ -693,9 +704,14 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
   return {
     routes,
     cancel,
-    startPluginLogin(version: string, server: string, pluginId: string) {
+    startPluginLogin(
+      version: string,
+      server: string,
+      pluginId: string,
+      google?: GoogleClientInput,
+    ) {
       const id = name(pluginId, 96);
-      return loginServer(version, server, id, "plugin:" + id);
+      return loginServer(version, server, id, "plugin:" + id, google);
     },
     startExternalPluginLogin(
       version: string,

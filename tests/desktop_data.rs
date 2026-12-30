@@ -3756,3 +3756,49 @@ fn plugin_preview_reports_the_observed_package_limit_without_truncation() {
         json!({"kind":"entries","actual":"1001","limit":"1000"})
     );
 }
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn google_workspace_private_login_rejects_invalid_client_without_saving_secrets() {
+    let c = Case::new();
+    let initial = c.call(json!({"op":"pluginsSettings"}), true);
+    let installed=c.call(json!({"op":"pluginsWrite","version":initial["version"],"pluginId":"google-workspace","action":"install"}),true);
+    let plugin = installed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["id"] == "google-workspace")
+        .unwrap();
+    assert_eq!(plugin["authKind"], "googleWorkspace");
+    assert_eq!(plugin["mcp"]["transport"], "google");
+    assert_eq!(plugin["mcp"]["enabledTools"], json!([]));
+    assert_eq!(plugin["status"], "needs_setup");
+    assert_eq!(plugin["google"]["hasClient"], false);
+    let mut child = c
+        .command()
+        .args(["desktop-data", "--mcp-login"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    writeln!(pipe,"{}",json!({"op":"mcpLogin","id":"clew_google_workspace","pluginId":"google-workspace","version":installed["version"],"google":{"clientId":"invalid","clientSecret":"SYNTHETIC-GOOGLE-SECRET"}})).unwrap();
+    let output = child.wait_with_output().unwrap();
+    drop(pipe);
+    assert!(!output.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["error"]["code"],
+        "google_invalid_client"
+    );
+    for bytes in [
+        output.stdout,
+        output.stderr,
+        fs::read(c.root.config_path()).unwrap(),
+    ] {
+        assert!(!String::from_utf8_lossy(&bytes).contains("SYNTHETIC-GOOGLE-SECRET"));
+    }
+    let current = c.call(json!({"op":"pluginsSettings"}), true);
+    assert_eq!(current["version"], installed["version"]);
+    c.call(json!({"op":"pluginsWrite","version":current["version"],"pluginId":"google-workspace","action":"uninstall"}),true);
+}

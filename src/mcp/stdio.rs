@@ -433,8 +433,6 @@ fn stdio_environment(
         "PATH",
         path.to_str().ok_or(McpError::EnvironmentUnavailable)?,
     );
-    // The guided fixed-command bridge adds its *own* protected HOME and
-    // isolation settings. It is not a user-selected STDIO subprocess.
     if !inherit_user_env {
         return Ok(environment);
     }

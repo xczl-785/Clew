@@ -217,13 +217,13 @@ fn view(base: &ConfigSnapshot, vault: Option<&McpAuthVault>) -> Result<Snapshot,
                         .origin()
                         .ascii_serialization(),
                 ),
-                McpTransport::Stdio(_) | McpTransport::GuidedLocalCli(_) => None,
+                McpTransport::Stdio(_) | McpTransport::GoogleWorkspace(_) => None,
             };
             Ok(ServerSummary {
                 id: id.clone(),
                 owner: entry.owner.clone(),
-                transport: if matches!(entry.transport, McpTransport::GuidedLocalCli(_)) {
-                    "guided_cli"
+                transport: if matches!(entry.transport, McpTransport::GoogleWorkspace(_)) {
+                    "google"
                 } else {
                     entry.transport.name()
                 },
@@ -491,7 +491,7 @@ pub(crate) async fn check(
     // A saved HTTP definition owns no working directory and never borrows the
     // shell sandbox. Local launchers still require the exact project scope.
     let permissions = match saved.transport {
-        McpTransport::Stdio(_) | McpTransport::GuidedLocalCli(_) => Some(restricted_scope(
+        McpTransport::Stdio(_) | McpTransport::GoogleWorkspace(_) => Some(restricted_scope(
             store,
             &document.permissions,
             repository.ok_or(EditError::ProjectRequired)?,

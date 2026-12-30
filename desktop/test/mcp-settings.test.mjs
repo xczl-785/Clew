@@ -193,11 +193,11 @@ test("renderer MCP edit accepts only bounded saved-settings DTOs, not launch aut
     assert.throws(() => checkedMcpEdit(attempt), /invalid_mcp_edit/);
 });
 
-test("guided CLI is visible only as a plugin-owned MCP and cannot reach the manual transport controls", async () => {
+test("Google REST is visible only as a plugin-owned MCP and cannot reach the manual transport controls", async () => {
   const f = fixture();
   const guided = {
     ...local,
-    transport: "guided_cli",
+    transport: "google",
     id: "clew_google_workspace",
     owner: "plugin:google-workspace",
   };
@@ -216,7 +216,7 @@ test("guided CLI is visible only as a plugin-owned MCP and cannot reach the manu
       checkedMcpEdit({
         action: "add",
         id: "manual",
-        destination: { transport: "guided_cli" },
+        destination: { transport: "google" },
       }),
     /invalid_mcp_edit/,
   );
@@ -619,6 +619,41 @@ test("legacy empty allowlist does not implicitly opt in to default discovery", a
   );
   assert.equal(
     f.calls.some(([kind]) => kind === "confirm"),
+    false,
+  );
+});
+
+test("Google setup uses only the private login pipe before the first server projection", async () => {
+  const f = fixture();
+  const google = { clientId: "test-client", clientSecret: "private-fixture" };
+  const pending = f.startPluginLogin(
+    version,
+    "clew_google_workspace",
+    "google-workspace",
+    google,
+  );
+  const { r, c, open } = f.launch();
+  assert.deepEqual(f.calls, [
+    [
+      "login-private-pipe",
+      {
+        id: "clew_google_workspace",
+        version,
+        pluginId: "google-workspace",
+        google,
+      },
+    ],
+  ]);
+  await open("https://accounts.google.com/o/oauth2/v2/auth?state=fixture");
+  r.resolve({ authorized: true });
+  c.resolve();
+  await pending;
+  assert.deepEqual(f.calls.at(-1), [
+    "open-browser",
+    "https://accounts.google.com",
+  ]);
+  assert.equal(
+    JSON.stringify(f.calls.slice(1)).includes("private-fixture"),
     false,
   );
 });

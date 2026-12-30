@@ -79,154 +79,74 @@ const guide = {
   ...item,
   id: "google-workspace",
   name: "Google Workspace",
-  authKind: "guidedCli",
+  authKind: "googleWorkspace",
   hasCredential: false,
   mcp: {
     id: "clew_google_workspace",
-    transport: "guided_cli",
+    transport: "google",
     enabledTools: ["search_drive"],
   },
-  guided: {
-    cli: "gwscli",
-    state: "needsAuthorization",
-    installUrl:
-      "https://developers.google.com/workspace/guides/workspace-cli#install",
-    setupUrl:
-      "https://developers.google.com/workspace/guides/workspace-cli#quick_setup_personal_mode",
-    loginCommand: "gwscli auth login drive gmail",
-    writeState: { drive: "readOnly", gmail: "readOnly" },
+  google: {
+    callback: "http://127.0.0.1:42863/api/handoff/google/callback",
+    hasClient: false,
+    gmail: false,
+    drive: false,
+    writeState: { gmail: "needsAuthorization", drive: "needsAuthorization" },
   },
 };
-
-test("guided setup projects only official links, an exact service-only login command and categorical write status", () => {
+test("native Google settings expose only the exact callback and public connection state", async () => {
+  const view = (google) =>
+    visiblePluginSnapshot({ version: revision, items: [{ ...guide, google }] })
+      .items[0];
   assert.deepEqual(
-    visiblePluginSnapshot({
-      version: revision,
-      items: [
-        {
-          ...guide,
-          guided: {
-            ...guide.guided,
-            privateOutput: "must-not-leak",
-            diagnostic: "signed-in@example.invalid",
-          },
-          mcp: { ...guide.mcp, endpoint: "https://example.invalid" },
-        },
-      ],
-    }).items[0],
+    view({ ...guide.google, clientSecret: "secret", refreshToken: "hidden" }),
     guide,
   );
-  for (const guided of [
+  for (const v of [
     undefined,
-    { ...guide.guided, cli: "gws" },
-    { ...guide.guided, state: "anything" },
-    { ...guide.guided, writeState: undefined },
-    {
-      ...guide.guided,
-      writeState: { drive: "writable", gmail: "wrong-status" },
-    },
-    {
-      ...guide.guided,
-      loginCommand: "gwscli auth login drive --bundle=readonly",
-    },
-    { ...guide.guided, loginCommand: "gwscli auth login gmail drive" },
-    {
-      ...guide.guided,
-      setupUrl:
-        "https://developers.google.com.evil.invalid/workspace/guides/workspace-cli",
-    },
-    {
-      ...guide.guided,
-      installUrl:
-        "https://developers.google.com/workspace/guides/workspace-cli?token=bad",
-    },
-    { ...guide.guided, loginCommand: "gwscli auth login" },
-    {
-      ...guide.guided,
-      loginCommand: "gwscli auth login gmail gmail --bundle=readonly",
-    },
-    {
-      ...guide.guided,
-      loginCommand: "gwscli auth login drive --bundle=readonly; echo bad",
-    },
-  ]) {
-    assert.throws(
-      () =>
-        visiblePluginSnapshot({
-          version: revision,
-          items: [{ ...guide, guided }],
-        }),
-      /invalid_data_reply/,
-    );
-  }
-  const receipt = visiblePluginSnapshot({
-    version: revision,
-    items: [
-      {
-        ...guide,
-        guided: {
-          ...guide.guided,
-          state: "ready",
-          writeState: {
-            drive: "scopeInsufficient",
-            gmail: "writable",
-            rawScopes: "secret-scope-data",
-          },
-        },
-      },
-    ],
-  }).items[0].guided;
-  assert.equal(receipt.state, "ready");
-  assert.deepEqual(receipt.writeState, {
-    drive: "scopeInsufficient",
-    gmail: "writable",
+    { ...guide.google, callback: "https://example.invalid" },
+    { ...guide.google, writeState: { drive: "unknown" } },
+  ])
+    assert.throws(() => view(v));
+  const f = setup();
+  f.update({ version: revision, items: [guide] });
+  await assert.rejects(f.routes.pluginsCheck(undefined, revision, guide.id));
+  await f.routes.pluginsOAuthStart(undefined, revision, guide.id, "attempt", {
+    clientId: "fixture",
+    clientSecret: "private",
   });
-  assert.throws(
-    () =>
-      visiblePluginSnapshot({
-        version: revision,
-        items: [{ ...guide, authKind: "oauth" }],
-      }),
-    /invalid_data_reply/,
-  );
-});
-
-test("guided CLI never opens the private key field or consumes a key; its global check excludes all registered paths regardless of current project", async () => {
-  const { routes, update, calls } = setup();
-  update({ version: revision, items: [guide] });
-  await assert.rejects(
-    routes.pluginProtectedKeyMount(
-      "project",
-      revision,
-      guide.id,
-      "private",
-      {},
+  assert.ok(
+    f.calls.some(
+      (c) => c.op === "oauthStart" && c.server === "clew_google_workspace",
     ),
-    /invalid_plugin_request/,
   );
-  await assert.rejects(
-    routes.pluginsWrite("project", revision, guide.id, "credential_save"),
-    /invalid_plugin_request/,
-  );
-  assert(!calls.some((call) => ["mount", "pluginsWrite"].includes(call.op)));
-  assert.equal(
-    (await routes.pluginsCheck("project", revision, guide.id)).items[0].guided
-      .state,
-    "needsAuthorization",
-  );
-  assert.deepEqual(calls.at(-1), {
-    op: "pluginsCheck",
-    excludedRepos: registered,
-    version: revision,
-    pluginId: guide.id,
-  });
-  for (const project of [undefined, "history-only"]) {
-    await routes.pluginsCheck(project, revision, guide.id);
-    assert.equal("repo" in calls.at(-1), false);
-    assert.deepEqual(calls.at(-1).excludedRepos, registered);
-  }
+  assert.ok(!JSON.stringify(f.calls).includes("private"));
 });
-
+test("Google Web client JSON uses only the two fields, requires the exact callback and ignores supplied token endpoints", async () => {
+  const { parseGoogleClient, setupLinks } =
+    await import("../src/renderer/google-setup.ts");
+  const web = {
+    client_id: "fixture",
+    client_secret: "secret",
+    redirect_uris: [guide.google.callback],
+    project_id: "project-1",
+    token_uri: "https://other.invalid",
+  };
+  const json = JSON.stringify({ web });
+  assert.deepEqual(parseGoogleClient(json, guide.google.callback), {
+    client: { clientId: "fixture", clientSecret: "secret" },
+    project: "project-1",
+  });
+  assert.ok(parseGoogleClient(json, "other").error);
+  assert.ok(
+    parseGoogleClient(JSON.stringify({ installed: web }), guide.google.callback)
+      .error,
+  );
+  assert.match(
+    setupLinks(true, false, web.project_id).apis,
+    /gmail.googleapis.com&project=project-1$/,
+  );
+});
 test("only known safe fields go back to ordinary renderer", () => {
   const data = visiblePluginSnapshot({
     ...snapshot,

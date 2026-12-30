@@ -15,7 +15,7 @@ refactor/desktop-ui-foundation 从 cc5adae7 开始，Step 1 与 Wave 1–6 工�
 ## 本机插件
 
 本机插件 M0–M4 已进入主线。
-包含 Context7、GitHub、Notion 和 Google Workspace（Drive/Gmail）本机 CLI；Google 默认只读，可分别开启已授权的服务写入。Windows 原生 OAuth 以及 M4 仍需覆盖 Windows 端到端实测。实际平台能力与配置入口见
+包含 Context7、GitHub、Notion 和 Google Workspace（Drive/Gmail）原生 Web OAuth 和 REST；Google 默认只读，可分别开启已授权的服务写入。Windows 原生 OAuth 以及 M4 仍需覆盖 Windows 端到端实测。实际平台能力与配置入口见
 [本机扩展与插件](capabilities/local-plugins.md)。M4 增加外部包预览/安装、逐项工具授权和本机期望状态迁移。[公共 CIMD](https://xczl-785.github.io/Clew/oauth/client-metadata.json) 已上线并接入本地及发行构建。
 GitHub 来源外部插件保留原始 ref 和锁定提交，支持设备登录可访问的私库、插件页只读提醒与手动确认替换。插件设置页可添加、刷新、移除和搜索 GitHub、HTTPS JSON 与本地目录市场，并从条目进入现有安装审阅。外部插件可在已登记项目下经确认启动受管 STDIO：支持包根占位符和标准运行器，安装时不执行脚本或安装依赖。真实 GitHub（含私库）与 Windows 原生待复验。内置 GitHub 的任一有效工具类别组合均提供 `get_me`。
 内置 GitHub 仅支持设备登录。切换前的真实会话已验证账号、公开和私有仓库目录、分支、提交、Issue #2 创建至关闭及历史 PR 读取，未辨识该会话凭据来源。Notion 与 GitHub 真实授权验收见 [Deferred](DEFERRED.md#插件体系后续阶段)。
@@ -27,7 +27,7 @@ SOCKS 路由和手动 HTTP/Bearer MCP 代理已补齐。内置/外部 MCP 与 OA
 Windows 原生网络体验与真实 OAuth 帐号流程仍待 LC 复验，自动化代理夹具不替代实机验收。
 
 远程 MCP、Google Workspace 运行期、显式配置的本地 STDIO 及内置网页工具均已与 Shell 禁网设置分离。
-全局插件与 CLI 状态检测无需登记项目；Google 就绪检测仍禁网，STDIO 仍要登记项目且受文件系统沙箱约束。
+全局插件与 GitHub CLI 状态检测无需登记项目。Google Workspace 使用固定本机回调和受保护凭据，旧 CLI 用户需一次 Web 授权。Windows 与 macOS 真实账号及撤权、写入仍待实机体验。STDIO 仍要登记项目且受文件系统沙箱约束。
 网页联网操作保留 Ask／Auto 审批，与命令联网设置无关；受限 Shell 命令仍默认禁网。
 
 GitHub 工具 Schema 已改为通用离线编译与逐工具降级，不再用小关键字白名单误拒标准约束和注释。公开上游 23 项快照、默认 12 项本地 HTTP 目录/参数回放与桌面诊断夹具已覆盖；这不替代真实账号、Windows 与模型供应商联机复验。边界见 [通用 MCP](capabilities/mcp-client.md)。

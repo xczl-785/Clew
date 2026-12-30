@@ -497,7 +497,7 @@ const detailLabels: Record<PluginPortableDetail["field"], string> = {
 const prerequisiteLabels: Record<PluginPortablePrerequisite, string> = {
   package_required: "此设备需恢复锁定的插件包。",
   local_tool_confirmation: "需在本机发现并确认允许的工具。",
-  workspace_check_required: "需在本机重新检测 Google Workspace 授权。",
+  workspace_check_required: "请在此设备上连接 Google Workspace。",
   drive_write_scope_required: "本机缺少 Drive 写入授权。",
   gmail_write_scope_required: "本机缺少 Gmail 写入授权。",
   credentials_required: "需在本机设置凭证。",

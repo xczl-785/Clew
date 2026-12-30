@@ -528,7 +528,12 @@ export function startMcpProbe(
 export type McpBrowserHandoff = string | { githubUserCode: string };
 export function startMcpLogin(
   file: string,
-  request: { version: string; id: string; pluginId?: string },
+  request: {
+    version: string;
+    id: string;
+    pluginId?: string;
+    google?: import("../shared.ts").GoogleClientInput;
+  },
   open: (handoff: McpBrowserHandoff) => Promise<void>,
 ): McpProbeFlight {
   const { version, id, pluginId } = request;
@@ -536,6 +541,7 @@ export function startMcpLogin(
   const input = Buffer.from(
     JSON.stringify({
       op: "mcpLogin",
+      ...(request.google ? { google: request.google } : {}),
       version,
       id,
       ...(pluginId === undefined ? {} : { pluginId }),
@@ -572,7 +578,7 @@ export function startMcpLogin(
     // GitHub's device verification window lasts up to 15 minutes.
     const timer = setTimeout(
       () => fail("oauth_timeout"),
-      github ? 950_000 : 170_000,
+      github ? 950_000 : pluginId === "google-workspace" ? 620_000 : 170_000,
     );
     timer.unref();
     child.stdout.on("data", (chunk: Buffer) => {

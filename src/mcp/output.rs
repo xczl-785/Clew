@@ -189,6 +189,7 @@ mod tests {
         use std::sync::Arc;
         let schema = json!({"type":"object"});
         let source = McpToolSnapshot(Arc::new(super::super::ToolDefinition {
+            google: false,
             server_id: "fixture".into(),
             tool_name: "lookup".into(),
             original_description: None,

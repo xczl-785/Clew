@@ -56,11 +56,7 @@ export const stdioProjectRequired =
   "本地 STDIO MCP 服务需要已登记的项目作为工作目录。请在工作台通过「打开文件夹」登记项目后重试。";
 
 const transportName = (t: Server["transport"]) =>
-  t === "guided_cli"
-    ? st("本机命令行")
-    : t === "stdio"
-      ? "STDIO"
-      : "Streamable HTTP";
+  t === "google" ? "Google REST" : t === "stdio" ? "STDIO" : "Streamable HTTP";
 const errorHas = (error: unknown, code: string) =>
   error instanceof Error && error.message.split(/[^A-Za-z_]+/).includes(code);
 

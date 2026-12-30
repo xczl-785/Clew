@@ -1,6 +1,96 @@
 // Authored settings UI only. Never translate provider data, names, paths or diagnostics.
 import { translate } from "./i18n";
 export const settingsCatalog: Record<string, [string, string]> = {
+  已复制回调地址: ["Redirect URI copied", "已複製回呼網址"],
+  部分权限待授权: ["Some permissions are missing", "部分權限待授權"],
+  只读: ["Read only", "唯讀"],
+  仅写入: ["Write only", "僅寫入"],
+  读写已授权: ["Read and write access", "讀寫已授權"],
+  "授权已过期，请重试。": [
+    "Authorization expired. Try again.",
+    "授權已過期，請重試。",
+  ],
+  "账号不一致，原连接已保留。请先断开再换号。": [
+    "Account mismatch. Your connection was preserved. Disconnect before switching accounts.",
+    "帳戶不符，原連線已保留。請先中斷連線再更換帳戶。",
+  ],
+  "请检查 Web 客户端 ID 和密钥。": [
+    "Check the Web client ID and secret.",
+    "請檢查 Web 用戶端 ID 和密鑰。",
+  ],
+  "未获得独立刷新令牌，请重新授权。": [
+    "No new refresh token was issued. Authorize again.",
+    "未取得新更新權杖，請重新授權。",
+  ],
+  "没有获得所选权限，请重新授权。": [
+    "Required permissions are missing. Authorize again.",
+    "未取得所選權限，請重新授權。",
+  ],
+  "服务 API 尚未启用，请在下方启用所选 API 后重试。": [
+    "Enable the selected APIs and try again.",
+    "請啟用所選 API 後重試。",
+  ],
+  "本机回调端口 42863 已占用，请结束其他授权后重试。": [
+    "Local port 42863 is in use. Finish other sign-ins and try again.",
+    "本機回呼連接埠 42863 已佔用，請結束其他授權後重試。",
+  ],
+  "请选择有效的 Google Web 客户端 JSON。": [
+    "Choose a valid Google Web client JSON file.",
+    "請選擇有效的 Google Web 用戶端 JSON。",
+  ],
+  "回调地址不匹配。请登记上方地址并重新下载 JSON。": [
+    "Redirect URI mismatch. Register the URI above and download the JSON file again.",
+    "回呼網址不符。請登記上方網址並重新下載 JSON。",
+  ],
+  "请创建 Web 应用客户端，桌面客户端不能用于此回调。": [
+    "Create a Web application client. Desktop clients cannot use this redirect URI.",
+    "請建立 Web 應用程式用戶端。桌面用戶端無法使用此回呼網址。",
+  ],
+  管理客户端: ["Manage clients", "管理用戶端"],
+  "启用所选 API": ["Enable selected APIs", "啟用所選 API"],
+  "请在浏览器中完成 Google 授权。": [
+    "Finish signing in to Google in your browser.",
+    "請在瀏覽器中完成 Google 授權。",
+  ],
+  "Client ID（留空沿用当前客户端）": [
+    "Client ID (leave blank to keep the current client)",
+    "Client ID（留空沿用目前用戶端）",
+  ],
+  手动填写: ["Enter manually", "手動填寫"],
+  "选择或拖入 JSON，验证后自动授权": [
+    "Choose or drop JSON to start authorization",
+    "選擇或拖入 JSON，驗證後自動授權",
+  ],
+  使用外部应用: ["Use an external app", "使用外部應用程式"],
+  创建个人模式客户端: ["Create personal client", "建立個人模式用戶端"],
+  "创建个人模式 Web 客户端，登记此回调地址后下载 JSON。": [
+    "Create a personal Web client, register this redirect URI and download its JSON file.",
+    "建立個人模式 Web 用戶端，登記此回呼網址後下載 JSON。",
+  ],
+  "将使用原账号验证新客户端。验证失败时保留当前连接。": [
+    "Verify with the current account. If verification fails, your current connection stays active.",
+    "使用原帳戶驗證新用戶端。驗證失敗時保留目前連線。",
+  ],
+  更换客户端或密钥: ["Replace client or secret", "更換用戶端或密鑰"],
+  "同时清除此设备上的 Google 授权？": [
+    "Also clear Google access on this device?",
+    "同時清除此裝置上的 Google 授權？",
+  ],
+  清除客户端: ["Clear client", "清除用戶端"],
+  更新授权: ["Update access", "更新授權"],
+  客户端已保存: ["Client saved", "已儲存用戶端"],
+  "连接 Google": ["Connect Google", "連接 Google"],
+  "连接 Google Workspace": [
+    "Connect Google Workspace",
+    "連接 Google Workspace",
+  ],
+  复制回调地址: ["Copy redirect URI", "複製回呼網址"],
+  服务与权限: ["Services and permissions", "服務與權限"],
+  写入待授权: ["Write access pending", "寫入待授權"],
+  "请在此设备上连接 Google Workspace。": [
+    "Connect Google Workspace on this device.",
+    "請在此裝置上連接 Google Workspace。",
+  ],
   "当前会话的工具目录已达上限。请减少启用的工具。": [
     "This session’s tool catalog is full. Enable fewer tools.",
     "目前會話的工具目錄已達上限。請減少啟用的工具。",
@@ -133,9 +223,9 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "Search and read your Notion workspace, with editing when enabled.",
     "搜尋與閱讀 Notion 工作區，需要時也可編輯。",
   ],
-  "通过本机 Google Workspace CLI 使用 Drive 和 Gmail 工具，默认只读。": [
-    "Use Drive and Gmail tools through your local Google Workspace CLI. Read-only by default.",
-    "透過本機 Google Workspace CLI 使用 Drive 和 Gmail 工具，預設唯讀。",
+  "通过 Google 授权使用 Drive 和 Gmail 工具，默认只读。": [
+    "Use Drive and Gmail tools with Google OAuth. Read-only by default.",
+    "透過 Google 授權使用 Drive 和 Gmail 工具，預設唯讀。",
   ],
   "打开时只能查看。关闭后，Agent 可以使用编辑工具。": [
     "Keep this on to only read. Turn it off to allow editing.",

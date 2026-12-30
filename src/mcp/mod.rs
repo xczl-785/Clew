@@ -6,7 +6,7 @@ pub(crate) mod plugin_runner;
 pub use plugin_runner::{ManagedPluginLaunch, PackageRuntime, resolve_managed_stdio};
 mod connection;
 mod directory;
-mod guided_cli;
+mod google;
 mod http_route;
 pub(crate) mod image;
 pub mod oauth;
@@ -29,7 +29,7 @@ pub use directory::{
     McpDirectoryHintsSource, McpServiceDirectoryEntry, normalize_service_description,
     valid_service_description,
 };
-pub use guided_cli::{McpGuidedCliProbe, McpGuidedCliReceipt, guided_cli_probe};
+pub use google::GoogleBinding;
 pub use probe::{
     McpProbeCleanup, McpProbeReport, McpProbeStatus, McpProbeTool, McpResourceCapability,
 };
@@ -100,7 +100,6 @@ pub enum McpError {
     Timeout,
     Protocol,
     RemoteError,
-    ProviderConfirmationRequired,
     ResponseTooLarge,
     OutputTooLarge,
     UnsupportedOutput,
@@ -137,7 +136,6 @@ impl McpError {
             Self::Timeout => "McpTimeout",
             Self::Protocol => "McpProtocolError",
             Self::RemoteError => "McpRemoteError",
-            Self::ProviderConfirmationRequired => "McpProviderConfirmationRequired",
             Self::ResponseTooLarge => "McpResponseTooLarge",
             Self::OutputTooLarge => "McpOutputTooLarge",
             Self::UnsupportedOutput => "McpUnsupportedOutput",
@@ -153,9 +151,7 @@ impl McpError {
     }
 
     fn tool_failure(self, started: bool, result_unconfirmed: bool) -> ToolResult {
-        let message = if self == Self::ProviderConfirmationRequired {
-            "Google Workspace requested its own confirmation. Clew did not answer or retry; verify status and handle any required confirmation in Google's official CLI."
-        } else if self == Self::RemoteError && started && !result_unconfirmed {
+        let message = if self == Self::RemoteError && started && !result_unconfirmed {
             "The MCP tool reported an error. Check the target, arguments and access permissions. No HTTP status was confirmed. The request was not retried."
         } else if self == Self::RemoteError && result_unconfirmed {
             "The MCP service returned an error without a confirmed tool result. Execution is unconfirmed. The request was not retried."
@@ -199,6 +195,7 @@ struct ToolDefinition {
     approval_tag: String,
     requires_approval: bool,
     arguments_schema: schema::ArgumentsSchema,
+    google: bool,
 }
 
 /// Opaque, immutable, same-owner ticket for exactly one discovered definition.
@@ -238,7 +235,9 @@ impl McpToolSnapshot {
     }
 
     pub fn transport_name(&self) -> &'static str {
-        if self.uses_network() {
+        if self.0.google {
+            "google"
+        } else if self.uses_network() {
             "streamable_http"
         } else {
             "stdio"
@@ -249,8 +248,22 @@ impl McpToolSnapshot {
         &self.0.spec
     }
 
+    fn arguments(&self, raw: &str) -> Result<serde_json::Map<String, serde_json::Value>, McpError> {
+        if self.0.google
+            && matches!(
+                self.tool_name(),
+                "create_file" | "create_draft" | "send_message" | "reply"
+            )
+        {
+            self.0
+                .arguments_schema
+                .bounded_arguments(raw, 8 * 1024 * 1024)
+        } else {
+            self.0.arguments_schema.arguments(raw)
+        }
+    }
     pub fn validate_arguments(&self, raw: &str) -> Result<(), McpError> {
-        self.0.arguments_schema.arguments(raw).map(|_| ())
+        self.arguments(raw).map(|_| ())
     }
 }
 
@@ -295,7 +308,7 @@ impl McpSession {
         if endpoints.iter().any(|endpoint| {
             matches!(
                 endpoint.target,
-                Target::Stdio(_) | Target::GuidedLocalCli(_)
+                Target::Stdio(_) | Target::GoogleWorkspace(_)
             )
         }) {
             return Err(McpError::LaunchDenied);
@@ -686,8 +699,17 @@ impl McpSession {
         source: Option<&McpConfigSource>,
         retain_output: bool,
     ) -> ToolResult {
-        let deadline = Instant::now() + CALL_TIMEOUT;
-        let args = match tool.0.arguments_schema.arguments(arguments) {
+        let deadline = Instant::now()
+            + if tool.0.google {
+                Duration::from_secs(if tool.tool_name() == "upload_file" {
+                    300
+                } else {
+                    60
+                })
+            } else {
+                CALL_TIMEOUT
+            };
+        let args = match tool.arguments(arguments) {
             Ok(args) => args,
             Err(error) => return error.tool_failure(false, false),
         };
@@ -992,6 +1014,7 @@ async fn collect_catalog(
             descriptor_revision,
             approval_tag: resource::nonce("a_")?,
             requires_approval,
+            google: matches!(endpoint.target, Target::GoogleWorkspace(_)),
             arguments_schema,
         })));
     }

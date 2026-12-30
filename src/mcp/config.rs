@@ -1,6 +1,6 @@
 use super::{
     McpError,
-    guided_cli::{self, McpGuidedCliReceipt},
+    google::{self, GoogleBinding},
     oauth::{OAuthBinding, OAuthConfig},
 };
 use crate::plugins::{self, SettingsKind};
@@ -130,7 +130,7 @@ pub enum McpTransport {
     StreamableHttp,
     OAuthHttp(OAuthConfig),
     BearerHttp(String),
-    GuidedLocalCli(McpGuidedCliReceipt),
+    GoogleWorkspace(GoogleBinding),
     Stdio(McpStdioConfig),
 }
 
@@ -138,7 +138,7 @@ impl McpTransport {
     pub fn name(&self) -> &'static str {
         match self {
             Self::StreamableHttp | Self::OAuthHttp(_) | Self::BearerHttp(_) => "streamable_http",
-            Self::GuidedLocalCli(_) => "guided_local_cli",
+            Self::GoogleWorkspace(_) => "google_workspace",
             Self::Stdio(_) => "stdio",
         }
     }
@@ -186,19 +186,26 @@ enum ServerInput {
         #[serde(default)]
         allow_resources: bool,
     },
-    GuidedLocalCli {
+    #[serde(alias = "guided_local_cli")]
+    GoogleWorkspace {
         #[serde(default)]
         enabled: bool,
-        #[serde(default)]
         description: Option<String>,
-        executable: std::path::PathBuf,
-        sha256: String,
-        auth_fingerprint: Option<String>,
-        can_drive_write: Option<bool>,
-        can_gmail_write: Option<bool>,
         owner: McpOwner,
         #[serde(default)]
         enabled_tools: Vec<String>,
+        binding: Option<GoogleBinding>,
+        // Discard retired CLI fields. No path, fingerprint or scope evidence survives loading.
+        #[serde(rename = "executable")]
+        _executable: Option<serde::de::IgnoredAny>,
+        #[serde(rename = "sha256")]
+        _sha256: Option<serde::de::IgnoredAny>,
+        #[serde(rename = "auth_fingerprint")]
+        _fingerprint: Option<serde::de::IgnoredAny>,
+        #[serde(rename = "can_drive_write")]
+        _drive: Option<serde::de::IgnoredAny>,
+        #[serde(rename = "can_gmail_write")]
+        _gmail: Option<serde::de::IgnoredAny>,
     },
     Stdio {
         #[serde(default)]
@@ -272,30 +279,25 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 plugin_headers,
                 allow_resources,
             },
-            ServerInput::GuidedLocalCli {
+            ServerInput::GoogleWorkspace {
+                owner,
                 enabled,
                 description,
-                executable,
-                sha256,
-                auth_fingerprint,
-                can_drive_write,
-                can_gmail_write,
-                owner,
+                binding,
                 enabled_tools,
+                ..
             } => Self {
                 owner,
-                enabled,
-                enabled_tools,
-                denied_tools: None,
-                transport: McpTransport::GuidedLocalCli(McpGuidedCliReceipt {
-                    executable,
-                    sha256,
-                    auth_fingerprint,
-                    can_drive_write,
-                    can_gmail_write,
-                }),
-                url: String::new(),
+                enabled: enabled && binding.as_ref().is_some_and(|b| !b.id.is_empty()),
                 description,
+                enabled_tools: if binding.is_some() {
+                    enabled_tools
+                } else {
+                    vec![]
+                },
+                transport: McpTransport::GoogleWorkspace(binding.unwrap_or_default()),
+                denied_tools: None,
+                url: String::new(),
                 plugin_headers: None,
                 allow_resources: false,
             },
@@ -358,23 +360,13 @@ impl Serialize for McpServerConfig {
                 map.serialize_entry("url", &self.url)?;
                 map.serialize_entry("oauth", config)?;
             }
-            McpTransport::GuidedLocalCli(receipt) => {
+            McpTransport::GoogleWorkspace(receipt) => {
                 if !self.url.is_empty() || self.allow_resources || self.plugin_headers.is_some() {
                     return Err(serde::ser::Error::custom(
-                        "invalid guided CLI transport configuration",
+                        "invalid Google transport configuration",
                     ));
                 }
-                map.serialize_entry("executable", &receipt.executable)?;
-                map.serialize_entry("sha256", &receipt.sha256)?;
-                if let Some(fingerprint) = &receipt.auth_fingerprint {
-                    map.serialize_entry("auth_fingerprint", fingerprint)?;
-                }
-                if let Some(value) = receipt.can_drive_write {
-                    map.serialize_entry("can_drive_write", &value)?;
-                }
-                if let Some(value) = receipt.can_gmail_write {
-                    map.serialize_entry("can_gmail_write", &value)?;
-                }
+                map.serialize_entry("binding", receipt)?;
             }
             McpTransport::Stdio(config) => {
                 if !self.url.is_empty() {
@@ -443,7 +435,7 @@ pub(super) enum Target {
         public_only: bool,
         catalog: bool,
     },
-    GuidedLocalCli(McpGuidedCliReceipt),
+    GoogleWorkspace(GoogleBinding),
     Stdio(McpStdioConfig),
 }
 
@@ -456,9 +448,6 @@ impl Target {
     }
 
     pub(super) fn stdio_executable(&self) -> Option<std::path::PathBuf> {
-        if let Self::GuidedLocalCli(receipt) = self {
-            return Some(receipt.executable.clone());
-        }
         let Self::Stdio(config) = self else {
             return None;
         };
@@ -875,21 +864,18 @@ impl McpServerConfig {
                     managed: !self.owner.is_manual(),
                 }
             }
-            McpTransport::GuidedLocalCli(receipt) => {
+            McpTransport::GoogleWorkspace(receipt) => {
                 if !self.url.is_empty()
                     || self.allow_resources
                     || self.plugin_headers.is_some()
-                    || !matches!(&self.owner, McpOwner::Plugin(plugin) if plugin == guided_cli::OWNER)
-                    || id != guided_cli::SERVER
-                    || !receipt.well_formed()
-                    || self
-                        .enabled_tools
-                        .iter()
-                        .any(|tool| !guided_cli::allowed_tool(receipt, tool))
+                    || !matches!(&self.owner, McpOwner::Plugin(plugin) if plugin == google::OWNER)
+                    || id != google::SERVER
+                    || (self.enabled && receipt.id.is_empty())
+                    || self.enabled_tools.iter().any(|tool| !receipt.allows(tool))
                 {
                     return Err(McpError::InvalidConfig);
                 }
-                Target::GuidedLocalCli(receipt.clone())
+                Target::GoogleWorkspace(receipt.clone())
             }
             McpTransport::Stdio(config) => {
                 if !self.url.is_empty() {

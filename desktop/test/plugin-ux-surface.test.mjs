@@ -68,22 +68,17 @@ test("do not represent partial Google readiness as complete or write-ready witho
     enabled: true,
     status: "ready",
     mcpStatus: "ready",
-    guided: {
-      state: "ready",
-      writeState: { drive: "scopeInsufficient", gmail: "recheck" },
+    options: [
+      { id: "drive_write", value: true },
+      { id: "drive", value: true },
+    ],
+    google: {
+      email: "test@example.invalid",
+      drive: true,
+      writeState: { drive: "needsAuthorization", gmail: "ready" },
     },
   });
   assert.equal(pluginOverview(base).text, "读取可用 · 写入待授权");
-  assert.equal(
-    pluginOverview({
-      ...base,
-      guided: {
-        state: "ready",
-        writeState: { drive: "writable", gmail: "recheck" },
-      },
-    }).text,
-    "读取可用 · 写入待检测",
-  );
   assert.equal(
     pluginOverview({ ...base, mcpStatus: "needs_setup", status: "needs_setup" })
       .text,

@@ -59,15 +59,8 @@ try {
   await writeFile(config, JSON.stringify(nativeConfig));
   const native = async () => JSON.parse(await readFile(config, "utf8"));
   const bin = path.join(f.home, "bin");
-  const auth = path.join(f.home, "Library/Application Support/gwscli");
   const source = path.join(f.root, "fixture-cli.c");
   await mkdir(bin);
-  await mkdir(auth, { recursive: true });
-  await writeFile(path.join(auth, "token.json"), "isolated token fixture");
-  await writeFile(
-    path.join(auth, "client_credentials.json"),
-    "isolated client fixture",
-  );
   await writeFile(
     source,
     String.raw`
@@ -84,21 +77,11 @@ int main(int argc, char **argv) {
         !strcmp(argv[5],"--active")) return 1;
     return 94;
   }
-  if(!getenv("HOME") || !getenv("GWSCLI_TELEMETRY_ENABLED") ||
-     strcmp(getenv("GWSCLI_TELEMETRY_ENABLED"),"0") ||
-     getenv("GWSCLI_OAUTH_TOKEN")) return 92;
-  if(argc==2 && !strcmp(argv[1],"version")) { puts("gwscli 1.0 synthetic"); return 0; }
-  if(argc==3 && !strcmp(argv[1],"auth") && !strcmp(argv[2],"status")) {
-    puts("Granted the following scopes:");
-    puts("  - https://www.googleapis.com/auth/drive.readonly");
-    puts("  - https://www.googleapis.com/auth/gmail.readonly");
-    return 0;
-  }
   return 94;
 }
 `,
   );
-  for (const name of ["gwscli", "gh"]) {
+  for (const name of ["gh"]) {
     execFileSync("/usr/bin/cc", [source, "-o", path.join(bin, name)], {
       env: f.env,
       stdio: "inherit",
@@ -212,7 +195,7 @@ int main(int argc, char **argv) {
   const by = (id) => page.getByTestId(id);
   const area = by("extension-settings");
   const details = by("plugin-details");
-  const guide = by("plugin-guided-setup");
+  const guide = by("google-workspace-setup");
   const button = (name, within = area) =>
     within.getByRole("button", {
       name,
@@ -385,37 +368,15 @@ int main(int argc, char **argv) {
       await screenshot("clew-polish-07-github-device.png");
     }
     if (id === "google-workspace") {
-      await button("重新检测", details).first().click();
-      await visible(guide, "本机检查通过");
-      await by("guided-option-drive_write").getByRole("switch").click();
-      const writeScope = by("guided-write-scope");
-      await writeScope.waitFor();
-      await visible(details, /读取可用/);
-      await visible(details, /写入待授权/);
-      assert.equal(
-        await details
-          .locator(".clew-plugin-heading")
-          .getByText("已就绪", { exact: true })
-          .count(),
-        0,
-      );
-      const companion = details
-        .locator(".cba-settings-row")
-        .filter({ hasText: "Google Workspace 使用指南" });
-      await visible(companion, /只读/);
+      await visible(guide, /创建个人模式客户端/);
       const option = by("guided-option-drive_write");
-      await visible(option, /写入权限不足|写入待授权/);
-      await button(/复制.*授权命令/, option).click();
-      assert.match(
-        await page.evaluate(() => window.__polishClipboard),
-        /gwscli auth login.*drive/,
+      await option.getByRole("switch").click();
+      await visible(option, /写入待授权/);
+      assert.equal(
+        (await native()).mcp?.servers?.clew_google_workspace,
+        undefined,
       );
-      await button(/重新检测/, option).click();
-      await visible(option, /写入权限不足|写入待授权/);
-      const google = (await native()).mcp.servers.clew_google_workspace;
-      assert(google.enabled_tools.includes("read_file_content"));
-      assert(!google.enabled_tools.includes("create_file"));
-      await screenshot("clew-polish-04-google-read-ready.png", 0.8);
+      await screenshot("clew-polish-04-google-setup.png", 0.8);
       const driveWrite = option.getByRole("switch");
       await driveWrite.click();
       await option.getByRole("switch", { checked: false }).waitFor();
@@ -667,7 +628,7 @@ int main(int argc, char **argv) {
     ) + "\n",
   );
   console.log(
-    "PASS native plugin UX polish: projectless plugin operations, state diff, visual actions, Google partial scope, restoration and catalog",
+    "PASS native plugin UX polish: projectless plugin operations, state diff, visual actions, Google authorization setup, restoration and catalog",
   );
 } catch (error) {
   if (app) {

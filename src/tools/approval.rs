@@ -426,7 +426,7 @@ impl ToolRegistry {
             return Err(ApprovalError::Forbidden);
         }
         Ok(PermissionRequestScope {
-            // HTTP receives only arguments. Guided CLI runs read-only. STDIO
+            // HTTP receives only arguments. STDIO
             // keeps the existing bounded writable roots, never a new grant.
             readwrite: if uses_network_transport {
                 vec![]

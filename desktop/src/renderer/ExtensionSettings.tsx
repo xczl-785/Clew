@@ -42,7 +42,7 @@ import {
   DisclosureContent,
   cn,
 } from "./ui";
-import { CopyText } from "./rich";
+import type { GoogleClientInput } from "../shared";
 import {
   isPluginInstalled,
   compareGithubUpdate,
@@ -51,7 +51,7 @@ import {
   pluginGroups,
   pluginOverview,
 } from "./plugin-ux-surface";
-import { GuidedPluginSetup } from "./GuidedPluginSetup";
+import { GoogleWorkspaceSetup } from "./GoogleWorkspaceSetup";
 import { PluginStatusBadge as Badge } from "./PluginStatusBadge";
 import { PluginActionMenu } from "./PluginActionMenu";
 import { McpSettingsPane, stdioProjectRequired } from "./McpSettingsPane";
@@ -75,7 +75,7 @@ const authLabels = {
   optionalKey: "API Key 可选",
   githubDevice: "登录 GitHub",
   oauth: "OAuth 授权",
-  guidedCli: "本机 CLI",
+  googleWorkspace: "Google OAuth",
   none: "外部插件",
 } as const;
 const ghLabels = {
@@ -215,7 +215,7 @@ const authorizeActions = [
 ] as const;
 
 function checkMessage(plugin?: Plugin) {
-  if (plugin?.guided) {
+  if (plugin?.google) {
     if (plugin.diagnostic === "plugin_mcp_owner_conflict")
       return st("同名的手动 MCP 服务仍在使用。没有修改该服务。");
     return ""; // The checklist projects the classified results in their own rows.
@@ -276,7 +276,7 @@ function PluginDetails({
     options?: Record<string, PluginOptionValue>,
   ) => Promise<boolean>;
   check: () => Promise<boolean>;
-  authorize: () => void;
+  authorize: (client?: GoogleClientInput) => void;
   cancelAuthorization: () => void;
   disconnectAuthorization: () => void;
   authorizing: boolean;
@@ -290,7 +290,7 @@ function PluginDetails({
   const githubConnected = github && !!plugin.githubDeviceConnected;
   const credentialName = "API Key";
   const oauth = plugin.authKind === "oauth";
-  const guided = plugin.guided;
+  const guided = plugin.google;
   const guidedEnabled = (service: "drive" | "gmail") =>
     plugin.options.some(
       (option) =>
@@ -298,13 +298,7 @@ function PluginDetails({
     );
   const enabledGuidedServices =
     Number(guidedEnabled("drive")) + Number(guidedEnabled("gmail"));
-  const writeRows = {
-    disabled: "服务未启用",
-    readOnly: "仅允许读取",
-    writable: "写入已就绪",
-    recheck: "写入待检测",
-    scopeInsufficient: "写入权限不足",
-  } as const;
+
   const connected =
     (github
       ? githubConnected
@@ -319,7 +313,7 @@ function PluginDetails({
   const checkBlocked =
     (oauth || github) && !connected ? "完成授权后可以测试连接。" : undefined;
   const checkOutcome = outcome?.action === "check" ? outcome : undefined;
-  const canCheckGuided = plugin.installed && plugin.enabled && !pending;
+
   const canStartOAuth =
     plugin.authorization === "signedOut" || plugin.authorization === "expired";
   const authTitle = authorizing
@@ -375,6 +369,149 @@ function PluginDetails({
     if (await action("credential_save")) setEditingKey(false);
   }
 
+  const optionsSection = plugin.options.length > 0 && (
+    <section className="cba-settings-area" data-testid="plugin-option-section">
+      <h3>
+        {st(guided ? "服务与权限" : github ? "远程工具权限" : "插件选项")}
+      </h3>
+      <div className="cba-settings-card cba-settings-group">
+        {plugin.options.map((option) => {
+          const service =
+            option.id === "drive_write"
+              ? "drive"
+              : option.id === "gmail_write"
+                ? "gmail"
+                : undefined;
+          const writeState =
+            guided && service && plugin.enabled
+              ? guided.writeState[service]
+              : undefined;
+          const serviceOff = !!guided && !!service && !guidedEnabled(service);
+          const lastService =
+            !!guided &&
+            (option.id === "drive" || option.id === "gmail") &&
+            option.value === true &&
+            enabledGuidedServices < 2;
+          return option.kind === "toggle" ? (
+            <div
+              className="cba-settings-row"
+              key={option.id}
+              data-testid={guided ? "guided-option-" + option.id : undefined}
+            >
+              <div className="cba-settings-row-copy">
+                <div className="cba-settings-row-title">
+                  {catalogText(option.label, option.labelZh)}
+                </div>
+                {github && option.id === "readonly" ? (
+                  <p className="cba-settings-row-description">
+                    {st(
+                      "关闭只读后，Agent 可在所选类别内创建或编辑 Issue 和 PR，仍需 GitHub 授予相应写入权限。",
+                    )}
+                  </p>
+                ) : (
+                  option.description && (
+                    <p className="cba-settings-row-description">
+                      {catalogText(option.description, option.descriptionZh)}
+                    </p>
+                  )
+                )}
+
+                <ActionResult
+                  result={outcome}
+                  actions={["set_options"]}
+                  optionId={option.id}
+                />
+              </div>
+              <div className="cba-settings-row-control">
+                {writeState && option.value && !serviceOff && (
+                  <Badge
+                    text={writeState === "ready" ? "写入已就绪" : "写入待授权"}
+                    positive={writeState === "ready"}
+                    warning={writeState !== "ready"}
+                  />
+                )}
+                <Switch
+                  className="cba-settings-switch"
+                  aria-label={
+                    github && option.id === "readonly"
+                      ? st("只读模式")
+                      : catalogText(option.label, option.labelZh)
+                  }
+                  data-testid={
+                    github && option.id === "readonly"
+                      ? "github-readonly"
+                      : undefined
+                  }
+                  checked={option.value}
+                  disabled={
+                    pending || !plugin.installed || lastService || serviceOff
+                  }
+                  title={
+                    lastService
+                      ? st("至少保留一项服务。")
+                      : serviceOff
+                        ? st("先启用对应服务。")
+                        : undefined
+                  }
+                  onCheckedChange={(checked) =>
+                    void action("set_options", {
+                      [option.id]: checked,
+                    })
+                  }
+                />
+              </div>
+            </div>
+          ) : (
+            <fieldset
+              className="clew-plugin-option m-0 min-w-0 border-0 px-3.5 pt-2.5 pb-[13px] [&_legend]:p-0 [&_legend]:font-[550]"
+              key={option.id}
+              disabled={pending || !plugin.installed}
+            >
+              <legend>
+                {github && option.id === "toolsets"
+                  ? st("可用类别")
+                  : catalogText(option.label, option.labelZh)}
+              </legend>
+              {option.description && (
+                <p className="cba-settings-row-description">
+                  {catalogText(option.description, option.descriptionZh)}
+                </p>
+              )}
+              <div className="clew-plugin-option-choices mt-[7px] flex flex-wrap gap-x-4 gap-y-1.5 [&_label]:inline-flex [&_label]:items-center [&_label]:gap-1.5">
+                {option.choices.map((choice) => (
+                  <label key={choice.id}>
+                    <Checkbox
+                      disabled={pending || !plugin.installed}
+                      checked={option.value.includes(choice.id)}
+                      onCheckedChange={(checked) =>
+                        void action("set_options", {
+                          [option.id]:
+                            checked === true
+                              ? [...option.value, choice.id]
+                              : option.value.filter((id) => id !== choice.id),
+                        })
+                      }
+                    />
+                    {catalogText(choice.label, choice.labelZh)}
+                  </label>
+                ))}
+              </div>
+              <ActionResult
+                result={outcome}
+                actions={["set_options"]}
+                optionId={option.id}
+              />
+            </fieldset>
+          );
+        })}
+      </div>
+      {guided && (
+        <p className="cba-settings-footnote">
+          {st("默认只读。开启写入后，操作仍按当前会话权限处理。")}
+        </p>
+      )}
+    </section>
+  );
   return (
     <div
       className="clew-plugin-detail grid min-w-0 gap-4 [&_.cba-settings-area>h3]:m-0 [&_.cba-settings-area>h3]:mb-[7px] [&_.cba-settings-row-control]:flex-wrap [&_.cba-settings-row-control]:gap-2"
@@ -452,11 +589,7 @@ function PluginDetails({
         >
           <h3>{st("确认卸载插件")}</h3>
           <p>
-            {st(
-              guided
-                ? "将移除插件及其工具和技能。本机登录状态不变。"
-                : "将删除这个插件的服务、技能和凭证。手动添加的服务不受影响。",
-            )}
+            {st("将删除这个插件的服务、技能和凭证。手动添加的服务不受影响。")}
           </p>
           <div className="clew-plugin-actions flex flex-wrap items-center justify-end gap-2">
             <Button
@@ -482,17 +615,24 @@ function PluginDetails({
         </section>
       )}
 
-      {guided && (
-        <GuidedPluginSetup
-          plugin={plugin}
-          setup={guided}
-          pending={pending}
-          checking={checking}
-          onCheck={() => void check()}
-        />
-      )}
-      {guided && checkOutcome?.phase === "failure" && (
-        <ActionResult result={checkOutcome} actions={["check"]} />
+      {guided && optionsSection}
+      {guided && plugin.installed && plugin.enabled && (
+        <>
+          <GoogleWorkspaceSetup
+            plugin={plugin}
+            setup={guided}
+            pending={pending}
+            authorize={authorize}
+            authorizing={authorizing}
+            cancel={cancelAuthorization}
+            disconnect={disconnectAuthorization}
+            clear={() => void action("credential_clear")}
+          />
+          <ActionResult
+            result={outcome}
+            actions={["authorize", "oauth_disconnect", "credential_clear"]}
+          />
+        </>
       )}
 
       {github && plugin.installed && (
@@ -531,7 +671,7 @@ function PluginDetails({
                       className="cba-settings-primary justify-self-start aria-busy:cursor-progress"
                       type="button"
                       disabled={!plugin.enabled || pending || editingKey}
-                      onClick={authorize}
+                      onClick={() => authorize()}
                     >
                       {st(githubConnected ? "重新连接" : "登录 GitHub")}
                     </Button>
@@ -713,7 +853,7 @@ function PluginDetails({
                         !plugin.enabled ||
                         !canStartOAuth
                       }
-                      onClick={authorize}
+                      onClick={() => authorize()}
                     >
                       {st(expired ? "重新连接" : "登录并授权")}
                     </Button>
@@ -825,209 +965,7 @@ function PluginDetails({
           )}
       </section>
 
-      {plugin.options.length > 0 && (
-        <section
-          className="cba-settings-area"
-          data-testid="plugin-option-section"
-        >
-          <h3>{st(github ? "远程工具权限" : "插件选项")}</h3>
-          <div className="cba-settings-card cba-settings-group">
-            {plugin.options.map((option) => {
-              const service =
-                option.id === "drive_write"
-                  ? "drive"
-                  : option.id === "gmail_write"
-                    ? "gmail"
-                    : undefined;
-              const writeState =
-                guided && service && plugin.enabled
-                  ? guided.writeState[service]
-                  : undefined;
-              const serviceOff =
-                !!guided && !!service && !guidedEnabled(service);
-              const lastService =
-                !!guided &&
-                (option.id === "drive" || option.id === "gmail") &&
-                option.value === true &&
-                enabledGuidedServices < 2;
-              return option.kind === "toggle" ? (
-                <div
-                  className="cba-settings-row"
-                  key={option.id}
-                  data-testid={
-                    guided ? "guided-option-" + option.id : undefined
-                  }
-                >
-                  <div className="cba-settings-row-copy">
-                    <div className="cba-settings-row-title">
-                      {catalogText(option.label, option.labelZh)}
-                    </div>
-                    {github && option.id === "readonly" ? (
-                      <p className="cba-settings-row-description">
-                        {st(
-                          "关闭只读后，Agent 可在所选类别内创建或编辑 Issue 和 PR，仍需 GitHub 授予相应写入权限。",
-                        )}
-                      </p>
-                    ) : (
-                      option.description && (
-                        <p className="cba-settings-row-description">
-                          {catalogText(
-                            option.description,
-                            option.descriptionZh,
-                          )}
-                        </p>
-                      )
-                    )}
-                    {guided &&
-                      option.value &&
-                      !serviceOff &&
-                      (writeState === "scopeInsufficient" ||
-                        writeState === "recheck") && (
-                        <>
-                          <p className="cba-settings-row-description">
-                            {st(
-                              writeState === "scopeInsufficient"
-                                ? "读取仍可用。复制授权命令，在终端为所选服务完成授权后重新检测。"
-                                : "先重新检测本机是否已有写入权限。",
-                            )}
-                          </p>
-                          <div className="clew-plugin-write-actions mt-2 flex min-w-0 flex-wrap items-center gap-2">
-                            {writeState === "scopeInsufficient" && (
-                              <div className="clew-plugin-guide-command flex max-w-full min-w-0 items-center gap-2 rounded-control bg-surface px-2 py-1 wrap-anywhere [&_code]:min-w-0">
-                                <code>{guided.loginCommand}</code>
-                                <CopyText
-                                  text={guided.loginCommand}
-                                  label={st("复制授权命令")}
-                                  compact
-                                />
-                              </div>
-                            )}
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              className="cba-settings-secondary aria-busy:cursor-progress"
-                              aria-busy={checking}
-                              disabled={!canCheckGuided}
-                              onClick={() => void check()}
-                            >
-                              {st(checking ? "检测中…" : "重新检测")}
-                            </Button>
-                          </div>
-                          {checkOutcome?.phase === "failure" &&
-                            checkOutcome.text && (
-                              <ActionResult
-                                result={checkOutcome}
-                                actions={["check"]}
-                              />
-                            )}
-                        </>
-                      )}
-                    <ActionResult
-                      result={outcome}
-                      actions={["set_options"]}
-                      optionId={option.id}
-                    />
-                  </div>
-                  <div className="cba-settings-row-control">
-                    {writeState &&
-                      writeState !== "disabled" &&
-                      writeState !== "readOnly" && (
-                        <span role="status">
-                          <Badge
-                            text={writeRows[writeState]}
-                            positive={writeState === "writable"}
-                            warning={writeState === "scopeInsufficient"}
-                          />
-                        </span>
-                      )}
-                    <Switch
-                      className="cba-settings-switch"
-                      aria-label={
-                        github && option.id === "readonly"
-                          ? st("只读模式")
-                          : catalogText(option.label, option.labelZh)
-                      }
-                      data-testid={
-                        github && option.id === "readonly"
-                          ? "github-readonly"
-                          : undefined
-                      }
-                      checked={option.value}
-                      disabled={
-                        pending ||
-                        !plugin.installed ||
-                        lastService ||
-                        serviceOff
-                      }
-                      title={
-                        lastService
-                          ? st("至少保留一项服务。")
-                          : serviceOff
-                            ? st("先启用对应服务。")
-                            : undefined
-                      }
-                      onCheckedChange={(checked) =>
-                        void action("set_options", {
-                          [option.id]: checked,
-                        })
-                      }
-                    />
-                  </div>
-                </div>
-              ) : (
-                <fieldset
-                  className="clew-plugin-option m-0 min-w-0 border-0 px-3.5 pt-2.5 pb-[13px] [&_legend]:p-0 [&_legend]:font-[550]"
-                  key={option.id}
-                  disabled={pending || !plugin.installed}
-                >
-                  <legend>
-                    {github && option.id === "toolsets"
-                      ? st("可用类别")
-                      : catalogText(option.label, option.labelZh)}
-                  </legend>
-                  {option.description && (
-                    <p className="cba-settings-row-description">
-                      {catalogText(option.description, option.descriptionZh)}
-                    </p>
-                  )}
-                  <div className="clew-plugin-option-choices mt-[7px] flex flex-wrap gap-x-4 gap-y-1.5 [&_label]:inline-flex [&_label]:items-center [&_label]:gap-1.5">
-                    {option.choices.map((choice) => (
-                      <label key={choice.id}>
-                        <Checkbox
-                          disabled={pending || !plugin.installed}
-                          checked={option.value.includes(choice.id)}
-                          onCheckedChange={(checked) =>
-                            void action("set_options", {
-                              [option.id]:
-                                checked === true
-                                  ? [...option.value, choice.id]
-                                  : option.value.filter(
-                                      (id) => id !== choice.id,
-                                    ),
-                            })
-                          }
-                        />
-                        {catalogText(choice.label, choice.labelZh)}
-                      </label>
-                    ))}
-                  </div>
-                  <ActionResult
-                    result={outcome}
-                    actions={["set_options"]}
-                    optionId={option.id}
-                  />
-                </fieldset>
-              );
-            })}
-          </div>
-          {guided && (
-            <p className="cba-settings-footnote">
-              {st("默认只读。开启写入后，操作仍按当前会话权限处理。")}
-            </p>
-          )}
-        </section>
-      )}
-
+      {!guided && optionsSection}
       {plugin.enabled && !guided && (
         <section
           className="cba-settings-area"
@@ -1075,7 +1013,7 @@ function PluginDetails({
             {" · "}
             {plugin.mcp.transport === "streamable_http"
               ? "Streamable HTTP · " + plugin.mcp.endpoint
-              : st("本机命令行") + (guided ? " · " + guided.cli : "")}
+              : "Google REST"}
           </p>
           {plugin.skill && (
             <p className="cba-settings-row-description">
@@ -1653,9 +1591,8 @@ export function ExtensionSettings({
             {
               install: "插件已安装并启用。",
               enable: "插件已启用。",
-              disable: item.guided
-                ? "插件已停用，本机登录不受影响。"
-                : "插件已停用。保存的凭证已保留。",
+              disable: "插件已停用。保存的凭证已保留。",
+
               uninstall: "插件已卸载。",
               credential_save: "API Key 已保存。",
               credential_clear:
@@ -1686,7 +1623,7 @@ export function ExtensionSettings({
     }
   }
 
-  async function startAuthorization(item: Plugin) {
+  async function startAuthorization(item: Plugin, client?: GoogleClientInput) {
     if (!state || busy.current) return;
     const attempt = { id: crypto.randomUUID(), cancelled: false };
     oauthAttempt.current = attempt;
@@ -1704,6 +1641,7 @@ export function ExtensionSettings({
         state.version,
         item.id,
         attempt.id,
+        ...(client ? [client] : []),
       );
       if (attempt.cancelled) {
         feedback("success", st("已取消授权。"));
@@ -1714,7 +1652,9 @@ export function ExtensionSettings({
       if (
         item.id === "github"
           ? actual?.githubDeviceConnected
-          : actual?.authorization === "authorized" || actual?.hasCredential
+          : actual?.google?.email ||
+            actual?.authorization === "authorized" ||
+            actual?.hasCredential
       )
         feedback("success", st("已完成授权。"));
       else feedback("failure", st("未能完成授权，请重试。"));
@@ -1726,6 +1666,30 @@ export function ExtensionSettings({
       )
         feedback("success", st("已取消授权。"));
       else if (
+        item.google &&
+        problem instanceof Error &&
+        problem.message.includes("google_")
+      ) {
+        const errors: Record<string, string> = {
+          google_callback_busy:
+            "本机回调端口 42863 已占用，请结束其他授权后重试。",
+          google_api_disabled:
+            "服务 API 尚未启用，请在下方启用所选 API 后重试。",
+          google_missing_scope: "没有获得所选权限，请重新授权。",
+          google_refresh_required: "未获得独立刷新令牌，请重新授权。",
+          google_invalid_client: "请检查 Web 客户端 ID 和密钥。",
+          google_account_mismatch: "账号不一致，原连接已保留。请先断开再换号。",
+          google_expired: "授权已过期，请重试。",
+        };
+        feedback(
+          "failure",
+          st(
+            Object.entries(errors).find(([key]) =>
+              problem.message.includes(key),
+            )?.[1] ?? "未能完成授权，请重试。",
+          ),
+        );
+      } else if (
         problem instanceof Error &&
         problem.message.includes("version_conflict")
       ) {
@@ -2386,7 +2350,7 @@ export function ExtensionSettings({
               pending={pending}
               checking={checking}
               action={(kind, options) => change(plugin, kind, options)}
-              authorize={() => void startAuthorization(plugin)}
+              authorize={(client) => void startAuthorization(plugin, client)}
               cancelAuthorization={() => void cancelAuthorization()}
               disconnectAuthorization={() =>
                 void change(plugin, "oauth_disconnect")

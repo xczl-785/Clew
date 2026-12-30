@@ -31,7 +31,7 @@ pub(super) struct Negotiated {
 
 pub(super) enum Connection {
     #[cfg(any(windows, target_os = "macos"))]
-    GuidedLocalCli(super::guided_cli::Connection),
+    GoogleWorkspace(super::google::Connection),
     Http(transport::Connection),
     #[cfg(any(windows, target_os = "macos"))]
     Stdio {
@@ -138,10 +138,11 @@ impl Connection {
                     .with_managed(*managed),
                 ))
             }
-            Target::GuidedLocalCli(receipt) => {
+            Target::GoogleWorkspace(receipt) => {
                 let permissions = permissions.ok_or(McpError::LaunchDenied)?;
                 #[cfg(any(windows, target_os = "macos"))]
-                return Ok(Self::GuidedLocalCli(super::guided_cli::Connection::new(
+                return Ok(Self::GoogleWorkspace(super::google::Connection::new(
+                    auth.ok_or(McpError::AuthRequired)?.clone(),
                     receipt,
                     permissions,
                 )?));
@@ -176,7 +177,7 @@ impl Connection {
         match self {
             Self::Http(http) => http.observe_probe_challenge(),
             #[cfg(any(windows, target_os = "macos"))]
-            Self::GuidedLocalCli(_) => {}
+            Self::GoogleWorkspace(_) => {}
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { .. } => {}
         }
@@ -186,7 +187,7 @@ impl Connection {
         match self {
             Self::Http(_) => true,
             #[cfg(any(windows, target_os = "macos"))]
-            Self::GuidedLocalCli(_) => true,
+            Self::GoogleWorkspace(_) => true,
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { .. } => false,
         }
@@ -196,7 +197,7 @@ impl Connection {
         match self {
             Self::Http(http) => http.is_open(),
             #[cfg(any(windows, target_os = "macos"))]
-            Self::GuidedLocalCli(cli) => cli.is_open(),
+            Self::GoogleWorkspace(google) => google.is_open(),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => transport.is_open(),
         }
@@ -206,7 +207,7 @@ impl Connection {
         match self {
             Self::Http(http) => http.auth_current().await,
             #[cfg(any(windows, target_os = "macos"))]
-            Self::GuidedLocalCli(_) => true,
+            Self::GoogleWorkspace(conn) => conn.auth_current().await,
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { .. } => true,
         }
@@ -216,7 +217,7 @@ impl Connection {
         match self {
             Self::Http(http) => http.call_dispatched(),
             #[cfg(any(windows, target_os = "macos"))]
-            Self::GuidedLocalCli(cli) => cli.call_dispatched(),
+            Self::GoogleWorkspace(google) => google.call_dispatched(),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { .. } => true,
         }
@@ -226,7 +227,7 @@ impl Connection {
         match self {
             Self::Http(http) => http.call_id(),
             #[cfg(any(windows, target_os = "macos"))]
-            Self::GuidedLocalCli(cli) => cli.call_id(),
+            Self::GoogleWorkspace(google) => google.call_id(),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { request_id, .. } => {
                 NumberOrString::Number(request_id.fetch_add(1, Ordering::Relaxed))
@@ -242,7 +243,7 @@ impl Connection {
         match self {
             Self::Http(http) => http.begin_call(id),
             #[cfg(any(windows, target_os = "macos"))]
-            Self::GuidedLocalCli(cli) => cli.begin_call(),
+            Self::GoogleWorkspace(google) => google.begin_call(),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => transport.is_open(),
         }
@@ -252,7 +253,7 @@ impl Connection {
         match self {
             Self::Http(http) => http.finish_call(),
             #[cfg(any(windows, target_os = "macos"))]
-            Self::GuidedLocalCli(_) => {}
+            Self::GoogleWorkspace(_) => {}
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { .. } => {}
         }
@@ -262,7 +263,7 @@ impl Connection {
         match self {
             Self::Http(http) => http.initialize().await,
             #[cfg(any(windows, target_os = "macos"))]
-            Self::GuidedLocalCli(cli) => cli.initialize().await,
+            Self::GoogleWorkspace(google) => google.initialize().await,
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => {
                 let id = self.next_id();
@@ -285,7 +286,7 @@ impl Connection {
         match self {
             Self::Http(http) => http.list(cursor, limit).await,
             #[cfg(any(windows, target_os = "macos"))]
-            Self::GuidedLocalCli(cli) => cli.list(cursor, limit),
+            Self::GoogleWorkspace(google) => google.list(cursor, limit),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => {
                 stdio_exchange(transport, list_request(cursor), self.next_id(), limit).await
@@ -302,7 +303,7 @@ impl Connection {
         match self {
             Self::Http(http) => http.list_resources(id, cursor, limit).await,
             #[cfg(any(windows, target_os = "macos"))]
-            Self::GuidedLocalCli(_) => Err(McpError::StaleResource),
+            Self::GoogleWorkspace(_) => Err(McpError::StaleResource),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => {
                 stdio_exchange(transport, list_resources_request(cursor), id, limit).await
@@ -319,7 +320,7 @@ impl Connection {
         match self {
             Self::Http(http) => http.read_resource(id, uri, limit).await,
             #[cfg(any(windows, target_os = "macos"))]
-            Self::GuidedLocalCli(_) => Err(McpError::StaleResource),
+            Self::GoogleWorkspace(_) => Err(McpError::StaleResource),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => {
                 stdio_exchange(transport, read_resource_request(uri), id, limit).await
@@ -337,7 +338,7 @@ impl Connection {
         match self {
             Self::Http(http) => http.call(id, name, arguments, admission).await,
             #[cfg(any(windows, target_os = "macos"))]
-            Self::GuidedLocalCli(cli) => cli.call(name, arguments, admission).await,
+            Self::GoogleWorkspace(google) => google.call(name, arguments, admission).await,
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => {
                 Ok(
@@ -353,7 +354,7 @@ impl Connection {
         match self {
             Self::Http(http) => http.close(notify_current, allow_network),
             #[cfg(any(windows, target_os = "macos"))]
-            Self::GuidedLocalCli(cli) => cli.close(),
+            Self::GoogleWorkspace(google) => google.close(),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => transport.close(),
         }
@@ -367,8 +368,8 @@ impl Connection {
                 McpProbeCleanup::TransportClosed
             }
             #[cfg(any(windows, target_os = "macos"))]
-            Self::GuidedLocalCli(cli) => {
-                if cli.wait_closed().await {
+            Self::GoogleWorkspace(google) => {
+                if google.wait_closed().await {
                     McpProbeCleanup::ProcessGroupReclaimed
                 } else {
                     McpProbeCleanup::Unconfirmed

@@ -94,16 +94,19 @@ export function pluginOverview(plugin: Plugin): Overview {
   if (plugin.external?.packageReady === false)
     return { text: "待恢复插件包", tone: "warning" };
 
-  if (
-    plugin.enabled &&
-    plugin.guided?.state === "ready" &&
-    plugin.mcpStatus === "ready"
-  ) {
-    const writes = Object.values(plugin.guided.writeState);
-    if (writes.includes("scopeInsufficient"))
+  if (plugin.enabled && plugin.google?.email && plugin.mcpStatus === "ready") {
+    const google = plugin.google;
+    const active = (key: string) =>
+      plugin.options.some((o) => o.id === key && o.value === true);
+    const services = (["drive", "gmail"] as const).filter(active);
+    if (services.some((key) => !google[key]))
+      return { text: "部分权限待授权", tone: "warning" };
+    if (
+      services.some(
+        (key) => active(key + "_write") && google.writeState[key] !== "ready",
+      )
+    )
       return { text: "读取可用 · 写入待授权", tone: "warning" };
-    if (writes.includes("recheck"))
-      return { text: "读取可用 · 写入待检测", tone: "warning" };
   }
   return overview[plugin.status];
 }

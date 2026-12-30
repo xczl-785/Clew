@@ -513,22 +513,14 @@ export type PluginOption = {
       choices: { id: string; label: string; labelZh?: string }[];
     }
 );
-export type GuidedWriteState =
-  "disabled" | "readOnly" | "writable" | "recheck" | "scopeInsufficient";
-export type GuidedCliSetup = {
-  cli: "gwscli";
-  state:
-    | "notChecked"
-    | "cliMissing"
-    | "needsAuthorization"
-    | "scopeInsufficient"
-    | "ready"
-    | "unavailable";
-  installUrl: string;
-  setupUrl: string;
-  loginCommand: string;
-  writeState: { drive: GuidedWriteState; gmail: GuidedWriteState };
-  diagnostic?: string;
+export type GoogleClientInput = { clientId: string; clientSecret: string };
+export type GoogleSetup = {
+  callback: string;
+  email?: string;
+  hasClient: boolean;
+  gmail: boolean;
+  drive: boolean;
+  writeState: Record<"drive" | "gmail", "ready" | "needsAuthorization">;
 };
 export type ExternalSourceKind = "github" | "registry" | "local";
 export type ExternalSource =
@@ -671,9 +663,10 @@ export type PluginSettings = {
     localCli?: boolean;
     githubDeviceLogin?: boolean;
     githubDeviceConnected?: boolean;
-    authKind: "optionalKey" | "githubDevice" | "oauth" | "guidedCli" | "none";
+    authKind:
+      "optionalKey" | "githubDevice" | "oauth" | "googleWorkspace" | "none";
     external?: ExternalPackage;
-    guided?: GuidedCliSetup;
+    google?: GoogleSetup;
     ghStatus?: PluginGhStatus;
     toolDiagnostics?: {
       name: string;
@@ -711,7 +704,7 @@ export type PluginSettings = {
       enabledTools: string[];
     } & (
       | { transport: "streamable_http"; endpoint: string }
-      | { transport: "guided_cli" }
+      | { transport: "google" }
     );
     skill?: { name: string; description: string };
   }[];
@@ -720,7 +713,7 @@ export type McpSettings = {
   version: string;
   servers: {
     id: string;
-    transport: McpTransport | "guided_cli";
+    transport: McpTransport | "google";
     enabled: boolean;
     enabledTools: string[];
     /** Presence (including an empty array) identifies default admission. */
@@ -1229,6 +1222,7 @@ export interface DesktopAPI {
     version: string,
     pluginId: string,
     attemptId: string,
+    google?: GoogleClientInput,
   ): Promise<PluginSettings>;
   pluginsOAuthCancel(attemptId: string): Promise<void>;
   pluginsGhStatus(

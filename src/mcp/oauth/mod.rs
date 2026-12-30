@@ -4,6 +4,7 @@
 mod callback;
 mod discovery;
 pub mod github_device;
+pub mod google;
 mod http;
 mod tokens;
 
@@ -198,6 +199,18 @@ pub enum OAuthRejection<'a> {
 }
 
 pub trait OAuthAuthContext: Send + Sync {
+    fn google_current<'a>(&'a self, _binding: &'a super::GoogleBinding) -> BoxFuture<'a, bool> {
+        Box::pin(async { false })
+    }
+    fn google_access<'a>(
+        &'a self,
+        _binding: &'a super::GoogleBinding,
+        _name: &'a str,
+        _rejected: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<String, OAuthError>> {
+        Box::pin(async { Err(OAuthError::Required) })
+    }
+
     /// Load the bound bearer without initiating a refresh, including for session cleanup.
     fn protected_bearer<'a>(
         &'a self,

@@ -26,6 +26,7 @@ use std::{
 };
 
 mod github;
+mod google;
 pub(crate) use github::is_github_device;
 
 #[cfg(windows)]
@@ -1272,6 +1273,26 @@ impl McpAuthVault {
 }
 
 impl OAuthAuthContext for McpAuthVault {
+    fn google_current<'a>(&'a self, b: &'a clew::mcp::GoogleBinding) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            self.selected_google(b).is_ok()
+                && self
+                    .google_account()
+                    .ok()
+                    .flatten()
+                    .and_then(|a| a.grant)
+                    .is_some_and(|g| g.binding == *b)
+        })
+    }
+    fn google_access<'a>(
+        &'a self,
+        b: &'a clew::mcp::GoogleBinding,
+        name: &'a str,
+        rejected: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<String, OAuthError>> {
+        Box::pin(self.google_token(b, name, rejected))
+    }
+
     fn request_bearer<'a>(
         &'a self,
         id: &'a str,

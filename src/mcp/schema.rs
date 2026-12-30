@@ -165,7 +165,14 @@ fn references(schema: &Value, path: &str) -> Result<(), SchemaDiagnostic> {
 
 impl ArgumentsSchema {
     pub(super) fn arguments(&self, raw: &str) -> Result<Map<String, Value>, McpError> {
-        if raw.len() > MAX_ARGUMENT_BYTES {
+        self.bounded_arguments(raw, MAX_ARGUMENT_BYTES)
+    }
+    pub(super) fn bounded_arguments(
+        &self,
+        raw: &str,
+        max: usize,
+    ) -> Result<Map<String, Value>, McpError> {
+        if raw.len() > max {
             return Err(McpError::ArgumentsTooLarge);
         }
         let value: Value = serde_json::from_str(raw).map_err(|_| McpError::InvalidArguments)?;

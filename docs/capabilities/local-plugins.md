@@ -17,7 +17,7 @@ the Manage menu stay available in either filter.
 | Context7 | Optional API Key; anonymous access when no key is saved | The two named documentation tools only |
 | GitHub | GitHub App device login | Read-only; repositories, issues and pull requests toolsets |
 | Notion | Browser OAuth with PKCE; no manually entered key | Read-only Notion tools |
-| Google Workspace | Explicit setup for your locally installed official `gwscli` | Search/read Drive files and Gmail threads; optional writes are off by default and controlled per service |
+| Google Workspace | Personal Web OAuth with a Google Cloud client | Search/read Drive files and Gmail threads; optional writes are off by default and controlled per service |
 
 ## GitHub device login
 
@@ -97,63 +97,22 @@ platforms supported in [MCP-006](mcp-client.md#mcp-006-http-oauth-显式授权).
 
 ## Google Workspace guided setup
 
-1. Install the official native [Google Workspace CLI](https://developers.google.com/workspace/guides/workspace-cli#manual-install)
-   yourself. Clew checks PATH and the documented local install locations. It does
-   not launch generic scripts or npm download shims; the community `gws` program
-   is a different product.
-2. Follow Google's [credential setup](https://developers.google.com/workspace/guides/workspace-cli#personal-mode)
-   in your own project. Run the displayed command for just the selected services:
-   `gwscli auth login drive`, `gwscli auth login gmail`, or
-   `gwscli auth login drive gmail`. This authorizes the selected services at the
-   CLI level; it does not turn on writing in Clew. Use a current
-   [Google CLI release](https://developers.google.com/workspace/cli/release-notes).
-3. Choose **Recheck**. The local check reads the CLI's readiness and declared
-   scopes in an isolated, network-denied sandbox without a registered project,
-   without logging in or reading Google
-   documents or messages. **Ready** means a local check passed, not that your
-   Google account or APIs have been tested. Changing the selected services or
-   replacing the CLI binary or authorization files requires a fresh check.
-   The Skill can give setup guidance without access to the connector.
+Install and enable Google Workspace under Extensions & Plugins. Select Gmail, Drive or both. Both write switches default to off.
 
-Drive and Gmail initially expose only their read tools. Each service has its
-own write switch. An existing read-only CLI login continues to work for reads.
-If a current check already proved usable write scopes, enabling a service's
-write switch makes those tools available without rerunning terminal login.
-An older check may need **Recheck** to establish scope evidence. If the
-selected service lacks write scopes, the app shows that reads are ready and
-which write access is still awaiting authorization. The service control offers
-the exact login command, then a local recheck. The companion Skill remains
-read-focused; access to write tools comes from the relevant toggle, scopes and
-session policy, not from invoking the Skill. Claimed authorization
-is still subject to Google and organization policy.
+1. Choose **Create personal client**. Register the exact Web redirect URI `http://127.0.0.1:42863/api/handoff/google/callback` and enable the selected APIs. You can also use an external application.
+2. Choose or drop the downloaded Web client JSON. Clew checks the redirect locally, then opens browser authorization. You can enter the client ID and secret manually. No CLI, terminal login or recheck is needed.
+3. Verify the account and each service’s actual access. If an API is disabled, use the project link to enable it and retry. Choose **Update access** to grant additional services or writes.
 
 | Service | Read tools | Opt-in write tools |
 | --- | --- | --- |
 | Drive | `search_files`, `read_file_content` | `create_file`, `upload_file` |
-| Gmail | `search_threads`, `get_thread` | `create_draft`, `send_message`, `reply` |
+| Gmail | `search_threads`, `get_thread`, `extract_attachment` | `create_draft`, `send_message`, `reply` |
 
-Writes use Clew's existing **Ask / Auto / Full Access** rules, not a separate
-Google approval mechanism. Sending and replying are marked as external,
-irreversible actions; the other writes are not represented as read-only.
-Turning the service's write switch off withdraws those tools from the live
-allowlist. This connector does not offer forwarding, destructive Drive
-operations or changing sharing permissions. Upload accepts one verified
-project-readable file (up to 4 MiB) and passes only that approved file to the
-fixed CLI command. The ready connector can reach Google independently of the
-Shell sandbox's network setting. Its typed commands remain in the host
-filesystem sandbox; the separate version/auth status check stays offline.
+An existing CLI installation and its tokens are left untouched. Users upgrading from the CLI need a one-time Web authorization. Credentials use Windows protected storage or macOS Keychain. The ten-minute replacement flow keeps the existing connection until the same account, selected services, requested permissions and new refresh token are verified. Disconnect before switching accounts. Disconnecting removes local access only. Clearing the client also removes its stored secret.
 
-The official CLI has no published local MCP server mode. The bridge uses
-bounded, typed commands rather than arbitrary flags or a fallback to an
-unrestricted shell. Clew neither reads nor copies the Google token or changes
-local OAuth setup; if the CLI needs a terminal refresh that the restricted tool
-cannot perform, complete it directly and choose **Recheck**. Clew approval
-does not replace any safeguards of the Google service. If Google asks a
-separate interactive verification for a sensitive action, Clew reports that
-requirement and does not consent or retry on the user's behalf.
+Desktop and TUI use the same runtime and Ask / Auto / Full Access approvals. Sending and replying are irreversible. Drafts are never sent automatically. The connector cannot change sharing permissions or delete files. Only a verified, project-readable, repository-relative regular file can be uploaded (up to 100 MiB, in 4 MiB chunks). Drive text reads are limited to 10 MiB. Google Sheets CSV export covers the first sheet. Text creation and mail composition accept up to 8 MiB of JSON arguments.
 
-The portable package includes the Skill; the application-specific guided
-component is not advertised as an independent standard STDIO server.
+Gmail attachments are read on demand using the exact message and attachment IDs from `get_thread`, including inline MIME file parts. The 25 MiB limit applies per attachment. PDF, DOCX, XLSX, CSV and UTF-8 text support outlines and section windows (12,000 UTF-16 units by default, 50,000 maximum). There is no OCR. The normal MCP output and paging budgets still apply.
 
 ## Proxies and connection diagnostics
 
