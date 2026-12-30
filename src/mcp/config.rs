@@ -33,6 +33,16 @@ impl McpOwner {
     pub fn is_manual(&self) -> bool {
         *self == Self::Manual
     }
+
+    // A manual or external row cannot gain catalog identity from the server name or URL.
+    pub(super) fn catalog_entry(&self, id: &str, url: &str) -> Option<&'static plugins::Builtin> {
+        let Self::Plugin(name) = self else {
+            return None;
+        };
+        plugins::by_id(name).filter(|entry| {
+            entry.server == id && !entry.endpoint.is_empty() && entry.endpoint == url
+        })
+    }
 }
 
 impl TryFrom<String> for McpOwner {
@@ -425,6 +435,7 @@ pub(super) enum Target {
         url: Url,
         binding: OAuthBinding,
         managed: bool,
+        catalog: bool,
     },
     BearerHttp {
         url: Url,
@@ -811,14 +822,7 @@ impl McpServerConfig {
         {
             return Err(McpError::InvalidConfig);
         }
-        // Catalog ownership selects its guarded HTTPS transport; a manual
-        // row cannot gain catalog identity merely from a known service name.
-        let catalog = match &self.owner {
-            McpOwner::Plugin(name) => plugins::by_id(name).is_some_and(|entry| {
-                entry.server == id && !entry.endpoint.is_empty() && entry.endpoint == self.url
-            }),
-            _ => false,
-        };
+        let catalog = self.owner.catalog_entry(id, &self.url).is_some();
         let remote_url = || {
             let url = endpoint(&self.url)?;
             if external {
@@ -862,6 +866,7 @@ impl McpServerConfig {
                     url,
                     binding,
                     managed: !self.owner.is_manual(),
+                    catalog,
                 }
             }
             McpTransport::GoogleWorkspace(receipt) => {

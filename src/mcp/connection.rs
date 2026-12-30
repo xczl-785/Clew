@@ -44,7 +44,7 @@ impl Target {
     pub(super) fn needs_public_client(&self) -> bool {
         matches!(
             self,
-            Self::OAuthHttp { .. }
+            Self::OAuthHttp { catalog: false, .. }
                 | Self::Http {
                     public_only: true,
                     ..
@@ -59,7 +59,9 @@ impl Target {
     pub(super) fn uses_catalog_proxy(&self) -> bool {
         matches!(
             self,
-            Self::Http { catalog: true, .. } | Self::BearerHttp { catalog: true, .. }
+            Self::Http { catalog: true, .. }
+                | Self::BearerHttp { catalog: true, .. }
+                | Self::OAuthHttp { catalog: true, .. }
         )
     }
 }
@@ -124,6 +126,7 @@ impl Connection {
                 url,
                 binding,
                 managed,
+                ..
             } => {
                 let auth = auth.ok_or(McpError::AuthRequired)?;
                 Ok(Self::Http(

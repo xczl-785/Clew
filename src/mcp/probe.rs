@@ -156,14 +156,11 @@ impl McpSession {
             return McpProbeReport::failed(McpError::LaunchDenied, McpProbeCleanup::NotStarted);
         }
         let http = if endpoint.target.is_http() {
+            if matches!(endpoint.target, Target::OAuthHttp { .. }) && auth.is_none() {
+                return McpProbeReport::failed(McpError::AuthRequired, McpProbeCleanup::NotStarted);
+            }
             let http = if endpoint.target.needs_public_client() {
-                if matches!(endpoint.target, Target::OAuthHttp { .. }) && auth.is_none() {
-                    return McpProbeReport::failed(
-                        McpError::AuthRequired,
-                        McpProbeCleanup::NotStarted,
-                    );
-                }
-                oauth::build_resource_client().map_err(|_| McpError::AuthUnavailable)
+                oauth::build_resource_client(None).map_err(|_| McpError::AuthUnavailable)
             } else if endpoint.target.uses_catalog_proxy() {
                 transport::build_catalog_client()
             } else {
@@ -300,6 +297,19 @@ mod external_tests {
         .unwrap();
         assert!(!unknown.target.uses_catalog_proxy());
         assert!(unknown.target.needs_public_client());
+
+        let notion = crate::plugins::by_id("notion").unwrap();
+        for (owner, trusted) in [
+            (McpOwner::Plugin(notion.id.into()), true),
+            (McpOwner::Manual, false),
+            (McpOwner::ExternalPlugin("notion".into()), false),
+        ] {
+            let mut row = build(owner, notion.endpoint);
+            row.transport = McpTransport::OAuthHttp(Default::default());
+            let target = row.endpoint(notion.server).unwrap().target;
+            assert_eq!(target.uses_catalog_proxy(), trusted);
+            assert_eq!(target.needs_public_client(), !trusted);
+        }
     }
 
     #[test]

@@ -11,10 +11,10 @@ Context7、GitHub、Notion、Google Workspace 及外部插件管理已进入主�
 - **Google Workspace**：`v0.1.5` 使用原生 Web OAuth 和 REST，旧 CLI 用户须重新授权一次。在 Windows 和 macOS 上复验真实授权、续期、撤权和写入。100 MiB 实传、真实 PDF 附件与 macOS 原生界面尚未实测。
 - **Notion**：[公共 CIMD](https://xczl-785.github.io/Clew/oauth/client-metadata.json) 已上线。用带[该元数据](../assets/mcp-oauth/README.md)的构建验证授权、回调和工具发现，保留仅支持动态注册的服务兼容性。
 - **GitHub**：内置插件仅支持[设备登录](../capabilities/local-plugins.md#github-device-login)。旧会话验证过账号、私库、分支、提交、Issue #2 创建至关闭和历史 PR 读取，凭据来源未辨明。Windows 和 macOS 待实机核对申请设备码、弹窗确认、系统接手浏览器后的等待提示和取消，再复验私库、续期、PR 写入、注销、文件正文和超长预览。
-  - Windows 0.1.5 隔离复现：未配置显式代理且 DNS 返回 Fake-IP 时，申请设备码失败。用模拟凭据检查连接，访问令牌剩余 30 秒时保留凭据，剩余 20 秒或已过期时触发续期，网络失败后凭据被清除。后续需验证请求未发出时保留登录、轮换结果未知时不重放，以及重新联网后的工具调用。桌面提示修复未改变网络和续期策略。
+  - Windows 0.1.5 用模拟凭据检查连接，访问令牌剩余 30 秒时保留凭据，剩余 20 秒或已过期时触发续期，网络失败后凭据被清除。TUN 兼容改动未改变续期策略。后续需验证请求未发出时保留登录、轮换结果未知时不重放，以及重新联网后的工具调用。
 - **大工具目录**：已覆盖公开上游 23 项快照、默认 12 项本地 HTTP 回放、桌面诊断和超限分页落盘、切片读取与会话关闭失效。仍需在 Windows 原生入口和真实供应商上复验 GitHub 仅选 Issues 时的账号查询、复杂目录、分页及模型调用。
 - **外部插件**：用 Windows 原生入口复验 GitHub 公开与私有源、令牌过期或失效。检查受管本地服务的授权、调用与进程退出，用测试仓库验证更新确认与授权重置。
-- **网络**：Windows 裸代理地址、SOCKS、HTTP/Bearer MCP 与 OAuth 的自动化夹具不能替代 LC 的原生网络及真实账号体验。复验时区分系统浏览器代理、宿主代理和 Shell 网络权限。
+- **网络**：[内置服务的 TUN 兼容](../capabilities/local-plugins.md#proxies-and-connection-diagnostics)已用 Windows 隔离数据目录、关闭显式代理的 IPv4 Fake-IP 环境验证。GitHub 取得设备码，Notion 生成授权地址，两者均在打开浏览器前取消，Context7 连接成功。仍需复验真实账号授权、续期与工具调用、Google Workspace、IPv6 Fake-IP 及 macOS。Windows 裸代理地址、SOCKS、HTTP/Bearer MCP 与 OAuth 仍待 LC 原生网络体验，区分系统浏览器代理、宿主代理和 Shell 网络权限。
 
 ## 接手入口
 

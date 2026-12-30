@@ -23,17 +23,61 @@ pub(super) struct Http {
     allow_fixture_loopback: bool,
 }
 
-pub(in crate::mcp) fn build_resource_client() -> Result<WireClient, OAuthError> {
-    let direct = Client::builder()
+/// Only Clew-owned callers may select a scope. A discovered URL cannot
+/// authorize its own DNS answers. URL literals still use strict_endpoint.
+pub(in crate::mcp) enum FakeIpScope {
+    Catalog,
+    GithubDevice,
+    Google,
+    BuiltinOAuth(url::Origin),
+}
+
+impl FakeIpScope {
+    pub(in crate::mcp) fn accepts(&self, url: &Url) -> bool {
+        if url.scheme() != "https" || url.port().is_some() {
+            return false;
+        }
+        match self {
+            Self::Catalog => crate::plugins::CATALOG
+                .iter()
+                .any(|entry| entry.endpoint == url.as_str()),
+            Self::GithubDevice => url.domain() == Some("github.com"),
+            Self::Google => matches!(
+                url.domain(),
+                Some(
+                    "accounts.google.com"
+                        | "oauth2.googleapis.com"
+                        | "www.googleapis.com"
+                        | "gmail.googleapis.com"
+                )
+            ),
+            Self::BuiltinOAuth(origin) => url.origin() == *origin,
+        }
+    }
+}
+
+fn direct_client(allow_fake_ip: bool) -> Result<Client, OAuthError> {
+    Client::builder()
         .https_only(true)
         .no_proxy()
         .redirect(Policy::none())
         .retry(reqwest::retry::never())
-        .dns_resolver(Arc::new(PublicResolver))
+        .dns_resolver(Arc::new(PublicResolver { allow_fake_ip }))
         .connect_timeout(CONNECT_TIMEOUT)
         .build()
-        .map_err(|_| OAuthError::DiscoveryUnavailable)?;
-    WireClient::public(direct).map_err(http_failure)
+        .map_err(|_| OAuthError::DiscoveryUnavailable)
+}
+
+pub(in crate::mcp) fn build_resource_client(
+    scope: Option<FakeIpScope>,
+) -> Result<WireClient, OAuthError> {
+    // A resolver sees only a hostname. Select the connection pool using the
+    // full URL, so a different port or a discovered issuer stays strict.
+    let scoped = match scope {
+        Some(scope) => Some((scope, direct_client(true)?)),
+        None => None,
+    };
+    WireClient::public(direct_client(false)?, scoped).map_err(http_failure)
 }
 
 /// Catalog URLs keep the caller's query through the guarded HTTPS route,
@@ -47,15 +91,15 @@ pub(crate) async fn fetch_public_metadata(raw: &str) -> Result<Response, OAuthEr
     // Fragments are client-only and never part of an HTTP request/signature.
     // The configured source retains its original spelling.
     url.set_fragment(None);
-    Http::new()?
+    Http::new(None)?
         .send(Method::GET, &url, Default::default(), Vec::new())
         .await
 }
 
 impl Http {
-    pub(super) fn new() -> Result<Self, OAuthError> {
+    pub(super) fn new(scope: Option<FakeIpScope>) -> Result<Self, OAuthError> {
         Ok(Self {
-            client: build_resource_client()?,
+            client: build_resource_client(scope)?,
             #[cfg(test)]
             allow_fixture_loopback: false,
         })
@@ -93,10 +137,12 @@ impl Http {
             return Ok(());
         }
         if let Some(Host::Domain(domain)) = url.host() {
-            resolve_public(domain).await.map_err(|error| match error {
-                PublicDnsFailure::Lookup => OAuthError::NetworkDns,
-                PublicDnsFailure::NonPublic => OAuthError::NetworkPublicDns,
-            })?;
+            resolve_public(domain, self.client.allows_fake_ip(url))
+                .await
+                .map_err(|error| match error {
+                    PublicDnsFailure::Lookup => OAuthError::NetworkDns,
+                    PublicDnsFailure::NonPublic => OAuthError::NetworkPublicDns,
+                })?;
         }
         Ok(())
     }
@@ -289,8 +335,9 @@ impl fmt::Display for PublicDnsFailure {
 }
 impl std::error::Error for PublicDnsFailure {}
 
-pub(in crate::mcp) async fn resolve_public(
+async fn resolve_public(
     host: &str,
+    allow_fake_ip: bool,
 ) -> Result<Vec<std::net::SocketAddr>, PublicDnsFailure> {
     if !public_hostname(host) {
         return Err(PublicDnsFailure::NonPublic);
@@ -301,28 +348,41 @@ pub(in crate::mcp) async fn resolve_public(
             .map_err(|_| PublicDnsFailure::Lookup)?
             .take(33)
             .collect(),
+        allow_fake_ip,
     )
 }
 
-pub(in crate::mcp) fn checked_public_addresses(
+fn checked_public_addresses(
     addresses: Vec<std::net::SocketAddr>,
+    allow_fake_ip: bool,
 ) -> Result<Vec<std::net::SocketAddr>, PublicDnsFailure> {
     if addresses.is_empty() {
         return Err(PublicDnsFailure::Lookup);
     }
-    if addresses.len() > 32 || addresses.iter().any(|entry| !public_address(entry.ip())) {
+    let allowed = |ip| {
+        public_address(ip)
+            || (allow_fake_ip
+                && match ip {
+                    IpAddr::V4(v4) => matches!(v4.octets(), [198, 18 | 19, _, _]),
+                    IpAddr::V6(v6) => v6.is_unique_local(),
+                })
+    };
+    if addresses.len() > 32 || addresses.iter().any(|entry| !allowed(entry.ip())) {
         return Err(PublicDnsFailure::NonPublic);
     }
     Ok(addresses)
 }
 
-struct PublicResolver;
+struct PublicResolver {
+    allow_fake_ip: bool,
+}
 
 impl Resolve for PublicResolver {
     fn resolve(&self, name: Name) -> Resolving {
+        let allow_fake_ip = self.allow_fake_ip;
         Box::pin(async move {
             Ok(Box::new(
-                resolve_public(name.as_str())
+                resolve_public(name.as_str(), allow_fake_ip)
                     .await
                     .map_err(io::Error::other)?
                     .into_iter(),
@@ -334,6 +394,135 @@ impl Resolve for PublicResolver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fake_ip_is_a_dns_only_exception_for_the_two_tunnel_ranges() {
+        let addr = |s: &str| s.parse::<std::net::SocketAddr>().unwrap();
+        let tunnel = vec![
+            addr("198.18.0.0:0"),
+            addr("198.19.255.255:0"),
+            addr("[fc00::1]:0"),
+            addr("[fdfe:dcba:9876::1]:0"),
+        ];
+        for answer in &tunnel {
+            assert_eq!(
+                checked_public_addresses(vec![*answer], false),
+                Err(PublicDnsFailure::NonPublic)
+            );
+            assert_eq!(
+                strict_endpoint(&format!(
+                    "https://{}/",
+                    std::net::SocketAddr::new(answer.ip(), 443)
+                )),
+                Err(OAuthError::PolicyDenied)
+            );
+        }
+        let mut mixed = tunnel;
+        mixed.push(addr("93.184.216.34:0"));
+        assert_eq!(
+            checked_public_addresses(mixed.clone(), true).unwrap(),
+            mixed
+        );
+        for bad in [
+            "127.0.0.1:0",
+            "10.1.1.1:0",
+            "169.254.169.254:0",
+            "[::1]:0",
+            "[fe80::1]:0",
+            "[::ffff:198.18.0.1]:0",
+        ] {
+            let mut answers = mixed.clone();
+            answers.push(addr(bad));
+            assert_eq!(
+                checked_public_addresses(answers, true),
+                Err(PublicDnsFailure::NonPublic),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn builtin_dns_scopes_do_not_follow_an_untrusted_destination() {
+        let url = |s: &str| Url::parse(s).unwrap();
+        let github = Http::new(Some(FakeIpScope::GithubDevice)).unwrap();
+        for endpoint in [
+            "https://github.com/login/device/code",
+            "https://github.com/login/oauth/access_token",
+        ] {
+            assert!(github.client.allows_fake_ip(&url(endpoint)));
+        }
+        for endpoint in [
+            "https://github.com:8443/login",
+            "https://github.com.example.org/login",
+            "https://api.githubcopilot.com/mcp/",
+        ] {
+            assert!(!github.client.allows_fake_ip(&url(endpoint)));
+        }
+        for host in [
+            "accounts.google.com",
+            "oauth2.googleapis.com",
+            "www.googleapis.com",
+            "gmail.googleapis.com",
+        ] {
+            assert!(FakeIpScope::Google.accepts(&url(&format!("https://{host}/"))));
+        }
+        assert!(!FakeIpScope::Google.accepts(&url("https://example.googleapis.com/")));
+        let catalog = crate::mcp::transport::build_catalog_client().unwrap();
+        let strict = build_resource_client(None).unwrap();
+        for id in ["github", "context7", "notion"] {
+            let mut resource = url(crate::plugins::by_id(id).unwrap().endpoint);
+            assert!(catalog.allows_fake_ip(&resource));
+            assert!(!strict.allows_fake_ip(&resource));
+            resource.set_path("/other");
+            assert!(!catalog.allows_fake_ip(&resource));
+        }
+    }
+
+    #[test]
+    fn only_builtin_notion_gets_same_origin_oauth_dns_exception() {
+        use crate::mcp::{
+            McpOwner,
+            oauth::{OAuthBinding, OAuthClient, OAuthConfig},
+        };
+        let notion = crate::plugins::by_id("notion").unwrap();
+        let resource = Url::parse(notion.endpoint).unwrap();
+        let binding = OAuthBinding::new(notion.server, &resource, &OAuthConfig::default()).unwrap();
+        for owner in [
+            McpOwner::Manual,
+            McpOwner::ExternalPlugin("notion".into()),
+            McpOwner::Plugin("github".into()),
+        ] {
+            let client = OAuthClient::for_binding(&binding, &owner).unwrap();
+            assert!(!client.http.client.allows_fake_ip(&resource));
+        }
+        let client =
+            OAuthClient::for_binding(&binding, &McpOwner::Plugin(notion.id.into())).unwrap();
+        for path in [
+            "/.well-known/oauth-authorization-server",
+            "/authorize",
+            "/register",
+            "/token",
+        ] {
+            assert!(
+                client
+                    .http
+                    .client
+                    .allows_fake_ip(&resource.join(path).unwrap())
+            );
+        }
+        for endpoint in [
+            "https://mcp.notion.com:9443/token",
+            "https://mcp.notion.com.example.org/token",
+            "https://github.com/token",
+        ] {
+            assert!(
+                !client
+                    .http
+                    .client
+                    .allows_fake_ip(&Url::parse(endpoint).unwrap())
+            );
+        }
+    }
 
     #[tokio::test]
     async fn oauth_http_and_https_proxies_complete_verified_tls_and_reject_origin_redirects() {
@@ -594,7 +783,7 @@ mod tests {
     #[test]
     fn direct_dns_requires_every_answer_to_be_public() {
         let addr = |s: &str| s.parse().unwrap();
-        assert!(checked_public_addresses(vec![addr("93.184.216.34:0")]).is_ok());
+        assert!(checked_public_addresses(vec![addr("93.184.216.34:0")], false).is_ok());
         for bad in [
             "192.168.0.4:0",
             "198.19.10.1:0",
@@ -602,12 +791,12 @@ mod tests {
             "[::ffff:169.254.169.254]:0",
         ] {
             assert_eq!(
-                checked_public_addresses(vec![addr("93.184.216.34:0"), addr(bad)]),
+                checked_public_addresses(vec![addr("93.184.216.34:0"), addr(bad)], false),
                 Err(PublicDnsFailure::NonPublic)
             );
         }
         assert_eq!(
-            checked_public_addresses(vec![]),
+            checked_public_addresses(vec![], false),
             Err(PublicDnsFailure::Lookup)
         );
     }

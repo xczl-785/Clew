@@ -160,7 +160,7 @@ pub async fn start(client_id: &str) -> Result<Challenge, &'static str> {
     if !valid_client_id(client_id) {
         return Err(CLIENT_ERROR);
     }
-    let http = http::Http::new().map_err(|_| UNAVAILABLE)?;
+    let http = http::Http::new(Some(http::FakeIpScope::GithubDevice)).map_err(|_| UNAVAILABLE)?;
     let started = Instant::now();
     let reply =
         match post::<DeviceReply>(&http, DEVICE_ENDPOINT, &[("client_id", client_id)]).await? {
@@ -257,7 +257,7 @@ pub async fn refresh(client_id: &str, refresh_token: &str) -> Result<Tokens, &'s
     if !tokens::valid_access(refresh_token) {
         return Err("github_refresh_invalid");
     }
-    let client = http::Http::new().map_err(|_| UNAVAILABLE)?;
+    let client = http::Http::new(Some(http::FakeIpScope::GithubDevice)).map_err(|_| UNAVAILABLE)?;
     let started = now()?;
     match post::<TokenReply>(
         &client,

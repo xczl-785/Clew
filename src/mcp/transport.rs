@@ -120,7 +120,8 @@ fn build_client_from(builder: reqwest::ClientBuilder) -> Result<Client, McpError
 pub(super) fn build_catalog_client() -> Result<WireClient, McpError> {
     // Use the same gateway for built-ins and external/OAuth endpoints. In
     // particular, a configured SOCKS5 hop gets the original domain here too.
-    oauth::build_resource_client().map_err(|_| McpError::Unavailable)
+    oauth::build_resource_client(Some(oauth::FakeIpScope::Catalog))
+        .map_err(|_| McpError::Unavailable)
 }
 
 fn wire_failure(error: Failure) -> McpError {

@@ -63,6 +63,7 @@ pub(in crate::mcp) fn tls_proxy(
         });
     let client = WireClient::Public(Arc::new(PublicClient {
         direct: Client::builder().no_proxy().build().unwrap(),
+        scoped: None,
         proxy,
         proxied: HyperClient::builder(TokioExecutor::new())
             .retry_canceled_requests(false)

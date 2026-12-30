@@ -475,7 +475,7 @@ impl McpSession {
             .endpoints
             .iter()
             .any(|endpoint| endpoint.target.needs_public_client())
-            .then(oauth::build_resource_client)
+            .then(|| oauth::build_resource_client(None))
             .and_then(Result::ok);
         #[cfg(test)]
         let oauth_client = self

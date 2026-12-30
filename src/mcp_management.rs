@@ -693,7 +693,7 @@ where
             ReserveError::OAuth(error) => EditError::Authorization(error),
         })?;
     let outcome = async {
-        let client = OAuthClient::new()?;
+        let client = OAuthClient::for_binding(&binding, &doc.mcp.servers[id].owner)?;
         let attempt = client.begin_login(binding, cancel).await?;
         if cancel.is_cancelled() {
             return Err(OAuthError::Cancelled);

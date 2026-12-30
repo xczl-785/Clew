@@ -27,7 +27,7 @@ use std::{
 use tokio::net::TcpStream;
 use tower_service::Service;
 
-use super::oauth::{PublicDnsFailure, strict_endpoint};
+use super::oauth::{FakeIpScope, PublicDnsFailure, strict_endpoint};
 
 pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 
@@ -91,16 +91,20 @@ impl WireClient {
         }
     }
 
-    pub(super) fn public(direct: Client) -> Result<Self, Failure> {
+    pub(super) fn public(
+        direct: Client,
+        scoped: Option<(FakeIpScope, Client)>,
+    ) -> Result<Self, Failure> {
         Ok(Self::Public(Arc::new(PublicClient::new(
             direct,
+            scoped,
             ProxySelection::current(),
         )?)))
     }
 
     #[cfg(test)]
     pub(super) fn public_for_tests(direct: Client, routes: ProxySelection) -> Self {
-        Self::Public(Arc::new(PublicClient::new(direct, routes).unwrap()))
+        Self::Public(Arc::new(PublicClient::new(direct, None, routes).unwrap()))
     }
 
     pub(super) async fn send(&self, request: RequestBuilder) -> Result<Response, Failure> {
@@ -117,6 +121,10 @@ impl WireClient {
     pub(super) fn has_configured_proxy_for(&self, url: &Url) -> bool {
         matches!(self, Self::Public(http) if url.as_str().parse().is_ok_and(|uri| http.proxy.match_url(&uri).is_some()))
     }
+
+    pub(super) fn allows_fake_ip(&self, url: &Url) -> bool {
+        matches!(self, Self::Public(http) if http.scoped_client(url).is_some())
+    }
 }
 
 type ProxyIo = MaybeHttpsStream<TokioIo<TcpStream>>;
@@ -125,12 +133,17 @@ type ProxyClient = HyperClient<HttpsConnector<ProxyConnector>, reqwest::Body>;
 
 pub(super) struct PublicClient {
     direct: Client,
+    scoped: Option<(FakeIpScope, Client)>,
     proxy: Arc<ProxySelection>,
     proxied: ProxyClient,
 }
 
 impl PublicClient {
-    fn new(direct: Client, proxy: ProxySelection) -> Result<Self, Failure> {
+    fn new(
+        direct: Client,
+        scoped: Option<(FakeIpScope, Client)>,
+        proxy: ProxySelection,
+    ) -> Result<Self, Failure> {
         let proxy = Arc::new(proxy);
         let upstream = HttpsConnectorBuilder::new()
             .try_with_platform_verifier()
@@ -153,9 +166,15 @@ impl PublicClient {
             .build(connector);
         Ok(Self {
             direct,
+            scoped,
             proxy,
             proxied,
         })
+    }
+
+    fn scoped_client(&self, url: &Url) -> Option<&Client> {
+        let (scope, client) = self.scoped.as_ref()?;
+        scope.accepts(url).then_some(client)
     }
 
     async fn execute(&self, request: reqwest::Request) -> Result<Response, Failure> {
@@ -168,7 +187,8 @@ impl PublicClient {
             .parse()
             .map_err(|_| Failure::Unavailable)?;
         if self.proxy.match_url(&uri).is_none() {
-            return self.direct.execute(request).await.map_err(Failure::reqwest);
+            let direct = self.scoped_client(request.url()).unwrap_or(&self.direct);
+            return direct.execute(request).await.map_err(Failure::reqwest);
         }
         let mut outgoing = http::Request::builder().method(request.method()).uri(uri);
         let headers = outgoing.headers_mut().ok_or(Failure::Unavailable)?;
@@ -484,8 +504,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn guarded_transport_stops_at_failed_proxy_without_dialing_direct() {
+    fn counting_dns_client(calls: Arc<AtomicUsize>) -> Client {
         use reqwest::dns::{Name, Resolve, Resolving};
         struct DirectDns(Arc<AtomicUsize>);
         impl Resolve for DirectDns {
@@ -494,13 +513,49 @@ mod tests {
                 Box::pin(async { Err(std::io::Error::other("direct route was used").into()) })
             }
         }
+        Client::builder()
+            .no_proxy()
+            .dns_resolver(Arc::new(DirectDns(calls)))
+            .build()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn proxy_bypass_selects_the_scoped_pool_only_for_its_https_origin() {
+        let strict = Arc::new(AtomicUsize::new(0));
+        let scoped = Arc::new(AtomicUsize::new(0));
+        let routes = ProxySelection::OS(
+            Matcher::builder()
+                .https("http://127.0.0.1:9")
+                .no("github.com,example.org")
+                .build(),
+        );
+        let client = PublicClient::new(
+            counting_dns_client(strict.clone()),
+            Some((
+                FakeIpScope::GithubDevice,
+                counting_dns_client(scoped.clone()),
+            )),
+            routes,
+        )
+        .unwrap();
+        for target in [
+            "https://github.com/login/device/code",
+            "https://github.com:8443/token",
+            "https://example.org/token",
+        ] {
+            let request = reqwest::Request::new(reqwest::Method::GET, Url::parse(target).unwrap());
+            assert!(client.execute(request).await.is_err());
+        }
+        assert_eq!(scoped.load(Ordering::SeqCst), 1);
+        assert_eq!(strict.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn guarded_transport_stops_at_failed_proxy_without_dialing_direct() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let direct_dns = Arc::new(AtomicUsize::new(0));
-        let direct = Client::builder()
-            .no_proxy()
-            .dns_resolver(Arc::new(DirectDns(direct_dns.clone())))
-            .build()
-            .unwrap();
+        let direct = counting_dns_client(direct_dns.clone());
         let client = WireClient::public_for_tests(
             direct,
             proxy_matcher("http", listener.local_addr().unwrap()),

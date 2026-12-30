@@ -214,6 +214,7 @@ async fn mcp_oauth_refresh_rotates_same_epoch_and_abandoned_rotation_is_not_retr
         old,
         epoch,
         _flight: guard,
+        ..
     } = f.vault.access_step(&f.binding).unwrap()
     else {
         panic!("must hold real refresh file lock");
@@ -344,6 +345,7 @@ async fn mcp_oauth_confirmed_rotation_is_persisted_even_when_caller_cancels() {
         old,
         epoch,
         _flight: guard,
+        ..
     } = f.vault.access_step(&f.binding).unwrap()
     else {
         panic!("must enter refresh");
@@ -740,6 +742,7 @@ async fn windows_native_vault_uses_dpapi_for_atomic_large_grant_and_exact_logout
         old,
         epoch,
         _flight,
+        ..
     } = reopened.access_step(&f.binding).unwrap()
     else {
         panic!("DPAPI record could not be reopened for rotation");

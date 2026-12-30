@@ -209,6 +209,7 @@ enum Access {
     Wait,
     Refresh {
         old: OAuthGrant,
+        owner: McpOwner,
         epoch: u64,
         _flight: AuthorizationLock,
     },
@@ -897,7 +898,11 @@ impl McpAuthVault {
         Ok(())
     }
 
-    fn validate(&self, binding: &OAuthBinding, version: Option<&str>) -> Result<(), OAuthError> {
+    fn validate(
+        &self,
+        binding: &OAuthBinding,
+        version: Option<&str>,
+    ) -> Result<McpOwner, OAuthError> {
         let store = ConfigStore::new(&self.config, None).map_err(|_| OAuthError::BindingChanged)?;
         let snapshot = store.load_unobserved().map_err(|_| OAuthError::Storage)?;
         if version.is_some_and(|expected| snapshot.desktop_revision() != expected) {
@@ -923,7 +928,7 @@ impl McpAuthVault {
         {
             return Err(OAuthError::BindingChanged);
         }
-        Ok(())
+        Ok(server.owner.clone())
     }
     pub(crate) fn status(&self, binding: &OAuthBinding) -> AuthorizationStatus {
         if !Self::supported() {
@@ -1185,7 +1190,7 @@ impl McpAuthVault {
             return Ok(Access::Wait);
         };
         let _state = self.state_lock(id)?;
-        self.validate(binding, None)?;
+        let owner = self.validate(binding, None)?;
         let base = self.read(id)?;
         match base.phase {
             Phase::Ready { ref grant }
@@ -1206,6 +1211,7 @@ impl McpAuthVault {
                 self.write(id, &refreshing)?;
                 Ok(Access::Refresh {
                     old: grant.clone(),
+                    owner,
                     epoch: refreshing.epoch,
                     _flight: flight,
                 })
@@ -1344,10 +1350,11 @@ impl OAuthAuthContext for McpAuthVault {
                     },
                     Access::Refresh {
                         old,
+                        owner,
                         epoch,
                         _flight,
                     } => {
-                        let update = match OAuthClient::new() {
+                        let update = match OAuthClient::for_binding(binding, &owner) {
                             Ok(client) => client.refresh(&old, cancel).await,
                             Err(error) => Err(error),
                         };
@@ -1408,7 +1415,7 @@ impl OAuthAuthContext for McpAuthVault {
                 match db.validate(&binding, None) {
                     Err(OAuthError::BindingChanged) => return Ok(false),
                     Err(error) => return Err(error),
-                    Ok(()) => {}
+                    Ok(_) => {}
                 }
                 let state = db.read(binding.server_id())?;
                 let pinned = match state.phase {

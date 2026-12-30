@@ -145,12 +145,19 @@ routing.** Choose a proxy whose DNS and routing policy you trust; Clew still
 validates the origin's TLS identity. Plugin packages and provider metadata
 cannot supply proxy settings.
 
-If no route matches (including `NO_PROXY`), Clew checks all direct DNS
-answers and still rejects private, link-local and Fake-IP answers. A failed
-proxy does not fall back to direct. Authorization-page admission uses the same
-route policy, without an origin allowlist. The OS browser then opens that URL
-using its own network settings: Clew does not configure those settings or
-promise that the browser shares its proxy. Manual HTTP/Bearer MCP also forwards
+If no route matches (including `NO_PROXY`), Clew checks all direct DNS answers.
+A TUN adapter can supply synthetic addresses in `198.18.0.0/15` and `fc00::/7`.
+Clew accepts these DNS answers for the exact built-in MCP endpoints, GitHub
+device login and refresh, Google Workspace's fixed login and API hosts, and
+the built-in Notion service's same-origin OAuth requests. These hosts still
+require valid HTTPS certificates. A VPN or LAN can also use these ranges.
+Check your routing if a trusted host resolves there without a TUN adapter.
+
+The exception does not cover IP literals, external plugins, catalog metadata,
+manual OAuth servers or cross-origin OAuth discovery. A single disallowed
+answer rejects the lookup. A failed proxy does not fall back to direct.
+Authorization-page admission uses the same route policy. The OS browser then
+opens that URL using its own network settings. Manual HTTP/Bearer MCP also forwards
 SOCKS5 hostnames to the proxy while preserving its existing local HTTP support.
 
 Connection feedback distinguishes DNS, direct public-address validation, proxy

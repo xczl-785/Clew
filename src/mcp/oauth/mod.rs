@@ -9,10 +9,10 @@ mod http;
 mod tokens;
 
 pub(super) use discovery::{has_bearer_challenge, insufficient_scope};
-pub(super) use http::{PublicDnsFailure, build_resource_client, strict_endpoint};
+pub(super) use http::{FakeIpScope, PublicDnsFailure, build_resource_client, strict_endpoint};
 pub(crate) use http::{fetch_public_metadata, public_metadata_url};
 
-use super::McpServerConfig;
+use super::{McpOwner, McpServerConfig};
 use crate::TurnCancellation;
 use futures::future::BoxFuture;
 use reqwest::header::HeaderValue;
@@ -334,8 +334,24 @@ pub struct OAuthClient {
 
 impl OAuthClient {
     pub fn new() -> Result<Self, OAuthError> {
+        Self::with_scope(None)
+    }
+
+    /// Select the network policy from the current saved owner, never a token
+    /// record, challenge or dynamically discovered authorization server.
+    pub fn for_binding(binding: &OAuthBinding, owner: &McpOwner) -> Result<Self, OAuthError> {
+        let scope = match owner.catalog_entry(binding.server_id(), binding.resource()) {
+            Some(entry) if entry.auth == crate::plugins::AuthKind::Oauth => Some(
+                FakeIpScope::BuiltinOAuth(http::strict_endpoint(entry.endpoint)?.origin()),
+            ),
+            _ => None,
+        };
+        Self::with_scope(scope)
+    }
+
+    fn with_scope(scope: Option<FakeIpScope>) -> Result<Self, OAuthError> {
         Ok(Self {
-            http: http::Http::new()?,
+            http: http::Http::new(scope)?,
             client_metadata_url: PUBLISHED_CLIENT_METADATA_URL.filter(|url| !url.is_empty()),
         })
     }
