@@ -51,7 +51,7 @@ impl Field {
         match self {
             Self::Number => json!({"type":"integer","minimum":0}),
             Self::Recipients => {
-                json!({"type":"array","items":{"type":"string"},"minItems":1,"maxItems":8})
+                json!({"type":"array","items":{"type":"string"},"minItems":1})
             }
             _ => json!({"type":"string"}),
         }
@@ -249,7 +249,7 @@ fn validate(name: &str, args: &Map<String, Value>) -> Result<(), McpError> {
         if matches!(field, Field::Recipients) {
             let list = value
                 .as_array()
-                .filter(|a| (1..=8).contains(&a.len()))
+                .filter(|a| !a.is_empty())
                 .ok_or(McpError::InvalidArguments)?;
             let mut seen = std::collections::BTreeSet::new();
             for recipient in list {
@@ -278,7 +278,7 @@ fn validate(name: &str, args: &Map<String, Value>) -> Result<(), McpError> {
                     },
                 ),
                 Field::Id => {
-                    line(value, if *key == "attachmentId" { 2048 } else { 256 })
+                    line(value, if *key == "attachmentId" { 8192 } else { 256 })
                         && value
                             .bytes()
                             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
@@ -351,3 +351,43 @@ mod native;
 pub(super) use native::Connection;
 #[cfg(any(windows, target_os = "macos"))]
 mod attachment;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn google_recipients_allow_more_than_eight_valid_unique_addresses() {
+        let recipients: Vec<_> = (0..9).map(|i| format!("user{i}@example.invalid")).collect();
+        for name in ["create_draft", "send_message", "reply"] {
+            let schema = tool_definition(action(name).unwrap());
+            let to = &schema["inputSchema"]["properties"]["to"];
+            assert_eq!(to["minItems"], 1);
+            assert!(to.get("maxItems").is_none());
+            let mut args = json!({"subject":"Subject","body":"Body","to":recipients});
+            if name == "reply" {
+                args["messageId"] = json!("message");
+            }
+            validate(name, args.as_object().unwrap()).unwrap();
+            for invalid in ["invalid", "USER0@example.invalid"] {
+                args["to"][8] = json!(invalid);
+                assert!(validate(name, args.as_object().unwrap()).is_err());
+            }
+            args["to"] = json!([]);
+            assert!(validate(name, args.as_object().unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn google_attachment_id_allows_8192_characters_only_for_attachments() {
+        let check = |message: &str, attachment: &str| {
+            let args = json!({"messageId":message,"attachmentId":attachment});
+            validate("extract_attachment", args.as_object().unwrap())
+        };
+        check(&"m".repeat(256), &"a".repeat(8192)).unwrap();
+        check("message", "inline_0_1").unwrap();
+        assert!(check("message", &"a".repeat(8193)).is_err());
+        assert!(check(&"m".repeat(257), "opaque").is_err());
+        assert!(check("message", "bad/id").is_err());
+    }
+}
