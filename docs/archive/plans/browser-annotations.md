@@ -1,6 +1,6 @@
 # 浏览器批注：实施与验证记录
 
-本文件保留 2026-12-11 浏览器批注从 [H5 交互稿](../../../desktop/prototypes/browser-annotations/README.md)进入正式实现时的差异盘点、实施切片及验证证据。实施已合入主线，用户已反馈正式界面效果良好；这里不再承担执行计划或当前状态。现行语义见[批注契约](../../contracts/DESKTOP_CONTRACT.md#网页元素批注)，能力见[桌面能力](../../capabilities/desktop-local.md)，仍待体验与验收的范围只看 [STATUS](../../STATUS.md)。
+本文件保留 2026-12-11 浏览器批注从 [H5 交互稿](https://github.com/xczl-785/Clew/blob/191fdfa4428c0b732017e57f6cc6784b75ff6fd2/desktop/prototypes/browser-annotations/README.md)进入正式实现时的差异盘点、实施切片及验证证据。实施已合入主线，用户已反馈正式界面效果良好；这里不再承担执行计划或当前状态。现行语义见[批注契约](../../contracts/DESKTOP_CONTRACT.md#网页元素批注)，能力见[桌面能力](../../../capabilities/desktop-local.md)，仍待体验与验收的范围只看 [STATUS](../../STATUS.md)。
 
 ## 已通过的界面与交互
 

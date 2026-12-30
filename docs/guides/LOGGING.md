@@ -17,7 +17,7 @@ $env:CLEW_LOG = 'clew=debug'
 
 INFO/WARN/ERROR 默认开启；DEBUG 不由错误自动触发，与 `--debug-compact` 无关。过滤使用 tracing EnvFilter 语法，第三方 target 始终关闭，TRACE 也不解禁正文/凭据。日志选项只作为命令前缀识别，不从问题正文中提取。
 
-按run_id选择文件，再用fields中operation_id或Thread/Session/Turn/Step/Call/attempt身份关联。事件覆盖与诊断限制见[本地诊断能力](../capabilities/local-diagnostics.md)。普通API和SIWC共用正式Responses诊断：默认WARN查`responses_protocol_failure`及`responses_service_failure`，包括stage/reason/kind/result/sequence；后者能区分failed、incomplete和error终态，result保留白名单状态、未完成原因和错误code/type，未知值只记固定unknown类别。
+按run_id选择文件，再用fields中operation_id或Thread/Session/Turn/Step/Call/attempt身份关联。事件覆盖与诊断限制见[本地诊断能力](../../capabilities/local-diagnostics.md)。普通API和SIWC共用正式Responses诊断：默认WARN查`responses_protocol_failure`及`responses_service_failure`，包括stage/reason/kind/result/sequence；后者能区分failed、incomplete和error终态，result保留白名单状态、未完成原因和错误code/type，未知值只记固定unknown类别。
 
 需核对预算或结构时，以`clew --log-filter 'clew=info,clew::model::responses_diagnostics=debug' --repo <项目目录>`启动新进程。DEBUG增加每次实际请求一条`responses_request_shape`（条目计数与可选max_output_tokens）及失败时的`responses_failure_details`（固定字段类型、可选output_tokens/reasoning_tokens等）；缺失数值不伪造为零。不会记录正常流的逐事件/token/chunk，不保存请求/回复正文、思考、密文、凭据或任意底层diagnostic。未知分支应先补安全证据再复现，不直接放宽协议。日志不替代Thread文件，不用于恢复。旧安装版的`temporary_siwc_*`事件是历史命名，当前公共诊断不再由临时排障项控制删除。
 

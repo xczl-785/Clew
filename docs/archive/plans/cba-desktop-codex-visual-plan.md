@@ -25,7 +25,7 @@
 | [R3 OpenAI 归档操作与会话行截图](https://help.openai.com/en/articles/20001333-archiving-and-deleting-codex-chats-in-the-chatgpt-app) | S：低强调组名、整行 hover 底、标题与固定的右侧操作槽、贴近的提示。归档列表以标题为第一视觉层，动作从右侧操作。 | Codex 有时归档会停止运行，且支持永久删；CBA 共享归档不是删除，已有写者时仍拒绝，不复制动作与提示。 |
 | [R4 ChatGPT Learn：7 月 23 日项目对话框原图](https://learn.chatgpt.com/docs/whats-new#july-20-24-2026) | S：明确标题、正文、表单分组与底部动作；把该布局用作同族对话框骨架。 | 是创建项目的多文件夹样例，不是 CBA 原生文件选择器、改名、移除的同态图。 |
 | [R5 Codex 审阅说明](https://learn.chatgpt.com/docs/code-review?surface=app#review-pane)；[R6 DevDay 2026 展示](https://openai.com/index/devday-2026-recap/) | V，部分视觉参考：文件范围、文件身份和差异码块的优先级；可以据此分出列表与阅读区。 | PR/评论、最后一轮、暂存和恢复等口径并不同；不能声称已经找到 CBA 对应场景的完整 Codex 本机实拍。 |
-| [R7 Codex 功能说明](https://learn.chatgpt.com/docs/features)、[CBA 行为及既有 Electron 实测索引](../../capabilities/desktop-local.md) | V：产品行为分界与 CBA 基线；据已有测试选回归入口。 | 目录、开源 App Server、内部文件名都不证明桌面是怎样摆的。不打开用户私人 Codex 会话取证。 |
+| [R7 Codex 功能说明](https://learn.chatgpt.com/docs/features)、[CBA 行为及既有 Electron 实测索引](../../../capabilities/desktop-local.md) | V：产品行为分界与 CBA 基线；据已有测试选回归入口。 | 目录、开源 App Server、内部文件名都不证明桌面是怎样摆的。不打开用户私人 Codex 会话取证。 |
 | [R8 OpenAI 四月 Mac 示范](https://openai.com/index/codex-for-almost-everything/)；[八月新对话附参考图实景](https://learn.chatgpt.com/docs/whats-new#august-17-21-2026) | S：标题、项目标记与尾部动作各有权重；输入为一张卡，加号与权限在左，模型／发送在右。 | 前者是在生成物页面，后者是附参考图的新会话；不得拼出不存在的日常输入状态。 |
 | [R9 公开较新 Mac 本地 Review 实拍](https://images.flaviocopes.com/codex-guide/review-diff.webp) | S（第三方）：三栏真实窗，侧栏低权重、会话标题与右侧工作区分开；文件名和增删数独立，代码占主体。 | 构建版本与缩放无法确定；CBA 没有 Last turn、提交或开 PR 能力，B10 只借结构。 |
 

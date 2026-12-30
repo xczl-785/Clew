@@ -1,6 +1,6 @@
 # CBA App Server 客户端与传输：阶段交付
 
-基于 `feature/cba-ui-separation` 的 `32a0061`，在独立分支验证。默认 TUI 仍进程内直连，没有给它加硬上限或换启动参数；新入口为显式 `codebase-agent app-server --stdio [--repo PATH | --resume FULL_ID]`，一条同用户父子进程管道、一个控制客户端、一个已绑定的会话。没有监听端口、GUI、断连重接、多客户端、守护进程、历史格式迁移或权限升级。局部协议见[能力](../capabilities/app-server-stdio.md)。
+基于 `feature/cba-ui-separation` 的 `32a0061`，在独立分支验证。默认 TUI 仍进程内直连，没有给它加硬上限或换启动参数；新入口为显式 `codebase-agent app-server --stdio [--repo PATH | --resume FULL_ID]`，一条同用户父子进程管道、一个控制客户端、一个已绑定的会话。没有监听端口、GUI、断连重接、多客户端、守护进程、历史格式迁移或权限升级。局部协议见[能力](../../capabilities/app-server-stdio.md)。
 
 ## 对照与选择
 
@@ -27,7 +27,7 @@ Skills 原生监听另记录物理父目录下的精确符号链接条目并在�
 
 ## 普通事实出站与 Turn 推进（另一次授权）
 
-按[窄计划](cba-stdio-queue-alignment.md)，普通必达事实和实际终态以进入有界 writer FIFO 为分界，不再逐条等物理写完成；空间用尽时等待容量并仍处理控制/审批/故障。唯一可靠序号在每次成功入队时分配。Ask 仍须验证实际写出；主动 Close 先停止未完成 future，再在同一限时内排完已经产生的必达事实并等物理确认，不补造终态。对端断开是失败/清理，不假装投递成功，也不恢复连接。仍只有一根 stdout，停读时响应无法超越已经卡住的帧。
+按[窄计划](https://github.com/xczl-785/Clew/blob/228b146a382f9a68cb3b2ac57eeac2266e95a046/docs/archive/cba-stdio-queue-alignment.md)，普通必达事实和实际终态以进入有界 writer FIFO 为分界，不再逐条等物理写完成；空间用尽时等待容量并仍处理控制/审批/故障。唯一可靠序号在每次成功入队时分配。Ask 仍须验证实际写出；主动 Close 先停止未完成 future，再在同一限时内排完已经产生的必达事实并等物理确认，不补造终态。对端断开是失败/清理，不假装投递成功，也不恢复连接。仍只有一根 stdout，停读时响应无法超越已经卡住的帧。
 
 10 个端口测试通过：可控写门验证尚未写出而模型已再次推进；真实内核 Unix socket 对模拟独立的 stdin/stdout，1 槽队列和 2 MiB 消息验证停读时物理饱和、恢复后的连续无重复回执/持久结果、压力中正常关闭以及 stdout 单独断开。复用真实 stdio 子进程慢呈现和原 Ask/EOF 检查。没有改 GUI、默认 TUI、进程生命周期范围或协议。Mac 验证；未在 Windows 真机、真实模型或安装环境重跑。
 
@@ -35,7 +35,7 @@ Skills 原生监听另记录物理父目录下的精确符号链接条目并在�
 
 ## 原传输任务触发与验收
 
-以下记录 UI 分离后、桌面接入前的传输任务启动条件、对照及原验收边界。现行接口见[本机 App Server 能力](../capabilities/app-server-stdio.md)。
+以下记录 UI 分离后、桌面接入前的传输任务启动条件、对照及原验收边界。现行接口见[本机 App Server 能力](../../capabilities/app-server-stdio.md)。
 
 **触发条件**：进程内 UI 分离完成且用户明确启动；安排在首个跨进程 GUI 接入前。先用无界面确定性测试客户端做真请求回环，不等 GUI 窗口完成。这不是当前 TUI 的硬容量欠项，也不自动扩到后台作业、持久游标或重连。
 

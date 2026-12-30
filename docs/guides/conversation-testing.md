@@ -1,6 +1,6 @@
 # 会话操作检查
 
-本文用于人工检查托管 TUI 的会话目录操作。先在测试仓库创建明确的测试会话；不删除真实研究历史。行为约束见[界面契约](../contracts/INTERFACE_CONTRACT.md)，实现与验证证据见[TUI 能力](../capabilities/tui-conversation.md)。这些检查只说明验收方法，不表示本次已执行。
+本文用于人工检查托管 TUI 的会话目录操作。先在测试仓库创建明确的测试会话；不删除真实研究历史。行为约束见[界面契约](../contracts/INTERFACE_CONTRACT.md)，实现与验证证据见[TUI 能力](../../capabilities/tui-conversation.md)。这些检查只说明验收方法，不表示本次已执行。
 
 ## 会话列表交互检查
 

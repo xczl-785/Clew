@@ -2,7 +2,7 @@
 
 本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)及[架构](../../architecture/ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
 
-本文是已结束的模型资料探索与实施方案依据（traceback-only），保留分片设计、调查来源及预算范围纠正的依据，不作为当前待执行计划。当前动作及Deferred启动条件只看[STATUS](../../STATUS.md)，已落地规则归[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)，实现与验证证据见[模型服务能力](../../capabilities/model-services.md)。初始源码基线为`bf37d02`，官方资料于2026-10-13重新核对。下文探索阶段的缺口、推荐顺序及早期4k预算表述不能替代当前契约；SDK与Custom的有效预算范围以契约为准。错误反馈由[独立方案](model-access-diagnostics.md)保留来源，不合并实施主题。原未知项仅供追溯，不自动启动后续工作。
+本文是已结束的模型资料探索与实施方案依据（traceback-only），保留分片设计、调查来源及预算范围纠正的依据，不作为当前待执行计划。当前动作及Deferred启动条件只看[STATUS](../../STATUS.md)，已落地规则归[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)，实现与验证证据见[模型服务能力](../../../capabilities/model-services.md)。初始源码基线为`bf37d02`，官方资料于2026-10-13重新核对。下文探索阶段的缺口、推荐顺序及早期4k预算表述不能替代当前契约；SDK与Custom的有效预算范围以契约为准。错误反馈由[独立方案](model-access-diagnostics.md)保留来源，不合并实施主题。原未知项仅供追溯，不自动启动后续工作。
 
 ## 目标和范围
 
@@ -123,7 +123,7 @@ M4采用字段隔离：缺失/null不是损坏，显式非法值记录有界字�
 - 模型公告退役仅提供信息，不自动迁移；多服务后台结果相互影响保持版本保护。
 - 空目录和非法字段分别测试，重复ID仍拒绝；未来字段及旧缓存按兼容缺失处理。
 
-验收复用目录GET/真实ID、rich/id-only解析、SDK元数据/默认补齐、缓存损坏/作用域、`sdk_catalog_effort_drives_selector_and_rejects_obsolete_remembered_levels`及用户配置保留。M1/M2/M3证据见[模型服务能力](../../capabilities/model-services.md)，M4按上面的独立策略验证字段问题和来源差异。外部调查没有执行账号实测；当前进度只看STATUS。
+验收复用目录GET/真实ID、rich/id-only解析、SDK元数据/默认补齐、缓存损坏/作用域、`sdk_catalog_effort_drives_selector_and_rejects_obsolete_remembered_levels`及用户配置保留。M1/M2/M3证据见[模型服务能力](../../../capabilities/model-services.md)，M4按上面的独立策略验证字段问题和来源差异。外部调查没有执行账号实测；当前进度只看STATUS。
 
 ## 潜在扩展约束和未知
 

@@ -82,7 +82,7 @@ WorldStateCompactionCheckpoint在一条记录内保存摘要、Skills清单、�
 
 `UserMessage`／`AssistantMessage`继续按各自提交语义解释，不补造提交身份或将未提交回答提升为committed消息。下面关于未提交AssistantMessage的规则不适用于明确的`AssistantMessageCommitted`；Failed／Cancelled分支的既有恢复投影不借本次改变。事件兼容不提供缺少权限元数据的旧根Thread迁移，也不承诺旧二进制识别新事件。客户端展示回执去重不等同跨进程exactly-once执行。
 
-以下内容是已经接受的稳定行为语义。当前实现证据和验证入口由 [Capability Index](../capabilities/README.md) 路由，不能用能力文档反向改写本契约：
+以下内容是已经接受的稳定行为语义。当前实现证据和验证入口由 [Capability Index](../../capabilities/README.md) 路由，不能用能力文档反向改写本契约：
 
 - 持久 Thread 日志是恢复的事实来源；Session 中的 History 是从持久事实重建的模型可见运行态，ModelRequest 仍是每个 Step 的请求投影。三者不得合并为同一个所有者。
 - 支持的Chat推理及显式接受的Responses回放状态属于对应助手回复的附属事实，与最终正文或完整FunctionCallBatch在同一持久事件中接受；不作为独立工具或Trace正文。缺失与空字符串保持区别，不为旧回复补造推理内容。批次状态与调用整体校验、持久化成功后才能执行工具；提交失败不只保留其中一半。

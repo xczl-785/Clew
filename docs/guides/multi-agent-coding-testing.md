@@ -1,6 +1,6 @@
 # 多Agent编码与集成试用
 
-目标是体验现有协作、编辑与受限命令能否完成分工和组合验证，不要求新增协作面板。当前能力见[Subagent](../capabilities/subagents.md)，已完成的确定性/原生证据见[交付记录](../archive/2026-11-03-multi-agent-coding-validation.md)，当前进度见[STATUS](../STATUS.md)。
+目标是体验现有协作、编辑与受限命令能否完成分工和组合验证，不要求新增协作面板。当前能力见[Subagent](../../capabilities/subagents.md)，已完成的确定性/原生证据见[交付记录](../archive/2026-11-03-multi-agent-coding-validation.md)，当前进度见[STATUS](../STATUS.md)。
 
 ## 一次可直接执行的任务
 

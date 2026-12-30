@@ -1,6 +1,6 @@
 # CBA 应用宿主与 TUI 分离：非功能性渐进重构计划
 
-本文保留桌面接入前的进程内宿主分离计划。当前职责见[桌面架构](../architecture/desktop.md)，阶段结果见[宿主分离交付](2026-11-30-cba-ui-separation-delivery.md)。原协作要求见 [WORKFLOW](../../../WORKFLOW.md)，版本对照见 [CBA / Codex 静态研究](2026-11-30-cba-ui-separation.md)。
+本文保留桌面接入前的进程内宿主分离计划。当前职责见[桌面架构](../architecture/desktop.md)，阶段结果见[宿主分离交付](2026-11-30-cba-ui-separation-delivery.md)。原协作要求见 [WORKFLOW](https://github.com/xczl-785/Clew/blob/228b146a382f9a68cb3b2ac57eeac2266e95a046/WORKFLOW.md)，版本对照见 [CBA / Codex 静态研究](2026-11-30-cba-ui-separation.md)。
 
 ## 从交付终点倒推
 

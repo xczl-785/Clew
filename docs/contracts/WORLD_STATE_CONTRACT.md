@@ -1,6 +1,6 @@
 # World State Contract
 
-本文拥有宿主状态的同步、身份与接纳语义；核心循环见[行为总入口](BEHAVIOR_CONTRACT.md)，持久格式与checkpoint见[持久恢复契约](PERSISTENCE_CONTRACT.md#宿主状态与checkpoint)。当前实现与验证入口见[能力说明](../capabilities/world-state.md)，活动进度及用户验收只看[STATUS](../STATUS.md)。
+本文拥有宿主状态的同步、身份与接纳语义；核心循环见[行为总入口](BEHAVIOR_CONTRACT.md)，持久格式与checkpoint见[持久恢复契约](PERSISTENCE_CONTRACT.md#宿主状态与checkpoint)。当前实现与验证入口见[能力说明](../../capabilities/world-state.md)，活动进度及用户验收只看[STATUS](../STATUS.md)。
 
 ## 状态来源与范围
 

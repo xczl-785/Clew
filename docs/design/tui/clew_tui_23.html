@@ -2179,7 +2179,7 @@ function renderScreen(buf, W, H, screenId, subId) {
           ["tui-review", "项目", true, "按编辑排版流核查 ratatui 布局与色彩一致性"],
           ["rust-audit", "用户", true, "排查锁顺序、异步取消安全与过度防御"],
           ["release-notes", "用户", false, "根据提交历史生成双语发布日志"],
-          ["docs-sync", "系统", true, "校验 docs/capabilities 与实现同步"],
+          ["docs-sync", "系统", true, "校验 capabilities 与实现同步"],
         ];
     if (skills.length === 0) {
       buf.put(m.x, m.y + 1, "未发现已安装技能。", { fg: c.muted, bg: m.bg });

@@ -6,4 +6,4 @@
 - [初轮网络探索](2026-11-05-network-exploration.md)：命令联网、受管代理与信息获取的区别，以及最初候选。
 - [固定版本实现比较](2026-11-05-web-retrieval-comparison.md)：优先DeepSeek Harness，再比较Codex/OpenCode与服务、Rust组件的事实和适配判断。
 
-[验收盘点](../closed/2026-11-05-web-retrieval.md)拥有关闭结论，[技术交付](../2026-11-05-web-retrieval-delivery.md)拥有验证/安装证据。现行行为和入口分别看[契约](../../contracts/WEB_RETRIEVAL_CONTRACT.md)、[能力](../../capabilities/web-retrieval.md)，当前工作只看[STATUS](../../STATUS.md)。
+[验收盘点](../closed/2026-11-05-web-retrieval.md)拥有关闭结论，[技术交付](../2026-11-05-web-retrieval-delivery.md)拥有验证/安装证据。现行行为和入口分别看[契约](../../contracts/WEB_RETRIEVAL_CONTRACT.md)、[能力](../../../capabilities/web-retrieval.md)，当前工作只看[STATUS](../../STATUS.md)。

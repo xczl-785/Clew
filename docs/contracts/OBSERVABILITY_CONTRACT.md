@@ -33,4 +33,4 @@
 
 ## 模型失败与本地日志
 
-模型失败通过既有 Trace 和应用本地日志表达安全分类，不再写独立的临时目录 `model-failures.jsonl`。日志的字段准入、存储、过滤和故障隔离由[日志契约](LOGGING_CONTRACT.md)统一规定，实际诊断覆盖见[本地诊断能力](../capabilities/local-diagnostics.md)，定位方法见[日志使用](../guides/LOGGING.md)。协议诊断不能改变响应接受、重试或 Thread 事实；没有记录具体原因时不得根据宽泛错误码推定根因。
+模型失败通过既有 Trace 和应用本地日志表达安全分类，不再写独立的临时目录 `model-failures.jsonl`。日志的字段准入、存储、过滤和故障隔离由[日志契约](LOGGING_CONTRACT.md)统一规定，实际诊断覆盖见[本地诊断能力](../../capabilities/local-diagnostics.md)，定位方法见[日志使用](../guides/LOGGING.md)。协议诊断不能改变响应接受、重试或 Thread 事实；没有记录具体原因时不得根据宽泛错误码推定根因。

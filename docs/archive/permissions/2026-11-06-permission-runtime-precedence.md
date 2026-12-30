@@ -19,31 +19,31 @@ Codex没有一条适用于所有入口的“临时 > 会话 > 全局”规则。
 | Restored／Preserve | 为继续已有Thread而恢复出来的设置 | 不因恢复本身带入新Thread |
 | Thread保存设置 | 服务端持久状态；冷恢复时可被显式请求覆盖 | 用于目标Thread，不自动等于主动的新建默认 |
 
-类型证据：[app.rs](../../../../../codex/codex-rs/tui/src/app.rs) L699–773。启动参数只在确实显式指定时记入运行态来源，普通配置值不会自动被标成主动选择，见[startup.rs](../../../../../codex/codex-rs/tui/src/app/startup.rs) L129–164及[resume_permissions.rs](../../../../../codex/codex-rs/tui/src/resume_permissions.rs) L18–47。
+类型证据：`codex/codex-rs/tui/src/app.rs` L699–773。启动参数只在确实显式指定时记入运行态来源，普通配置值不会自动被标成主动选择，见`codex/codex-rs/tui/src/app/startup.rs` L129–164及`codex/codex-rs/tui/src/resume_permissions.rs` L18–47。
 
 ## 按入口判定
 
 | 入口 | 实际规则 | 主要证据 |
 | --- | --- | --- |
-| `/permissions` | 更新当前Thread，服务端确认后接纳真实设置并记为主动选择；不顺带写全局配置 | [config_persistence.rs](../../../../../codex/codex-rs/tui/src/app/config_persistence.rs) L268–363、438–457；[thread_routing.rs](../../../../../codex/codex-rs/tui/src/app/thread_routing.rs) L1137–1164 |
-| 新建Thread | 重新读取目标环境配置，再叠加Explicit；Restored／Preserve不用于新建 | [new_session.rs](../../../../../codex/codex-rs/tui/src/app/new_session.rs) L63–109；[agents_overview.rs](../../../../../codex/codex-rs/tui/src/app/agents_overview.rs) L940–1093 |
-| 切到已加载Thread | 只附着并保留目标现有设置，不把来源Thread的临时选择强加给目标 | [agents_overview.rs](../../../../../codex/codex-rs/tui/src/app/agents_overview.rs) L543–647；[app_server_session.rs](../../../../../codex/codex-rs/tui/src/app_server_session.rs) L2202–2207 |
-| 本地冷恢复未加载Thread | 有显式运行选择／启动参数的字段，以显式值覆盖；没有显式值的字段由服务端恢复Thread保存设置；配置承担基线／缺省 | [config_persistence.rs](../../../../../codex/codex-rs/tui/src/app/config_persistence.rs) L76–100；[session_lifecycle.rs](../../../../../codex/codex-rs/tui/src/app/session_lifecycle.rs) L1355–1375；[app_server_session.rs](../../../../../codex/codex-rs/tui/src/app_server_session.rs) L2194–2267 |
-| 新进程无权限启动覆盖 | 新Thread读有效配置；已有Thread恢复保存设置，不把普通配置值当显式覆盖 | [resume_permissions.rs](../../../../../codex/codex-rs/tui/src/resume_permissions.rs)；[thread_processor.rs](../../../../../codex/codex-rs/app-server/src/request_processors/thread_processor.rs) L4460–4480 |
-| 断线重连 | 只补回与当前Thread自己缓存相匹配的运行选择；不把其他对话后来改变的app级状态误投回来 | [reconnect.rs](../../../../../codex/codex-rs/tui/src/app/reconnect.rs) L136–174 |
+| `/permissions` | 更新当前Thread，服务端确认后接纳真实设置并记为主动选择；不顺带写全局配置 | `codex/codex-rs/tui/src/app/config_persistence.rs` L268–363、438–457；`codex/codex-rs/tui/src/app/thread_routing.rs` L1137–1164 |
+| 新建Thread | 重新读取目标环境配置，再叠加Explicit；Restored／Preserve不用于新建 | `codex/codex-rs/tui/src/app/new_session.rs` L63–109；`codex/codex-rs/tui/src/app/agents_overview.rs` L940–1093 |
+| 切到已加载Thread | 只附着并保留目标现有设置，不把来源Thread的临时选择强加给目标 | `codex/codex-rs/tui/src/app/agents_overview.rs` L543–647；`codex/codex-rs/tui/src/app_server_session.rs` L2202–2207 |
+| 本地冷恢复未加载Thread | 有显式运行选择／启动参数的字段，以显式值覆盖；没有显式值的字段由服务端恢复Thread保存设置；配置承担基线／缺省 | `codex/codex-rs/tui/src/app/config_persistence.rs` L76–100；`codex/codex-rs/tui/src/app/session_lifecycle.rs` L1355–1375；`codex/codex-rs/tui/src/app_server_session.rs` L2194–2267 |
+| 新进程无权限启动覆盖 | 新Thread读有效配置；已有Thread恢复保存设置，不把普通配置值当显式覆盖 | `codex/codex-rs/tui/src/resume_permissions.rs`；`codex/codex-rs/app-server/src/request_processors/thread_processor.rs` L4460–4480 |
+| 断线重连 | 只补回与当前Thread自己缓存相匹配的运行选择；不把其他对话后来改变的app级状态误投回来 | `codex/codex-rs/tui/src/app/reconnect.rs` L136–174 |
 
-服务端恢复并不是“配置文件永远覆盖Thread”。恢复请求会省略未显式指定的审批／权限字段；服务端在字段没有请求覆盖时才填入最后保存的设置。直接对应测试是[thread_resume.rs](../../../../../codex/codex-rs/app-server/tests/suite/v2/thread_resume.rs) L1111–1140：省略approval_policy恢复保存值，显式传值则覆盖保存值。
+服务端恢复并不是“配置文件永远覆盖Thread”。恢复请求会省略未显式指定的审批／权限字段；服务端在字段没有请求覆盖时才填入最后保存的设置。直接对应测试是`codex/codex-rs/app-server/tests/suite/v2/thread_resume.rs` L1111–1140：省略approval_policy恢复保存值，显式传值则覆盖保存值。
 
 ## 切换后临时来源会改变
 
-切到已加载Thread时，导航路径先过滤此前的运行覆盖，再按目标Thread重建状态。仅因恢复而取得的不同设置记为Restored／Preserve，不用于下一次新建。见[agents_overview.rs](../../../../../codex/codex-rs/tui/src/app/agents_overview.rs) L752–840。
+切到已加载Thread时，导航路径先过滤此前的运行覆盖，再按目标Thread重建状态。仅因恢复而取得的不同设置记为Restored／Preserve，不用于下一次新建。见`codex/codex-rs/tui/src/app/agents_overview.rs` L752–840。
 
-但如果目标Thread的当前profile曾在本TUI中主动选用，客户端有按Thread保存的`selected_permission_profiles`记录；重新附着该Thread时会再次接纳为主动选择。见[session_lifecycle.rs](../../../../../codex/codex-rs/tui/src/app/session_lifecycle.rs) L752–767。因此也不能笼统说“每次切Thread都会清空临时默认”。
+但如果目标Thread的当前profile曾在本TUI中主动选用，客户端有按Thread保存的`selected_permission_profiles`记录；重新附着该Thread时会再次接纳为主动选择。见`codex/codex-rs/tui/src/app/session_lifecycle.rs` L752–767。因此也不能笼统说“每次切Thread都会清空临时默认”。
 
 已有测试给出了两个直接对照：
 
-- [agents_overview_tests.rs](../../../../../codex/codex-rs/tui/src/app/agents_overview_tests.rs) L1760：显式选择只覆盖未加载目标，已加载目标保留自身设置；约束冲突时拒绝恢复。
-- [background_task_defaults_tests.rs](../../../../../codex/codex-rs/tui/src/app/tests/background_task_defaults_tests.rs) L630：主动选择连续带入两个新Thread；L686–863：恢复出的profile不自动继承，但主动选过的profile在切走、切回后仍可用于后续新建。
+- `codex/codex-rs/tui/src/app/agents_overview_tests.rs` L1760：显式选择只覆盖未加载目标，已加载目标保留自身设置；约束冲突时拒绝恢复。
+- `codex/codex-rs/tui/src/app/tests/background_task_defaults_tests.rs` L630：主动选择连续带入两个新Thread；L686–863：恢复出的profile不自动继承，但主动选过的profile在切走、切回后仍可用于后续新建。
 
 ## 具体场景
 
@@ -59,6 +59,6 @@ Codex没有一条适用于所有入口的“临时 > 会话 > 全局”规则。
 
 ## 额外边界与对CBA的意义
 
-远程app-server恢复会省略本地权限覆盖，显式要求覆盖的路径可以直接拒绝；不把本地冷恢复规则泛化到远程。只读查看其他写入者占用的对话还会保留原主动选择，不把只读快照视为切换默认的授权。命名profile需目标定义、工作区根及网络设置相容；要求不满足时明确失败，不静默升降档。见[config_persistence.rs](../../../../../codex/codex-rs/tui/src/app/config_persistence.rs) L1140–1172及[agents_overview.rs](../../../../../codex/codex-rs/tui/src/app/agents_overview.rs) L752、987–1016。
+远程app-server恢复会省略本地权限覆盖，显式要求覆盖的路径可以直接拒绝；不把本地冷恢复规则泛化到远程。只读查看其他写入者占用的对话还会保留原主动选择，不把只读快照视为切换默认的授权。命名profile需目标定义、工作区根及网络设置相容；要求不满足时明确失败，不静默升降档。见`codex/codex-rs/tui/src/app/config_persistence.rs` L1140–1172及`codex/codex-rs/tui/src/app/agents_overview.rs` L752、987–1016。
 
 CBA在本次调查后已明确自己的实现范围：通过`/permissions`主动选档成功更新独立进程临时默认，只用于新建；切换／恢复已有Thread不更新或应用该临时默认，退出进程清空，不写全局配置。已有Thread仍始终使用自己的模式，不复制Codex的冷恢复覆盖行为。CBA现行语义见[权限来源与范围](../../contracts/PERMISSION_EXECUTION_CONTRACT.md#权限来源与范围)，本页的Codex源码调查不作为CBA现状说明。

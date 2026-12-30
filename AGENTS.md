@@ -9,8 +9,7 @@ Clew是面向任意本地代码库、长期用于个人本地日常开发的通�
 冷启动 Agent 按以下顺序进入任务，不默认全文读取所有文档：
 
 1. 先读 [docs/STATUS.md](docs/STATUS.md)，确认当前主线状态、活跃专项与待验事项。
-2. 参与设计、实现或接手时，遵循根目录 [WORKFLOW.md](WORKFLOW.md) 的分工、轻量对抗审查与切片闭环。
-3. 按任务读取对应唯一事实来源：
+2. 按任务读取对应唯一事实来源：
 
 | 当前任务 | 唯一事实来源 |
 | --- | --- |
@@ -18,7 +17,7 @@ Clew是面向任意本地代码库、长期用于个人本地日常开发的通�
 | 决定 UI 设计与交互是否先做 H5、以及如何复用和验证 | [界面原型先行策略](docs/guides/ui-prototyping-strategy.md)（基线复制实验、正式落地后同步、实验用完退出；按条件使用） |
 | 实现、修改或评审可观察行为、工具、权限、协议、桌面/TUI | 从 [行为契约总入口](docs/contracts/BEHAVIOR_CONTRACT.md) 进入对应主题契约 |
 | 决定模块责任、类型归属或依赖方向 | [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) |
-| 判断当前已实现能力、入口与回归影响面 | [docs/capabilities/README.md](docs/capabilities/README.md) |
+| 判断当前已实现能力、入口与回归影响面 | [capabilities/README.md](capabilities/README.md) |
 | 评估延期主题或判断能否重开 | [docs/DEFERRED.md](docs/DEFERRED.md) |
 | 回溯既往实现决策、取舍或收口记录 | [docs/archive/README.md](docs/archive/README.md)（仅作历史回溯，不代表当前状态） |
 | 设计或检查测试夹具代码库 | [tests/fixtures/repositories/README.md](tests/fixtures/repositories/README.md) |
@@ -42,7 +41,7 @@ Clew是面向任意本地代码库、长期用于个人本地日常开发的通�
 
 ## 文档维护
 
-- 稳定目标归 `MISSION.md`，可测试语义归 `contracts/`，模块责任归 `architecture/`，已实现能力归 `capabilities/`，进行中状态归 `STATUS.md`，延期项归 `DEFERRED.md`，可回溯的历史实现/收口记录归 `archive/`。
+- 稳定目标归 `MISSION.md`，可测试语义归 `contracts/`，模块责任归 `architecture/`，已实现能力归仓库根目录的 `capabilities/`，进行中状态归 `STATUS.md`，延期项归 `DEFERRED.md`，可回溯的历史实现/收口记录归 `archive/`。
 - 不在 `AGENTS.md`、`README.md` 和稳定契约中复制当前进度；统一链接到唯一事实来源。
 
 ## Desktop UI 原语与样式

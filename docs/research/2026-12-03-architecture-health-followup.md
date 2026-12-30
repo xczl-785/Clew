@@ -7,8 +7,8 @@
 | 项 | 提交 | 收口内容 |
 | --- | --- | --- |
 | A01 | `1b270b3` | 子代理以 `TurnExecutionReceipt` 区分已提交的回合身份与模型请求准备，不再从 Trace 反推；准备好不等于已开始采样。 |
-| A05 | `bf3acbb` | 桌面恢复时，真正的启动写锁冲突由匹配 sidecar 报告结构化状态，不靠 stderr 文案猜测。见[启动契约](../capabilities/app-server-stdio.md)。 |
-| A06 | `453d375` | Electron 接收口检查关键实时通知结构，保留合法的无作用域终态、临时预览和未知事件；协议版本、权限和路由不变。见[通知契约](../capabilities/app-server-stdio.md)。 |
+| A05 | `bf3acbb` | 桌面恢复时，真正的启动写锁冲突由匹配 sidecar 报告结构化状态，不靠 stderr 文案猜测。见[启动契约](../../capabilities/app-server-stdio.md)。 |
+| A06 | `453d375` | Electron 接收口检查关键实时通知结构，保留合法的无作用域终态、临时预览和未知事件；协议版本、权限和路由不变。见[通知契约](../../capabilities/app-server-stdio.md)。 |
 | A07 | `0bb65bb` | 会话活动与补丁类型归中立模块，公共类型不再反向依赖 renderer；原有展示投影不变。见[桌面架构](../architecture/desktop.md)。 |
 
 ## 已测量，暂不改生产

@@ -187,11 +187,13 @@ Clew/
 
 ## Documentation
 
+The [documentation guide](docs/README.md) maps current rules, practical guides, open research and historical records.
+
 *(Note: detailed internal docs under `docs/` are currently maintained in Chinese.)*
 
 - **Mission & Status**: [docs/MISSION.md](docs/MISSION.md) · [docs/STATUS.md](docs/STATUS.md)
 - **Architecture & Contracts**: [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) · [docs/contracts/BEHAVIOR_CONTRACT.md](docs/contracts/BEHAVIOR_CONTRACT.md)
-- **Capabilities & Guides**: [docs/capabilities/README.md](docs/capabilities/README.md) · [desktop/README.md](desktop/README.md) · [Config example](config.example.json)
+- **Capabilities & Guides**: [capabilities/README.md](capabilities/README.md) · [desktop/README.md](desktop/README.md) · [Config example](config.example.json)
 - **Logging & Local Data**: [Logging guide](docs/guides/LOGGING.md) · [Local data maintenance](docs/guides/local-data.md)
 
 ---

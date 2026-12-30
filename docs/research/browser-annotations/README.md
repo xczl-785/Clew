@@ -14,7 +14,7 @@
 - H5 反馈已确认：移除“按住查看原始页面”；聊天输入工具栏直接复用正式组件；保存批注后在左侧输入框实时显示紧凑条数入口，hover 按原图展开缩略图、摘要与编辑/删除。下文 Codex tooltip 仍仅作为原始证据，不代表此按钮要在 Clew 实施。
 - 发送后截图补充确认：`codex-sent-comment.png` 的条数入口上方有网页截图，只是部分被 hover 预览卡遮挡；H5 已补此图片位置及放大预览。发送后的紧凑呈现不能省略网页截图。
 
-当前已实现能力与权限边界仍见[桌面能力](../../capabilities/desktop-local.md)与[桌面契约](../../contracts/DESKTOP_CONTRACT.md)。此处不覆盖它们。
+当前已实现能力与权限边界仍见[桌面能力](../../../capabilities/desktop-local.md)与[桌面契约](../../contracts/DESKTOP_CONTRACT.md)。此处不覆盖它们。
 
 ## 原问题与 Clew 截图
 

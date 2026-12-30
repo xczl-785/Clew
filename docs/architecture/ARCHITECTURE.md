@@ -2,7 +2,7 @@
 
 Clew 的本地 Rust Harness 是执行与持久事实的所有者。Desktop 与 TUI 是客户端：展示、收集输入、安排客户端自己的交互，不复刻 Agent 主循环或掌握第二份历史。主要架构约束是绑定仓库和宿主权限、可测试的模型—工具因果链，以及同一 Thread 单写者。
 
-[行为契约总入口](../contracts/BEHAVIOR_CONTRACT.md)拥有可观察语义；[能力索引](../capabilities/README.md)记录已实现能力；[状态](../STATUS.md)与[延期](../DEFERRED.md)分别维护工程进度和重启条件。本页只回答模块责任、依赖方向与事实由谁拥有。
+[行为契约总入口](../contracts/BEHAVIOR_CONTRACT.md)拥有可观察语义；[能力索引](../../capabilities/README.md)记录已实现能力；[状态](../STATUS.md)与[延期](../DEFERRED.md)分别维护工程进度和重启条件。本页只回答模块责任、依赖方向与事实由谁拥有。
 
 ## Module ownership
 
@@ -21,19 +21,19 @@ Rust workspace 的主包为 `clew`。独立 crate 负责 [Responses 协议校验
 
 ### Subagent 运行时与应用适配
 
-子 Agent 的执行席位、驻留驱动与消息输入归运行时。关系发现与永久关闭元数据归目录；持久遗留事实与独占写权仍归 Thread Store。卸载会话不等于永久关闭身份；普通消息不隐式恢复。视图使用只读协作 facade，不消费邮箱、派工或启停执行。应用工具的参数解析、分派与模型选择在 `src/subagent_tools/`，运行席位和会话生命周期仍由同一协调所有者管理。见[子 Agent 能力](../capabilities/subagents.md)、[交互展示架构](interaction.md#read-only-collaboration-routes)。
+子 Agent 的执行席位、驻留驱动与消息输入归运行时。关系发现与永久关闭元数据归目录；持久遗留事实与独占写权仍归 Thread Store。卸载会话不等于永久关闭身份；普通消息不隐式恢复。视图使用只读协作 facade，不消费邮箱、派工或启停执行。应用工具的参数解析、分派与模型选择在 `src/subagent_tools/`，运行席位和会话生命周期仍由同一协调所有者管理。见[子 Agent 能力](../../capabilities/subagents.md)、[交互展示架构](interaction.md#read-only-collaboration-routes)。
 
 ### 持久化、执行与凭据的落点
 
 - `JsonlThreadStore` 拥有持久日志、排序、锁及修复；`thread_store::projection` 只重建投影，不读写文件。内部 `record`、`recovery`、`file_io` 分别拥有记录表示、修复判定与文件进入边界；记录与修复仍由同一 Store 以原顺序接纳和提交。只读句柄只看已提交水位，不获得 writer 权限，展示不把虚拟修复当作已提交事实。恢复重新校验绑定，不尝试恢复旧连接、工具进程或 Session；见[持久恢复契约](../contracts/PERSISTENCE_CONTRACT.md)。
-- `ToolExecutionRuntime` 拥有未退场的工作及资源许可；掉线、取消或界面切会话不等于底层已经退出，迟到结果不能改写已提交 Output。审批 broker 决定准入，客户端只呈现请求，不从历史重放授权。执行后端按平台报告回收范围，不能以同一布尔值抹平平台区别；见[命令能力](../capabilities/restricted-commands.md)。
+- `ToolExecutionRuntime` 拥有未退场的工作及资源许可；掉线、取消或界面切会话不等于底层已经退出，迟到结果不能改写已提交 Output。审批 broker 决定准入，客户端只呈现请求，不从历史重放授权。执行后端按平台报告回收范围，不能以同一布尔值抹平平台区别；见[命令能力](../../capabilities/restricted-commands.md)。
 - `LocalDataRoot` 只解析 `~/.clew` 并派生存储位置，不授予读写或迁移数据。会话目录服务拥有工作区分区与命名，不自行构造持久事件；显式配置位置与默认根互不替代，模型凭据独立于对话日志。见[本地数据指南](../guides/local-data.md)。
 - `SessionPort` 拥有单个 Agent 与观察、审批生命周期。客户端不持有原始执行对象；切换会话不在旧 Agent 中改写 History，运行投影不作为恢复输入。i18n 与设置由 `src/i18n/` 和 `src/application_settings/` 持有，只改变展示与应用偏好，不参与模型事实。
 - `coding-patch` 消费注入的文件视图；工具层拥有应用内编辑投影。跨 Turn 的迟到事件不更新新 Turn 的累积差异，恢复不重放补丁；见[编辑架构边界](../contracts/EDITING_CONTRACT.md)与[来源记录](../../crates/coding-patch/UPSTREAM.md)。
 
 ### 跨模块交接
 
-- **模型请求**：Agent 固定当前轮规则和请求快照；模型层按供应商协议投影并返回限额、错误和实际用量；Agent 决定重试、压缩与接纳时机。压缩先验证替换候选，再提交 checkpoint，成功后才替换运行态 History。详见[模型接入](model-access.md)、[模型协议](model-protocols.md)、[运行时能力](../capabilities/agent-runtime.md)。
+- **模型请求**：Agent 固定当前轮规则和请求快照；模型层按供应商协议投影并返回限额、错误和实际用量；Agent 决定重试、压缩与接纳时机。压缩先验证替换候选，再提交 checkpoint，成功后才替换运行态 History。详见[模型接入](model-access.md)、[模型协议](model-protocols.md)、[运行时能力](../../capabilities/agent-runtime.md)。
 - **输入与执行**：客户端仍未提交的输入、已接纳输入、模型可见输入和持久输出不可混同。句柄只对当前活动入口授权，不能代写 History 或自行启动执行。显式终态由 Agent 提交；观察事件不控制执行。详见[共享消息生命周期](shared-message-lifecycle.md)、[输入契约](../contracts/INTERFACE_CONTRACT.md)。
 - **工具与文件**：ToolRegistry 使用宿主装配的有效权限和受控访问视图，显式 cwd 只改变本次视图，不重绑仓库或扩权；补丁产生的操作回执与显式 Turn 差异不可互代。详见[授权执行](../contracts/PERMISSION_EXECUTION_CONTRACT.md)、[编辑契约](../contracts/EDITING_CONTRACT.md)。
 - **规则与宿主状态**：规则加载不混入授权事实；Skills 成功接纳与 World State 的提交按实际采纳事实进入持久流程，而不是由监控或缓存替代。详见[规则](../contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)、[Skills](../contracts/SKILLS_CONTRACT.md)、[World State](../contracts/WORLD_STATE_CONTRACT.md)。

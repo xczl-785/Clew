@@ -24,7 +24,7 @@
 | 模型请求、完整响应与历史状态续接 | [模型协议契约](MODEL_PROTOCOL_CONTRACT.md) |
 | 全体系本地诊断日志、过滤、保留与故障隔离 | [日志契约](LOGGING_CONTRACT.md) |
 
-每条规则以所属主题文件为唯一权威；跨主题引用只给出链接，不复制规则。[能力索引](../capabilities/README.md)描述当前实现与回归证据，[STATUS](../STATUS.md)决定当前切片，[ARCHITECTURE](../architecture/ARCHITECTURE.md)说明模块责任。
+每条规则以所属主题文件为唯一权威；跨主题引用只给出链接，不复制规则。[能力索引](../../capabilities/README.md)描述当前实现与回归证据，[STATUS](../STATUS.md)决定当前切片，[ARCHITECTURE](../architecture/ARCHITECTURE.md)说明模块责任。
 
 ## Core entities
 
@@ -94,7 +94,7 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 12. 模型只返回完整回答且没有待处理调用时，可 Steer Turn 还须复查待输入，再完成收尾；普通单问题入口保持原结束行为。Turn 结束后 Thread 仍然存在。
 13. Session 关闭不会删除已经记录的 Thread 事实，也不会假装旧文件句柄和异步任务可以恢复。
 14. Turn 不设置模型请求次数或工具调用总次数门禁。模型提出合法工具批次时继续执行和回传，完整回答按上述待输入及收尾边界结束；StepId 和 CallId 只表达执行事实，不承担次数预算。每次模型请求前仍检查当前上下文容量。
-15. 普通工具默认没有通用固定并发数字，按下节使用能力声明调度；显式并行上限为 `1` 时保持已有串行执行及逐项提交行为。实现证据见[运行时能力](../capabilities/agent-runtime.md)，当前工作见 STATUS。
+15. 普通工具默认没有通用固定并发数字，按下节使用能力声明调度；显式并行上限为 `1` 时保持已有串行执行及逐项提交行为。实现证据见[运行时能力](../../capabilities/agent-runtime.md)，当前工作见 STATUS。
 
 ## Tool scheduling by Step capability — practice 0005
 

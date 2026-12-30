@@ -1,6 +1,6 @@
 # Skills 实践历史材料
 
-本包保留初版Skills实践与2026-11-05同步专题的调研、已完成计划和选型样例。初版已结束，S14/S22-D同步专题亦已由用户验收关闭；下列原“本次”“待定”“推进”仅表示当时决定，不是活动队列。现行规则见 [Skills 契约](../../contracts/SKILLS_CONTRACT.md)，实现与入口见[能力文档](../../capabilities/skills-local-packages.md)，仍有效的增强见[延期登记](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/SKILLS_DEFERRED.md)。
+本包保留初版Skills实践与2026-11-05同步专题的调研、已完成计划和选型样例。初版已结束，S14/S22-D同步专题亦已由用户验收关闭；下列原“本次”“待定”“推进”仅表示当时决定，不是活动队列。现行规则见 [Skills 契约](../../contracts/SKILLS_CONTRACT.md)，实现与入口见[能力文档](../../../capabilities/skills-local-packages.md)，仍有效的增强见[延期登记](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/SKILLS_DEFERRED.md)。
 
 | 材料 | 保留用途 |
 | --- | --- |

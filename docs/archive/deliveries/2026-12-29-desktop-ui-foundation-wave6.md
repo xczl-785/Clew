@@ -1,17 +1,17 @@
 # Clew Desktop UI 地基重做 · Wave 6 总交付
 
-默认配置下，生产 renderer 的会话、三栏工作区、设置、扩展/插件、MCP、键盘交互和窄屏路径已通过实测；Mac 隔离原生 Electron/Rust 核心工作面与相关业务链路亦通过。分支仅供 LC 最终统一审计，未合 master、未替换日常应用。
+默认配置下，生产 renderer 的会话、三栏工作区、设置、扩展/插件、MCP、键盘交互和窄屏路径已通过实测；Mac 隔离原生 Electron/Rust 核心工作面与相关业务链路亦通过。交付当时尚未合入 master 或替换日常应用。合主与 LC 验收进度见[当前状态](../../STATUS.md)。
 
 ## 六波清零
 
 | 阶段 | 已交付 SHA | 旧 CSS / 旧护栏发生项 |
 | --- | --- | --- |
-| Step 1 | 3379d6fd7433cdc47123632f6af579c8b2357613 | 29 /266 |
-| Wave 1 | f907ad771eec00b6d88f548ea519e2724dd4186c | 26 /258 |
-| Wave 2 | b84a943a7a8149ff71664c9dd9e108e7fb4e953d | 19 /243 |
-| Wave 3 | 3f71ab7bca0060b82ad59970723bb362f27a2d88 | 14 /216 |
-| Wave 4 | ab5192f1be1a6963e2a4d3d28fac474a252adc1a | 10 /203 |
-| Wave 5 | fb7ba747dbe453e22d021f64b4550c467f6aab6e | 4 /119 |
+| [Step 1](2026-12-29-desktop-ui-foundation-step1.md) | 3379d6fd7433cdc47123632f6af579c8b2357613 | 29 /266 |
+| [Wave 1](2026-12-29-desktop-ui-foundation-wave1.md) | f907ad771eec00b6d88f548ea519e2724dd4186c | 26 /258 |
+| [Wave 2](2026-12-29-desktop-ui-foundation-wave2.md) | b84a943a7a8149ff71664c9dd9e108e7fb4e953d | 19 /243 |
+| [Wave 3](2026-12-29-desktop-ui-foundation-wave3.md) | 3f71ab7bca0060b82ad59970723bb362f27a2d88 | 14 /216 |
+| [Wave 4](2026-12-29-desktop-ui-foundation-wave4.md) | ab5192f1be1a6963e2a4d3d28fac474a252adc1a | 10 /203 |
+| [Wave 5](2026-12-29-desktop-ui-foundation-wave5.md) | fb7ba747dbe453e22d021f64b4550c467f6aab6e | 4 /119 |
 | Wave 6 | 本提交 | 0 /0 |
 
 末波整文件删除 extension-settings.css、mcp-settings.css、style.css、desk-visual-tokens.css。基线 cc5adae7 的全部29 CSS 实际 Git 删除。src/renderer 仅 styles/index.css、styles/tokens.css；xterm 原 CSS 单入口加载到 components layer。精确数据圆环例外1，零新增旧债；禁止新增其他业务 CSS。迁移期 Tailwind important 移除，仅保留减少动态效果的两个原生可访问性 important 声明。未改变三份独立原生辅助HTML或生产 CSP。

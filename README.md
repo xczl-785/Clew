@@ -187,9 +187,11 @@ Clew/
 
 ## 文档
 
+[文档总览](docs/README.md) 按问题指向现行规则、操作指南、未决研究与历史资料。
+
 - **项目定位与当前状态**：[docs/MISSION.md](docs/MISSION.md) · [docs/STATUS.md](docs/STATUS.md)
 - **架构与行为契约**：[docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) · [docs/contracts/BEHAVIOR_CONTRACT.md](docs/contracts/BEHAVIOR_CONTRACT.md)
-- **能力索引与使用指南**：[docs/capabilities/README.md](docs/capabilities/README.md) · [desktop/README.md](desktop/README.md) · [配置模板](config.example.json)
+- **能力索引与使用指南**：[capabilities/README.md](capabilities/README.md) · [desktop/README.md](desktop/README.md) · [配置模板](config.example.json)
 - **排障与数据维护**：[日志指南](docs/guides/LOGGING.md) · [本地数据维护](docs/guides/local-data.md)
 
 ---

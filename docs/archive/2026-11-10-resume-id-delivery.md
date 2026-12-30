@@ -1,6 +1,6 @@
 # resume完整ID入口修正交付
 
-本页记录用户纠正后的ID入口实现与验证。当前门禁见[STATUS](../STATUS.md)，现行行为归[接口契约](../contracts/INTERFACE_CONTRACT.md#user-and-operator-views)，范围与职责见[修订计划](resume-startup-plan.md)。前轮[文件路径版](2026-11-10-resume-startup-delivery.md)仅作历史，其安装和测试不能代替本轮ID验证。
+本页记录用户纠正后的ID入口实现与验证。当前门禁见[STATUS](../STATUS.md)，现行行为归[接口契约](../contracts/INTERFACE_CONTRACT.md#user-and-operator-views)，范围与职责见[修订计划](resume-startup-plan.md)。前轮[文件路径版](https://github.com/xczl-785/Clew/blob/228b146a382f9a68cb3b2ac57eeac2266e95a046/docs/archive/2026-11-10-resume-startup-delivery.md)仅作历史，其安装和测试不能代替本轮ID验证。
 
 ## 用户决定与实际变更
 

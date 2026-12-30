@@ -1,6 +1,6 @@
 # 公开资料搜索与网页读取：行为方案及实施计划
 
-本文封存已验收专题的原行为方案和实施顺序，仅作追溯，不再承担开工指令。工作节奏来源为工作区 [WORKFLOW](../../../../WORKFLOW.md)。当前动作只看 [STATUS](../../STATUS.md)，现行行为见[网页契约](../../contracts/WEB_RETRIEVAL_CONTRACT.md)，验收结论见[收口记录](../closed/2026-11-05-web-retrieval.md)。
+本文封存已验收专题的原行为方案和实施顺序，仅作追溯，不再承担开工指令。工作节奏来源为工作区 [WORKFLOW](https://github.com/xczl-785/Clew/blob/228b146a382f9a68cb3b2ac57eeac2266e95a046/WORKFLOW.md)。当前动作只看 [STATUS](../../STATUS.md)，现行行为见[网页契约](../../contracts/WEB_RETRIEVAL_CONTRACT.md)，验收结论见[收口记录](../closed/2026-11-05-web-retrieval.md)。
 
 调研基线：[DeepSeek Harness / Codex / OpenCode 固定版本比较](2026-11-05-web-retrieval-comparison.md)。external-exploration 完成本阶段一手实现核对；P0 的真实样本用于验证候选服务，不能由此前静态研究代替。
 

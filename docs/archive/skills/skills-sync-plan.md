@@ -36,13 +36,13 @@ S14/S22-D已由用户确认通过并关闭。实现、修复、测试及人工�
 
 ## S22-D：Skills环境同步全盘核对与改造
 
-2026-11-05用户调整推进顺序：先独立推进通用World State，再处理Skills。当前通用机制技术已接线，行为与证据入口分别见[契约](../../contracts/WORLD_STATE_CONTRACT.md)和[能力说明](../../capabilities/world-state.md)，执行验证、安装和验收进度归[STATUS](../../STATUS.md)。下列范围保留为Skills后续集成和验收场景，不再以Skills目录功能包裹通用机制建设，机制先行本身不代表S22-D完成；其后用户已另行明确启动调查与方案，见[调查草案](../../archive/skills/2026-11-05-skills-sync.md)。原2026-11-04的整体闭环要求保留。
+2026-11-05用户调整推进顺序：先独立推进通用World State，再处理Skills。当前通用机制技术已接线，行为与证据入口分别见[契约](../../contracts/WORLD_STATE_CONTRACT.md)和[能力说明](../../../capabilities/world-state.md)，执行验证、安装和验收进度归[STATUS](../../STATUS.md)。下列范围保留为Skills后续集成和验收场景，不再以Skills目录功能包裹通用机制建设，机制先行本身不代表S22-D完成；其后用户已另行明确启动调查与方案，见[调查草案](../../archive/skills/2026-11-05-skills-sync.md)。原2026-11-04的整体闭环要求保留。
 
 2026-11-04用户明确要求：后续在这个Deferred中完整完成Skill监控、目录发送、增量（world state）的全盘核对和改动。S14保留历史编号并统一归入本项；Skill目录增量不再在S23另立计划。这里拥有专题范围、启动条件和验收；具体活动切片及进度仍由[STATUS](../../STATUS.md)维护。当时缓存最小修复不构成本专题启动或完成；2026-11-05用户另行明确启动，本段保留原完整范围，活动进度转由STATUS维护。
 
 ### 启动前基线与原延期原因
 
-以下保留S22-D启动前的问题依据，不作为当前能力判断；现行实现见[Skills能力](../../capabilities/skills-local-packages.md)，验收状态见STATUS。启动前SkillsSession维护可重建目录及授权，Agent每次请求投影当前目录。固定前缀修复将目录放在历史之前，存在CompactionSummary时放在摘要之后。Skills目录本身尚无已发送基线、目录持久事件或增量更新；通用World State已有接纳/恢复载体不改变这一事实。真实目录变化、旧使用清单可用性重新投影仍可能影响前缀。接入前须核对Skills来源身份、扫描完整性、策略与目录预算，不能把已有通用机制接线当作监控或目录同步已经完成。
+以下保留S22-D启动前的问题依据，不作为当前能力判断；现行实现见[Skills能力](../../../capabilities/skills-local-packages.md)，验收状态见STATUS。启动前SkillsSession维护可重建目录及授权，Agent每次请求投影当前目录。固定前缀修复将目录放在历史之前，存在CompactionSummary时放在摘要之后。Skills目录本身尚无已发送基线、目录持久事件或增量更新；通用World State已有接纳/恢复载体不改变这一事实。真实目录变化、旧使用清单可用性重新投影仍可能影响前缀。接入前须核对Skills来源身份、扫描完整性、策略与目录预算，不能把已有通用机制接线当作监控或目录同步已经完成。
 
 当时参考Codex235e145已有目录比较基线、无变化不重发、更新追加进持久历史的机制；原[功能比较](../../archive/skills/skills-scope-comparison.md)和[行为方案](../../archive/skills/skills-behavior-plan.md)仅作为历史依据。重新启动时应核对当时与当前Codex/OpenCode等实际源码及CBA全链路，明确保留、补齐和调整的行为，不能仅复制类型或把当前最小修复视为完整对齐。
 

@@ -1,0 +1,132 @@
+# 通用 MCP 客户端
+
+## Quick Read
+
+- **id**: `mcp-client`
+- **name**: 通用 MCP 客户端
+- **summary**: 从受信任的 Clew 用户配置连接明确允许的 MCP 工具与资源，纳入同会话的原审批、调度和持久结果。
+- **entry_points**: `mcp.servers`、CLI `mcp`、TUI `/mcp`、桌面「设置 → MCP 服务」、`McpSession::discover`、根会话和受管子会话（含桌面使用的 `app-server --stdio`）；不是 Clew 作为 MCP 服务端。
+- **shared_with**: `agent-runtime`、`restricted-commands`、`durable-thread-recovery`、`app-server-stdio`
+- **verification**: 匿名 HTTP 实证 · 受管 STDIO 与管理入口 · 真实桌面验收 · OAuth 分层验收 · 会话资源实证 · 类型化图片；合成服务不证明任意第三方兼容。
+
+[外部工具契约](../docs/contracts/MCP_CONTRACT.md)规定行为；[网页检索](web-retrieval.md)的固定 Parallel 客户端仍独立。
+
+## Current Rules
+
+### MCP-001: 可信用户配置与报告范围
+
+现可通过用户级 `config.json` 或 CLI 原 `--config` 指定已有配置。缺 `mcp` 当作无服务；新登记的 HTTP 服务可直接发现工具，STDIO 登记后仍需显式启用。原有显式工具范围与资源选项照旧。匿名 `streamable_http` 只接受 HTTPS 或明确的数字回环 HTTP，不接受 URL 凭据、查询、片段或重定向；OAuth HTTP 另按 MCP-006。macOS 的受管 `stdio` 使用 Seatbelt，Windows 使用安装随附的原生 MXC helper；其他平台可保存配置，受管本地传输报不支持。配置读取和旧历史展示不会联网。增量上下文的同会话生效规则见 MCP-009。
+
+**Evidence**:
+- `src/app_config.rs` — `mcp_configuration_defaults_to_off_and_round_trips_without_a_legacy_migration`；`src/mcp/config.rs` — `McpConfig`。
+
+### MCP-002: 探测、目录与调用归同一会话
+
+根会话和受管子会话开始普通回合时，对已启用、符合当前权限且需要发现的服务在模型采样前握手、分页并绑定到该 Session。HTTP/Bearer/OAuth、用户登记的受管 STDIO 与已就绪的 Google Workspace 运行期均不借用 Shell 的网络许可；服务启用、保存的工具范围、认证及调用审批仍是独立准入条件。STDIO 仍在实际文件系统沙箱中启动。Google Workspace 由宿主直接请求 Gmail 和 Drive REST，发现阶段只核对本地授权绑定，文件上传仍需通过项目读取权限检查。不可用、范围之外、取消、新权限拒绝或失效的项不声明为可调用。模型名是独立、稳定、不挤占内建名称的别名。发现不读取服务全局指令，也不把服务注释当授权。
+
+工具输入使用通用 JSON Schema 离线编译，不再以少量关键字白名单拒绝标准约束或扩展注释。支持 Draft 7、2019-09 与 2020-12，省略 `$schema` 时使用 2020-12；保留原定义供模型使用，包括 `x-mcp-header` 等注释。对象输入、数值边界、组合条件、格式、数组约束与本地引用均由编译器验证。禁止外部引用与远程元 Schema；单定义维持 8 KiB、深度 64、节点 4096，参数 32 KiB，正则仍使用非回溯有界 ECMAScript 引擎（256 KiB 编译预算、64 KiB DFA 缓存），发现与模型声明分别受限。未知注释不会执行任何行为，不承诺任意模型供应商接受每一种 JSON Schema。
+
+探测与运行期复用同一编译规则：仅剔除不兼容的已选工具，其他兼容工具仍可发布；全部已选工具均不兼容时报告 `McpInvalidSchema`，完全没有匹配名称时报告 `McpNoMatchingTools`。插件检查存在部分可用工具时显示 `McpPartialTools` 并列出未接入名称及有界原因/路径。传输、认证、目录完整性和资源预算错误仍按服务边界处理。探测和运行期将超过 2 KiB 的工具说明按 UTF-8 边界截短并加省略号。工具名允许以字母、数字、下划线、点或连字符开头。新启用的通用及获准外部服务默认发现通过校验的工具，可逐项排除或停用服务；旧显式选择不自动扩大。发现期保留每个服务的 2 MiB 报文累计、16 页及 256 条防护，不按聚合模型声明预算裁掉索引条目。工具搜索对原始描述与名称打分，不索引宿主免责声明；模型会话已加载的声明仍有独立上下文预算。服务目录可报告未登录的 Notion 等 OAuth 插件。检查只做发现、不调用业务工具；参数在审批前和传输前均使用同一份已编译规则验证。
+
+工具结果保留内嵌文本（包括 GitHub 文件正文）。已完整接收的成功 `tools/call` 脱敏文字投影超过 32 KiB 时返回不超过 2 KiB 的回执，含 `truncated: true`、`originalBytes`、首尾 `preview` 和可用时的 `path`。用 `read_mcp_output` 按该虚拟路径及 `offset_bytes` 读取，每次最多 2 KiB，按 `nextOffsetBytes` 继续；不引入文件系统授权或额外网络请求。实际会话最多保留 32 份和 8 MiB，先入先出，关闭后清理；原绑定失效或已驱逐时明确不可读。超过传输硬上限、留存不可用或原服务尚有未读取的后续页时，仍须按服务支持的参数缩小分页或范围。工具明确报错与远端执行结果未知分别提示，均不自动重试。
+
+**Schema evidence**: `tests/fixtures/mcp/github-tools.json` 固定 GitHub 官方源码的 23 项快照，新规则 23 项编译通过、默认 12 项经真实本地 HTTP 发现和参数验证；不是 LC hosted 22 项抓包，也不代表真实账号 或模型联机验收。来源和旧门禁路径见同目录 README。
+
+**Evidence**:
+- `src/mcp/mod.rs` — `McpSession`；`src/agent/mod.rs` — `run_turn_steps`。
+- `tests/mcp_http_app_server.rs` — `disabled_server_and_unknown_alias_are_non_executing_with_shell_network_denied`。
+- `src/mcp/output.rs` — 有界临时保留与切片；`tests/mcp_http_app_server.rs` — `default_app_server_retains_large_projected_mcp_page_for_local_sliced_reads`（小页原样、超限页本地读取、传输超限及恢复后旧引用）。
+
+### MCP-003: 现有审批和持久结果
+
+普通工具按 Codex 的默认策略解释风险提示。明确只读或明确非破坏且闭世界的工具可直接准入，破坏性提示优先，缺少安全提示的调用进入审批。Ask 交给用户，Auto 交给现有审核器，Full Access 可调用已启用的普通工具，仍受宿主传输许可、沙箱、工具名单及参数校验约束。资源保持独立人工批准，受管子代理沿用父方服务配置和审批策略，各自建立连接、执行工具审批。允许后才由监督 Worker 发送 `tools/call`。远端断连、超时及取消均不自动重放。[调用契约](../docs/contracts/MCP_CONTRACT.md)。
+
+**Evidence**:
+- `src/tools/approval.rs` — `authorize_mcp` 与 `prepare_authorized_mcp`；`src/mcp/transport.rs`。
+- `tests/mcp_http_app_server.rs` — `http_mcp_discovery_manual_approval_and_history_through_real_stdio`、`production_http_deadline_returns_a_tool_error_without_replay`。
+
+### MCP-004: 本地进程与显式管理
+
+CLI `mcp list` 只读已保存配置；`mcp add` 登记 HTTP 后采用自动发现，登记 STDIO 时仍要另行 `enable`；`set-tools` 可显式收窄到指定原工具名。更换目标会停用、清掉旧工具和资源许可；`disable`、`remove` 也是同一个本地配置事务。不要把认证信息贴到 URL、命令或参数；STDIO 只可明确继承允许的环境变量名，值不进配置。配置有并发变更时重新读取，不覆盖别的配置改动。
+
+`mcp check ID` 对已保存的目标做独立、限时的真实握手与发现，可检查未启用服务，但不执行工具、不保存选择、不会让其出现在会话。运行 STDIO 用明示绝对程序和逐项参数，工作目录不得越过绑定项目，继承当前受限文件、目录规则，可按服务需要联网；不会拼接 shell 或在沙箱失败后裸跑。Windows 需要直接指定 `.exe`，Node 服务可把 `node.exe` 的绝对路径设为程序、把服务入口设为参数。启动即运行该受信任程序，应一并信任它的参数、工作目录与依赖。正常结束或受控取消按实际持有的进程组或 Windows Job 回收，无法确认时报告。
+
+本地服务的典型顺序：
+
+```sh
+clew mcp add demo -- /absolute/path/to/your-mcp-program
+clew mcp check demo
+clew mcp enable demo
+```
+
+TUI 的 `/mcp` 分别列出保存状态和当前会话实际发布的模型工具；不开连接、不写配置、不把「已启用」说成「已连通」。
+
+**Evidence**:
+- `src/mcp_management.rs`、`src/mcp_cli.rs`、`src/tui/mcp_panel.rs` — 同源读取、事务和显示边界。
+- `src/mcp/probe.rs`、`src/mcp/stdio.rs` — 独立诊断、实际协议管道和本地组收尾；实际入口核验。
+
+### MCP-005: 桌面设置是同一配置入口
+
+设置页单列「当前会话已发布的工具」：从实际连接读取当下可调用目录，不按保存配置推测、不发起连接或发现。没有当前连接则明确不可读，切会话/配置版本变化丢弃旧结果。该目录不是已经发送到当前模型采样的声明全集；Custom Chat 仍可使用固定 `call_mcp_tool` 声明和宿主 World State 中的精确目标。见运行态证据。
+
+从「设置 → MCP 服务」添加 STDIO 或 Streamable HTTP 服务。保存后仍停用；打开服务详情，显式检查并保存经发现的工具或按 MCP-007 开放资源，最后在列表开启。HTTP 检查无需项目；本地 STDIO 的检查和首次启动仍需绑定已主动登记的工作区。配置允许和会话内实际审批不是同一件事。诊断只说明上一次在该版本的结果，不显示成当前已连接。硬权限、传输适用范围或工作区不满足时不自动提权。
+
+更换入口地址或启动配置需要明确替换，不回填敏感路径、命令参数及环境值；替换后重新选择工具并启用。CLI 同时保存时会重读而不重放旧操作。STDIO 的检查与首次启用各有本机确认；检查取消或主窗口退出请求 Rust 收尾，不把杀掉宿主当作已清理。现有设置、权限和模型接入规则不变，当前会话不会因保存而重启。
+
+**Evidence**:
+- `desktop/src/renderer/McpSettingsPane.tsx`、`desktop/src/main/mcp-settings.ts`、`src/desktop_data.rs` — 设置与当前共享配置的映射。
+- 桌面实际入口、同态状态与边界。
+
+### MCP-006: HTTP OAuth 显式授权
+
+macOS 和 Windows 可对已保存的公共 HTTPS Streamable HTTP 服务主动选择 OAuth。在桌面点该行的「授权」，或运行 `clew mcp login ID`；保存不打开浏览器，普通模型调用也不打开。有明确配置的既有公共客户端身份时继续使用；否则在服务端同时声明支持 CIMD 和授权响应发行者校验时优先使用[已发布的客户端元数据](../assets/mcp-oauth/README.md)，其次公开动态注册（DCR、native），自动方式不可用时可手工配置预注册客户端。不提交客户端密钥；局域网/私网授权服务器和其他平台的原生 OAuth 凭据暂不支持。内置 GitHub 使用独立的[设备登录](local-plugins.md#github-device-login)。
+
+授权按回环回调、Issuer、资源、public client 与尝试版本绑定，在独立的本机受保护记录中保存：macOS 使用 Keychain；Windows 使用绑定本机当前用户、数据根和服务作用域的 DPAPI 加密文件，避免 Credential Manager 单条大小上限。授权由系统默认浏览器完成，不经过 shell。UI/CLI 只显示本机授权状态，不显示令牌与授权码。诊断、授权、启用和调用准入分别处理；既有匿名配置不迁移。服务如给出明确 Bearer 挑战，显式检查可以报告需要 OAuth，不自行切换或授权。
+
+切换端点、注销或新授权会令旧作用域失效，注销是移除本机授权，不替用户登出浏览器或承诺远端撤销。刷新按凭据作用域全程串行；服务端确认轮换后在保护存储原子替换整份记录，即使调用者此时取消也保留新的 refresh token，但不发送已取消请求。刷新结果不明时要求重新授权；401、403、断线和取消不重发原 MCP 调用。OAuth 工具执行沿用 MCP-003 的准入规则。
+
+**Evidence**:
+- `src/mcp/oauth/`、`src/mcp_auth.rs`、`src/model_runtime.rs` — 协议、保护凭据与实际会话接入。
+- OAuth 分层验收 — 区分合成协议、平台接入和真实第三方认证。Windows 的 DPAPI 与浏览器接线有定向交叉核查；Windows 本机浏览器、回环和真实服务授权仍需实测。
+
+### MCP-007: 使用已登记服务的文本资源
+
+在桌面服务详情启用「允许会话访问资源」，或从 CLI 执行 `clew mcp set-resources ID allow`（撤掉用 `deny`）。资源默认独立关闭，不需要配置不存在的工具；如果这是已启用服务的最后一项许可，先停止服务再撤回。已打开的根会话和受管子会话在下一普通回合采用绑定配置，模型声明按 [MCP-009](#mcp-009-根会话在下一轮刷新) 处理。显式检查仅显示服务是否声明 Resources，不发资源列表或读取；声明不保证可列出或可读。
+
+会话只在实际协商到资源能力且已有显式许可时提供 `list_mcp_resources` 和 `read_mcp_resource`。列出和读取分别经原逐次人工批准，拒绝不发送。读取只接收该实际会话列出的资源编号，经同一个已登记服务和连接读取；不接受模型给任意 URI，不打开资源的 HTTP / file 地址、链接或 URI 模板。范围变化、连接结束、认证失效及旧编号不会自动重试。正文为有界文本或按 MCP-008 验证的 PNG；可保存文字按普通工具结果交给本会话模型并留于该次调用记录；不订阅或自动注入，也不把服务给出的文字当成宿主指令。
+
+**Evidence**:
+- `src/mcp/resource.rs`、`src/tools/mcp_resources.rs` — 已声明能力、按服务隔离的目录引用、逐次审批和真实执行。
+- 会话资源的管理和数据面实证。
+
+### MCP-008: 将 MCP 图片作为原工具结果送给已知模型
+
+已批准的 MCP 工具或资源可返回受限的静态 PNG。Clew 会真正解码、从像素重编码且不保留原 PNG 元数据；链接、其他格式、坏图片或超限图片不自动打开、转码或发送。图片数据只可在原 Call 已成功记录后，随这一轮运行向兼容模型投影；普通文字记录只含原文本和安全的图片摘要。重开会话、压缩或完成后不重发，不重新调用 MCP 下载。
+
+首批只对 Clew 固定 OpenAI API 公共地址的 Responses 路径、明确核实支持图像和 Responses 的 `gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-5.4` 发送类型化图片。网关覆写、自定义、Chat Completions、其他模型/接入方式保留普通文本及说明，不能仅靠模型名称宣称兼容；没有新模型设置。实际含图请求不跟重定向。图片留不下时保留正常工具结果和会话。
+
+**Evidence**:
+- `src/mcp/image.rs`、`src/agent/tool_batch.rs`、`src/model/history_projection.rs` — PNG 验证、当前轮关联及最终请求。
+- 类型化图片实证 — 真请求协议、仅文字回退及未通过第三方真实模型的边界。
+
+### MCP-009 根会话在下一轮刷新
+
+保存绑定配置后，根会话和受管子会话在下一普通回合首次采样前刷新运行时目录，同一 Thread 继续使用。各服务并发握手和发现，每个服务独立计时 12 秒。部分服务可用时，桌面和 TUI 列出受影响服务及原因。未连接或已断开的服务可在下一普通回合重新发现，不自动重放调用。单纯预算不足不会触发逐轮重连。旧会话恢复历史和原 Call/Output，已有有序工具基线可复用。升级前未持久化的历史工具表，从首个可确认的目录建立基线。
+
+SIWC 和官方 OpenAI Responses 的 `gpt-6.1-sol`、`gpt-6.2-sol`、`gpt-6.2-astra` 可追加声明。由 `additional_tools` 引入的定义可以同名更新。旧顶层声明若变化，当前窗口撤回其执行资格，新定义在新窗口生效。普通 OpenAI API 的 `gpt-6.1-sol` 实测接受了对原顶层工具的追加请求，但调用仍用了旧参数形状。
+
+Custom Chat Completions 的新模型窗口使用固定 `call_mcp_tool` 声明，各会话经 World State 追加 MCP 目录更新。调用按当前目录复核，审批展示实际 MCP 目标和参数，结果归原模型 Call。未走按需发现时，缺少追加能力或固定入口的旧窗口需等新模型窗口才能看到新增或更新的声明。执行层拒绝未声明、撤回和与当前定义不符的调用。GUI 和 TUI 的状态指运行时目录。 [当前状态](../docs/STATUS.md)
+
+### MCP-010: 大目录的宿主搜索
+
+只有当前请求确实可声明普通函数 `tool_search` 才延迟现有已授权的 MCP 工具。单会话不超过 6 项时沿用已有直接声明或固定分派目录；超过阈值时内建工具不变，`tool_search` 以 `Shared` 并发协调工具声明，支持可选 `limit` 参数（默认 5，范围 1–10），精确原名、标准名及可调用别名优先，关键词按纯 Rust BM25（含 IDF、轻量英语词干归一化与顶层参数属性名索引）排序，不索引宿主免责声明。仅搜索已发现且已授权的目录，不探测额外服务，不是调用，也不提前批准。已装入的固定定义保持会话内可回放；冷恢复包含既有 World State 窗口的会话时，在重新发现后仅对仍获授权、仍存在且描述与参数 Schema 完全一致的既有声明回填会话加载集（仍受总条数与总字节预算约束），不复活已撤销或已变更定义。旧定义若与当前来源不一致则执行前拒绝，不自动切换到新定义。根会话与受管子会话各自维护选择。已有发现总预算仍有效，不隐式扩大服务权限。
+
+服务目录公开当前启用范围、状态及可选的受信任有界单行服务简介（来自可信配置或内置/外部插件元数据，不采纳远端服务器未受信任提示词、URL 或凭据）；全部工具停用后从当前目录撤回，不重复发送未变服务；World State 渲染受总字节预算约束，超出时优先保留全部服务名与状态并按需省略简介。GitHub 的 `get_me` 在有效工具集下独立于 Issues 分类；未连接或服务器未实际提供时按实况报告，不推定当前账号身份。传统基于顶层声明的 Messages 路由在追加定义时可按既有规则回退历史文本表示，保持 Call→Output 事实，不承诺签名状态或供应商缓存命中不变。
+
+**Evidence**: `src/tools/mcp_search.rs`、`src/mcp/directory.rs`、`tests/mcp_tool_search_app_server.rs`、各协议合成回环和 World State 差量测试。真实供应商和 Windows 原生未验。
+
+## Impact Surface
+
+- 配置和连接变化先对照 MCP-001/002，复验不连接的路径、握手、目录页和正常退出。
+- 权限、模型请求或结果变化对照 MCP-003 与原 [Agent 执行](agent-runtime.md) 和[持久恢复](durable-thread-recovery.md)；工具意图本身不是许可或执行事实。
+- 当前不提供资源模板、订阅、持久图片附件或内置 MCP 服务安装。

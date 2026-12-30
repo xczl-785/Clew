@@ -18,7 +18,7 @@
 | 应用交付 | 父子/恢复装配、三语、两次轻量复核、Windows debug安装及哈希核对 | 通过；用户已确认实际验证 |
 | 缺提取目标提示 | 先真实复现，再由适配器补固定完整页面目标，不增加模型参数或过滤警告；同页全文尾部与提示回归通过 | 修正并验收 |
 
-技术证据和各批次实际测试数见[交付记录](../2026-11-05-web-retrieval-delivery.md)及[P0](../2026-11-05-web-retrieval-p0.md)，不重复执行代码测试。代码交付为本地`6f818f5`、属性保留修正`a0cfeb1`及反馈修正`4c38971`。已接受稳定行为归[契约](../../contracts/WEB_RETRIEVAL_CONTRACT.md)，当前能力/回归入口归[能力说明](../../capabilities/web-retrieval.md)。
+技术证据和各批次实际测试数见[交付记录](../2026-11-05-web-retrieval-delivery.md)及[P0](../2026-11-05-web-retrieval-p0.md)，不重复执行代码测试。代码交付为本地`6f818f5`、属性保留修正`a0cfeb1`及反馈修正`4c38971`。已接受稳定行为归[契约](../../contracts/WEB_RETRIEVAL_CONTRACT.md)，当前能力/回归入口归[能力说明](../../../capabilities/web-retrieval.md)。
 
 ## 保留边界
 

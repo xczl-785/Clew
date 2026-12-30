@@ -1,6 +1,6 @@
 # World State 机制交付与验证记录（2026-11-05）
 
-本文保存本轮固定基线、实施及验证证据，不拥有当前阶段。当前状态只看[STATUS](../STATUS.md)；现行行为见[World State契约](../contracts/WORLD_STATE_CONTRACT.md)，实现入口见[能力说明](../capabilities/world-state.md)。用户验收与技术验证分别记录。
+本文保存本轮固定基线、实施及验证证据，不拥有当前阶段。当前状态只看[STATUS](../STATUS.md)；现行行为见[World State契约](../contracts/WORLD_STATE_CONTRACT.md)，实现入口见[能力说明](../../capabilities/world-state.md)。用户验收与技术验证分别记录。
 
 ## 第一阶段：基线与旧路径
 
@@ -34,7 +34,7 @@
 
 一次默认并行扩大构建异常退出，编译进程报告`0xc0000409`；后续降低为`-j 1`重新执行，不将异常构建计为测试通过。
 
-扩大回归中`cli_views`为9通过、4失败：`startup_workspace_uses_process_directory_or_explicit_relative_override`、`thread_compact_writes_an_explicit_checkpoint_and_show_projects_the_summary`、`thread_create_show_and_resume_use_the_persisted_binding`、`unknown_profile_is_rejected_before_repository_or_thread_access`。失败分别涉及既有启动保护文案或受限环境的日志诊断stderr，与[前序交付记录](2026-11-05-recent-delivery-history.md#对话用量持久化与重启恢复2026-11-05)已登记的4项CLI边界一致。本轮不修改CLI行为或弱化其断言，不宣称全工程无失败。
+扩大回归中`cli_views`为9通过、4失败：`startup_workspace_uses_process_directory_or_explicit_relative_override`、`thread_compact_writes_an_explicit_checkpoint_and_show_projects_the_summary`、`thread_create_show_and_resume_use_the_persisted_binding`、`unknown_profile_is_rejected_before_repository_or_thread_access`。失败分别涉及既有启动保护文案或受限环境的日志诊断stderr，与[前序交付记录](https://github.com/xczl-785/Clew/blob/228b146a382f9a68cb3b2ac57eeac2266e95a046/docs/archive/2026-11-05-recent-delivery-history.md#对话用量持久化与重启恢复2026-11-05)已登记的4项CLI边界一致。本轮不修改CLI行为或弱化其断言，不宣称全工程无失败。
 
 ## 用户验收边界
 

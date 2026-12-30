@@ -19,7 +19,7 @@ CBA基线`ffb39f1a85249d8b66778177dd0984872ef5c7db`；本地Codex固定干净提
 | 动作与资源 | [tools/approval.rs](../../../src/tools/approval.rs) L244–322：捕获模式／版本，保留原Action，按批准构造局部资源视图 | 复用请求元数据和资源授权；普通免审不能暗中扩大权限 |
 | 启动门禁 | [tools/execution.rs](../../../src/tools/execution.rs) L410、554；[approvals.rs](../../../src/approvals.rs) L683：参数身份核对及最终`commit_start` | 复用一次性授权、模式版本、取消与启动串行化，不新建第二套门禁 |
 | Worker与进程 | [agent/tool_batch.rs](../../../src/agent/tool_batch.rs) L111–138；[run_command.rs](../../../src/tools/run_command.rs) L173–226 | 审批等待不占目标Worker；执行继续携带文件／网络策略并受监管 |
-| Codex主干 | [exec_policy.rs](../../../../../codex/codex-rs/core/src/exec_policy.rs) L777–922 | OnRequest对未命中规则、非已知危险、无扩权的命令通常Allow；未知程序不因不在清单中就审批 |
+| Codex主干 | `codex/codex-rs/core/src/exec_policy.rs` L777–922 | OnRequest对未命中规则、非已知危险、无扩权的命令通常Allow；未知程序不因不在清单中就审批 |
 
 “普通命令”不是证明只读或安全后的分类。它是执行规则和有限危险检查没有要求前置处理、也没有申请扩权后的默认路径。沙箱限制资源影响范围，不保证工作区内所有修改都正确。
 
@@ -54,11 +54,11 @@ Full对已知危险命令拒绝是相对CBA现状的显式变化，应与普通�
 - 不实现完整shell解释器，不承诺识别任意动态生成／编码隐藏／解释器内部程序的危险语义。该限制与沙箱直跑的设计一并说明；不能以“全部动态脚本都已审查”验收。
 - 保留现有非法参数、命令长度、cwd、环境和资源验证。真实后端不可用时保持原失败方式，不以普通执行替代沙箱。
 
-Codex证据：[危险入口](../../../../../codex/codex-rs/shell-command/src/command_safety/is_dangerous_command.rs) L50–79；[Windows危险规则](../../../../../codex/codex-rs/shell-command/src/command_safety/windows_dangerous_commands.rs)；[Bash语法](../../../../../codex/codex-rs/shell-command/src/bash.rs) L24–97；[PowerShell降低](../../../../../codex/codex-rs/shell-command/src/command_safety/powershell_tree_sitter.rs) L4–14、143–168；[规则决策](../../../../../codex/codex-rs/execpolicy/src/policy.rs) L305–331、402–405。
+Codex证据：危险入口（`codex/codex-rs/shell-command/src/command_safety/is_dangerous_command.rs`） L50–79；Windows危险规则（`codex/codex-rs/shell-command/src/command_safety/windows_dangerous_commands.rs`）；Bash语法（`codex/codex-rs/shell-command/src/bash.rs`） L24–97；PowerShell降低（`codex/codex-rs/shell-command/src/command_safety/powershell_tree_sitter.rs`） L4–14、143–168；规则决策（`codex/codex-rs/execpolicy/src/policy.rs`） L305–331、402–405。
 
 ### 失败与竞争路径
 
-普通非零退出、stderr包含“拒绝访问”等文字，都不自动升级为结构化沙箱拒绝。对齐OnRequest主路径：沙箱拒绝后先返回原失败，由模型决定是否另提扩权；不做通用失败自动重试或自动解除沙箱。[Codex orchestrator](../../../../../codex/codex-rs/core/src/tools/orchestrator.rs) L394–472及[sandboxing](../../../../../codex/codex-rs/core/src/tools/sandboxing.rs) L345–350还含其他策略和受管网络分支，本次不复制这些外围路径。
+普通非零退出、stderr包含“拒绝访问”等文字，都不自动升级为结构化沙箱拒绝。对齐OnRequest主路径：沙箱拒绝后先返回原失败，由模型决定是否另提扩权；不做通用失败自动重试或自动解除沙箱。Codex orchestrator（`codex/codex-rs/core/src/tools/orchestrator.rs`） L394–472及sandboxing（`codex/codex-rs/core/src/tools/sandboxing.rs`） L345–350还含其他策略和受管网络分支，本次不复制这些外围路径。
 
 命令判定、资源分析与原始动作绑定同一模式／策略版本。准备期间切档，旧判定不能获得新模式下可启动的授权；批准后尚未Starting时切档，由原版本核对和`commit_start`拒绝旧令牌。先Starting再切档，原进程沿已接纳快照运行，停止仍走取消／stop，不伪称撤回已有副作用。
 

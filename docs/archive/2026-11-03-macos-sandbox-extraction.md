@@ -6,7 +6,7 @@
 
 Mac应用通过独立`restricted-execution-seatbelt` crate调用系统`/usr/bin/sandbox-exec`，模型命令由固定`/bin/sh -c`以独立argv执行。新建、恢复及子方沿现有Session装配接入，复用Worker/Exclusive、History、命令身份、增量输出和poll/stop。Windows保持现有MXC后端及`MxcExecutionAdapter`兼容名，新增平台中立`ExecutionAdapter`；Linux不注册命令后端。
 
-沿用Windows提取的方法而非历史目录：先固定来源/依赖及行为，独立模块与真实夹具通过后接CBA，并分别核对模块、应用、安装和来源材料。历史方法见[Windows任务书](../../crates/restricted-execution-mxc/docs/codex-mxc-extraction-task.md)、[来源清单](../../crates/restricted-execution-mxc/docs/SOURCES.md)、[忠实度复核](../../crates/restricted-execution-mxc/docs/extraction-fidelity-review.md)。新模块直接放在现有CBA workspace，不重建已经退役的并列工程。
+沿用Windows提取的方法而非历史目录：先固定来源/依赖及行为，独立模块与真实夹具通过后接CBA，并分别核对模块、应用、安装和来源材料。历史方法见[Windows任务书](mxc/codex-mxc-extraction-task.md)、[来源清单](../../crates/restricted-execution-mxc/docs/SOURCES.md)、[忠实度复核](mxc/extraction-fidelity-review.md)。新模块直接放在现有CBA workspace，不重建已经退役的并列工程。
 
 固定Codex来源`013972416711fafcc05fee618d42d22d1a4e3c7c`；本轮开始CBA仓库HEAD为`278016c373502bff173fc31d6c390baeb2b2b1c6`。具体原文件Git blob哈希、提取/替换/未迁入分支见[Mac SOURCES](../../crates/restricted-execution-seatbelt/SOURCES.md)。四份SBPL原资产保持原字节；权限/路径/进程类型解耦后无Codex路径、CLI或MXC运行依赖。源码提取、改写与新本地输出管理明确区分。
 

@@ -53,17 +53,17 @@
 
 代理检查：系统代理支持HTTP/HTTPS分别指定；显式环境代理配置优先，`NO_PROXY`和系统绕过各按来源生效，本地服务仍直连。不需要填写或硬编码本机代理端口。浏览器未打开时，先看授权准备的HTTP状态提示；可显式运行`cargo run --offline --example siwc_discovery_check`，只访问公开授权服务资料，不读取账号凭据、不登录或调用模型。HTTP200/JSON只证明授权准备网络通，不代替登录和共享额度权限验收。失败登录不再显示随机空连接。
 
-流式收尾人工检查：使用`clew --repo <仓库路径>`重启，先短问题，再只读工具问题和继续追问。检查结束包后的回答、工具执行与重启恢复；自动化证据见[模型协议能力](../capabilities/model-protocols.md)，故障定位使用[统一日志入口](LOGGING.md)，不再查找历史临时文件model-diagnostics.jsonl。实际线上成功仍由操作者确认。
+流式收尾人工检查：使用`clew --repo <仓库路径>`重启，先短问题，再只读工具问题和继续追问。检查结束包后的回答、工具执行与重启恢复；自动化证据见[模型协议能力](../../capabilities/model-protocols.md)，故障定位使用[统一日志入口](LOGGING.md)，不再查找历史临时文件model-diagnostics.jsonl。实际线上成功仍由操作者确认。
 
 ## OpenAI普通API接入
 
 1. 在`/configure`搜索OpenAI，选择`OpenAI API SDK`，填普通OpenAI API key并保存。它使用API额度，不登录ChatGPT或使用订阅额度；密钥按已有系统凭据机制保护，旧key不回填。
 2. 保存后后台读取实际`/models`，再用`/models`选择本账号提供的文本函数工具模型。新profile默认Responses/ServiceDefault；精确模型可使用已核对官网资料，其余ID显示未确认。已知不适用成员保留在目录，未创建工作profile；F5可刷新，既有预算、默认和当前模型不变。
-3. 选择模型后要求读取fixture的`main.rs`并带行号回答，检查工具结果、对话持久化以及退出后恢复继续问答。已有会话可按跨模型历史投影规则续接；具体检查见本文“跨模型续接专项验收”，不得丢弃原历史或伪造原生状态。真实调用会使用API额度，由操作者之后自行选择模型与调用范围；该接入已有离线替身验证，真实 API 验证范围见[模型能力](../capabilities/model-services.md)。
+3. 选择模型后要求读取fixture的`main.rs`并带行号回答，检查工具结果、对话持久化以及退出后恢复继续问答。已有会话可按跨模型历史投影规则续接；具体检查见本文“跨模型续接专项验收”，不得丢弃原历史或伪造原生状态。真实调用会使用API额度，由操作者之后自行选择模型与调用范围；该接入已有离线替身验证，真实 API 验证范围见[模型能力](../../capabilities/model-services.md)。
 
-普通OpenAI API支持Responses原生思考；服务默认省略effort，显式档位按实际目录或已核对资料选择，关闭发送none。精确GPT-4.1无思考模型不发送该参数，未知ID不保证接受none。服务器拒绝或返回未支持状态时明确失败，不切换协议或静默改策略。初始输出 8192 是客户端预算。适配实现、官方依据与离线覆盖见[模型协议能力](../capabilities/model-protocols.md)，不以固定接入名称中的 SDK 推断官方 Rust SDK 支持。
+普通OpenAI API支持Responses原生思考；服务默认省略effort，显式档位按实际目录或已核对资料选择，关闭发送none。精确GPT-4.1无思考模型不发送该参数，未知ID不保证接受none。服务器拒绝或返回未支持状态时明确失败，不切换协议或静默改策略。初始输出 8192 是客户端预算。适配实现、官方依据与离线覆盖见[模型协议能力](../../capabilities/model-protocols.md)，不以固定接入名称中的 SDK 推断官方 Rust SDK 支持。
 
-OpenAI 的无凭据离线验证与覆盖边界见[模型协议能力](../capabilities/model-protocols.md)；人工操作验证只记录本次实际执行的模型和路径。
+OpenAI 的无凭据离线验证与覆盖边界见[模型协议能力](../../capabilities/model-protocols.md)；人工操作验证只记录本次实际执行的模型和路径。
 
 ## 跨重启记忆检查
 
@@ -167,7 +167,7 @@ $manualConfig = (Resolve-Path tmp/manual-model-test/config.json).Path
 
 先检查同一Thread的SIWC/GPT→DeepSeek Chat→SIWC/GPT，再覆盖Custom与固定SDK：旧用户/助手内容、过程文字、可读思考及工具结果应继续可用；切换不执行旧工具、不新增摘要、不改写原始记录。切回兼容账号/端点/模型可复用旧原生状态；关闭并重启后目标请求应等价。不同scope、重复供应商调用编号、混合原生/普通批次需分别覆盖。
 
-跨协议续接的自动化入口、既有通过证据和真实端点限制见[模型协议能力](../capabilities/model-protocols.md)；后续执行范围仍由[STATUS](../STATUS.md)决定。
+跨协议续接的自动化入口、既有通过证据和真实端点限制见[模型协议能力](../../capabilities/model-protocols.md)；后续执行范围仍由[STATUS](../STATUS.md)决定。
 
 真实端点专项核对DeepSeek缺失思考时的请求空字段、异源可读思考的接受情况，以及SIWC混合原生/可移植工具历史；HTTP失败应保留所选模型并报告该请求失败，不自动改为其他服务。容量阈值触发压缩时，含原生历史使用明确new_context checkpoint，旧日志保留密文；纯Chat历史保持旧checkpoint语义。人工测试不要把正文、思考或凭据加入诊断输出。
 

@@ -4,7 +4,7 @@
 
 以 Codex 的会话任务划分为参照，先完成 CBA 当前执行结构的调整，再添加独立手动压缩任务。结构交付需要保持已有普通对话、自动压缩、输入、取消、协作和恢复行为；功能交付才新增用户主动请求模型压缩的入口。
 
-用户已确定上述方向与先后顺序，并要求按工作节奏启动。本文件维护实施路径；当前阶段、启动范围及验证状态只看 [STATUS](../../STATUS.md)。通用节奏见 [WORKFLOW](../../../../WORKFLOW.md)：范围内连续推进，每两个切片集中轻量复核，必要验证随片进行。
+用户已确定上述方向与先后顺序，并要求按工作节奏启动。本文件维护实施路径；当前阶段、启动范围及验证状态只看 [STATUS](../../STATUS.md)。通用节奏见 [WORKFLOW](https://github.com/xczl-785/Clew/blob/228b146a382f9a68cb3b2ac57eeac2266e95a046/WORKFLOW.md)：范围内连续推进，每两个切片集中轻量复核，必要验证随片进行。
 
 现行规则仍由 [Turn 控制](../../contracts/TURN_CONTROL_CONTRACT.md)、[持久恢复](../../contracts/PERSISTENCE_CONTRACT.md)、[协作](../../contracts/SUBAGENT_CONTRACT.md)、[架构](../../architecture/ARCHITECTURE.md)拥有。实施时随实际落地更新相应所有者，不提前把计划写成现行能力。
 
