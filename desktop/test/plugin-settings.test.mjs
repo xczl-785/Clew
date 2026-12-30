@@ -558,3 +558,22 @@ test("schema skip diagnostics retain only bounded tool name, category and JSON p
     }),
   );
 });
+
+test("cleanup retry sends its own action and preserves the installed plugin", async () => {
+  const { routes, calls } = setup();
+  const result = await routes.pluginsWrite(
+    undefined,
+    revision,
+    item.id,
+    "retry_cleanup",
+  );
+  assert.deepEqual(calls, [
+    {
+      op: "pluginsWrite",
+      version: revision,
+      pluginId: item.id,
+      action: "retry_cleanup",
+    },
+  ]);
+  assert.equal(result.items[0].installed, true);
+});

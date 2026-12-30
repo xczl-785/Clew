@@ -26,11 +26,14 @@ use std::{
 
 pub(crate) mod catalog;
 mod external;
+#[cfg(test)]
+mod m4_tests;
 mod portable;
 pub(crate) use external::{
     AuthAction as ExternalAuthAction, authority as external_mcp_authority,
     edit_auth as external_edit_auth, install as external_install, preview as external_preview,
-    probe as external_probe, registry as external_registry, set_tools as external_set_tools,
+    probe as external_probe, probe_candidate as external_probe_candidate,
+    registry as external_registry, set_tools as external_set_tools,
     update_status as external_update_status,
 };
 pub(crate) use portable::{
@@ -46,6 +49,7 @@ pub(crate) enum Action {
     Enable,
     Disable,
     Uninstall,
+    RetryCleanup,
     CredentialSave,
     CredentialClear,
     SetOptions,
@@ -512,7 +516,39 @@ fn lifecycle_lock(root: &LocalDataRoot) -> Result<File, &'static str> {
     file.try_lock().map_err(|_| "busy")?;
     Ok(file)
 }
-fn install_package(plugin: &Builtin, root: &LocalDataRoot) -> Result<bool, &'static str> {
+// Only an already owned, broken snapshot may be replaced in place. New
+// versions have distinct directories and switch through the configuration.
+fn publish_package(
+    stage: tempfile::TempDir,
+    target: &Path,
+    repair: bool,
+) -> Result<(), &'static str> {
+    if !repair || !target.try_exists().map_err(|_| "plugin_write_failed")? {
+        return fs::rename(stage.path(), target).map_err(|_| "plugin_write_failed");
+    }
+    if !direct_dir(target) {
+        return Err("protected_path");
+    }
+    let backup = tempfile::Builder::new()
+        .prefix(".repair-")
+        .tempdir_in(target.parent().ok_or("protected_path")?)
+        .map_err(|_| "plugin_write_failed")?;
+    let original = backup.path().join("previous");
+    fs::rename(target, &original).map_err(|_| "plugin_write_failed")?;
+    if fs::rename(stage.path(), target).is_err() {
+        if fs::rename(&original, target).is_err() {
+            let _ = backup.keep();
+        }
+        return Err("plugin_write_failed");
+    }
+    Ok(())
+}
+
+fn install_package(
+    plugin: &Builtin,
+    root: &LocalDataRoot,
+    repair: bool,
+) -> Result<bool, &'static str> {
     if !plugin.valid_package() {
         return Err("plugin_mcp_package_invalid");
     }
@@ -522,7 +558,9 @@ fn install_package(plugin: &Builtin, root: &LocalDataRoot) -> Result<bool, &'sta
         if plugin.skill_present(root) && plugin.mcp_present(root) {
             return Ok(false);
         }
-        return Err("plugin_directory_exists");
+        if !repair {
+            return Err("plugin_directory_exists");
+        }
     }
     let parent = target.parent().ok_or("protected_path")?;
     let stage = tempfile::Builder::new()
@@ -533,9 +571,12 @@ fn install_package(plugin: &Builtin, root: &LocalDataRoot) -> Result<bool, &'sta
         let file = stage.path().join(name);
         fs::create_dir_all(file.parent().ok_or("protected_path")?)
             .map_err(|_| "plugin_write_failed")?;
-        fs::write(file, data).map_err(|_| "plugin_write_failed")?;
+        fs::write(&file, data).map_err(|_| "plugin_write_failed")?;
+        if fs::read(&file).map_err(|_| "plugin_write_failed")? != data.as_bytes() {
+            return Err("plugin_write_failed");
+        }
     }
-    fs::rename(stage.path(), target).map_err(|_| "plugin_write_failed")?;
+    publish_package(stage, &target, repair)?;
     Ok(true)
 }
 fn remove_package(plugin: &Builtin, root: &LocalDataRoot) -> Result<(), &'static str> {
@@ -588,7 +629,7 @@ impl PluginCredentials for McpAuthVault {
         })
     }
     fn clear_google(&self) -> Result<(), &'static str> {
-        self.commit_google(None, || Ok(()))
+        self.purge_removed_google()
     }
 
     fn create_device(&self, grant: &github_device::Tokens) -> Result<String, &'static str> {
@@ -810,6 +851,11 @@ fn edit_with(
     match action {
         Action::Install => {
             if installed {
+                install_package(plugin, root, true)?;
+                if owned_mcp(old, plugin).is_some_and(|row| !valid_projection(old, plugin, row)) {
+                    project(&mut next, plugin, None);
+                    return view(&save(store, &base, &next)?, root, None, vault);
+                }
                 return view(&base, root, None, vault);
             }
             if old
@@ -820,7 +866,7 @@ fn edit_with(
             {
                 return Err("plugin_cleanup_pending");
             }
-            created_files = install_package(plugin, root)?;
+            created_files = install_package(plugin, root, false)?;
             next.plugins.installed.insert(
                 id.into(),
                 PluginInstall {
@@ -845,6 +891,9 @@ fn edit_with(
                 wanted.options = updated;
             } else {
                 wanted.enabled = matches!(action, Action::Enable);
+                if wanted.enabled {
+                    install_package(plugin, root, true)?;
+                }
             }
             project(&mut next, plugin, None);
         }
@@ -899,6 +948,7 @@ fn edit_with(
                 .disabled
                 .retain(|path| !path.starts_with(plugin.directory(root)));
         }
+        Action::RetryCleanup => return settle_builtin(store, root, base, plugin, vault),
         Action::OAuthDisconnect => return Err("invalid_plugin_edit"),
     }
     let saved = match save(store, &base, &next) {
@@ -927,6 +977,17 @@ fn edit_with(
             return Err(error);
         }
     };
+    settle_builtin(store, root, saved, plugin, vault)
+}
+
+fn settle_builtin(
+    store: &ConfigStore,
+    root: &LocalDataRoot,
+    saved: ConfigSnapshot,
+    plugin: &Builtin,
+    vault: &impl PluginCredentials,
+) -> Reply {
+    let id = plugin.id;
     let mut settled = document(&saved)?.clone();
     if let Some(pending) = settled.plugins.cleanup.get_mut(id) {
         let before = (
@@ -940,11 +1001,10 @@ fn edit_with(
         if pending.retire_oauth && vault.purge_oauth(plugin).is_ok() {
             pending.retire_oauth = false;
         }
-        if pending.remove_package && plugin.auth == AuthKind::GoogleWorkspace {
-            vault.clear_google()?;
-        }
         if pending.remove_package
+            && !settled.plugins.installed.contains_key(id)
             && pending.retired_bearers.is_empty()
+            && (plugin.auth != AuthKind::GoogleWorkspace || vault.clear_google().is_ok())
             && !pending.retire_oauth
             && remove_package(plugin, root).is_ok()
         {
@@ -1513,6 +1573,47 @@ mod tests {
             "not_installed"
         );
         assert!(vault.read(reference).unwrap().is_none());
+    }
+
+    #[test]
+    fn repair_preserves_builtin_choices_and_accepts_both_line_endings() {
+        let f = Fixture::new();
+        f.run(Action::Install, None);
+        f.run(Action::CredentialSave, Some("ctx7sk-fixture"));
+        let plugin = context7();
+        let file = plugin.directory(&f.root).join("mcp.json");
+        let text = fs::read_to_string(&file).unwrap().replace("\r\n", "\n");
+        for body in [text.clone(), text.replace('\n', "\r\n")] {
+            fs::write(&file, body).unwrap();
+            assert!(plugin.mcp_present(&f.root));
+        }
+        let before = f.version();
+        fs::write(&file, "damaged").unwrap();
+        fs::write(plugin.skill_root(&f.root).join("SKILL.md"), "stale").unwrap();
+        let repaired = f.run(Action::Install, None);
+        assert_eq!(f.version(), before);
+        assert!(plugin.skill_present(&f.root) && plugin.mcp_present(&f.root));
+        assert_eq!(item(&repaired, ID)["hasCredential"], true);
+        f.run(Action::Disable, None);
+        fs::remove_file(&file).unwrap();
+        f.run(Action::Enable, None);
+        assert!(plugin.mcp_present(&f.root));
+    }
+
+    #[test]
+    fn retry_cleanup_retains_replacement_credential_and_installation() {
+        let f = Fixture::new();
+        f.run(Action::Install, None);
+        f.run(Action::CredentialSave, Some("ctx7sk-original"));
+        f.vault.failed_purge.set(true);
+        let replaced = f.run(Action::CredentialSave, Some("ctx7sk-new"));
+        assert_eq!(item(&replaced, ID)["cleanupPending"], true);
+        f.vault.failed_purge.set(false);
+        let cleaned = f.run(Action::RetryCleanup, None);
+        assert_eq!(item(&cleaned, ID)["installed"], true);
+        assert_eq!(item(&cleaned, ID)["hasCredential"], true);
+        assert_eq!(item(&cleaned, ID)["cleanupPending"], false);
+        assert_eq!(f.vault.records.borrow().len(), 1);
     }
 
     #[test]

@@ -567,7 +567,10 @@ fn direct_file(path: &Path, max_bytes: u64) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() <= max_bytes) && is_direct(path)
 }
 fn matches_file(path: &Path, expected: &str) -> bool {
-    direct_file(path, 64 * 1024) && fs::read_to_string(path).is_ok_and(|data| data == expected)
+    direct_file(path, 64 * 1024)
+        && fs::read_to_string(path).is_ok_and(|data| {
+            data == expected || data.replace("\r\n", "\n") == expected.replace("\r\n", "\n")
+        })
 }
 pub fn skill_identity(path: &Path) -> Option<(&'static Builtin, &Path)> {
     let builtin = by_id(path.ancestors().nth(2)?.file_name()?.to_str()?)?;

@@ -82,6 +82,11 @@ fn transferable(doc: &ConfigFile) -> Result<PortableFile, &'static str> {
 }
 
 fn compatible(old: &ExternalInstall, incoming: &PortableSource) -> bool {
+    // Offline import cannot validate a different package. Leave a local
+    // installation active until the replacement is reviewed and staged.
+    if old.materialized && old.digest != incoming.digest() {
+        return false;
+    }
     match (&old.origin, incoming) {
         (
             ExternalOrigin::Github {
@@ -692,7 +697,8 @@ pub(crate) fn apply(
                     options,
                 } => {
                     let builtin = plugins::by_id(&id).expect("portable validated builtin");
-                    if install_package(builtin, root)? {
+                    let installed = original.plugins.installed.contains_key(&id);
+                    if install_package(builtin, root, installed)? && !installed {
                         created.push(builtin);
                     }
                     project_builtin(&mut next, builtin, enabled, options);

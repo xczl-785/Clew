@@ -221,7 +221,13 @@ function ActionResult({
   );
 }
 
-const lifecycleActions = ["install", "enable", "disable", "uninstall"] as const;
+const lifecycleActions = [
+  "install",
+  "enable",
+  "disable",
+  "uninstall",
+  "retry_cleanup",
+] as const;
 const credentialActions = ["credential_save", "credential_clear"] as const;
 const authorizeActions = [
   "authorize",
@@ -563,7 +569,29 @@ function PluginDetails({
             )}
           </Button>
         )}
-        {(plugin.installed || plugin.cleanupPending) && (
+        {plugin.installed &&
+          (plugin.skillStatus === "error" ||
+            plugin.diagnostic === "plugin_mcp_package_invalid") && (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={pending}
+              onClick={() => void action("install")}
+            >
+              {st("修复插件包")}
+            </Button>
+          )}
+        {plugin.cleanupPending && (
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={pending}
+            onClick={() => void action("retry_cleanup")}
+          >
+            {st("重试清理")}
+          </Button>
+        )}
+        {plugin.installed && (
           <Button
             type="button"
             variant="danger"
@@ -571,7 +599,7 @@ function PluginDetails({
             onClick={() => setConfirmUninstall(true)}
             disabled={pending || confirmUninstall}
           >
-            {st(plugin.cleanupPending ? "重试清理" : "卸载插件")}
+            {st("卸载插件")}
           </Button>
         )}
       </div>
@@ -689,17 +717,19 @@ function PluginDetails({
                 </Button>
               ) : (
                 <>
-                  {githubLogin && !oauthUnavailable && (!githubConnected || expired) && (
-                    <Button
-                      variant="primary"
-                      className="cba-settings-primary justify-self-start aria-busy:cursor-progress"
-                      type="button"
-                      disabled={!plugin.enabled || pending || editingKey}
-                      onClick={() => authorize()}
-                    >
-                      {st(expired ? "重新连接" : "登录 GitHub")}
-                    </Button>
-                  )}
+                  {githubLogin &&
+                    !oauthUnavailable &&
+                    (!githubConnected || expired) && (
+                      <Button
+                        variant="primary"
+                        className="cba-settings-primary justify-self-start aria-busy:cursor-progress"
+                        type="button"
+                        disabled={!plugin.enabled || pending || editingKey}
+                        onClick={() => authorize()}
+                      >
+                        {st(expired ? "重新连接" : "登录 GitHub")}
+                      </Button>
+                    )}
                   {plugin.hasCredential && !oauthUnavailable && (
                     <Button
                       type="button"
@@ -973,7 +1003,7 @@ function PluginDetails({
         {(plugin.cleanupPending ||
           plugin.diagnostic === "plugin_cleanup_pending") && (
           <p className="cba-settings-footnote">
-            {st("清理未完成，可重新执行卸载。")}
+            {st("旧资源清理未完成，请重试清理。")}
           </p>
         )}
         {plugin.enabled &&
@@ -1061,7 +1091,9 @@ function PluginDetails({
         {!confirmUninstall && (
           <ActionResult
             result={outcome}
-            actions={guided ? ["enable", "disable"] : lifecycleActions}
+            actions={
+              guided ? ["enable", "disable", "retry_cleanup"] : lifecycleActions
+            }
           />
         )}
         {(plugin.cleanupPending || guided) &&
@@ -1514,6 +1546,12 @@ export function ExtensionSettings({
             );
             return;
           case "unchanged":
+            setUpdateNotices((previous) => {
+              if (previous?.version !== state.version) return previous;
+              const ids = new Set(previous.ids);
+              ids.delete(current.id);
+              return { ...previous, ids };
+            });
             setMessage(st("跟踪版本与已安装的插件内容相同。"));
             return;
           case "changed":
@@ -1525,16 +1563,36 @@ export function ExtensionSettings({
   }
 
   function restorePlugin() {
-    const origin = plugin?.external?.source;
-    if (!origin) return;
+    const expected = plugin?.external;
+    const origin = expected?.source;
+    if (!origin || !state) return;
     setWorkflow("install");
     setExternalPreview(undefined);
-    if (origin.kind === "local") inspect("local");
-    else
-      inspect(
-        "github",
-        origin.repository.replace(/\/$/, "") + "/tree/" + origin.commit,
-      );
+    void runExternal(
+      () =>
+        origin.kind === "local"
+          ? api.pluginsExternalPreview(undefined, state.version, "local")
+          : api.pluginsExternalPreview(
+              undefined,
+              state.version,
+              "github",
+              origin.repository,
+              origin.commit,
+              origin.subdirectory,
+            ),
+      (result) => {
+        if (!result) return;
+        if (
+          result.kind !== "package" ||
+          result.package.id !== expected.id ||
+          result.package.digest !== expected.digest
+        ) {
+          setError(st("跟踪版本的插件标识、来源或内容校验不匹配，无法更新。"));
+          return;
+        }
+        setExternalPreview(result);
+      },
+    );
   }
 
   async function change(
@@ -1595,9 +1653,18 @@ export function ExtensionSettings({
             : await api.pluginsWrite(undefined, state.version, item.id, kind);
       setState(next);
       const result = next.items.find((e) => e.id === item.id);
-      if (kind === "uninstall" && result?.cleanupPending) {
-        feedback("failure", st("清理未完成，可重新执行卸载。"));
+      if (
+        (kind === "uninstall" || kind === "retry_cleanup") &&
+        result?.cleanupPending
+      ) {
+        feedback("failure", st("旧资源清理未完成，请重试清理。"));
         return false;
+      }
+      if (kind === "retry_cleanup" && !result?.installed) {
+        busy.current = false;
+        closeDetail();
+        setMessage(st("旧资源已清理。"));
+        return true;
       }
       if (kind === "uninstall" && selected.current === item.id) {
         busy.current = false;
@@ -1614,7 +1681,8 @@ export function ExtensionSettings({
           "success",
           st(
             {
-              install: "插件已安装并启用。",
+              install: item.installed ? "插件包已修复。" : "插件已安装并启用。",
+              retry_cleanup: "旧资源已清理。",
               enable: "插件已启用。",
               disable: "插件已停用。保存的凭证已保留。",
 
@@ -1877,13 +1945,18 @@ export function ExtensionSettings({
                     const actual = next.items.find((item) => item.id === id);
                     if (
                       !actual?.installed ||
-                      actual.cleanupPending ||
                       !actual.external?.packageReady ||
                       actual.external.digest !== externalPreview.package.digest
                     ) {
                       setError(st("更新尚未完成，请检查插件状态。"));
                     } else {
-                      setMessage(st("插件已更新。"));
+                      setMessage(
+                        st(
+                          actual.cleanupPending
+                            ? "插件已更新，旧资源待清理。"
+                            : "插件已更新。",
+                        ),
+                      );
                     }
                     return;
                   }

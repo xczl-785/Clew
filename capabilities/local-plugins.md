@@ -103,8 +103,13 @@ platforms supported in [MCP-006](mcp-client.md#mcp-006-http-oauth-显式授权).
 - Disable unmounts the Skill and the service at their existing safe refresh
   boundaries; retained options and credentials are available when re-enabled.
   Removing write options denies stale tools from earlier runtime catalogs.
+- Built-in repair restores the bundled package as a unit. Installation on an
+  already installed plugin and re-enabling it repair missing or damaged files
+  without resetting options or accounts. LF and CRLF are equivalent for bundled
+  text files. A conflicting unmanaged directory is not replaced.
 - Uninstall removes the plugin's managed row, package and protected credentials.
-  A failed cleanup is shown against only that plugin and can be retried. A manual
+  Retry cleanup only processes that plugin's retired resources, even if a new
+  credential or version is already active. Uninstall remains a separate action. A manual
   server with the same ID is not overwritten or removed.
 
 ## Google Workspace guided setup
@@ -204,9 +209,20 @@ launch, configuration reads, or history browsing. Offline, rate-limited, or
 private checks without a ready grant are silent; the passive check does not
 rotate OAuth credentials. An **Update available** badge opens the manual
 review. **Check for updates** resolves the tracked ref and compares digest;
-a new commit alone does not prove different package content. The existing
-manual replacement confirmation, service re-review, and next-session effect
-remain unchanged. There is no automatic package replacement, clone hook,
+a new commit alone does not prove different package content. Packages sharing
+a repository and tracked ref share one head lookup per batch. A manual review
+that finds identical content dismisses the current update badge.
+
+An approved replacement is staged and read back before switching the saved
+revision and its service definitions together. Failed staging or a conflicting
+configuration write leaves the old revision active. After the switch Clew
+retires the previous credentials, package and revision-specific npm/uv caches.
+Cleanup failure does not roll back the new version. Matching disabled Skills
+stay disabled. Tool choices are retained as intent and require a fresh grant.
+Changing a local runner also requires a fresh launch review and tool grant.
+Toggling the plugin or changing another service cannot approve the new runner.
+
+There is no automatic package replacement, clone hook,
 dependency installation command, or registry-driven trust.
 
 ### Catalog marketplace
@@ -319,8 +335,11 @@ shows a restore action rather than claiming that no MCP services or Skills
 were declared. Imported external tool selections are intent only: a list of
 exclusions does not grant discover-all on a receiving machine or widen an
 existing local grant without discovery and confirmation. For a local package, select the copied directory with the matching
-digest; for a GitHub package, restore the locked commit explicitly. Import
-itself never contacts the network. No account, cloud synchronization or
+digest. GitHub recovery uses the saved repository, commit and subdirectory,
+and keeps the tracked ref. A damaged managed snapshot can be repaired using
+the same verified bytes without resetting existing grants. Importing another
+digest over an installed package reports a conflict so the user can review
+and install the actual replacement first. Import itself never contacts the network. No account, cloud synchronization or
 background updates are required.
 
 ## Ownership and storage

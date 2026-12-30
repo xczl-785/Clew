@@ -795,6 +795,36 @@ async fn external_stdio_requires_project_and_exact_granted_launch() {
             .servers
             .contains_key("m4_reader")
     );
+    save(&f.store, &f.snap(), &doc).unwrap();
+    for action in [Action::Disable, Action::Enable] {
+        edit(
+            &f.store,
+            &f.root,
+            &f.version(),
+            "m4-fixture",
+            action,
+            None,
+            None,
+        )
+        .unwrap();
+    }
+    assert!(
+        !effective_mcp(&f.config(), Some(&f.root))
+            .servers
+            .contains_key("m4_reader")
+    );
+    assert!(external::probe_candidate(&f.config(), &f.root, "m4-fixture", "m4_reader").is_some());
+    external::set_probed_tools(
+        &f.store,
+        &f.root,
+        &f.version(),
+        "m4-fixture",
+        "m4_reader",
+        vec!["read".into()],
+        Some(&proof),
+    )
+    .unwrap();
+    assert!(effective_mcp(&f.config(), Some(&f.root)).servers["m4_reader"].enabled);
 }
 
 #[tokio::test]
@@ -907,6 +937,12 @@ async fn github_check_resolves_only_inspected_installed_ids_and_does_not_write_s
             subdirectory: None,
         };
     save(&f.store, &snap, &doc).unwrap();
+    let different = json!({"format":"clew-plugin-desired-state","formatVersion":1,"plugins":[
+        {"kind":"external","id":"m4-fixture","enabled":true,"source":{"kind":"github",
+        "repository":"https://github.com/lab/fixture","commit":"b".repeat(40),"digest":"c".repeat(64)},"tools":[]}
+    ]}).to_string();
+    let plan = portable_preview(&f.store, &f.root, &f.version(), &different).unwrap();
+    assert_eq!(plan["changes"][0]["kind"], "conflict");
     let version = f.version();
     let before = std::fs::read(f.store.path()).unwrap();
     let ids = [
@@ -1238,4 +1274,113 @@ for line in sys.stdin:
         repo.join(".venv").to_str().unwrap()
     );
     assert!(repo.join("uv.lock").is_file());
+}
+
+#[tokio::test]
+async fn update_keeps_old_package_until_publish_and_resets_permission_after_switch() {
+    let f = Fixture::new();
+    f.install(&f.preview(&f.version()).await.unwrap())
+        .await
+        .unwrap();
+    let id = "m4-fixture";
+    let server = "m4_reader";
+    let before = f.config();
+    let old = &before.plugins.external[id];
+    let original = plugins::external_directory(&f.root, id, &old.digest);
+    let cache = f
+        .root
+        .path()
+        .join("runner-cache/npm")
+        .join(id)
+        .join(&old.digest);
+    fs::create_dir_all(&cache).unwrap();
+    let mut muted = f.config();
+    let skill_path = "skills/m4-docs/SKILL.md";
+    muted.skills.disabled.push(original.join(skill_path));
+    save(&f.store, &f.snap(), &muted).unwrap();
+    f.skill("Updated fixture");
+    let update = f.preview(&f.version()).await.unwrap();
+    let digest = update["package"]["digest"].as_str().unwrap();
+    let candidate = plugins::external_directory(&f.root, id, digest);
+    fs::create_dir(&candidate).unwrap();
+    fs::write(candidate.join("unknown"), "not owned").unwrap();
+    assert_eq!(f.install(&update).await, Err("plugin_directory_exists"));
+    assert!(candidate.join("unknown").exists());
+    assert!(original.exists());
+    assert_eq!(f.config().plugins.external[id], *old);
+    assert!(effective_mcp(&f.config(), Some(&f.root)).servers[server].enabled);
+
+    fs::remove_dir_all(candidate).unwrap();
+    external_edit_auth(
+        &f.store,
+        &f.root,
+        &f.version(),
+        id,
+        server,
+        ExternalAuthAction::OAuthPrepare,
+        None,
+    )
+    .unwrap();
+    f.install(&f.preview(&f.version()).await.unwrap())
+        .await
+        .unwrap();
+    let after = f.config();
+    assert_eq!(after.plugins.external[id].digest, digest);
+    assert!(after.plugins.external[id].package(&f.root, id).is_some());
+    assert!(!after.mcp.servers[server].enabled);
+    assert!(matches!(
+        after.mcp.servers[server].transport,
+        McpTransport::StreamableHttp
+    ));
+    assert!(!after.plugins.cleanup.contains_key(id));
+    assert!(!original.exists());
+    assert!(!cache.exists());
+    assert!(
+        after
+            .skills
+            .disabled
+            .contains(&plugins::external_directory(&f.root, id, digest).join(skill_path))
+    );
+}
+
+#[tokio::test]
+async fn exact_repair_and_retired_cleanup_keep_active_snapshot() {
+    let f = Fixture::new();
+    f.install(&f.preview(&f.version()).await.unwrap())
+        .await
+        .unwrap();
+    let id = "m4-fixture";
+    let old = f.config().plugins.external[id].clone();
+    let active = plugins::external_directory(&f.root, id, &old.digest);
+    fs::write(active.join("plugin.json"), "damaged").unwrap();
+    assert!(old.package(&f.root, id).is_none());
+    f.install(&f.preview(&f.version()).await.unwrap())
+        .await
+        .unwrap();
+    assert!(old.package(&f.root, id).is_some());
+    let base = f.snap();
+    let mut next = document(&base).unwrap().clone();
+    let retired = "b".repeat(64);
+    let stale = plugins::external_directory(&f.root, id, &retired);
+    fs::create_dir(&stale).unwrap();
+    next.plugins
+        .cleanup
+        .entry(id.into())
+        .or_default()
+        .external_digests
+        .push(retired);
+    save(&f.store, &base, &next).unwrap();
+    edit(
+        &f.store,
+        &f.root,
+        &f.version(),
+        id,
+        Action::RetryCleanup,
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(!stale.exists());
+    assert_eq!(f.config().plugins.external[id], old);
+    assert!(effective_mcp(&f.config(), Some(&f.root)).servers["m4_reader"].enabled);
 }

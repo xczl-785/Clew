@@ -1797,6 +1797,21 @@ export const settingsCatalog: Record<string, [string, string]> = {
   使用只读权限: ["Read-only access", "使用唯讀權限"],
   工具集: ["Toolsets", "工具集"],
   更换: ["Replace", "更換"],
+  修复插件包: ["Repair plugin package", "修復外掛程式套件"],
+  "插件包已修复。": ["Plugin package repaired.", "外掛程式套件已修復。"],
+  "旧资源已清理。": ["Old resources removed.", "舊資源已清理。"],
+  "旧资源清理未完成，请重试清理。": [
+    "Some old resources remain. Retry cleanup.",
+    "舊資源清理未完成，請重試清理。",
+  ],
+  "插件已更新，旧资源待清理。": [
+    "Plugin updated. Old resources need cleanup.",
+    "外掛程式已更新，舊資源待清理。",
+  ],
+  "本机插件包缺失或校验失败。请从原来源恢复这个版本。": [
+    "The local package is missing or invalid. Restore this version from its original source.",
+    "本機外掛程式套件缺失或驗證失敗。請從原來源還原此版本。",
+  ],
   重试清理: ["Retry cleanup", "重試清理"],
   "当前平台不支持 OAuth 登录": [
     "OAuth sign-in is not supported on this platform",

@@ -1146,7 +1146,14 @@ impl McpAuthVault {
         let store = ConfigStore::new(&self.config, None).map_err(|_| OAuthError::Storage)?;
         let snapshot = store.load_unobserved().map_err(|_| OAuthError::Storage)?;
         let doc = snapshot.document.map_err(|_| OAuthError::Storage)?;
-        if doc.mcp.servers.contains_key(id) {
+        // A version switch can already have projected the same plugin's
+        // replacement service. It cannot own this OAuth grant unless it uses OAuth.
+        if let Some(row) = doc.mcp.servers.get(id)
+            && !external.is_some_and(|(plugin, _)| {
+                matches!(&row.owner, McpOwner::ExternalPlugin(owner) if owner == plugin)
+                    && !matches!(row.transport, McpTransport::OAuthHttp(_))
+            })
+        {
             return Err(OAuthError::BindingChanged);
         }
         if let Some((plugin_id, endpoint)) = external

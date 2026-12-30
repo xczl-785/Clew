@@ -58,6 +58,16 @@ impl McpAuthVault {
         }
         .map_err(|_| STORAGE)
     }
+    // Called only after the uninstall CAS, with the plugin lifecycle lock
+    // still held. There is no account to restore if this cleanup fails.
+    pub(crate) fn purge_removed_google(&self) -> Result<(), &'static str> {
+        let _lock = self
+            .lock(ID, "google-grant")
+            .map_err(|_| STORAGE)?
+            .ok_or("busy")?;
+        self.store_google(None)
+    }
+
     pub(crate) fn commit_google<T>(
         &self,
         value: Option<&Account>,
@@ -159,4 +169,17 @@ impl McpAuthVault {
         self.selected_google(&grant.binding)?;
         Ok(grant.access)
     }
+}
+
+#[cfg(all(test, any(windows, target_os = "macos")))]
+#[test]
+fn google_post_uninstall_cleanup_does_not_need_to_decode_the_retired_record() {
+    let f = super::tests::Fixture::new();
+    f.vault
+        .storage
+        .put(&f.vault.google_key(), b"broken")
+        .unwrap();
+    assert!(f.vault.google_account().is_err());
+    f.vault.purge_removed_google().unwrap();
+    assert!(f.vault.google_account().unwrap().is_none());
 }

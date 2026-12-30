@@ -13,7 +13,8 @@ Context7、GitHub、Notion、Google Workspace 及外部插件管理已进入主�
 - **GitHub**：内置插件仅支持[设备登录](../capabilities/local-plugins.md#github-device-login)。旧会话验证过账号、私库、分支、提交、Issue #2 创建至关闭和历史 PR 读取，凭据来源未辨明。Windows 和 macOS 待实机核对申请设备码、弹窗确认、系统接手浏览器后的等待提示和取消，再复验私库、续期、PR 写入、注销、文件正文和超长预览。
 - **跨窗口续期**：按 [MCP-006](../capabilities/mcp-client.md#mcp-006-http-oauth-显式授权) 在 Windows 和 macOS 上用真实账号复验。断网导致续期请求无法发出时保留登录，恢复联网后从另一窗口调用。续期中取消请求、断开账号或换号，再核对两个入口均未使用旧凭据。
 - **大工具目录**：已覆盖公开上游 23 项快照、默认 12 项本地 HTTP 回放、桌面诊断和超限分页落盘、切片读取与会话关闭失效。仍需在 Windows 原生入口和真实供应商上复验 GitHub 仅选 Issues 时的账号查询、复杂目录、分页及模型调用。
-- **外部插件**：用 Windows 原生入口复验 GitHub 公开与私有源、令牌过期或失效。检查受管本地服务的授权、调用与进程退出，用测试仓库验证更新确认与授权重置。
+- **插件包管理**：在 Windows 和 macOS 的原生入口复验内置包修复、GitHub 公开与私有子目录恢复、更新失败保留旧版和更新后重新授权。检查本地运行器变化后需重新确认，重试清理旧资源不卸载当前版本。
+- **MCP 连接**：对照 [MCP-009](../capabilities/mcp-client.md#mcp-009-根会话在下一轮刷新)，在实际服务和 macOS 上复验服务端目录变化后，原调用保留结果，下一回合在同一连接更新工具。
 - **网络**：[内置服务的 TUN 兼容](../capabilities/local-plugins.md#proxies-and-connection-diagnostics)已用 Windows 隔离数据目录、关闭显式代理的 IPv4 Fake-IP 环境验证。GitHub 取得设备码，Notion 生成授权地址，两者均在打开浏览器前取消，Context7 连接成功。仍需复验真实账号授权、续期与工具调用、Google Workspace、IPv6 Fake-IP 及 macOS。Windows 裸代理地址、SOCKS、HTTP/Bearer MCP 与 OAuth 仍待 LC 原生网络体验，区分系统浏览器代理、宿主代理和 Shell 网络权限。
 
 ## 接手入口

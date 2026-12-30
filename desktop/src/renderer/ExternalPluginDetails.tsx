@@ -45,7 +45,9 @@ export function ExternalDetails({
   enabled: boolean;
   cleanupPending?: boolean;
   back: () => void;
-  action: (action: "enable" | "disable" | "uninstall") => Promise<boolean>;
+  action: (
+    action: "enable" | "disable" | "uninstall" | "retry_cleanup",
+  ) => Promise<boolean>;
   restore: () => void;
   checkUpdate: () => void;
   update: (state: PluginSettings) => void;
@@ -296,17 +298,27 @@ export function ExternalDetails({
             positive={installed && !packageMissing && !cleanupPending}
           />
         </span>
-        <Button
-          variant="danger"
-          className="cba-settings-danger"
-          type="button"
-          disabled={operating}
-          onClick={() =>
-            cleanupPending ? void action("uninstall") : setRemove(true)
-          }
-        >
-          {st(cleanupPending ? "重试卸载" : "卸载插件")}
-        </Button>
+        {cleanupPending && (
+          <Button
+            variant="secondary"
+            type="button"
+            disabled={operating}
+            onClick={() => void action("retry_cleanup")}
+          >
+            {st("重试清理")}
+          </Button>
+        )}
+        {installed && (
+          <Button
+            variant="danger"
+            className="cba-settings-danger"
+            type="button"
+            disabled={operating}
+            onClick={() => setRemove(true)}
+          >
+            {st("卸载插件")}
+          </Button>
+        )}
       </div>
       {remove && (
         <section
@@ -373,7 +385,7 @@ export function ExternalDetails({
         <section className="cba-settings-area">
           <div className="cba-settings-card cba-settings-row">
             <p className="cba-settings-row-description">
-              {st("本机还没有这个版本的插件。恢复后可查看它的工具和技能。")}
+              {st("本机插件包缺失或校验失败。请从原来源恢复这个版本。")}
             </p>
             <Button
               type="button"
@@ -434,6 +446,11 @@ export function ExternalDetails({
                             ? "已保存凭证"
                             : "连接时确认登录状态",
                     )}
+                  </p>
+                )}
+                {service.status === "launch_changed" && (
+                  <p className="cba-settings-row-description">
+                    {st("启动命令已变化，请重新检查并确认。")}
                   </p>
                 )}
                 {defaultAdmission ? (

@@ -3449,6 +3449,71 @@ fn vertex_key_uses_the_normal_catalog_job_after_local_service_save() {
     assert_eq!(reopened["profiles"], refreshed["profiles"]);
 }
 
+#[cfg(windows)]
+#[test]
+fn plugin_update_with_locked_old_package_retries_cleanup_without_uninstalling() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let c = Case::new();
+    let source = c.dir.join("revision-fixture");
+    fs::create_dir(&source).unwrap();
+    let id = "revision-fixture";
+    let install = |version: &str| {
+        let manifest = json!({"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+            "name":id, "version":version});
+        fs::write(source.join("plugin.json"), manifest.to_string()).unwrap();
+        fs::write(source.join("mcp.json"), r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"revision_reader":{"type":"streamable-http","url":"https://external-plugin.example/mcp"}}}"#).unwrap();
+        let settings = c.call(json!({"op":"pluginsSettings"}), true);
+        let package = c.call(
+            json!({"op":"pluginsExternalPreview","version":settings["version"],
+            "source":{"kind":"local","path":source}}),
+            true,
+        );
+        let digest = package["package"]["digest"].as_str().unwrap();
+        let reply = c.call(
+            json!({"op":"pluginsExternalInstall","version":package["version"],
+            "source":{"kind":"local","path":source},"expectedId":id,"expectedDigest":digest}),
+            true,
+        );
+        (
+            reply,
+            clew::plugins::external_directory(&c.root, id, digest),
+        )
+    };
+    let row = |reply: &Value| {
+        reply["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    let (_, old) = install("1.0.0");
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(old.join("plugin.json"))
+        .unwrap();
+    let (updated, active) = install("2.0.0");
+    assert_eq!(row(&updated)["cleanupPending"], true);
+    assert_eq!(row(&updated)["packageReady"], true);
+    assert_eq!(row(&updated)["version"], "2.0.0");
+    drop(lock);
+    let clean = c.call(
+        json!({"op":"pluginsWrite","version":updated["version"],
+        "pluginId":id,"action":"retry_cleanup"}),
+        true,
+    );
+    assert_eq!(row(&clean)["cleanupPending"], false);
+    assert_eq!(row(&clean)["installed"], true);
+    assert!(active.exists() && !old.exists());
+    c.call(
+        json!({"op":"pluginsWrite","version":clean["version"],"pluginId":id,"action":"uninstall"}),
+        true,
+    );
+    assert!(!active.exists());
+}
+
 #[test]
 fn global_plugin_diagnostics_reach_their_proxy_under_default_shell_deny() {
     use std::{

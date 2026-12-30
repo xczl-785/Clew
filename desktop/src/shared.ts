@@ -488,6 +488,7 @@ export type PluginAction =
   | "enable"
   | "disable"
   | "uninstall"
+  | "retry_cleanup"
   | "credential_save"
   | "credential_clear"
   | "set_options"

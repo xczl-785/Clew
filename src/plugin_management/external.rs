@@ -101,6 +101,7 @@ fn projected(
     wanted: &ExternalInstall,
     service: &DeclaredServer,
     transport: McpTransport,
+    saved_launch: Option<&clew::mcp::McpStdioConfig>,
 ) -> Option<McpServerConfig> {
     if !supports(service) {
         return None;
@@ -112,8 +113,14 @@ fn projected(
         || wanted.granted_denied_tools.contains_key(&service.id);
     let transport = if let Some(config) = &service.stdio {
         let config = if approved {
-            clew::mcp::resolve_managed_stdio(config, &external_directory(root, id, &wanted.digest))
-                .ok()?
+            match saved_launch {
+                Some(previous) => previous.clone(),
+                None => clew::mcp::resolve_managed_stdio(
+                    config,
+                    &external_directory(root, id, &wanted.digest),
+                )
+                .ok()?,
+            }
         } else {
             config.clone()
         };
@@ -175,10 +182,40 @@ fn authority_for<'a>(
         wanted,
         declaration,
         row.transport.clone(),
+        None,
     )
     .as_ref()
         == Some(row))
     .then_some(row)
+}
+
+// A changed runner must not inherit runtime authority. A user-confirmed
+// probe can still resolve it from the verified package and grant it anew.
+pub(crate) fn probe_candidate(
+    doc: &ConfigFile,
+    root: &LocalDataRoot,
+    id: &str,
+    server_id: &str,
+) -> Option<McpServerConfig> {
+    let wanted = doc.plugins.external.get(id).filter(|w| w.enabled)?;
+    let package = wanted.package(root, id)?;
+    let row = doc.mcp.servers.get(server_id).filter(|row| owns(id, row))?;
+    let service = package.servers.iter().find(|s| s.id == server_id)?;
+    let candidate = projected(root, id, wanted, service, row.transport.clone(), None)?;
+    if candidate != *row {
+        let mut updated = row.clone();
+        if !matches!(
+            (&row.transport, &candidate.transport),
+            (McpTransport::Stdio(_), McpTransport::Stdio(_))
+        ) {
+            return None;
+        }
+        updated.transport = candidate.transport.clone();
+        if updated != candidate {
+            return None;
+        }
+    }
+    Some(candidate)
 }
 
 pub(super) fn admit(doc: &ConfigFile, root: &LocalDataRoot, into: &mut clew::mcp::McpConfig) {
@@ -323,55 +360,62 @@ pub(crate) async fn update_status(
     let snap = load(store, Some(version))?;
     let doc = document(&snap)?;
     let vault = McpAuthVault::system(root, store);
-    let jobs = plugin_ids
-        .iter()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .filter_map(|id| {
-            let saved = doc
-                .plugins
-                .external
-                .get(id)
-                .filter(|item| item.materialized)?;
-            let ExternalOrigin::Github {
-                repository,
-                commit,
-                reference,
-                ..
-            } = &saved.origin
-            else {
-                return None;
-            };
-            Some((id, repository, commit, reference))
-        })
-        .collect::<Vec<_>>();
-    let items =
-        futures::stream::iter(jobs.into_iter().map(|(id, repository, commit, reference)| {
+    // Multiple subpackages can track the same branch. Resolve it once,
+    // then compare each installation with its own pinned commit.
+    let mut jobs = BTreeMap::new();
+    let mut items = Vec::new();
+    for id in plugin_ids.iter().collect::<BTreeSet<_>>() {
+        let Some(saved) = doc
+            .plugins
+            .external
+            .get(id)
+            .filter(|item| item.materialized)
+        else {
+            continue;
+        };
+        let ExternalOrigin::Github {
+            repository,
+            commit,
+            reference,
+            ..
+        } = &saved.origin
+        else {
+            continue;
+        };
+        if reference.as_deref().is_some_and(intake::fixed_reference) {
+            items.push(json!({"id": id, "commit": commit, "status": "pinned"}));
+        } else {
+            jobs.entry((repository, reference.as_deref()))
+                .or_insert_with(Vec::new)
+                .push((id, commit));
+        }
+    }
+    let mut checks =
+        futures::stream::iter(jobs.into_iter().map(|((repository, reference), group)| {
             let vault = &vault;
             async move {
-                if reference.as_deref().is_some_and(intake::fixed_reference) {
-                    return Some(json!({"id": id, "commit": commit, "status": "pinned"}));
-                }
                 let remote = intake::github_head(
                     repository,
-                    reference.as_deref(),
+                    reference,
                     || load(store, Some(version)).is_ok(),
                     || vault.github_package_access(false),
                 )
-                .await
-                .ok()?;
-                let status = if &remote == commit {
-                    "current"
-                } else {
-                    "available"
-                };
-                Some(json!({"id": id, "commit": remote, "status": status}))
+                .await;
+                (remote, group)
             }
         }))
-        .buffer_unordered(3)
-        .filter_map(|entry| async move { entry })
-        .collect::<Vec<_>>()
-        .await;
+        .buffer_unordered(3);
+    while let Some((remote, group)) = checks.next().await {
+        let Ok(remote) = remote else { continue };
+        for (id, commit) in group {
+            let status = if &remote == commit {
+                "current"
+            } else {
+                "available"
+            };
+            items.push(json!({"id": id,"commit": remote,"status":status}));
+        }
+    }
     load(store, Some(version))?;
     Ok(json!({"version": version, "items": items}))
 }
@@ -385,7 +429,11 @@ fn create_dir(path: &Path) -> Result<(), &'static str> {
     }
 }
 
-fn materialize(root: &LocalDataRoot, package: &Package) -> Result<bool, &'static str> {
+fn materialize(
+    root: &LocalDataRoot,
+    package: &Package,
+    repair: bool,
+) -> Result<bool, &'static str> {
     let base = root.path().join("plugins/external");
     let identity = base.join(&package.id);
     create_dir(&base)?;
@@ -399,7 +447,9 @@ fn materialize(root: &LocalDataRoot, package: &Package) -> Result<bool, &'static
         {
             return Ok(false);
         }
-        return Err("plugin_directory_exists");
+        if !repair {
+            return Err("plugin_directory_exists");
+        }
     }
     let stage = tempfile::Builder::new()
         .prefix(".install-")
@@ -423,7 +473,7 @@ fn materialize(root: &LocalDataRoot, package: &Package) -> Result<bool, &'static
     if staged.digest != package.digest {
         return Err("plugin_source_changed");
     }
-    fs::rename(stage.path(), destination).map_err(|_| "plugin_write_failed")?;
+    super::publish_package(stage, &destination, repair)?;
     Ok(true)
 }
 
@@ -431,11 +481,25 @@ fn remove_digest(root: &LocalDataRoot, id: &str, digest: &str) -> Result<(), &'s
     if !intake::valid_plugin_id(id) || id == "external" || !intake::valid_digest(digest) {
         return Err("protected_path");
     }
-    let path = external_directory(root, id, digest);
-    match fs::symlink_metadata(&path) {
+    remove_revision_directory(&external_directory(root, id, digest))?;
+    for runtime in ["npm", "uv"] {
+        remove_revision_directory(
+            &root
+                .path()
+                .join("runner-cache")
+                .join(runtime)
+                .join(id)
+                .join(digest),
+        )?;
+    }
+    Ok(())
+}
+
+fn remove_revision_directory(path: &Path) -> Result<(), &'static str> {
+    match fs::symlink_metadata(path) {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        Ok(_) if direct_dir(&path) => {
-            fs::remove_dir_all(&path).map_err(|_| "plugin_cleanup_pending")?;
+        Ok(_) if direct_dir(path) => {
+            fs::remove_dir_all(path).map_err(|_| "plugin_cleanup_pending")?;
             if let Some(parent) = path.parent() {
                 let _ = fs::remove_dir(parent);
             }
@@ -560,7 +624,13 @@ pub(super) fn reproject(
         let transport = existing
             .filter(|r| service.endpoint.as_deref() == Some(&r.url))
             .map_or(McpTransport::StreamableHttp, |r| r.transport.clone());
-        if let Some(row) = projected(root, id, wanted, service, transport) {
+        // Toggling this plugin or importing choices cannot approve a new
+        // program from PATH. Runtime admission separately resolves and compares.
+        let saved_launch = existing.and_then(|r| match &r.transport {
+            McpTransport::Stdio(config) => Some(config),
+            _ => None,
+        });
+        if let Some(row) = projected(root, id, wanted, service, transport, saved_launch) {
             doc.mcp.servers.insert(service.id.clone(), row);
         }
     }
@@ -601,7 +671,7 @@ pub(crate) async fn install(
     }
     let preview_base = load(store, Some(version))?;
     let portable_ref = document(&preview_base)?.plugins.external.get(expected_id)
-        .filter(|item| !item.materialized && item.digest == expected_digest)
+        .filter(|item| item.digest == expected_digest)
         .and_then(|item| match &item.origin {
             ExternalOrigin::Github { repository, commit, reference, subdirectory }
                 if matches!(source, PackageSource::Github { repository: requested, reference: Some(wanted), subdirectory: requested_path }
@@ -643,46 +713,35 @@ pub(crate) async fn install(
     let old = document(&base)?;
     conflict_for(old, &package)?;
     let prior = old.plugins.external.get(id);
-    if prior.is_some_and(|wanted| {
-        wanted.package(root, id).is_some()
-            && wanted.digest == package.digest
-            && wanted.origin == package_source(&package)
-    }) {
-        return view(&base, root, None, &vault);
+    let same_snapshot = prior.filter(|w| w.materialized && w.digest == package.digest);
+    // The current configuration remains authoritative until this candidate
+    // has passed on-disk validation and the single configuration CAS succeeds.
+    let created = materialize(root, &package, same_snapshot.is_some())?;
+    let mut next = old.clone();
+    if let Some(current) = same_snapshot {
+        // A repair replaces exact locked bytes, not account or tool choices.
+        // Reconcile services disabled while the package was missing.
+        let origin = package_source(&package);
+        reproject(&mut next, root, id, current, &package);
+        if current.origin == origin && next.mcp == old.mcp {
+            return view(&base, root, None, &vault);
+        }
+        next.plugins.external.get_mut(id).unwrap().origin = origin;
+        return view(&save(store, &base, &next)?, root, None, &vault);
     }
-    // Fence the old package before approving the new digest. While retiring a
-    // credential the new desired package is visible as not yet materialized.
-    let mut based = base.clone();
-    if let Some(old_wanted) = prior.filter(|w| w.materialized && w.digest != package.digest) {
-        let mut staged = old.clone();
-        retire(&mut staged, root, id, old_wanted);
-        staged.plugins.external.insert(
-            id.clone(),
-            ExternalInstall {
-                origin: package_source(&package),
-                digest: package.digest.clone(),
-                enabled: old_wanted.enabled,
-                materialized: false,
-                wanted_tools: BTreeMap::new(),
-                granted_tools: BTreeMap::new(),
-                wanted_denied_tools: BTreeMap::new(),
-                granted_denied_tools: BTreeMap::new(),
-            },
-        );
-        based = settle(
-            store,
-            root,
-            save(store, &based, &staged)?,
-            std::slice::from_ref(id),
-            &vault,
-        )?;
-        if document(&based)?.plugins.cleanup.contains_key(id) {
-            return view(&based, root, None, &vault);
+    if let Some(previous) = prior.filter(|w| w.materialized) {
+        retire(&mut next, root, id, previous);
+        // Disabled Skill choices are path-based. Carry only matching Skills
+        // over to the new version so an update never re-enables a muted Skill.
+        let prior_skills = external_directory(root, id, &previous.digest).join("skills");
+        let updated_skills = external_directory(root, id, &package.digest).join("skills");
+        for skill in &package.skills {
+            let file = Path::new(&skill.name).join("SKILL.md");
+            if old.skills.disabled.contains(&prior_skills.join(&file)) {
+                next.skills.disabled.push(updated_skills.join(file));
+            }
         }
     }
-    let created = materialize(root, &package)?;
-    let mut next = document(&based)?.clone();
-    let prior = next.plugins.external.get(id);
     let fresh_install = prior.is_none();
     let mut wanted = ExternalInstall {
         origin: package_source(&package),
@@ -721,16 +780,17 @@ pub(crate) async fn install(
     }
     reproject(&mut next, root, id, &wanted, &package);
     next.plugins.external.insert(id.clone(), wanted);
-    let saved = match save(store, &based, &next) {
+    let saved = match save(store, &base, &next) {
         Ok(doc) => doc,
         Err(code) => {
             if created {
-                let _ = remove_digest(root, id, &package.digest);
+                let _ = remove_revision_directory(&external_directory(root, id, &package.digest));
             }
             return Err(code);
         }
     };
-    view(&saved, root, None, &vault)
+    let settled = settle(store, root, saved, std::slice::from_ref(id), &vault)?;
+    view(&settled, root, None, &vault)
 }
 
 pub(super) fn edit(
@@ -740,7 +800,10 @@ pub(super) fn edit(
     id: &str,
     action: Action,
 ) -> Reply {
-    if !matches!(action, Action::Enable | Action::Disable | Action::Uninstall) {
+    if !matches!(
+        action,
+        Action::Enable | Action::Disable | Action::Uninstall | Action::RetryCleanup
+    ) {
         return Err("invalid_plugin_edit");
     }
     store.ensure_writable().map_err(|_| "protected_path")?;
@@ -750,6 +813,10 @@ pub(super) fn edit(
     let vault = McpAuthVault::system(root, store);
     let mut next = old.clone();
     match action {
+        Action::RetryCleanup => {
+            let settled = settle(store, root, base, &[id.into()], &vault)?;
+            return view(&settled, root, None, &vault);
+        }
         Action::Enable | Action::Disable => {
             let mut wanted = next
                 .plugins
@@ -952,7 +1019,8 @@ fn save_probed_tools_with_launch(
     let _lock = lifecycle_lock(root)?;
     let base = load(store, Some(version))?;
     let mut next = document(&base)?.clone();
-    authority(&next, root, id, service_id).ok_or("plugin_mcp_owner_conflict")?;
+    let candidate =
+        probe_candidate(&next, root, id, service_id).ok_or("plugin_mcp_owner_conflict")?;
     let mut wanted = next.plugins.external[id].clone();
     let package = wanted.package(root, id).ok_or("plugin_package_invalid")?;
     wanted.wanted_tools.remove(service_id);
@@ -972,7 +1040,14 @@ fn save_probed_tools_with_launch(
         }
         ToolSelection::Allow(_) => {}
     }
-    reproject(&mut next, root, id, &wanted, &package);
+    let service = package
+        .servers
+        .iter()
+        .find(|s| s.id == service_id)
+        .ok_or("plugin_mcp_owner_conflict")?;
+    let row = projected(root, id, &wanted, service, candidate.transport, None)
+        .ok_or("plugin_tools_unavailable")?;
+    next.mcp.servers.insert(service_id.into(), row);
     if let Some(launch) = launch
         && !matches!(next.mcp.servers.get(service_id).map(|row| &row.transport),
             Some(McpTransport::Stdio(candidate)) if candidate == launch)
@@ -1025,6 +1100,10 @@ pub(crate) fn edit_auth(
     let _lock = lifecycle_lock(root)?;
     let base = load(store, Some(version))?;
     let mut next = document(&base)?.clone();
+    if action == AuthAction::OAuthPrepare && next.plugins.cleanup.get(id).is_some_and(|p|
+        p.external_credentials.iter().any(|c| matches!(c, ExternalCredential::OAuth {server_id: pending, ..} if pending == server_id))) {
+        return Err("plugin_cleanup_pending");
+    }
     let old = authority(&next, root, id, server_id)
         .ok_or("plugin_mcp_owner_conflict")?
         .clone();
@@ -1234,6 +1313,8 @@ pub(super) fn items(
                     "blocked"
                 } else if !wanted.enabled {
                     "disabled"
+                } else if s.stdio.is_some() && row.is_none() && !value["launch"].is_null() {
+                    "launch_changed"
                 } else if oauth == Some(AuthorizationStatus::ReauthorizationRequired) || rejected {
                     "auth_expired"
                 } else if matches!(

@@ -540,7 +540,7 @@ pub(crate) async fn check_external_binding(
 ) -> Result<(McpProbeReport, Option<McpStdioConfig>), EditError> {
     let base = load_expected(store, expected)?;
     let doc = document(&base)?;
-    let saved = crate::plugin_management::external_mcp_authority(doc, root, plugin_id, id)
+    let saved = crate::plugin_management::external_probe_candidate(doc, root, plugin_id, id)
         .ok_or(EditError::PluginManaged)?;
     let vault = Arc::new(McpAuthVault::system(root, store).for_external_probe(id, expected));
     let permissions = if matches!(saved.transport, McpTransport::Stdio(_)) {
@@ -574,7 +574,7 @@ pub(crate) async fn check_external_binding(
             .await;
 
     let current = load_expected(store, expected)?;
-    if crate::plugin_management::external_mcp_authority(document(&current)?, root, plugin_id, id)
+    if crate::plugin_management::external_probe_candidate(document(&current)?, root, plugin_id, id)
         != Some(saved)
     {
         return Err(EditError::VersionConflict);
