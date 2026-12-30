@@ -17,6 +17,16 @@ mcp-panel-state-refreshing = 目前工作階段正在重新整理 MCP 工具目�
 mcp-panel-state-partial = 部分 MCP 工具無法使用。
 mcp-panel-state-ready = 已連線至 MCP 服務並更新執行階段工具目錄。
 mcp-panel-state-failed = 目前工作階段無法重新整理 MCP 工具目錄。
+mcp-panel-hint-auth = 請檢查憑證或重新登入服務。
+mcp-panel-hint-vault = 本機授權無法使用，請檢查系統憑證儲存。
+mcp-panel-hint-scope = 請檢查服務權限和授權範圍。
+mcp-panel-hint-network = 請檢查網路和服務狀態。
+mcp-panel-hint-proxy = 請檢查代理和 DNS 設定。
+mcp-panel-hint-launch = 請檢查本機執行器、環境和啟動權限。
+mcp-panel-hint-cleanup = 目前工作階段無法確認舊 MCP 程序已結束。
+mcp-panel-hint-config = 請檢查已儲存的 MCP 設定。
+mcp-panel-hint-catalog = 請檢查所選工具和目錄上限。
+mcp-panel-hint-protocol = 請檢查服務回應和 MCP 相容性。
 mcp-panel-no-probe = 本頁面不啟動服務，也不檢查連線。
 mcp-panel-help = ↑↓ / PgUp PgDn 捲動 · Esc 關閉
 

@@ -7,6 +7,32 @@ use clew::mcp::McpRuntimeStatus;
 use crossterm::event::{KeyCode, MouseEventKind};
 use ratatui::{Frame, layout::Rect, style::Style, widgets::Paragraph};
 
+fn diagnosis(locale: &LocaleSnapshot, code: &str) -> String {
+    let hint = match code {
+        "McpAuthRequired" => messages::mcp_panel_hint_auth(),
+        "McpAuthUnavailable" => messages::mcp_panel_hint_vault(),
+        "McpInsufficientScope" | "McpAccessDenied" => messages::mcp_panel_hint_scope(),
+        "McpUnavailable" | "McpTimeout" => messages::mcp_panel_hint_network(),
+        "McpNetworkDns" | "McpNetworkPublicDns" | "McpNetworkProxy" => {
+            messages::mcp_panel_hint_proxy()
+        }
+        "McpLaunchDenied" | "McpRunnerUnavailable" | "McpEnvironmentUnavailable" => {
+            messages::mcp_panel_hint_launch()
+        }
+        "McpCleanupUnconfirmed" => messages::mcp_panel_hint_cleanup(),
+        "McpInvalidConfig" => messages::mcp_panel_hint_config(),
+        "McpInvalidSchema"
+        | "McpNoMatchingTools"
+        | "McpCatalogUnavailable"
+        | "McpCatalogBudget" => messages::mcp_panel_hint_catalog(),
+        "McpProtocolError" | "McpRemoteError" | "McpResponseTooLarge" => {
+            messages::mcp_panel_hint_protocol()
+        }
+        _ => return code.to_owned(),
+    };
+    format!("{} ({code})", locale.format(&hint))
+}
+
 pub(super) struct Panel {
     saved: Option<Snapshot>,
     published: Option<Vec<String>>,
@@ -126,12 +152,14 @@ impl Panel {
                 McpRuntimeStatus::Failed { .. } => messages::mcp_panel_state_failed(),
             };
             lines.push(locale.format(&message));
-            if let McpRuntimeStatus::Partial { server_errors } = runtime {
-                lines.extend(
+            match runtime {
+                McpRuntimeStatus::Partial { server_errors } => lines.extend(
                     server_errors
                         .iter()
-                        .map(|(id, code)| format!("    {id}: {code}")),
-                );
+                        .map(|(id, code)| format!("    {id} · {}", diagnosis(locale, code))),
+                ),
+                McpRuntimeStatus::Failed { code } => lines.push(diagnosis(locale, code)),
+                _ => {}
             }
         }
         lines.push(locale.format(&messages::mcp_panel_no_probe()));
@@ -175,6 +203,40 @@ impl Panel {
 mod tests {
     use super::*;
     use crate::mcp_management::ServerSummary;
+
+    #[test]
+    fn runtime_failures_show_recovery_without_losing_service_or_code() {
+        for language in ["en", "zh-Hans", "zh-Hant"] {
+            let locale = LocaleSnapshot::new(language).unwrap();
+            let mut panel = Panel::new(
+                None,
+                None,
+                Some(McpRuntimeStatus::Partial {
+                    server_errors: [
+                        ("notes".into(), "McpNetworkProxy"),
+                        ("docs".into(), "McpAuthRequired"),
+                    ]
+                    .into(),
+                }),
+            );
+            let text = panel.content(&locale);
+            assert!(text.contains(&format!(
+                "notes · {} (McpNetworkProxy)",
+                locale.format(&messages::mcp_panel_hint_proxy())
+            )));
+            assert!(text.contains(&format!(
+                "docs · {} (McpAuthRequired)",
+                locale.format(&messages::mcp_panel_hint_auth())
+            )));
+            panel.runtime = Some(McpRuntimeStatus::Failed {
+                code: "McpAuthUnavailable",
+            });
+            let text = panel.content(&locale);
+            assert!(text.contains(&locale.format(&messages::mcp_panel_hint_vault())));
+            assert!(text.contains("McpAuthUnavailable"));
+            assert!(!text.contains("McpNetworkProxy"));
+        }
+    }
 
     #[test]
     fn saved_enabled_is_not_an_active_tool_or_connection_claim() {

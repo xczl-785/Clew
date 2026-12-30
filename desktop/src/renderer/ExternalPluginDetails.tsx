@@ -24,6 +24,7 @@ export function ExternalDetails({
   action,
   restore,
   checkUpdate,
+  updateAvailable,
   problem,
   pluginStatus,
   initialUninstall = false,
@@ -50,6 +51,7 @@ export function ExternalDetails({
   ) => Promise<boolean>;
   restore: () => void;
   checkUpdate: () => void;
+  updateAvailable: boolean;
   update: (state: PluginSettings) => void;
   onWorking: (working: boolean) => void;
   problem: (error: unknown) => void;
@@ -371,7 +373,7 @@ export function ExternalDetails({
                 disabled={operating}
                 onClick={checkUpdate}
               >
-                {st("检查更新")}
+                {st(updateAvailable ? "查看更新" : "检查更新")}
               </Button>
             </div>
           </section>
@@ -435,16 +437,18 @@ export function ExternalDetails({
                   <p className="cba-settings-row-description">
                     {st("认证")} ·{" "}
                     {st(
-                      service.status === "auth_expired" ||
-                        service.authorization === "expired"
-                        ? "授权已失效"
-                        : service.status === "needs_setup" ||
-                            result?.status === "needs_authorization"
-                          ? "需要登录或凭证"
-                          : service.hasCredential ||
-                              service.authorization === "authorized"
-                            ? "已保存凭证"
-                            : "连接时确认登录状态",
+                      service.authorization === "unavailable"
+                        ? "本机授权不可用"
+                        : service.status === "auth_expired" ||
+                            service.authorization === "expired"
+                          ? "授权已失效"
+                          : service.status === "needs_setup" ||
+                              result?.status === "needs_authorization"
+                            ? "需要登录或凭证"
+                            : service.hasCredential ||
+                                service.authorization === "authorized"
+                              ? "已保存凭证"
+                              : "连接时确认登录状态",
                     )}
                   </p>
                 )}
@@ -645,7 +649,8 @@ export function ExternalDetails({
                                 className="cba-settings-secondary aria-busy:cursor-progress"
                                 disabled={
                                   operating ||
-                                  service.authorization === "authorized"
+                                  service.authorization === "authorized" ||
+                                  service.authorization === "unavailable"
                                 }
                                 onClick={() => void auth(service.id, "oauth")}
                               >

@@ -17,6 +17,16 @@ mcp-panel-state-refreshing = This session is refreshing its MCP tool catalog.
 mcp-panel-state-partial = Some MCP tools are unavailable.
 mcp-panel-state-ready = MCP is connected and the runtime tool catalog has been updated.
 mcp-panel-state-failed = This session could not refresh its MCP tool catalog.
+mcp-panel-hint-auth = Check your credentials or sign in again.
+mcp-panel-hint-vault = Local authorization is unavailable. Check system credential storage.
+mcp-panel-hint-scope = Check service permissions and the authorized scope.
+mcp-panel-hint-network = Check the network and service status.
+mcp-panel-hint-proxy = Check the proxy and its DNS settings.
+mcp-panel-hint-launch = Check the local runner, environment and launch permissions.
+mcp-panel-hint-cleanup = Clew could not confirm that the previous MCP process exited.
+mcp-panel-hint-config = Check the saved MCP configuration.
+mcp-panel-hint-catalog = Check tool selection and catalog limits.
+mcp-panel-hint-protocol = Check the service response and MCP compatibility.
 mcp-panel-no-probe = This view does not start servers or test connections.
 mcp-panel-help = ↑↓ / PgUp PgDn to scroll · Esc to close
 

@@ -250,6 +250,7 @@ function OperationFeedback({ completion }: LocalFeedback) {
 
 export function InstallExternal({
   updating,
+  repair,
   preview,
   pending,
   back,
@@ -260,6 +261,7 @@ export function InstallExternal({
 }: LocalFeedback & {
   preview?: InstallPreview;
   updating?: PackageInfo;
+  repair: boolean;
   pending: boolean;
   back: () => void;
   inspect: (kind: SourceKind, url?: string) => void;
@@ -279,11 +281,15 @@ export function InstallExternal({
   };
   return (
     <ExternalPane
-      title={st(updating ? "更新外部插件" : "安装外部插件")}
+      title={st(
+        repair ? "修复插件包" : updating ? "更新外部插件" : "安装外部插件",
+      )}
       intro={st(
-        updating
-          ? "跟踪版本的内容有变化，版本未必更高。更新后请重新检查服务连接和工具授权。"
-          : "先核对来源和声明的能力。预览不会安装插件或启用任何工具。",
+        repair
+          ? "内容与已登记的版本一致。请核对来源，原有设置将保留。"
+          : updating
+            ? "将替换同名插件，版本未必更高。更新后请重新检查服务连接和工具授权。"
+            : "先核对来源和声明的能力。预览不会安装插件或启用任何工具。",
       )}
       back={back}
       pending={pending}
@@ -316,7 +322,9 @@ export function InstallExternal({
           )}
           <PackageFacts item={preview.package} />
           <p className="cba-settings-footnote">
-            {st("安装时不会运行插件脚本。安装后须另行确认允许的 MCP 工具。")}
+            {st(
+              "安装时不会运行插件脚本。首次安装默认启用可用的 HTTP 工具，本地服务需另行确认启动。",
+            )}
           </p>
           <div className="clew-plugin-actions flex flex-wrap items-center justify-end gap-2">
             <Button
@@ -333,9 +341,11 @@ export function InstallExternal({
               {st(
                 pending && operation === "apply"
                   ? "正在安装…"
-                  : updating
-                    ? "确认并更新"
-                    : "确认并安装",
+                  : repair
+                    ? "确认并修复"
+                    : updating
+                      ? "确认并更新"
+                      : "确认并安装",
               )}
             </Button>
           </div>

@@ -192,7 +192,7 @@ lines.on("line", (line)=>{
   await area.getByRole("button", { name: "刷新来源" }).click();
   await area.getByText("Refreshed synthetic notes.", { exact: true }).waitFor();
   await page.screenshot({ path: path.join(out, "01-marketplace.png") });
-  await area.getByRole("button", { name: "安装 example-notes" }).click();
+  await area.getByRole("button", { name: "预览安装 example-notes" }).click();
   await by("external-install-preview").waitFor();
   assert(!(await calls()).includes("pluginsExternalInstall"));
   assert.equal(confirms.records().length, 0);

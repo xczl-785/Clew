@@ -99,6 +99,56 @@
     "context": "Current session MCP refresh failed",
     "max_columns": null
   },
+  "mcp-panel-hint-auth": {
+    "args": {},
+    "context": "Recovery hint for MCP auth diagnostics",
+    "max_columns": null
+  },
+  "mcp-panel-hint-vault": {
+    "args": {},
+    "context": "Recovery hint for MCP vault diagnostics",
+    "max_columns": null
+  },
+  "mcp-panel-hint-scope": {
+    "args": {},
+    "context": "Recovery hint for MCP scope diagnostics",
+    "max_columns": null
+  },
+  "mcp-panel-hint-network": {
+    "args": {},
+    "context": "Recovery hint for MCP network diagnostics",
+    "max_columns": null
+  },
+  "mcp-panel-hint-proxy": {
+    "args": {},
+    "context": "Recovery hint for MCP proxy diagnostics",
+    "max_columns": null
+  },
+  "mcp-panel-hint-launch": {
+    "args": {},
+    "context": "Recovery hint for MCP launch diagnostics",
+    "max_columns": null
+  },
+  "mcp-panel-hint-cleanup": {
+    "args": {},
+    "context": "Recovery hint for MCP cleanup diagnostics",
+    "max_columns": null
+  },
+  "mcp-panel-hint-config": {
+    "args": {},
+    "context": "Recovery hint for MCP config diagnostics",
+    "max_columns": null
+  },
+  "mcp-panel-hint-catalog": {
+    "args": {},
+    "context": "Recovery hint for MCP catalog diagnostics",
+    "max_columns": null
+  },
+  "mcp-panel-hint-protocol": {
+    "args": {},
+    "context": "Recovery hint for MCP protocol diagnostics",
+    "max_columns": null
+  },
   "mcp-panel-no-probe": {
     "args": {},
     "context": "Read-only TUI MCP projection; no network or config edits",

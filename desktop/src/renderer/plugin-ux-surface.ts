@@ -41,12 +41,24 @@ export function pluginNetworkFailure(error: unknown) {
       : typeof error === "string"
         ? error
         : "";
+  if (/\b(?:McpAuthUnavailable|plugin_credential_unavailable)\b/.test(value))
+    return "暂时无法从系统读取或保存凭证。";
+  if (/\b(?:McpAuthRequired|plugin_auth_expired)\b/.test(value))
+    return "请检查凭证或重新登录服务。";
+  if (/\b(?:McpInsufficientScope|McpAccessDenied)\b/.test(value))
+    return "服务拒绝了当前授权范围，未获得工具目录。";
   if (
-    /\b(?:McpAuthRequired|McpInsufficientScope|McpAccessDenied|plugin_auth_expired)\b/.test(
+    /\b(?:McpRunnerUnavailable|McpLaunchDenied|McpEnvironmentUnavailable)\b/.test(
       value,
     )
   )
-    return "服务拒绝了当前凭证或权限。请检查令牌或重新授权。";
+    return "请检查本机运行器、环境和启动权限。";
+  if (/\bMcpCleanupUnconfirmed\b/.test(value))
+    return "当前会话无法确认旧 MCP 进程已退出。";
+  if (/\bMcpInvalidConfig\b/.test(value))
+    return "当前会话无法读取有效的 MCP 配置。";
+  if (/\b(?:McpProtocolError|McpRemoteError|McpResponseTooLarge)\b/.test(value))
+    return "服务响应异常，请检查服务状态和 MCP 兼容性。";
   if (/\bMcpNoMatchingTools\b/.test(value))
     return "已连接服务，但没有找到所选工具。请检查工具类别与选择。";
   if (/\bMcpCatalogUnavailable\b/.test(value))
@@ -94,11 +106,47 @@ const overview: Record<Plugin["status"], Overview> = {
   auth_expired: { text: "授权已失效", tone: "warning" },
 };
 
+export function localAuthUnavailable(plugin: Plugin) {
+  return (
+    plugin.authorization === "unavailable" ||
+    (plugin.authKind === "githubDevice" &&
+      !plugin.githubDeviceLogin &&
+      !plugin.githubDeviceConnected)
+  );
+}
+
 export function pluginOverview(plugin: Plugin): Overview {
   if (plugin.cleanupPending || plugin.diagnostic === "plugin_cleanup_pending")
     return { text: "清理未完成", tone: "warning" };
   if (plugin.external?.packageReady === false)
     return { text: "待恢复插件包", tone: "warning" };
+  if (!plugin.enabled) return overview[plugin.status];
+  if (plugin.diagnostic === "plugin_mcp_owner_conflict")
+    return { text: "服务名冲突", tone: "warning" };
+  if (
+    plugin.diagnostic === "plugin_mcp_package_invalid" ||
+    plugin.skillStatus === "error"
+  )
+    return { text: "待修复", tone: "warning" };
+  const services = plugin.external?.services ?? [];
+  if (
+    localAuthUnavailable(plugin) ||
+    services.some((s) => s.authorization === "unavailable")
+  )
+    return { text: "本机授权不可用", tone: "warning" };
+  if (services.some((s) => s.status === "launch_changed"))
+    return { text: "待确认启动命令", tone: "warning" };
+  if (services.some((s) => s.status === "auth_expired"))
+    return overview.auth_expired;
+  if (services.some((s) => s.status === "needs_setup"))
+    return { text: "需要登录或凭证", tone: "warning" };
+  if (
+    plugin.status === "needs_setup" &&
+    (plugin.authKind === "oauth" || plugin.authKind === "githubDevice")
+  )
+    return { text: "待授权", tone: "warning" };
+  if (plugin.diagnostic === "McpPartialTools")
+    return { text: "部分工具可用", tone: "warning" };
 
   if (plugin.enabled && plugin.google?.email && plugin.mcpStatus === "ready") {
     const google = plugin.google;
@@ -115,6 +163,20 @@ export function pluginOverview(plugin: Plugin): Overview {
       return { text: "读取可用 · 写入待授权", tone: "warning" };
   }
   return overview[plugin.status];
+}
+
+export function pluginCheckBlocked(plugin: Plugin) {
+  if (plugin.diagnostic === "plugin_mcp_package_invalid")
+    return "请先修复插件包。";
+  if (plugin.diagnostic === "plugin_mcp_owner_conflict")
+    return "同名的手动 MCP 服务仍在使用。没有修改该服务。";
+  if (localAuthUnavailable(plugin)) return "本机授权不可用";
+  if (
+    (plugin.authKind === "githubDevice" && !plugin.githubDeviceConnected) ||
+    (plugin.authKind === "oauth" && plugin.authorization !== "authorized")
+  )
+    return "完成授权后可以测试连接。";
+  return undefined;
 }
 
 export function isPluginInstalled(item: Plugin) {

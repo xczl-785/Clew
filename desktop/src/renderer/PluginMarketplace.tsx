@@ -179,11 +179,11 @@ export function PluginMarketplace({
                   type="button"
                   variant="secondary"
                   className="cba-settings-secondary aria-busy:cursor-progress"
-                  aria-label={st("安装") + " " + entry.name}
+                  aria-label={st("预览安装") + " " + entry.name}
                   disabled={pending}
                   onClick={() => install(catalog.id, entry.id)}
                 >
-                  {st("安装")}
+                  {st("预览安装")}
                 </Button>
               </article>
             ))}

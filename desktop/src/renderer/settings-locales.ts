@@ -608,9 +608,37 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "Review the source and its capabilities before installation. Preview installs nothing and enables no tools.",
     "先確認來源和宣告的功能。預覽不會安裝外掛程式或啟用任何工具。",
   ],
-  "安装时不会运行插件脚本。安装后须另行确认允许的 MCP 工具。": [
-    "Installation does not run plugin scripts. Select and confirm allowed MCP tools separately after installing.",
-    "安裝時不會執行外掛程式指令碼。安裝後須另行確認允許的 MCP 工具。",
+  "安装时不会运行插件脚本。首次安装默认启用可用的 HTTP 工具，本地服务需另行确认启动。":
+    [
+      "Installation runs no plugin scripts. New installs enable available HTTP tools by default. Starting local services requires separate confirmation.",
+      "安裝時不會執行外掛程式指令碼。首次安裝預設啟用可用的 HTTP 工具，本機服務需另行確認啟動。",
+    ],
+  预览安装: ["Preview installation", "預覽安裝"],
+  确认并修复: ["Confirm and repair", "確認並修復"],
+  查看更新: ["View update", "查看更新"],
+  待修复: ["Needs repair", "待修復"],
+  服务名冲突: ["Service name conflict", "服務名稱衝突"],
+  待确认启动命令: ["Review launch command", "待確認啟動命令"],
+  部分工具可用: ["Some tools available", "部分工具可用"],
+  "请先修复插件包。": [
+    "Repair the plugin package first.",
+    "請先修復外掛程式套件。",
+  ],
+  "请检查凭证或重新登录服务。": [
+    "Check your credentials or sign in again.",
+    "請檢查憑證或重新登入服務。",
+  ],
+  "请检查本机运行器、环境和启动权限。": [
+    "Check the local runner, environment and launch permissions.",
+    "請檢查本機執行器、環境和啟動權限。",
+  ],
+  "服务响应异常，请检查服务状态和 MCP 兼容性。": [
+    "Unexpected response. Check the service status and MCP compatibility.",
+    "服務回應異常，請檢查服務狀態和 MCP 相容性。",
+  ],
+  "内容与已登记的版本一致。请核对来源，原有设置将保留。": [
+    "The content matches the registered version. Check the source. Your settings will be kept.",
+    "內容與已登記的版本一致。請核對來源，原有設定將保留。",
   ],
   确认并安装: ["Confirm and install", "確認並安裝"],
   有更新: ["Update available", "有更新"],
@@ -642,13 +670,13 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "Plugin content for the tracked ref matches the installed copy.",
     "追蹤版本與已安裝的外掛程式內容相同。",
   ],
-  "跟踪版本的内容有变化，版本未必更高。更新后请重新检查服务连接和工具授权。": [
-    "The tracked ref has different content, possibly an older version. Check service connections and tool permissions again after updating.",
-    "追蹤版本的內容有變化，版本未必更高。更新後請重新檢查服務連線和工具授權。",
+  "将替换同名插件，版本未必更高。更新后请重新检查服务连接和工具授权。": [
+    "This will replace the plugin with the same ID, possibly with an older version. Review connections and tool permissions after updating.",
+    "將替換同名外掛程式，版本未必更高。更新後請重新檢查服務連線和工具授權。",
   ],
-  "更新尚未完成，请检查插件状态。": [
-    "Update incomplete. Check the plugin status.",
-    "更新尚未完成，請檢查外掛程式狀態。",
+  "未能确认插件包已就绪，请检查插件状态。": [
+    "Could not confirm the package is ready. Check the plugin status.",
+    "無法確認外掛程式套件已就緒，請檢查外掛程式狀態。",
   ],
   "插件已更新。": ["Plugin updated.", "外掛程式已更新。"],
   索引中的插件: ["Plugins in catalog", "索引中的外掛程式"],

@@ -27,6 +27,7 @@ import {
   Grid2X2,
   Plug,
   Plus,
+  RefreshCw,
   Search,
   NotebookText,
   GitBranch,
@@ -45,6 +46,8 @@ import {
 import type { GithubLoginProgress, GoogleClientInput } from "../shared";
 import {
   isPluginInstalled,
+  localAuthUnavailable,
+  pluginCheckBlocked,
   compareGithubUpdate,
   githubSourcePinned,
   pluginNetworkFailure,
@@ -328,11 +331,8 @@ function PluginDetails({
     plugin.status !== "auth_expired";
   const expired =
     plugin.authorization === "expired" || plugin.status === "auth_expired";
-  const oauthUnavailable =
-    plugin.authorization === "unavailable" ||
-    (github && !githubLogin && !githubConnected);
-  const checkBlocked =
-    (oauth || github) && !connected ? "完成授权后可以测试连接。" : undefined;
+  const oauthUnavailable = localAuthUnavailable(plugin);
+  const checkBlocked = pluginCheckBlocked(plugin);
   const checkOutcome = outcome?.action === "check" ? outcome : undefined;
 
   const canStartOAuth =
@@ -944,11 +944,23 @@ function PluginDetails({
               </p>
             </div>
             <Badge
-              text={plugin.installed ? mcpStates[plugin.mcpStatus] : "未安装"}
-              positive={["connected", "ready"].includes(plugin.mcpStatus)}
-              warning={["error", "needs_setup", "auth_expired"].includes(
-                plugin.mcpStatus,
-              )}
+              text={
+                !plugin.installed
+                  ? "未安装"
+                  : plugin.diagnostic === "McpPartialTools"
+                    ? "部分工具可用"
+                    : mcpStates[plugin.mcpStatus]
+              }
+              positive={
+                plugin.diagnostic !== "McpPartialTools" &&
+                ["connected", "ready"].includes(plugin.mcpStatus)
+              }
+              warning={
+                plugin.diagnostic === "McpPartialTools" ||
+                ["error", "needs_setup", "auth_expired"].includes(
+                  plugin.mcpStatus,
+                )
+              }
             />
           </div>
           {plugin.skill && (
@@ -1032,7 +1044,13 @@ function PluginDetails({
                 className="cba-settings-row-description"
                 id="clew-plugin-check-reason"
               >
-                {st(checkBlocked ?? "查看服务和工具是否可用。")}
+                {st(
+                  checkBlocked ??
+                    (checkOutcome
+                      ? undefined
+                      : pluginNetworkFailure(plugin.diagnostic)) ??
+                    "查看服务和工具是否可用。",
+                )}
               </p>
               <ActionResult result={checkOutcome} actions={["check"]} />
             </div>
@@ -1867,6 +1885,21 @@ export function ExtensionSettings({
     query,
     installedOnly,
   );
+  // Marketplace listing IDs are local to their registry. Match the actual package only after preview.
+  const candidate =
+    externalPreview?.kind === "package" ? externalPreview.package : undefined;
+  const previous = candidate
+    ? state?.items.find((row) => row.installed && row.id === candidate.id)
+        ?.external
+    : undefined;
+  const repair = !!previous && previous.digest === candidate?.digest;
+  const replacing = previous && !repair ? previous : undefined;
+  const updateAvailable = (item: Plugin) =>
+    item.installed &&
+    !item.cleanupPending &&
+    item.external?.packageReady !== false &&
+    updateNotices?.version === state?.version &&
+    !!updateNotices?.ids.has(item.id);
 
   return (
     <div
@@ -1911,7 +1944,8 @@ export function ExtensionSettings({
           />
         ) : workflow === "install" || workflow === "update" ? (
           <InstallExternal
-            updating={workflow === "update" ? plugin?.external : undefined}
+            updating={replacing}
+            repair={repair}
             preview={externalPreview}
             pending={pending}
             completion={message}
@@ -1941,27 +1975,27 @@ export function ExtensionSettings({
                   setExternalPreview(undefined);
                   const id = externalPreview.package.id;
                   setCatalogInstall(false);
-                  if (workflow === "update") {
-                    const actual = next.items.find((item) => item.id === id);
-                    if (
-                      !actual?.installed ||
-                      !actual.external?.packageReady ||
-                      actual.external.digest !== externalPreview.package.digest
-                    ) {
-                      setError(st("更新尚未完成，请检查插件状态。"));
-                    } else {
-                      setMessage(
-                        st(
-                          actual.cleanupPending
-                            ? "插件已更新，旧资源待清理。"
-                            : "插件已更新。",
-                        ),
-                      );
-                    }
+                  const actual = next.items.find((item) => item.id === id);
+                  if (
+                    !actual?.installed ||
+                    !actual.external?.packageReady ||
+                    actual.external.digest !== externalPreview.package.digest
+                  ) {
+                    setError(st("未能确认插件包已就绪，请检查插件状态。"));
                     return;
                   }
-                  if (next.items.some((item) => item.id === id)) openDetail(id);
-                  setMessage(st("插件已安装。"));
+                  if (workflow !== "update") openDetail(id);
+                  setMessage(
+                    st(
+                      actual.cleanupPending
+                        ? "插件已更新，旧资源待清理。"
+                        : repair
+                          ? "插件包已修复。"
+                          : replacing
+                            ? "插件已更新。"
+                            : "插件已安装。",
+                    ),
+                  );
                 },
               );
             }}
@@ -2161,9 +2195,7 @@ export function ExtensionSettings({
                               const isInstalled = isPluginInstalled(item);
                               const showStatus =
                                 isInstalled && tone !== "positive";
-                              const showUpdate =
-                                updateNotices?.version === state.version &&
-                                updateNotices.ids.has(item.id);
+                              const showUpdate = updateAvailable(item);
                               return (
                                 <div
                                   className={cn(
@@ -2184,7 +2216,12 @@ export function ExtensionSettings({
                                         : "plugin-catalog-" + item.id
                                     }
                                     disabled={pending}
-                                    aria-label={st("查看插件：") + item.name}
+                                    aria-label={
+                                      st("查看插件：") +
+                                      item.name +
+                                      " · " +
+                                      st(text)
+                                    }
                                     onClick={(event) =>
                                       openDetail(item.id, event.currentTarget)
                                     }
@@ -2197,6 +2234,7 @@ export function ExtensionSettings({
                                         </strong>
                                         {showStatus && (
                                           <span
+                                            title={st(text)}
                                             className={cn(
                                               "clew-plugin-list-status max-w-1/2 min-w-0 flex-[0_1_auto] truncate text-[11px] leading-[1.3] font-normal",
                                               tone === "warning"
@@ -2234,7 +2272,19 @@ export function ExtensionSettings({
                                       {st("有更新")}
                                     </Button>
                                   )}
-                                  {isInstalled ? (
+                                  {item.cleanupPending && !item.installed ? (
+                                    <IconButton
+                                      aria-label={
+                                        st("重试清理") + " · " + item.name
+                                      }
+                                      disabled={pending}
+                                      onClick={() =>
+                                        void change(item, "retry_cleanup")
+                                      }
+                                    >
+                                      <RefreshCw size={17} aria-hidden="true" />
+                                    </IconButton>
+                                  ) : isInstalled ? (
                                     <PluginActionMenu
                                       label={st("更多插件操作：") + item.name}
                                       testId={"plugin-more-" + item.id}
@@ -2434,6 +2484,7 @@ export function ExtensionSettings({
             enabled={plugin.enabled}
             cleanupPending={plugin.cleanupPending}
             pluginStatus={plugin.status}
+            updateAvailable={updateAvailable(plugin)}
             initialUninstall={initialUninstall}
             completion={message}
             problem={externalProblem}

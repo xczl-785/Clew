@@ -12,6 +12,15 @@ filter combines both sources. Enabled/healthy rows show no extra status badge;
 setup, authorization, disabled and error states retain a short hint. Search and
 the Manage menu stay available in either filter.
 
+The list and details distinguish package repair, service name conflicts,
+unavailable local credentials, sign-in, changed launch commands and partial
+tool availability. A failed network check remains retryable. A broken Skill
+alone does not block a healthy remote service. After removal, a pending
+cleanup row offers cleanup again instead of enable or uninstall.
+Desktop MCP settings and TUI `/mcp` use the session's reported diagnostics
+for recovery hints. Partial results identify affected services. A session-wide
+failure only has a code, so neither client guesses the service.
+
 | Built-in package | Service | Default access |
 | --- | --- | --- |
 | Context7 | Optional API Key; anonymous access when no key is saved | The two named documentation tools only |
@@ -250,6 +259,12 @@ marketplace does not uninstall its plugins. Selecting an entry opens the
 normal package review and native confirmation and does not establish tool
 or launch approval. Application startup, config reads and history remain
 offline.
+
+The marketplace starts with a preview. The preview uses the actual package ID
+and digest to distinguish a first install, same-content repair and replacement,
+including replacements from a local directory. The completion message requires
+the returned installed package to be ready with the reviewed digest. A tracked
+update is visible in both the list and details until its contents are checked.
 
 Clew accepts the supported subset of the
 [Agent Plugins 1.0.0 format](https://github.com/agentplugins/agent-plugins-spec/blob/main/spec/1.0.0.md):

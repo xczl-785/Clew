@@ -5,6 +5,7 @@ import {
   githubSourcePinned,
   pluginNetworkFailure,
   pluginOverview,
+  pluginCheckBlocked,
   pluginGroups,
 } from "../src/renderer/plugin-ux-surface.ts";
 
@@ -60,6 +61,83 @@ const builtin = (id, extra = {}) => ({
   enabled: false,
   status: "not_installed",
   ...extra,
+});
+
+test("plugin status and connection actions reflect the actual recovery path", () => {
+  const github = builtin("github", {
+    installed: true,
+    enabled: true,
+    authKind: "githubDevice",
+    githubDeviceLogin: true,
+    status: "needs_setup",
+  });
+  assert.equal(pluginOverview(github).text, "待授权");
+  assert.match(pluginCheckBlocked(github), /授权/);
+  const loggedIn = {
+    ...github,
+    githubDeviceConnected: true,
+    status: "enabled",
+  };
+  assert.equal(pluginCheckBlocked(loggedIn), undefined);
+  for (const [diagnostic, text, blocked] of [
+    ["McpNetworkProxy", "连接有问题", false],
+    ["plugin_mcp_owner_conflict", "服务名冲突", true],
+    ["plugin_mcp_package_invalid", "待修复", true],
+    ["McpPartialTools", "部分工具可用", false],
+  ]) {
+    const item = {
+      ...loggedIn,
+      status: diagnostic === "McpPartialTools" ? "connected" : "error",
+      diagnostic,
+    };
+    assert.equal(pluginOverview(item).text, text);
+    assert.equal(!!pluginCheckBlocked(item), blocked);
+  }
+  const unreadable = { ...github, authorization: "unavailable" };
+  assert.equal(pluginOverview(unreadable).text, "本机授权不可用");
+  assert.equal(pluginCheckBlocked(unreadable), "本机授权不可用");
+  assert.equal(
+    pluginOverview({ ...loggedIn, skillStatus: "error" }).text,
+    "待修复",
+  );
+  assert.equal(
+    pluginCheckBlocked({ ...loggedIn, skillStatus: "error" }),
+    undefined,
+  );
+  assert.equal(
+    pluginOverview({ ...github, githubDeviceLogin: undefined }).text,
+    "本机授权不可用",
+  );
+  assert.match(pluginNetworkFailure("McpAuthUnavailable"), /读取/);
+  assert.match(pluginNetworkFailure("McpRunnerUnavailable"), /运行器/);
+  assert.match(pluginNetworkFailure("McpProtocolError"), /兼容性/);
+});
+
+test("external package can be installed while one service needs attention", () => {
+  const base = builtin("notes", {
+    installed: true,
+    enabled: true,
+    status: "enabled",
+  });
+  for (const [service, text] of [
+    [{ status: "launch_changed" }, "待确认启动命令"],
+    [{ status: "needs_setup" }, "需要登录或凭证"],
+    [{ status: "needs_setup", authorization: "unavailable" }, "本机授权不可用"],
+    [{ status: "auth_expired" }, "授权已失效"],
+  ]) {
+    const item = {
+      ...base,
+      external: {
+        packageReady: true,
+        services: [{ status: "enabled" }, service],
+      },
+    };
+    assert.equal(pluginOverview(item).text, text);
+    assert.equal(
+      pluginOverview({ ...item, enabled: false, status: "disabled" }).text,
+      "已停用",
+    );
+  }
 });
 
 test("do not represent partial Google readiness as complete or write-ready without read evidence", () => {

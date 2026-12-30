@@ -315,7 +315,7 @@ try {
   );
   await button("恢复插件包").click();
   await by("external-install-preview").waitFor();
-  await button("确认并安装").click();
+  await button("确认并修复").click();
   await by("external-plugin-detail").waitFor();
   assert.equal(
     await access(target).then(
