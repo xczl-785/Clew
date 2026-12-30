@@ -6,7 +6,7 @@ use super::{
     CALL_TIMEOUT, InFlight, McpError, McpSession, State,
     connection::Connection,
     image::VerifiedMcpImage,
-    transport::{MAX_OUTPUT_BYTES, image_summary},
+    transport::{DispatchAdmission, MAX_OUTPUT_BYTES, image_summary},
 };
 use crate::{ToolResult, TurnCancellation};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -282,7 +282,15 @@ impl McpSession {
             connection,
             finished: false,
         };
+        let admission: DispatchAdmission = source.map(|source| {
+            let session = self.clone();
+            let source = source.clone();
+            let server = request.server_id().to_owned();
+            Arc::new(move || session.check_saved_binding(&source, &server, None))
+                as Arc<dyn Fn() -> Result<(), McpError> + Send + Sync>
+        });
         let wire = ResourceWire {
+            admission,
             stopped: &self.0.stopped,
             cancelled: cancellation,
             deadline,
@@ -306,7 +314,10 @@ impl McpSession {
         if Instant::now() >= deadline {
             return McpError::Timeout.tool_failure(started, false);
         }
-        if self.resource_connection(&state, request).is_none() {
+        // Preserve an already received read, but never publish stale list handles.
+        if self.resource_connection(&state, request).is_none()
+            || matches!(&prepared, Prepared::List { .. }) && !flight.connection.is_open()
+        {
             return McpError::StaleResource.tool_failure(started, false);
         }
         match prepared {
@@ -351,12 +362,13 @@ impl McpSession {
         state
             .connections
             .get(request.server_id())
-            .filter(|connection| connection.is_open())
+            .filter(|connection| connection.connected())
             .cloned()
     }
 }
 
 struct ResourceWire<'a> {
+    admission: DispatchAdmission,
     stopped: &'a TurnCancellation,
     cancelled: &'a TurnCancellation,
     deadline: Instant,
@@ -405,6 +417,9 @@ impl ResourceWire<'_> {
             return Err(McpError::Timeout.into());
         }
         let connection = &flight.connection;
+        if !connection.is_open() {
+            return Err(McpError::StaleResource.into());
+        }
         let id = connection.call_id();
         if !connection.begin_call(id.clone()) {
             return Err(McpError::Stopped.into());
@@ -455,7 +470,12 @@ impl ResourceWire<'_> {
             }
             let (page, read) = self
                 .exchange(flight, started, |id| {
-                    flight.connection.list_resources(id, cursor.take(), limit)
+                    flight.connection.list_resources(
+                        id,
+                        cursor.take(),
+                        limit,
+                        self.admission.clone(),
+                    )
                 })
                 .await?;
             bytes += read;
@@ -519,9 +539,12 @@ impl ResourceWire<'_> {
     ) -> Result<Prepared, Failure> {
         let (mut page, _) = self
             .exchange(flight, started, |id| {
-                flight
-                    .connection
-                    .read_resource(id, lease.uri.clone(), MAX_PAGE_BYTES)
+                flight.connection.read_resource(
+                    id,
+                    lease.uri.clone(),
+                    MAX_PAGE_BYTES,
+                    self.admission.clone(),
+                )
             })
             .await?;
         if page.contents.len() != 1

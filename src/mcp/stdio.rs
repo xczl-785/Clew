@@ -3,7 +3,7 @@
 
 use super::{
     McpError, McpStdioConfig, config,
-    transport::{CLOSE_TIMEOUT, MAX_WIRE_BYTES, inspect_idle, message_result},
+    transport::{CLOSE_TIMEOUT, CatalogUpdates, DispatchAdmission, Incoming, MAX_WIRE_BYTES},
 };
 use crate::restricted_execution::{Environment, ExecutionRequest, FileSystemPolicy, NetworkMode};
 use crate::{TurnCancellation, permissions::EffectivePermissions};
@@ -24,6 +24,10 @@ use std::{
 use std::{
     io,
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 #[cfg(target_os = "macos")]
@@ -84,6 +88,8 @@ fn launch_error(error: StartError) -> McpError {
 struct Request {
     message: ClientJsonRpcMessage,
     response_id: Option<RequestId>,
+    admission: DispatchAdmission,
+    dispatched: Arc<AtomicBool>,
     limit: usize,
     reply: oneshot::Sender<Result<(Value, usize), McpError>>,
 }
@@ -92,6 +98,8 @@ pub(super) struct StdioConnection {
     stop: TurnCancellation,
     state: watch::Receiver<State>,
     requests: mpsc::Sender<Request>,
+    dispatched: Arc<AtomicBool>,
+    pub(super) catalog: Arc<CatalogUpdates>,
 }
 
 impl StdioConnection {
@@ -135,6 +143,7 @@ impl StdioConnection {
             }
         };
         let stop = TurnCancellation::new();
+        let catalog = Arc::new(CatalogUpdates::new(observe_resource_changes));
         let (requests, receiver) = mpsc::channel(1);
         let (state_tx, state) = watch::channel(State::Open);
         tokio::spawn(
@@ -146,7 +155,7 @@ impl StdioConnection {
                 stop: stop.clone(),
                 state: state_tx,
                 requests: receiver,
-                observe_resource_changes,
+                catalog: catalog.clone(),
                 _runner_scratch: scratch,
             }
             .run(),
@@ -155,11 +164,22 @@ impl StdioConnection {
             stop,
             state,
             requests,
+            dispatched: Arc::default(),
+            catalog,
         })
     }
 
     pub(super) fn is_open(&self) -> bool {
         !self.stop.is_cancelled() && *self.state.borrow() == State::Open
+    }
+
+    pub(super) fn begin_call(&self) -> bool {
+        self.dispatched.store(false, Ordering::Release);
+        self.is_open() && !self.catalog.dirty()
+    }
+
+    pub(super) fn call_dispatched(&self) -> bool {
+        self.dispatched.load(Ordering::Acquire)
     }
 
     pub(super) fn close(&self) {
@@ -185,6 +205,7 @@ impl StdioConnection {
         message: ClientJsonRpcMessage,
         response_id: Option<RequestId>,
         limit: usize,
+        admission: DispatchAdmission,
     ) -> Result<(Value, usize), McpError> {
         if !self.is_open() {
             return Err(self.state.borrow().unavailable());
@@ -194,6 +215,8 @@ impl StdioConnection {
             .send(Request {
                 message,
                 response_id,
+                admission,
+                dispatched: self.dispatched.clone(),
                 limit,
                 reply,
             })
@@ -637,7 +660,7 @@ struct Actor {
     stop: TurnCancellation,
     state: watch::Sender<State>,
     requests: mpsc::Receiver<Request>,
-    observe_resource_changes: bool,
+    catalog: Arc<CatalogUpdates>,
     _runner_scratch: Option<tempfile::TempDir>,
 }
 
@@ -651,7 +674,7 @@ impl Actor {
             stop,
             state,
             mut requests,
-            observe_resource_changes,
+            catalog,
             _runner_scratch,
         } = self;
         let drain_stderr = async {
@@ -682,7 +705,7 @@ impl Actor {
                     biased;
                     request = requests.recv() => {
                         let Some(request) = request else { break };
-                        let result = exchange(&mut stdin, &mut stdout, request.message, request.response_id, request.limit, observe_resource_changes).await;
+                        let result = exchange(&mut stdin, &mut stdout, &request, &catalog).await;
                         let fatal = result.as_ref().err().is_some_and(|error| *error != McpError::RemoteError);
                         if fatal {
                             state.send_replace(State::Retiring { startup_error: None });
@@ -693,8 +716,13 @@ impl Actor {
                         }
                     }
                     idle = stdout.frame(MAX_WIRE_BYTES) => {
-                        if idle.as_deref().map_or(true, |frame| inspect_idle(frame, observe_resource_changes).is_err()) {
-                            break;
+                        let Ok(frame) = idle else { break };
+                        match catalog.decode::<Value>(&frame, None) {
+                            Ok(Incoming::Notification) => {}
+                            Ok(Incoming::Pong(pong)) => {
+                                if send_frame(&mut stdin, &pong).await.is_err() { break; }
+                            }
+                            _ => break,
                         }
                         tokio::task::yield_now().await;
                     }
@@ -760,31 +788,51 @@ async fn reclaim(execution: &mut StdioExecution) -> bool {
     }
 }
 
-async fn exchange(
+async fn send_frame(
     stdin: &mut ProtocolPipe,
-    stdout: &mut FrameReader,
-    message: ClientJsonRpcMessage,
-    id: Option<RequestId>,
-    limit: usize,
-    observe_resource_changes: bool,
-) -> Result<(Value, usize), McpError> {
-    let mut message = serde_json::to_vec(&message).map_err(|_| McpError::Protocol)?;
+    message: &ClientJsonRpcMessage,
+) -> Result<(), McpError> {
+    let mut message = serde_json::to_vec(message).map_err(|_| McpError::Protocol)?;
     if message.len() >= MAX_WRITE {
         return Err(McpError::ArgumentsTooLarge);
     }
     message.push(b'\n');
     write(stdin, &message)
         .await
-        .map_err(|_| McpError::Unavailable)?;
-    let Some(id) = id else {
+        .map_err(|_| McpError::Unavailable)
+}
+
+async fn exchange(
+    stdin: &mut ProtocolPipe,
+    stdout: &mut FrameReader,
+    request: &Request,
+    catalog: &CatalogUpdates,
+) -> Result<(Value, usize), McpError> {
+    if catalog.dirty()
+        && let ClientJsonRpcMessage::Request(rpc) = &request.message
+        && !matches!(rpc.request, rmcp::model::ClientRequest::ListToolsRequest(_))
+    {
+        return Err(McpError::CatalogChanged);
+    }
+    if let Some(admit) = &request.admission {
+        admit()?;
+    }
+    if request.reply.is_closed() {
+        return Err(McpError::Cancelled);
+    }
+    request.dispatched.store(true, Ordering::Release);
+    send_frame(stdin, &request.message).await?;
+    let Some(id) = request.response_id.as_ref() else {
         return Ok((Value::Null, 0));
     };
     let mut seen = 0usize;
     loop {
-        let frame = stdout.frame(limit.saturating_sub(seen)).await?;
+        let frame = stdout.frame(request.limit.saturating_sub(seen)).await?;
         seen += frame.len() + 1;
-        if let Some(value) = message_result(&frame, &id, observe_resource_changes)? {
-            return Ok((value, seen));
+        match catalog.decode(&frame, Some(id))? {
+            Incoming::Result(value) => return Ok((value, seen)),
+            Incoming::Pong(pong) => send_frame(stdin, &pong).await?,
+            Incoming::Notification => {}
         }
         tokio::task::yield_now().await;
     }
@@ -936,7 +984,8 @@ mod runner_cache_tests {
             let expected = data
                 .join("runner-cache")
                 .join(namespace)
-                .join("plugin-id/revision");
+                .join("plugin-id")
+                .join("revision");
             for i in 0..2 {
                 let mut request = ExecutionRequest {
                     argv: vec![workspace.join("fixture").to_str().unwrap().to_owned()],

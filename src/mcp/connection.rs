@@ -22,6 +22,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use tokio::runtime::Handle;
 
+#[derive(Clone, Copy)]
 pub(super) struct Negotiated {
     pub version: &'static str,
     pub tools: bool,
@@ -196,7 +197,21 @@ impl Connection {
         }
     }
 
+    pub(super) fn catalog(&self) -> Option<&transport::CatalogUpdates> {
+        match self {
+            Self::Http(http) => Some(&http.catalog),
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::Stdio { transport, .. } => Some(&transport.catalog),
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::GoogleWorkspace(_) => None,
+        }
+    }
+
     pub(super) fn is_open(&self) -> bool {
+        self.connected() && !self.catalog().is_some_and(|c| c.dirty())
+    }
+
+    pub(super) fn connected(&self) -> bool {
         match self {
             Self::Http(http) => http.is_open(),
             #[cfg(any(windows, target_os = "macos"))]
@@ -222,7 +237,7 @@ impl Connection {
             #[cfg(any(windows, target_os = "macos"))]
             Self::GoogleWorkspace(google) => google.call_dispatched(),
             #[cfg(any(windows, target_os = "macos"))]
-            Self::Stdio { .. } => true,
+            Self::Stdio { transport, .. } => transport.call_dispatched(),
         }
     }
 
@@ -248,7 +263,7 @@ impl Connection {
             #[cfg(any(windows, target_os = "macos"))]
             Self::GoogleWorkspace(google) => google.begin_call(),
             #[cfg(any(windows, target_os = "macos"))]
-            Self::Stdio { transport, .. } => transport.is_open(),
+            Self::Stdio { transport, .. } => transport.begin_call(),
         }
     }
 
@@ -263,7 +278,15 @@ impl Connection {
     }
 
     pub(super) async fn initialize(&self) -> Result<Negotiated, McpError> {
-        match self {
+        if let Some(catalog) = self.catalog()
+            && let Some(negotiated) = catalog.negotiated.get()
+        {
+            return Ok(Negotiated {
+                bytes: 0,
+                ..*negotiated
+            });
+        }
+        let negotiated = match self {
             Self::Http(http) => http.initialize().await,
             #[cfg(any(windows, target_os = "macos"))]
             Self::GoogleWorkspace(google) => google.initialize().await,
@@ -271,14 +294,19 @@ impl Connection {
             Self::Stdio { transport, .. } => {
                 let id = self.next_id();
                 let (init, bytes): (InitializeResult, usize) =
-                    stdio_exchange(transport, initialize_request(), id, MAX_WIRE_BYTES).await?;
+                    stdio_exchange(transport, initialize_request(), id, MAX_WIRE_BYTES, None)
+                        .await?;
                 let negotiated = initialized(&init, bytes)?;
                 transport
-                    .request(initialized_notification(), None, MAX_WIRE_BYTES)
+                    .request(initialized_notification(), None, MAX_WIRE_BYTES, None)
                     .await?;
                 Ok(negotiated)
             }
+        }?;
+        if let Some(catalog) = self.catalog() {
+            let _ = catalog.negotiated.set(negotiated);
         }
+        Ok(negotiated)
     }
 
     pub(super) async fn list(
@@ -292,7 +320,7 @@ impl Connection {
             Self::GoogleWorkspace(google) => google.list(cursor, limit),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => {
-                stdio_exchange(transport, list_request(cursor), self.next_id(), limit).await
+                stdio_exchange(transport, list_request(cursor), self.next_id(), limit, None).await
             }
         }
     }
@@ -302,14 +330,22 @@ impl Connection {
         id: RequestId,
         cursor: Option<String>,
         limit: usize,
+        admission: DispatchAdmission,
     ) -> Result<(ListPage, usize), McpError> {
         match self {
-            Self::Http(http) => http.list_resources(id, cursor, limit).await,
+            Self::Http(http) => http.list_resources(id, cursor, limit, admission).await,
             #[cfg(any(windows, target_os = "macos"))]
             Self::GoogleWorkspace(_) => Err(McpError::StaleResource),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => {
-                stdio_exchange(transport, list_resources_request(cursor), id, limit).await
+                stdio_exchange(
+                    transport,
+                    list_resources_request(cursor),
+                    id,
+                    limit,
+                    admission,
+                )
+                .await
             }
         }
     }
@@ -319,14 +355,15 @@ impl Connection {
         id: RequestId,
         uri: String,
         limit: usize,
+        admission: DispatchAdmission,
     ) -> Result<(ReadPage, usize), McpError> {
         match self {
-            Self::Http(http) => http.read_resource(id, uri, limit).await,
+            Self::Http(http) => http.read_resource(id, uri, limit, admission).await,
             #[cfg(any(windows, target_os = "macos"))]
             Self::GoogleWorkspace(_) => Err(McpError::StaleResource),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => {
-                stdio_exchange(transport, read_resource_request(uri), id, limit).await
+                stdio_exchange(transport, read_resource_request(uri), id, limit, admission).await
             }
         }
     }
@@ -343,13 +380,15 @@ impl Connection {
             #[cfg(any(windows, target_os = "macos"))]
             Self::GoogleWorkspace(google) => google.call(name, arguments, admission).await,
             #[cfg(any(windows, target_os = "macos"))]
-            Self::Stdio { transport, .. } => {
-                Ok(
-                    stdio_exchange(transport, call_request(name, arguments), id, MAX_WIRE_BYTES)
-                        .await?
-                        .0,
-                )
-            }
+            Self::Stdio { transport, .. } => Ok(stdio_exchange(
+                transport,
+                call_request(name, arguments),
+                id,
+                MAX_WIRE_BYTES,
+                admission,
+            )
+            .await?
+            .0),
         }
     }
 
@@ -396,12 +435,14 @@ async fn stdio_exchange<T: DeserializeOwned>(
     request: ClientRequest,
     id: RequestId,
     limit: usize,
+    admission: DispatchAdmission,
 ) -> Result<(T, usize), McpError> {
     let (result, bytes) = transport
         .request(
             ClientJsonRpcMessage::request(request, id.clone()),
             Some(id),
             limit,
+            admission,
         )
         .await?;
     Ok((

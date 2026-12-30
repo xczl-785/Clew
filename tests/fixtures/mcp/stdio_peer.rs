@@ -138,7 +138,8 @@ fn main() {
         thread::sleep(Duration::from_millis(5));
     }
     let mut out = io::stdout().lock();
-    for line in io::stdin().lock().lines() {
+    let mut lines = io::stdin().lock().lines();
+    while let Some(line) = lines.next() {
         let line = line.unwrap();
         if line.is_empty() {
             continue;
@@ -161,6 +162,12 @@ fn main() {
                 r#"{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"managed synthetic STDIO","version":"1"}}"#
             }
             r#""tools/list""# => {
+                // The client must answer the peer while the original list is pending.
+                writeln!(out, r#"{{"jsonrpc":"2.0","id":"check","method":"ping"}}"#).unwrap();
+                out.flush().unwrap();
+                let pong = lines.next().unwrap().unwrap();
+                assert_eq!(scalar(&pong, "id"), Some(r#""check""#));
+                assert!(pong.contains(r#""result":{}"#));
                 r#"{"tools":[{"name":"unselected","inputSchema":{"type":"object"}},{"name":"lookup","description":"Synthetic lookup with unspecified effects","inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false}}]}"#
             }
             r#""tools/call""# if mode == "hold" => {

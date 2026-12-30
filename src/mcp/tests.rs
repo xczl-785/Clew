@@ -2379,6 +2379,15 @@ async fn managed_unauthorized_reports_only_the_credential_actually_sent() {
 
 #[tokio::test]
 async fn managed_dispatch_rechecks_policy_after_waiting_for_protected_access() {
+    check_paused_admission(false).await;
+}
+
+#[tokio::test]
+async fn resource_read_rechecks_policy_after_waiting_for_protected_access() {
+    check_paused_admission(true).await;
+}
+
+async fn check_paused_admission(resource: bool) {
     #[derive(Default)]
     struct PausedVault {
         pause_next: std::sync::atomic::AtomicBool,
@@ -2426,12 +2435,13 @@ async fn managed_dispatch_rechecks_policy_after_waiting_for_protected_access() {
             return Some(response("204 No Content", "", ""));
         }
         Some(match request.body["method"].as_str().unwrap() {
-            "initialize" => init_response(request),
+            "initialize" => init_resources(request, json!({"resources":{}, "tools":{}})),
             "notifications/initialized" => response("202 Accepted", "", ""),
             "tools/list" => json_response(
                 request,
                 json!({"tools":[definition("lookup"),definition("mutate")]}),
             ),
+            "resources/list" => json_response(request, json!({"resources":[{"uri":"note://fixture","name":"note","mimeType":"text/plain"}]})),
             "tools/call" => json_response(
                 request,
                 json!({"content":[{"type":"text","text":"test only"}]}),
@@ -2442,7 +2452,11 @@ async fn managed_dispatch_rechecks_policy_after_waiting_for_protected_access() {
     .await;
     let row = config.servers.get_mut("fixture").unwrap();
     row.transport = McpTransport::BearerHttp("mcp-bearer-fixture".into());
-    row.owner = McpOwner::Plugin("fixture".into());
+    if resource {
+        row.allow_resources = true;
+    } else {
+        row.owner = McpOwner::Plugin("fixture".into());
+    }
     row.enabled_tools.push("mutate".into());
     let desired = Arc::new(Mutex::new(config.clone()));
     let source: McpConfigSource = {
@@ -2457,6 +2471,18 @@ async fn managed_dispatch_rechecks_policy_after_waiting_for_protected_access() {
     let cancellation = TurnCancellation::new();
     owner.discover(&cancellation).await.unwrap();
     let offered = owner.resolve("mcp__fixture__mutate").unwrap();
+    let read = if resource {
+        let ticket = owner.resolve_resource_list("fixture").unwrap();
+        let page = owner.execute_resource(&ticket, &cancellation).await;
+        let data: Value = serde_json::from_str(page.content()).unwrap();
+        Some(
+            owner
+                .resolve_resource_read("fixture", data["resources"][0]["id"].as_str().unwrap())
+                .unwrap(),
+        )
+    } else {
+        None
+    };
 
     vault
         .pause_next
@@ -2465,22 +2491,46 @@ async fn managed_dispatch_rechecks_policy_after_waiting_for_protected_access() {
         vault.entered.notified().await;
         let mut desired = desired.lock().unwrap();
         let row = desired.servers.get_mut("fixture").unwrap();
-        assert_eq!(row.enabled_tools.pop().as_deref(), Some("mutate"));
+        if resource {
+            row.allow_resources = false;
+        } else {
+            assert_eq!(row.enabled_tools.pop().as_deref(), Some("mutate"));
+        }
         vault.proceed.notify_one();
     };
-    let (rejected, ()) = tokio::join!(
-        owner.call_with_saved_binding(
-            &offered,
-            r#"{"query":"must not dispatch"}"#,
-            &cancellation,
-            Some(&source),
-        ),
-        narrow,
+    let invoke = async {
+        if let Some(read) = read {
+            return owner
+                .execute_resource_with_saved_binding(&read, &cancellation, Some(&source))
+                .await;
+        }
+        owner
+            .call_with_saved_binding(
+                &offered,
+                r#"{"query":"must not dispatch"}"#,
+                &cancellation,
+                Some(&source),
+            )
+            .await
+    };
+    let (rejected, ()) = tokio::join!(invoke, narrow);
+    assert_mcp_failure(
+        &rejected,
+        if resource {
+            "McpStaleResource"
+        } else {
+            "McpStaleTool"
+        },
+        false,
+        false,
     );
-    assert_mcp_failure(&rejected, "McpStaleTool", false, false);
     owner.shutdown().await;
     while let Ok(request) = wire.try_recv() {
         assert_ne!(request.body["method"], "tools/call", "old tool escaped");
+        assert_ne!(
+            request.body["method"], "resources/read",
+            "old resource escaped"
+        );
     }
     server.abort();
 }

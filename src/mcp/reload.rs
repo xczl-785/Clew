@@ -186,6 +186,14 @@ impl McpSession {
             }
             Ok(_) if state.live.revision.as_ref() != Some(&saved) => McpRuntimeStatus::Pending,
             Ok(_) if state.result.is_none() => McpRuntimeStatus::Pending,
+            Ok(_)
+                if state
+                    .connections
+                    .values()
+                    .any(|c| c.catalog().is_some_and(|catalog| catalog.dirty())) =>
+            {
+                McpRuntimeStatus::Pending
+            }
             Ok(_) if !state.connections.values().any(|c| c.is_open()) => McpRuntimeStatus::Failed {
                 code: state
                     .result
@@ -305,7 +313,7 @@ impl McpSession {
             let mut state = self.0.state.lock().unwrap();
             let new_endpoints: Vec<_> = desired
                 .iter()
-                .filter(|endpoint| !state.live.endpoints.contains(endpoint))
+                .filter(|endpoint| !keep_endpoint(&state, endpoint))
                 .cloned()
                 .collect();
             if new_endpoints.is_empty() {
@@ -318,6 +326,20 @@ impl McpSession {
                 );
                 {
                     let mut candidate = owner.0.state.lock().unwrap();
+                    // Only unchanged but invalidated connections survive retire_changed.
+                    // Withdraw their old tickets before the candidate clears the dirty flag.
+                    for endpoint in &owner.0.endpoints {
+                        if let Some(connection) = state.connections.remove(&endpoint.id) {
+                            state
+                                .tools
+                                .retain(|_, tool| tool.server_id() != endpoint.id);
+                            state.resources.remove(&endpoint.id);
+                            state.server_errors.remove(&endpoint.id);
+                            candidate
+                                .connections
+                                .insert(endpoint.id.clone(), connection);
+                        }
+                    }
                     candidate.live.blocked_stdio = state.live.blocked_stdio.clone();
                     candidate.live.reserved_tools = state.tools.clone();
                 }
@@ -372,7 +394,7 @@ impl McpSession {
                         let (open, closed): (BTreeMap<_, _>, _) =
                             std::mem::take(&mut next.connections)
                                 .into_iter()
-                                .partition(|(_, connection)| connection.is_open());
+                                .partition(|(_, connection)| connection.connected());
                         next.connections = closed;
                         state.connections.extend(open);
                         state.tools.append(&mut next.tools);
@@ -434,14 +456,13 @@ impl McpSession {
         if connections.is_empty() {
             return false;
         }
-        let cleanup = futures::future::join_all(
-            connections
-                .iter()
-                .map(|connection| connection.wait_closed()),
-        );
-        let results = tokio::time::timeout(transport::CLOSE_TIMEOUT, cleanup)
-            .await
-            .ok();
+        let deadline = tokio::time::Instant::now() + transport::CLOSE_TIMEOUT;
+        let results = futures::future::join_all(connections.iter().map(|connection| async {
+            tokio::time::timeout_at(deadline, connection.wait_closed())
+                .await
+                .unwrap_or(McpProbeCleanup::Unconfirmed)
+        }))
+        .await;
         let mut state = self.0.state.lock().unwrap();
         let mut cleanup_unconfirmed = false;
         for (index, (target, _)) in std::mem::take(&mut state.live.retiring)
@@ -449,9 +470,7 @@ impl McpSession {
             .enumerate()
         {
             if let Some(target) = target
-                && results
-                    .as_ref()
-                    .is_none_or(|result| result[index] == McpProbeCleanup::Unconfirmed)
+                && results[index] == McpProbeCleanup::Unconfirmed
             {
                 cleanup_unconfirmed = true;
                 state.live.blocked_stdio.insert(target);
@@ -478,7 +497,13 @@ fn retire_changed(state: &mut State, desired: &[Endpoint], allow_network: bool) 
         .live
         .endpoints
         .iter()
-        .filter(|endpoint| !desired.contains(endpoint) || !keep_endpoint(state, endpoint))
+        .filter(|endpoint| {
+            !desired.contains(endpoint)
+                || !state
+                    .connections
+                    .get(&endpoint.id)
+                    .is_some_and(|c| c.connected())
+        })
         .map(|endpoint| (endpoint.id.clone(), endpoint.target.stdio_executable()))
         .collect();
     for (id, target) in removals {
@@ -491,4 +516,27 @@ fn retire_changed(state: &mut State, desired: &[Endpoint], allow_network: bool) 
             state.live.retiring.push((target, connection));
         }
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn retirement_keeps_confirmed_siblings_when_one_wait_times_out() {
+    let owner = McpSession::new(McpConfig::default()).unwrap();
+    let connection = || {
+        Arc::new(Connection::Http(transport::Connection::new(
+            transport::build_client().unwrap(),
+            "http://127.0.0.1/mcp".parse().unwrap(),
+            Handle::current(),
+            false,
+        )))
+    };
+    let reclaimed = connection();
+    reclaimed.close(false, false);
+    let stalled = connection();
+    owner.0.state.lock().unwrap().live.retiring = vec![
+        (Some(PathBuf::from("confirmed-runner")), reclaimed),
+        (None, stalled.clone()),
+    ];
+    assert!(!owner.settle_retiring().await);
+    assert!(owner.0.state.lock().unwrap().live.blocked_stdio.is_empty());
+    stalled.close(false, false);
 }

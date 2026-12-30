@@ -134,3 +134,165 @@ async fn reload_indexes_large_default_catalogs_and_respects_explicit_exclusion()
     owner.shutdown().await;
     server.abort();
 }
+
+#[tokio::test]
+async fn stream_controls_preserve_result_and_relist_the_same_peer_without_replay() {
+    let listings = Arc::new(AtomicUsize::new(0));
+    let (mut config, mut requests, server) = fixture({
+        let listings = listings.clone();
+        move |request| {
+            if request.method == "DELETE" {
+                return Some(response("204 No Content", "", ""));
+            }
+            if request.body.get("result").is_some() {
+                assert_eq!(
+                    request.body,
+                    json!({"jsonrpc":"2.0","id":"heartbeat","result":{}})
+                );
+                assert!(request.headers.contains("mcp-session-id: fixture-only"));
+                return Some(response("202 Accepted", "", ""));
+            }
+            let changed = json!({"jsonrpc":"2.0","method":"notifications/tools/list_changed"});
+            let sse = |body: Value| {
+                let result = json!({"jsonrpc":"2.0","id":request.body["id"],"result":body});
+                let ping = json!({"jsonrpc":"2.0","method":"ping","id":"heartbeat"});
+                response(
+                    "200 OK",
+                    "Content-Type: text/event-stream\r\n",
+                    format!(
+                        "id: 0\ndata:\n\ndata: {ping}\n\ndata: {changed}\n\ndata: {result}\n\n"
+                    ),
+                )
+            };
+            Some(match request.body["method"].as_str().unwrap() {
+                "initialize" => init_response(request),
+                "notifications/initialized" => response("202 Accepted", "", ""),
+                "tools/list" => match listings.fetch_add(1, Ordering::SeqCst) {
+                    0 => sse(json!({"tools":[definition("obsolete")]})),
+                    1 => json_response(request, json!({"tools":[definition("lookup")]})),
+                    _ => json_response(request, json!({"tools":[definition("updated")]})),
+                },
+                "tools/call" => sse(json!({"content":[{"type":"text","text":"received once"}]})),
+                other => panic!("unexpected request {other}"),
+            })
+        }
+    })
+    .await;
+    config
+        .servers
+        .get_mut("fixture")
+        .unwrap()
+        .enabled_tools
+        .push("updated".into());
+    let source: McpConfigSource = Arc::new(move || Ok(config.clone()));
+    let owner = McpSession::new(McpConfig::default()).unwrap();
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 2);
+    let version = broker.mode_snapshot().1;
+    let cancel = TurnCancellation::new();
+    let reload = || owner.reload(&source, &broker, version, &cancel);
+    reload().await;
+    let old = owner.resolve("mcp__fixture__lookup").unwrap();
+    let result = owner
+        .call_with_saved_binding(&old, r#"{"query":"once"}"#, &cancel, Some(&source))
+        .await;
+    assert!(
+        !result.is_error() && result.content().contains("received once"),
+        "{result:?}"
+    );
+    assert!(owner.bound_connection(&old).is_none());
+    assert_eq!(owner.runtime_status(&source), McpRuntimeStatus::Pending);
+    reload().await;
+    assert!(owner.resolve("mcp__fixture__lookup").is_none());
+    assert!(owner.resolve("mcp__fixture__updated").is_some());
+    assert_eq!(owner.runtime_status(&source), McpRuntimeStatus::Ready);
+    owner.shutdown().await;
+    for expected in [
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "pong",
+        "tools/list",
+        "tools/call",
+        "pong",
+        "tools/list",
+        "DELETE",
+    ] {
+        let req = recv(&mut requests).await;
+        let actual = if req.method == "DELETE" {
+            "DELETE"
+        } else {
+            req.body["method"].as_str().unwrap_or("pong")
+        };
+        assert_eq!(actual, expected);
+    }
+    assert!(requests.try_recv().is_err());
+    server.abort();
+}
+
+#[test]
+fn idle_control_messages_only_accept_protocol_ping_and_subscribed_changes() {
+    use transport::{CatalogUpdates, Incoming};
+    let catalog = CatalogUpdates::new(false);
+    let decode = |bytes: &[u8]| catalog.decode::<Value>(bytes, None);
+    let Incoming::Pong(pong) = decode(br#"{"jsonrpc":"2.0","id":41,"method":"ping"}"#).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        serde_json::to_value(pong).unwrap(),
+        json!({"jsonrpc":"2.0","id":41,"result":{}})
+    );
+    assert!(decode(br#"{"jsonrpc":"2.0","id":42,"method":"sampling/createMessage"}"#).is_err());
+    decode(br#"{"jsonrpc":"2.0","method":"notifications/resources/list_changed"}"#).unwrap();
+    assert!(!catalog.dirty());
+    decode(br#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}"#).unwrap();
+    assert!(catalog.dirty());
+}
+
+#[tokio::test]
+async fn saved_resource_revocation_stops_the_next_page() {
+    let revoked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (mut config, mut requests, server) = fixture({
+        let revoked = revoked.clone();
+        move |request| {
+            if request.method == "DELETE" {
+                return Some(response("204 No Content", "", ""));
+            }
+            Some(match request.body["method"].as_str().unwrap() {
+                "initialize" => init_resources(request, json!({"resources":{}})),
+                "notifications/initialized" => response("202 Accepted", "", ""),
+                "resources/list" => {
+                    revoked.store(true, Ordering::SeqCst);
+                    json_response(request, json!({"resources":[],"nextCursor":"another"}))
+                }
+                other => panic!("unexpected request {other}"),
+            })
+        }
+    })
+    .await;
+    resources_only(&mut config);
+    let owner = McpSession::new(config.clone()).unwrap();
+    let source: McpConfigSource = Arc::new(move || {
+        let mut current = config.clone();
+        if revoked.load(Ordering::SeqCst) {
+            current.servers.get_mut("fixture").unwrap().enabled = false;
+        }
+        Ok(current)
+    });
+    let cancel = TurnCancellation::new();
+    owner.discover(&cancel).await.unwrap();
+    let ticket = owner.resolve_resource_list("fixture").unwrap();
+    let result = owner
+        .execute_resource_with_saved_binding(&ticket, &cancel, Some(&source))
+        .await;
+    assert_mcp_failure(&result, "McpStaleResource", true, false);
+    owner.shutdown().await;
+    let mut pages = 0;
+    while let Ok(request) = requests.try_recv() {
+        if request.body["method"] == "resources/list" {
+            pages += 1;
+        }
+    }
+    assert_eq!(pages, 1);
+    server.abort();
+}

@@ -1,6 +1,5 @@
-//! W1 uses rmcp's wire types, without its automatic recovery or unsolicited
-//! message logging. This transport only performs the bounded, client-initiated
-//! Streamable HTTP exchange (JSON or a POST response SSE stream).
+//! rmcp messages on Clew's authenticated, bounded HTTP transport. Reinitialization
+//! must never replay a business POST after a lost session or response.
 
 use super::{
     McpError,
@@ -24,8 +23,8 @@ use reqwest::{
 };
 use rmcp::model::{
     CallToolResult, CancelledNotification, CancelledNotificationParam, ClientJsonRpcMessage,
-    ClientNotification, ClientRequest, ContentBlock, InitializeResult, JsonRpcMessage,
-    ListToolsResult, NumberOrString, RequestId, ResourceContents,
+    ClientNotification, ClientRequest, ClientResult, ContentBlock, InitializeResult,
+    JsonRpcMessage, ListToolsResult, NumberOrString, PingRequest, RequestId, ResourceContents,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
@@ -79,7 +78,7 @@ pub(super) struct Connection {
     plugin_headers: Option<McpPluginHeaders>,
     managed: bool,
     observe_probe_challenge: bool,
-    observe_resource_changes: bool,
+    pub(super) catalog: CatalogUpdates,
     client: WireClient,
     url: Url,
     handle: Handle,
@@ -94,7 +93,7 @@ struct ServerMethod {
     method: String,
 }
 
-type ServerMessage = JsonRpcMessage<ServerMethod, Value, ServerMethod>;
+type ServerMessage = JsonRpcMessage<PingRequest, Value, ServerMethod>;
 
 fn quiet() -> tracing::Dispatch {
     // Do not attach library-level spans/events containing URLs or remote data,
@@ -149,7 +148,7 @@ impl Connection {
             plugin_headers: None,
             managed: false,
             observe_probe_challenge: false,
-            observe_resource_changes,
+            catalog: CatalogUpdates::new(observe_resource_changes),
             client: client.into(),
             url,
             handle,
@@ -370,8 +369,9 @@ impl Connection {
         id: RequestId,
         cursor: Option<String>,
         limit: usize,
+        admission: DispatchAdmission,
     ) -> Result<(ListPage, usize), McpError> {
-        self.exchange(list_resources_request(cursor), id, false, limit, None)
+        self.exchange(list_resources_request(cursor), id, false, limit, admission)
             .await
     }
 
@@ -380,8 +380,9 @@ impl Connection {
         id: RequestId,
         uri: String,
         limit: usize,
+        admission: DispatchAdmission,
     ) -> Result<(ReadPage, usize), McpError> {
-        self.exchange(read_resource_request(uri), id, false, limit, None)
+        self.exchange(read_resource_request(uri), id, false, limit, admission)
             .await
     }
 
@@ -412,9 +413,7 @@ impl Connection {
         let access = self.authorized_access().await?;
         // Credential reads/refresh can pause after the owner admitted the tool.
         // Check the same saved identity/allowlist again before marking any send.
-        if self.managed
-            && let Some(admit) = admission
-        {
+        if let Some(admit) = admission {
             admit()?;
         }
         let request = {
@@ -488,7 +487,7 @@ impl Connection {
         let response = self
             .post(
                 &ClientJsonRpcMessage::request(request, id.clone()),
-                admission,
+                admission.clone(),
             )
             .await?;
         if response.status() != StatusCode::OK {
@@ -517,7 +516,7 @@ impl Connection {
                 }
             }
         }
-        read_response(response, id, limit, self.observe_resource_changes)
+        read_response(response, id, limit, self, admission)
             .with_subscriber(quiet())
             .await
     }
@@ -713,50 +712,69 @@ fn response_error(status: StatusCode) -> McpError {
     }
 }
 
-#[cfg(any(windows, target_os = "macos"))]
-pub(super) fn inspect_idle(bytes: &[u8], observe_resource_changes: bool) -> Result<(), McpError> {
-    let message: ServerMessage = serde_json::from_slice(bytes).map_err(|_| McpError::Protocol)?;
-    match message {
-        JsonRpcMessage::Notification(notification)
-            if catalog_changed(&notification.notification.method, observe_resource_changes) =>
-        {
-            Err(McpError::CatalogChanged)
+// A notification invalidates future admissions, not the response already in flight.
+pub(super) struct CatalogUpdates {
+    dirty: AtomicBool,
+    resources: bool,
+    pub(super) negotiated: std::sync::OnceLock<Negotiated>,
+}
+
+#[derive(Debug)]
+pub(super) enum Incoming<T> {
+    Result(T),
+    Pong(ClientJsonRpcMessage),
+    Notification,
+}
+
+impl CatalogUpdates {
+    pub(super) fn new(resources: bool) -> Self {
+        Self {
+            dirty: AtomicBool::new(false),
+            resources,
+            negotiated: Default::default(),
         }
-        JsonRpcMessage::Notification(_) => Ok(()),
-        _ => Err(McpError::Protocol),
     }
-}
 
-fn catalog_changed(method: &str, observe_resource_changes: bool) -> bool {
-    method == "notifications/tools/list_changed"
-        || (observe_resource_changes && method == "notifications/resources/list_changed")
-}
+    pub(super) fn dirty(&self) -> bool {
+        self.dirty.load(Ordering::Acquire)
+    }
 
-pub(super) fn message_result<T: DeserializeOwned>(
-    bytes: &[u8],
-    expected: &RequestId,
-    observe_resource_changes: bool,
-) -> Result<Option<T>, McpError> {
-    let message: ServerMessage = serde_json::from_slice(bytes).map_err(|_| McpError::Protocol)?;
-    match message {
-        JsonRpcMessage::Response(response) if &response.id == expected => {
-            serde_json::from_value(response.result)
-                .map(Some)
-                .map_err(|_| McpError::Protocol)
-        }
-        JsonRpcMessage::Error(error) if error.id.as_ref() == Some(expected) => {
-            Err(McpError::RemoteError)
-        }
-        JsonRpcMessage::Notification(notification) => {
-            if catalog_changed(&notification.notification.method, observe_resource_changes) {
-                Err(McpError::CatalogChanged)
-            } else {
-                // Progress/logging never mutates the catalog or leaks into diagnostics.
-                Ok(None)
+    pub(super) fn begin_listing(&self) {
+        self.dirty.store(false, Ordering::Release);
+    }
+
+    pub(super) fn decode<T: DeserializeOwned>(
+        &self,
+        bytes: &[u8],
+        expected: Option<&RequestId>,
+    ) -> Result<Incoming<T>, McpError> {
+        let message: ServerMessage =
+            serde_json::from_slice(bytes).map_err(|_| McpError::Protocol)?;
+        match message {
+            JsonRpcMessage::Response(response) if Some(&response.id) == expected => {
+                serde_json::from_value(response.result)
+                    .map(Incoming::Result)
+                    .map_err(|_| McpError::Protocol)
             }
+            JsonRpcMessage::Error(error) if expected.is_some() && error.id.as_ref() == expected => {
+                Err(McpError::RemoteError)
+            }
+            JsonRpcMessage::Notification(notification) => {
+                let method = notification.notification.method;
+                if method == "notifications/tools/list_changed"
+                    || (self.resources && method == "notifications/resources/list_changed")
+                {
+                    self.dirty.store(true, Ordering::Release);
+                }
+                Ok(Incoming::Notification)
+            }
+            // PingRequest is the only accepted server request. No sampling or elicitation.
+            JsonRpcMessage::Request(request) => Ok(Incoming::Pong(ClientJsonRpcMessage::response(
+                ClientResult::empty(()),
+                request.id,
+            ))),
+            _ => Err(McpError::Protocol),
         }
-        // W1 advertises no server callbacks. Do not approve, execute, or relay one.
-        _ => Err(McpError::Protocol),
     }
 }
 
@@ -764,7 +782,8 @@ async fn read_response<T: DeserializeOwned>(
     response: Response,
     id: RequestId,
     limit: usize,
-    observe_resource_changes: bool,
+    connection: &Connection,
+    admission: DispatchAdmission,
 ) -> Result<(T, usize), McpError> {
     let limit = limit.min(MAX_WIRE_BYTES);
     if response
@@ -801,18 +820,32 @@ async fn read_response<T: DeserializeOwned>(
             while let Some(chunk) = stream.try_next().await? {
                 bytes.extend_from_slice(&chunk);
             }
-            message_result(&bytes, &id, observe_resource_changes)?.ok_or(McpError::Protocol)
+            match connection.catalog.decode(&bytes, Some(&id))? {
+                Incoming::Result(value) => Ok(value),
+                _ => Err(McpError::Protocol),
+            }
         }
         "text/event-stream" => {
             let mut sse = Box::pin(sse_stream::SseStream::from_bytes_stream(stream));
             loop {
                 match sse.next().await {
                     Some(Ok(event)) => {
-                        if let Some(data) = event.data
-                            && let Some(result) =
-                                message_result(data.as_bytes(), &id, observe_resource_changes)?
-                        {
-                            break Ok(result);
+                        // rmcp skips SSE priming frames. The raw bytes still count against the limit.
+                        let Some(data) = event.data.filter(|d| !d.is_empty()) else {
+                            continue;
+                        };
+                        match connection.catalog.decode(data.as_bytes(), Some(&id))? {
+                            Incoming::Result(value) => break Ok(value),
+                            Incoming::Notification => continue,
+                            Incoming::Pong(pong) => {
+                                let ack = connection.post(&pong, admission.clone()).await?;
+                                if !matches!(
+                                    ack.status(),
+                                    StatusCode::ACCEPTED | StatusCode::NO_CONTENT
+                                ) {
+                                    return Err(connection.response_error(&ack));
+                                }
+                            }
                         }
                     }
                     Some(Err(_)) if oversized.load(Ordering::Relaxed) => {
@@ -1015,7 +1048,9 @@ fn redact_image_duplicates(value: &mut Value, raw: &HashSet<&str>) {
 
 #[cfg(test)]
 pub(super) fn test_response_error(json: &str, id: &RequestId) -> McpError {
-    message_result::<Value>(json.as_bytes(), id, false).unwrap_err()
+    CatalogUpdates::new(false)
+        .decode::<Value>(json.as_bytes(), Some(id))
+        .unwrap_err()
 }
 
 #[cfg(test)]

@@ -501,49 +501,66 @@ impl McpSession {
             }) {
                 return Err(McpError::CleanupUnconfirmed);
             }
-            let connection = match Connection::open(
-                &endpoint.target,
-                self.0.permissions.as_ref(),
-                if endpoint.target.needs_public_client() {
-                    oauth_client.as_ref()
-                } else if endpoint.target.uses_catalog_proxy() {
-                    catalog_client.as_ref()
-                } else {
-                    client.as_ref()
-                },
-                self.0.auth.as_ref(),
-                &handle,
-                cancellation,
-                endpoint.allow_resources,
-            ) {
-                Ok(connection) => Arc::new(connection),
-                Err(error) => {
-                    if error == McpError::CleanupUnconfirmed
-                        && let Some(target) = stdio
-                    {
-                        self.0
-                            .state
-                            .lock()
-                            .unwrap()
-                            .live
-                            .blocked_stdio
-                            .insert(target);
+            // A directory-only refresh takes ownership of the existing negotiated peer.
+            let existing = self
+                .0
+                .state
+                .lock()
+                .unwrap()
+                .connections
+                .get(&endpoint.id)
+                .cloned();
+            let connection = if let Some(existing) = existing {
+                existing
+            } else {
+                let connection = match Connection::open(
+                    &endpoint.target,
+                    self.0.permissions.as_ref(),
+                    if endpoint.target.needs_public_client() {
+                        oauth_client.as_ref()
+                    } else if endpoint.target.uses_catalog_proxy() {
+                        catalog_client.as_ref()
+                    } else {
+                        client.as_ref()
+                    },
+                    self.0.auth.as_ref(),
+                    &handle,
+                    cancellation,
+                    endpoint.allow_resources,
+                ) {
+                    Ok(connection) => Arc::new(connection),
+                    Err(error) => {
+                        if error == McpError::CleanupUnconfirmed
+                            && let Some(target) = stdio
+                        {
+                            self.0
+                                .state
+                                .lock()
+                                .unwrap()
+                                .live
+                                .blocked_stdio
+                                .insert(target);
+                        }
+                        return Err(error);
                     }
-                    return Err(error);
+                };
+                {
+                    let mut state = self.0.state.lock().unwrap();
+                    state
+                        .connections
+                        .insert(endpoint.id.clone(), connection.clone());
+                    if self.0.stopped.is_cancelled() {
+                        connection.close(false, false);
+                        return Err(McpError::Stopped);
+                    }
                 }
+                connection
             };
-            {
-                let mut state = self.0.state.lock().unwrap();
-                state
-                    .connections
-                    .insert(endpoint.id.clone(), connection.clone());
-                if self.0.stopped.is_cancelled() {
-                    connection.close(false, false);
-                    return Err(McpError::Stopped);
-                }
-            }
             let catalog = tokio::time::timeout(discovery_timeout(&endpoint.target), async {
                 let negotiated = connection.initialize().await?;
+                if let Some(catalog) = connection.catalog() {
+                    catalog.begin_listing();
+                }
                 let resources = endpoint.allow_resources && negotiated.resources;
                 let tools = if endpoint.discovers_tools() && negotiated.tools {
                     collect_catalog(&connection, endpoint, negotiated.bytes, resources).await?
@@ -1054,6 +1071,18 @@ async fn collect_listing(
         }
         let (page, read) = connection.list(cursor.take(), remaining).await?;
         bytes += read;
+        // Never publish pages across revisions. Relisting consumes the same
+        // page, byte and time budget and does not replay a tools/call.
+        if let Some(catalog) = connection.catalog()
+            && catalog.dirty()
+        {
+            catalog.begin_listing();
+            cursor = None;
+            names.clear();
+            listed.clear();
+            cursors.clear();
+            continue;
+        }
         for mut tool in page.tools {
             if names.len() >= MAX_CATALOG_ENTRIES || !names.insert(tool.name.to_string()) {
                 return Err(McpError::Catalog);
