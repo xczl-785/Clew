@@ -2,16 +2,6 @@
 
 截至 2026-12-30，主线已打标签 `v0.1.5`。功能和专属行为见[能力索引](../capabilities/README.md)，跨能力约束见[共享契约](contracts/BEHAVIOR_CONTRACT.md)。
 
-## Desktop UI 地基迁移
-
-`master` 和 `v0.1.5` 已包含 Step 1 至 Wave 6（`3379d6fd` 至 `9126ff17`）。旧样式和旧护栏项已清零，保留一处上下文圆环例外。默认路径、隔离 Mac Electron/Rust 验证与两遍独立审查见 [Wave 6 交付](archive/deliveries/2026-12-29-desktop-ui-foundation-wave6.md)。LC 最终两遍验收和日常应用替换情况仍待确认。
-
-## 实际使用与当前重点
-
-- LC 与朋友已把 Clew（包括 Windows 原生 Desktop 与真实模型供应商链路）用于日常编码和开发，使用至今未反馈阻断性问题。这是日常使用反馈，不是对所有供应商、平台或边界条件的穷尽测试。
-- **Desktop 是当前日常推进重心。** TUI 继续作为共享本地 Rust 控制面的现有客户端，界面优化暂缓；重启条件与已保留设计稿见 [Deferred](DEFERRED.md#tui-设计重做)。这不改变双端共享配置、凭据、会话事实和权限语义，同一 Thread 仍为单写者。
-- 需要继续观察：真实供应商的账户、网络、权限和上下文行为，以及 Windows 原生输入、窗口、焦点和子 Agent 协作。已有日常使用，不把这些列作「从未实测」；仅在出现具体可复现问题时补相应证据。公共模型目录和回环测试不证明某帐号可调用或命中真实供应商缓存。发行相关的 macOS CI 和在线安装等路径不以日常使用代替验收。
-
 ## 本机插件
 
 Context7、GitHub、Notion、Google Workspace 及外部插件管理已进入主线。配置与工具范围见[本机插件](../capabilities/local-plugins.md)，发现、分页和审批边界见 [MCP 客户端](../capabilities/mcp-client.md)。

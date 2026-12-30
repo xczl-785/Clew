@@ -11,7 +11,7 @@
 
 | 位置 | 用途 |
 | --- | --- |
-| [Desktop UI 交付](deliveries/2026-12-29-desktop-ui-foundation-wave6.md) | 从 Wave 6 查看整体验证和未验边界，当前验收见 [STATUS](../STATUS.md) |
+| [Desktop UI 交付](deliveries/2026-12-29-desktop-ui-foundation-wave6.md) | 从 Wave 6 查看迁移范围、交付证据和当时的验证边界 |
 | [Windows MXC](mxc/README.md) | 独立剥离时的设计、验证和接入证据 |
 | [早期交互改版](interaction-redesign/README.md) | P1–P10 原型、截图和评阅证据 |
 | `plans/` | 已合主落地的专题实施计划（Desktop GUI、右侧工作区、MCP、图片附件、模型目录与 Vertex、后台命令与输出回看、子方席位分离等） |
