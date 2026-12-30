@@ -371,34 +371,32 @@ async fn fetch_models_dev_vertex(
 ) -> Result<Vec<CatalogModel>, RequestFailure> {
     let expected = store.and_then(|store| store.model_reference_bytes());
     let parsed = reqwest::Url::parse(url).map_err(|_| messages::catalog_invalid_url())?;
-    let mut builder = clew::http_client_builder()
-        .redirect(reqwest::redirect::Policy::none())
+    let builder = clew::http_client_builder()
+        .no_redirects()
         .connect_timeout(Duration::from_secs(5))
         .read_timeout(Duration::from_secs(15));
-    if matches!(
-        parsed.host_str(),
-        Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
-    ) {
-        builder = builder.no_proxy();
-    }
     let client = builder
         .build()
         .map_err(|_| messages::catalog_http_initialization())?;
-    let mut response = client
+    let request = client
         .get(parsed)
         .header(reqwest::header::ACCEPT, "application/json")
-        .header(reqwest::header::ACCEPT_ENCODING, "gzip")
-        .send()
-        .await
-        .map_err(|error| {
-            RequestFailure::model(
-                "Vertex model catalog could not be read from models.dev; existing models are retained",
+        .header(reqwest::header::ACCEPT_ENCODING, "gzip");
+    let mut response = client.send(request).await.map_err(|error| {
+        let facts = Some(ModelFailureFacts::Transport(ModelTransportKind::from_http(
+            &error,
+        )));
+        RequestFailure::model(
+            messages::catalog_failure_retained(super::failure_message(
                 ModelErrorKind::Unavailable,
-                Some(ModelFailureFacts::Transport(
-                    ModelTransportKind::from_reqwest(&error),
-                )),
-            )
-        })?;
+                facts,
+                super::AccessContext::Generic,
+                super::Operation::Catalog,
+            )),
+            ModelErrorKind::Unavailable,
+            facts,
+        )
+    })?;
     if !response.status().is_success() {
         let status = response.status().as_u16();
         let kind = match status {

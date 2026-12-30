@@ -137,6 +137,21 @@
     "context": "Access failure explanation from bounded facts",
     "max_columns": null
   },
+  "diagnostics-proxy-config": {
+    "args": {},
+    "context": "Access failure explanation from bounded host proxy facts",
+    "max_columns": null
+  },
+  "diagnostics-proxy-automatic": {
+    "args": {},
+    "context": "Access failure explanation from bounded host proxy facts",
+    "max_columns": null
+  },
+  "diagnostics-proxy-failed": {
+    "args": {},
+    "context": "Access failure explanation from bounded host proxy facts",
+    "max_columns": null
+  },
   "diagnostics-transport-request": {
     "args": {},
     "context": "Access failure explanation from bounded facts",

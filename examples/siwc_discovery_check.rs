@@ -4,13 +4,12 @@ use std::time::Duration;
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
     let client = clew::http_client_builder()
-        .redirect(reqwest::redirect::Policy::none())
+        .no_redirects()
         .timeout(Duration::from_secs(20))
         .build()
         .expect("public discovery HTTP client");
     match client
-        .get("https://auth.openai.com/.well-known/openid-configuration")
-        .send()
+        .send(client.get("https://auth.openai.com/.well-known/openid-configuration"))
         .await
     {
         Ok(response) => {

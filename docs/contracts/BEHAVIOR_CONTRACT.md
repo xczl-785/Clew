@@ -10,6 +10,7 @@
 | 权限来源、审批、资源许可与命令沙箱 | [权限与执行](PERMISSION_EXECUTION_CONTRACT.md) |
 | 客户端交付、错误呈现与共享交互 | [界面边界](INTERFACE_CONTRACT.md) |
 | Trace 的生产、顺序、作用域与安全 | [观测事件](OBSERVABILITY_CONTRACT.md) |
+| 宿主出站代理、目标路由、TLS与重定向 | [宿主出站网络](HOST_NETWORK_CONTRACT.md) |
 
 单项功能的行为规则和回归入口由[对应能力文档](../../capabilities/README.md)维护。涉及多项能力时，各自引用共享约束，不另存规则副本。模块责任见[架构](../architecture/ARCHITECTURE.md)，待验事项见[当前状态](../STATUS.md)。
 

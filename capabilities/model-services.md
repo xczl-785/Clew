@@ -222,7 +222,7 @@ auto压缩阈值按`(窗口 - 输出预留) × 80%`重算；manual阈值保留�
 - 本机loopback服务请求不被系统云代理转发；云服务保留正常代理环境行为。
 - 连接与读取空闲超时由适配层执行，请求总期限、重试和取消仍由Agent执行。终止等待不等于服务或底层工具立即停止。
 
-所有生产HTTP客户端复用`http_client_builder`：Windows手动系统代理支持单一地址及按HTTP/HTTPS分配的格式（裸地址补`http://`），`socks=`作为未指定HTTP/HTTPS路由的SOCKS5H兜底，显式`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`优先；标准`NO_PROXY`生效，系统`ProxyOverride`仅作用于系统代理路由。所有共享客户端均绕过loopback目标，本地模型继续显式直连。授权准备、目录、推理和连接测试遵循同一设置，不硬编码机器端口或改写系统代理配置。
+模型推理、目录、认证和连接测试通过 `http_client_builder` / `HttpClient` 统一宿主出站路径（Vertex ADC 官方SDK内部凭据链例外见契约），与 MCP 和插件共享[宿主出站网络契约](../docs/contracts/HOST_NETWORK_CONTRACT.md)。环境变量优先级、系统读取、自动代理与 direct 见该契约。按目标 loopback 直连，而非因初始服务地址把整客户端固定为直连。
 
 ### MS-010: 接入操作的安全错误提示
 

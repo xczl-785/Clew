@@ -87,7 +87,7 @@ TUI 的 `/mcp` 分别列出保存状态和当前会话实际发布的模型工�
 
 ### MCP-006: HTTP OAuth 显式授权
 
-macOS 和 Windows 可对已保存的公共 HTTPS Streamable HTTP 服务主动选择 OAuth。HTTP 授权无需项目。在桌面点该行的「授权」，或运行 `clew mcp login ID`；保存不打开浏览器，普通模型调用也不打开。有明确配置的既有公共客户端身份时继续使用；否则在服务端同时声明支持 CIMD 和授权响应发行者校验时优先使用[已发布的客户端元数据](../assets/mcp-oauth/README.md)，其次公开动态注册（DCR、native），自动方式不可用时可手工配置预注册客户端。不提交客户端密钥；局域网/私网授权服务器和其他平台的原生 OAuth 凭据暂不支持。内置 GitHub 使用独立的[设备登录](local-plugins.md#github-device-login)。
+macOS 和 Windows 可对已保存的 HTTPS Streamable HTTP 服务主动选择 OAuth。HTTP 授权无需项目。在桌面点该行的「授权」，或运行 `clew mcp login ID`；保存不打开浏览器，普通模型调用也不打开。有明确配置的既有公共客户端身份时继续使用；否则在服务端同时声明支持 CIMD 和授权响应发行者校验时优先使用[已发布的客户端元数据](../assets/mcp-oauth/README.md)，其次公开动态注册（DCR、native），自动方式不可用时可手工配置预注册客户端。不提交客户端密钥；其他平台的原生 OAuth 凭据暂不支持。内置 GitHub 使用独立的[设备登录](local-plugins.md#github-device-login)。
 
 授权按回环回调、Issuer、资源、public client 与尝试版本绑定，在独立的本机受保护记录中保存：macOS 使用 Keychain；Windows 使用绑定本机当前用户、数据根和服务作用域的 DPAPI 加密文件，避免 Credential Manager 单条大小上限。授权由系统默认浏览器完成，不经过 shell。UI/CLI 只显示本机授权状态，不显示令牌与授权码。诊断、授权、启用和调用准入分别处理；既有匿名配置不迁移。服务如给出明确 Bearer 挑战，显式检查可以报告需要 OAuth，不自行切换或授权。
 
@@ -99,9 +99,7 @@ OAuth 和 GitHub 设备登录遇到 401 时，仅使实际发送的访问令牌�
 
 #### 代理与内置插件认证
 
-回环监听和手动本地 MCP 不走代理。托管 Catalog 可以保存并使用含查询参数的公开 HTTPS 链接（包括只读预签名 URL），日志和错误不回显查询参数。插件和 OAuth 后端仅接受用户配置的 HTTP/HTTPS/SOCKS5/SOCKS5H 代理，不接受来自包或 OAuth 元数据的代理设置。受保护的 HTTPS 路径拒绝 localhost、.local 与私网或保留地址的 IP 字面量，不跟随重定向。命中代理时把原始主机名交给代理解析和路由，TLS 仍验证原始主机名。代理失败不回退直连。
-
-未命中代理（含绕过规则）时，直连解析器校验全部 DNS 结果，只向连接层返回通过校验的地址。默认要求公网地址。[内置服务的指定目标](local-plugins.md#proxies-and-connection-diagnostics)允许 TUN 的 IPv4 和 IPv6 Fake-IP 结果。MCP 资源按内置归属、服务 ID 和固定端点匹配，探测和会话采用相同策略。内置 OAuth 按当前配置确认归属，发现的跨源目标仍走严格策略。OAuth 授权页在交接前沿用同一准入规则，交接后由系统浏览器独立联网。
+回环监听和手动本地 MCP 不走代理。托管 Catalog 可保存含查询参数的 HTTPS 链接，日志和错误不回显查询参数。网络层沿[宿主出站网络契约](../docs/contracts/HOST_NETWORK_CONTRACT.md)执行，采用用户网络的标准 DNS/TLS 和代理；HTTPS MCP/OAuth 不再按 IP 范围拦截或维护 Fake-IP 主机例外。OAuth resource/issuer/注册客户端、来源批准和原 credential scope 不变，打开授权页仍由系统浏览器负责。MCP 与 OAuth 不因目录 GET 重定向规则改变自身请求语义。
 
 内置 GitHub 仅在已配置 App 的受支持平台上通过设备登录认证。禁止手填令牌，旧静态引用只供清理，不得参与工具调用。仅可信桌面主进程接收短用户码，验证地址固定为 GitHub 设备页。配置版本、插件归属及启用状态在登录前和保存时均须有效。令牌只进入受保护存储，与本机 gh 登录独立。刷新限定于当前绑定的活动请求，迟到的 401 不得清除已轮换的凭据。设备登录不扩大工具权限，不自动重发业务请求。任一有效类别组合均请求 GitHub 的 `context` 工具组，仅接纳其中的只读身份查询 `get_me`，其余工具仍受类别和只读设置约束。
 

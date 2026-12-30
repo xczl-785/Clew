@@ -634,18 +634,8 @@ async fn fetch_inner(
     let mut builder = clew::http_client_builder()
         .connect_timeout(Duration::from_secs(5))
         .read_timeout(Duration::from_secs(10));
-    if matches!(
-        url.host_str(),
-        Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
-    ) {
-        tracing::debug!(
-            event = "catalog_transport_selected",
-            reason = "loopback_without_proxy"
-        );
-        builder = builder.no_proxy();
-    }
     if desktop {
-        builder = builder.redirect(reqwest::redirect::Policy::none());
+        builder = builder.no_redirects();
     }
     let client = builder
         .build()
@@ -677,16 +667,18 @@ async fn fetch_inner(
                 registration.clone(),
             )
             .map_err(|e| messages::catalog_account_unavailable(e.to_string()))?;
-            request = request.bearer_auth(
-                connection
-                    .access_token()
-                    .await
-                    .map_err(|_| messages::catalog_account_required())?,
-            );
+            request =
+                request.bearer_auth(connection.access_token().await.map_err(|e| match e.kind {
+                    clew::siwc_auth::AuthErrorKind::Proxy(fact) => failure(
+                        ModelErrorKind::Unavailable,
+                        Some(ModelFailureFacts::Transport(fact)),
+                    ),
+                    _ => messages::catalog_account_required().into(),
+                })?);
         } else if let ModelAuth::Bearer(key) = &scope.auth {
             request = request.bearer_auth(key);
         }
-        let response = request.send().await.map_err(|error| {
+        let response = client.send(request).await.map_err(|error| {
             tracing::warn!(
                 event = "catalog_transport_failed",
                 reason = if error.is_timeout() {
@@ -695,7 +687,7 @@ async fn fetch_inner(
                     "transport"
                 }
             );
-            let transport = ModelTransportKind::from_reqwest(&error);
+            let transport = ModelTransportKind::from_http(&error);
             failure(
                 ModelErrorKind::Unavailable,
                 Some(ModelFailureFacts::Transport(transport)),
@@ -818,7 +810,7 @@ async fn fetch_google_pages(
     parse_page: impl Fn(&Value) -> Result<Vec<CatalogModel>, Text>,
 ) -> Result<Vec<CatalogModel>, RequestFailure> {
     let client = clew::http_client_builder()
-        .redirect(reqwest::redirect::Policy::none())
+        .no_redirects()
         .connect_timeout(Duration::from_secs(5))
         .read_timeout(Duration::from_secs(10))
         .build()
@@ -834,13 +826,19 @@ async fn fetch_google_pages(
             page_url.query_pairs_mut().append_pair("pageToken", token);
         }
         let request = client.get(page_url).headers(headers.clone());
-        let mut response = request.send().await.map_err(|e| {
+        let mut response = client.send(request).await.map_err(|e| {
+            let facts = Some(ModelFailureFacts::Transport(ModelTransportKind::from_http(
+                &e,
+            )));
             RequestFailure::model(
-                "Google model list could not be read; existing models are retained",
-                ModelErrorKind::Unavailable,
-                Some(ModelFailureFacts::Transport(
-                    ModelTransportKind::from_reqwest(&e),
+                messages::catalog_failure_retained(failure_message(
+                    ModelErrorKind::Unavailable,
+                    facts,
+                    AccessContext::Generic,
+                    Operation::Catalog,
                 )),
+                ModelErrorKind::Unavailable,
+                facts,
             )
         })?;
         if !response.status().is_success() {

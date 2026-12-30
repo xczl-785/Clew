@@ -1126,6 +1126,9 @@ impl ModelError {
                 reason = match kind {
                     ModelTransportKind::Timeout => "timeout",
                     ModelTransportKind::Connection => "connection",
+                    ModelTransportKind::ProxyConfiguration => "proxy_configuration",
+                    ModelTransportKind::ProxyAutomaticUnsupported => "proxy_automatic_unsupported",
+                    ModelTransportKind::ProxyUnavailable => "proxy_unavailable",
                     ModelTransportKind::Request => "request",
                     ModelTransportKind::Other => "other",
                 }

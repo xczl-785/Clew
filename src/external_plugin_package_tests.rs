@@ -516,7 +516,7 @@ fn unsupported_stdio_declarations_stay_blocked_and_are_stripped() {
 
 #[tokio::test]
 async fn github_replay_public_and_private_use_same_verified_snapshot_without_leaking_grant() {
-    let client = github_client_with(Client::builder().no_proxy()).unwrap();
+    let client = github_client_with(reqwest::Client::builder().no_proxy()).unwrap();
     let manifest =
         serde_json::to_vec(&json!({"$schema": MANIFEST, "name": "sample-plugin"})).unwrap();
     let sha = "a".repeat(40);
@@ -622,9 +622,9 @@ async fn github_replay_public_and_private_use_same_verified_snapshot_without_lea
 }
 
 #[tokio::test]
-async fn github_replay_login_access_failures_and_redirects_do_not_read_external_urls() {
+async fn github_replay_login_access_failures_and_unhandled_statuses_preserve_grant_boundary() {
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-    let client = github_client_with(Client::builder().no_proxy()).unwrap();
+    let client = github_client_with(reqwest::Client::builder().no_proxy()).unwrap();
     for (grant, retry_status, error, expected_calls) in [
         (false, StatusCode::OK, IntakeError::GithubLoginRequired, 1),
         (
@@ -639,6 +639,8 @@ async fn github_replay_login_access_failures_and_redirects_do_not_read_external_
             IntakeError::GithubAccessDenied,
             2,
         ),
+        // The fake sender returns an unhandled response; it does not exercise
+        // the production transport's bounded HTTPS redirect handling.
         (true, StatusCode::FOUND, IntakeError::FetchFailed, 2),
     ] {
         let calls = AtomicUsize::new(0);
@@ -694,7 +696,7 @@ async fn github_replay_login_access_failures_and_redirects_do_not_read_external_
 
 #[tokio::test]
 async fn github_passive_head_only_reads_sha_of_tracked_ref_and_never_downloads() {
-    let client = github_client_with(Client::builder().no_proxy()).unwrap();
+    let client = github_client_with(reqwest::Client::builder().no_proxy()).unwrap();
     let repo = github_parts("lab", "example").unwrap();
     let sha = "a".repeat(40);
     for reference in ["HEAD", "release/one", "v2"] {

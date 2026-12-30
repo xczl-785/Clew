@@ -37,10 +37,6 @@ pub(super) async fn fetch(scope: &CatalogScope) -> Result<Vec<CatalogModel>, Req
         return Err(messages::catalog_invalid_url().into());
     }
     let base = Url::parse(&endpoint).map_err(|_| messages::catalog_invalid_url())?;
-    let loopback = matches!(
-        base.host_str(),
-        Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
-    );
     if !base.has_host()
         || !base.username().is_empty()
         || base.password().is_some()
@@ -63,14 +59,11 @@ pub(super) async fn fetch(scope: &CatalogScope) -> Result<Vec<CatalogModel>, Req
         ModelAuth::None if scope.backend == ServiceBackend::Custom => None,
         _ => return Err(failure(ModelErrorKind::Authentication, None)),
     };
-    let mut client = clew::http_client_builder()
+    let client = clew::http_client_builder()
         .connect_timeout(Duration::from_secs(5))
         .read_timeout(Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never());
-    if loopback {
-        client = client.no_proxy();
-    }
+        .no_redirects()
+        .no_retries();
     let client = client
         .build()
         .map_err(|_| messages::catalog_http_initialization())?;
@@ -93,7 +86,7 @@ pub(super) async fn fetch(scope: &CatalogScope) -> Result<Vec<CatalogModel>, Req
         if let Some(key) = &key {
             request = request.header("x-api-key", key.clone());
         }
-        let response = request.send().await.map_err(transport_failure)?;
+        let response = client.send(request).await.map_err(transport_failure)?;
         let status = response.status().as_u16();
         if !response.status().is_success() {
             let kind = match status {
@@ -363,8 +356,8 @@ pub(super) fn timeout() -> RequestFailure {
     failure(ModelErrorKind::DeadlineExceeded, None)
 }
 
-fn transport_failure(error: reqwest::Error) -> RequestFailure {
-    let transport = ModelTransportKind::from_reqwest(&error);
+fn transport_failure(error: impl Into<clew::HttpError>) -> RequestFailure {
+    let transport = ModelTransportKind::from_http(&error.into());
     failure(
         if transport == ModelTransportKind::Timeout {
             ModelErrorKind::DeadlineExceeded

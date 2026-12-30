@@ -9,7 +9,7 @@ mod http;
 mod tokens;
 
 pub(super) use discovery::{has_bearer_challenge, insufficient_scope};
-pub(super) use http::{FakeIpScope, PublicDnsFailure, build_resource_client, strict_endpoint};
+pub(super) use http::{build_resource_client, strict_endpoint};
 pub(crate) use http::{fetch_public_metadata, public_metadata_url};
 
 use super::{McpOwner, McpServerConfig};
@@ -262,8 +262,6 @@ pub enum OAuthError {
     Required,
     InsufficientScope,
     DiscoveryUnavailable,
-    NetworkDns,
-    NetworkPublicDns,
     NetworkProxy,
     InvalidResource,
     BindingChanged,
@@ -284,11 +282,7 @@ pub enum OAuthError {
 impl OAuthError {
     fn during_stage(self, default: Self) -> Self {
         match self {
-            Self::NetworkDns
-            | Self::NetworkPublicDns
-            | Self::NetworkProxy
-            | Self::PolicyDenied
-            | Self::Timeout => self,
+            Self::NetworkProxy | Self::PolicyDenied | Self::Timeout => self,
             _ => default,
         }
     }
@@ -300,8 +294,6 @@ impl OAuthError {
             Self::Required => "OAuthRequired",
             Self::InsufficientScope => "OAuthInsufficientScope",
             Self::DiscoveryUnavailable => "OAuthDiscoveryUnavailable",
-            Self::NetworkDns => "OAuthNetworkDns",
-            Self::NetworkPublicDns => "OAuthNetworkPublicDns",
             Self::NetworkProxy => "OAuthNetworkProxy",
             Self::InvalidResource => "OAuthInvalidResource",
             Self::BindingChanged => "OAuthBindingChanged",
@@ -338,26 +330,14 @@ pub struct OAuthClient {
 
 impl OAuthClient {
     pub fn new() -> Result<Self, OAuthError> {
-        Self::with_scope(None)
-    }
-
-    /// Select the network policy from the current saved owner, never a token
-    /// record, challenge or dynamically discovered authorization server.
-    pub fn for_binding(binding: &OAuthBinding, owner: &McpOwner) -> Result<Self, OAuthError> {
-        let scope = match owner.catalog_entry(binding.server_id(), binding.resource()) {
-            Some(entry) if entry.auth == crate::plugins::AuthKind::Oauth => Some(
-                FakeIpScope::BuiltinOAuth(http::strict_endpoint(entry.endpoint)?.origin()),
-            ),
-            _ => None,
-        };
-        Self::with_scope(scope)
-    }
-
-    fn with_scope(scope: Option<FakeIpScope>) -> Result<Self, OAuthError> {
         Ok(Self {
-            http: http::Http::new(scope)?,
+            http: http::Http::new()?,
             client_metadata_url: PUBLISHED_CLIENT_METADATA_URL.filter(|url| !url.is_empty()),
         })
+    }
+
+    pub fn for_binding(_binding: &OAuthBinding, _owner: &McpOwner) -> Result<Self, OAuthError> {
+        Self::new()
     }
 
     /// Prepares a browser URL only after discovering an accepted issuer,
@@ -449,8 +429,13 @@ impl OAuthClient {
         {
             return Err(OAuthError::BindingChanged);
         }
+        // A PAC decision (including proxy discovery) can still wait on I/O.
+        // Resolve it before the durable claim, using the already verified exact
+        // token endpoint. After the claim no route lookup may consume the
+        // remaining deadline without handing a request to the transport.
+        let http = time_bound_until(cancel, deadline, self.http.pin_token(&current.token)).await?;
         Ok(PreparedRefresh {
-            http: &self.http,
+            http,
             grant,
             cancel,
             deadline,
@@ -468,7 +453,7 @@ impl OAuthClient {
 
 /// One issuer-validated, bounded token exchange.
 pub struct PreparedRefresh<'a> {
-    http: &'a http::Http,
+    http: http::Http,
     grant: &'a OAuthGrant,
     cancel: &'a TurnCancellation,
     deadline: Instant,
@@ -486,7 +471,7 @@ impl PreparedRefresh<'_> {
             biased;
             _ = self.cancel.cancelled() => Err(OAuthError::RefreshUnconfirmed),
             _ = tokio::time::sleep_until(self.deadline) => Err(OAuthError::RefreshUnconfirmed),
-            result = tokens::refresh(self.http, self.grant) => result,
+            result = tokens::refresh(&self.http, self.grant) => result,
         }
     }
 }

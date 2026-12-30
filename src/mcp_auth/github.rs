@@ -194,6 +194,27 @@ impl McpAuthVault {
         self.storage.put(&device.key, b"null")
     }
 
+    /// Preparation failed before the claim. Keep a still-current, usable
+    /// access token available without rewriting storage or undoing revocation.
+    fn unclaimed_device_failure(
+        &self,
+        device: &Device,
+        client: &str,
+        old: &Tokens,
+        error: OAuthError,
+    ) -> Result<Option<OAuthAccess>, OAuthError> {
+        if !old.expires_at.is_some_and(|end| end > time_now()) {
+            return Err(error);
+        }
+        let _state = self.state_lock(device.id)?;
+        self.check_device(device)?;
+        let (saved, current) = self.read_device(device)?.ok_or(OAuthError::Required)?;
+        if saved != client || current != *old {
+            return Err(OAuthError::BindingChanged);
+        }
+        OAuthAccess::new(&old.access_token, 0).map(Some)
+    }
+
     fn settle_device(
         &self,
         device: &Device,
@@ -303,6 +324,18 @@ impl McpAuthVault {
                 Step::Refresh(old, flight) => {
                     let db = self.clone();
                     return owned_refresh(async move {
+                        // Route setup may wait on PAC; do not retire an old
+                        // rotating token before that pre-dispatch step succeeds.
+                        let prepared = match github_device::prepare_refresh().await {
+                            Ok(prepared) => prepared,
+                            Err(error) => {
+                                return blocking(move || {
+                                    let _flight = flight;
+                                    db.unclaimed_device_failure(&device, client, &old, error)
+                                })
+                                .await;
+                            }
+                        };
                         let vault = db.clone();
                         let key = device.clone();
                         let old = blocking(move || {
@@ -311,7 +344,7 @@ impl McpAuthVault {
                         })
                         .await?;
                         let token = old.refresh_token.as_deref().ok_or(OAuthError::Required)?;
-                        let update = github_device::refresh(client, token).await;
+                        let update = prepared.send(client, token).await;
                         blocking(move || {
                             let _flight = flight;
                             db.settle_device(&device, client, old, update)
@@ -456,6 +489,50 @@ mod tests {
     }
 
     #[test]
+    fn device_preflight_failure_preserves_old_grant_without_reviving_logout() {
+        let f = super::super::tests::Fixture::new();
+        let db = &f.vault;
+        let id = "clew_github";
+        let reference = "mcp-bearer-github-device-preflight";
+        let (row, _) = super::super::tests::managed_fixture_server(
+            &f,
+            id,
+            McpTransport::BearerHttp(reference.into()),
+        );
+        let key = db.device(id, &row.url, reference).unwrap();
+        let client = github_device::client_id().unwrap_or("client");
+        // Both an expired and a near-expiry grant remain byte-for-byte
+        // unchanged on a preclaim route timeout. The valid access fallback
+        // retains the same semantics as the prior early renewal path.
+        for expires in [0, time_now() + RENEW_EARLY - 1] {
+            let prior = fixture_tokens("old", expires);
+            db.store_device(&key, client, &prior).unwrap();
+            let before = db.storage.get(&key.key).unwrap();
+            let Step::Refresh(old, _flight) = db.device_step(&key, client, true).unwrap() else {
+                panic!("expected early refresh or expired grant");
+            };
+            assert!(matches!(db.device_step(&key, client, true), Ok(Step::Busy)));
+            let result = db.unclaimed_device_failure(&key, client, &old, OAuthError::Timeout);
+            if expires == 0 {
+                assert_eq!(result.err(), Some(OAuthError::Timeout));
+            } else {
+                assert!(result.unwrap().unwrap().matches_token("old"));
+            }
+            assert_eq!(db.storage.get(&key.key).unwrap(), before);
+        }
+        let Step::Refresh(old, _flight) = db.device_step(&key, client, true).unwrap() else {
+            panic!();
+        };
+        db.clear_device(id, &row.url, reference).unwrap();
+        assert_eq!(
+            db.unclaimed_device_failure(&key, client, &old, OAuthError::Timeout)
+                .err(),
+            Some(OAuthError::Required)
+        );
+        assert!(db.read_device(&key).unwrap().is_none());
+    }
+
+    #[test]
     fn device_renewal_restores_only_unsent_requests_and_never_revives_logout() {
         let f = super::super::tests::Fixture::new();
         let db = &f.vault;
@@ -469,7 +546,8 @@ mod tests {
         let key = db.device(id, &row.url, reference).unwrap();
         let client = github_device::client_id().unwrap_or("client");
         for error in [
-            OAuthError::NetworkDns,
+            OAuthError::DiscoveryUnavailable,
+            OAuthError::Timeout,
             OAuthError::NetworkProxy,
             OAuthError::RefreshRejected,
             OAuthError::RefreshUnconfirmed,
@@ -484,7 +562,10 @@ mod tests {
                 db.settle_device(&key, client, old, Err(error)).err(),
                 Some(error)
             );
-            let eligible = matches!(error, OAuthError::NetworkDns | OAuthError::NetworkProxy);
+            let eligible = matches!(
+                error,
+                OAuthError::DiscoveryUnavailable | OAuthError::Timeout | OAuthError::NetworkProxy
+            );
             assert_eq!(db.read_device(&key).unwrap().is_some(), eligible);
         }
         db.store_device(&key, client, &fixture_tokens("old", 0))

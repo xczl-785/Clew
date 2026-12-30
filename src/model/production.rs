@@ -1599,8 +1599,8 @@ impl Model for ProductionModel {
 }
 pub struct SdkModel {
     provider: SdkProvider,
-    client: reqwest::Client,
-    image_client: Option<reqwest::Client>,
+    client: crate::HttpClient,
+    image_client: Option<crate::HttpClient>,
     endpoint: String,
     config: ConfiguredModelConfig,
 }
@@ -1625,24 +1625,16 @@ impl SdkModel {
             transport: config,
         } = config;
         let http_builder = || {
-            let http = crate::http_client_builder()
+            crate::http_client_builder()
                 .connect_timeout(config.connect_timeout)
-                .read_timeout(config.read_timeout);
-            if matches!(
-                url.host_str(),
-                Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
-            ) {
-                http.no_proxy()
-            } else {
-                http
-            }
+                .read_timeout(config.read_timeout)
         };
         let mut http = http_builder();
         if !follow_redirects {
-            http = http.redirect(reqwest::redirect::Policy::none());
+            http = http.no_redirects();
         }
         if no_retry {
-            http = http.retry(reqwest::retry::never());
+            http = http.no_retries();
         }
         // Redirects must never move an image-bearing body, even if reqwest would
         // drop authorization. Ordinary text requests keep the existing client.
@@ -1650,8 +1642,8 @@ impl SdkModel {
             || super::sdk_stream::supports_user_images(&config, provider))
         .then(|| {
             http_builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .retry(reqwest::retry::never())
+                .no_redirects()
+                .no_retries()
                 .build()
                 .expect("fixed-provider image HTTP client")
         });

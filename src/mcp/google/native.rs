@@ -135,8 +135,7 @@ impl Connection {
         } else {
             None
         };
-        let client = oauth::build_resource_client(Some(oauth::FakeIpScope::Google))
-            .map_err(|_| McpError::Unavailable)?;
+        let client = oauth::build_resource_client().map_err(|_| McpError::Unavailable)?;
         let request = Request {
             conn: self,
             client,

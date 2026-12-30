@@ -18,6 +18,54 @@ pub enum ModelFailureFacts {
 mod tests {
     use super::*;
 
+    #[test]
+    fn host_routing_errors_keep_transport_classification() {
+        use crate::network_policy::RouteError;
+        for (error, transport, kind, retryable) in [
+            (
+                crate::HttpError::Timeout,
+                ModelTransportKind::Timeout,
+                crate::ModelErrorKind::DeadlineExceeded,
+                true,
+            ),
+            (
+                crate::HttpError::Route(crate::network_policy::RouteError::Timeout),
+                ModelTransportKind::Timeout,
+                crate::ModelErrorKind::DeadlineExceeded,
+                true,
+            ),
+            (
+                crate::HttpError::Route(RouteError::Discovery),
+                ModelTransportKind::ProxyUnavailable,
+                crate::ModelErrorKind::Unavailable,
+                true,
+            ),
+            (
+                crate::HttpError::Route(RouteError::InvalidConfiguration),
+                ModelTransportKind::ProxyConfiguration,
+                crate::ModelErrorKind::Unavailable,
+                false,
+            ),
+            (
+                crate::HttpError::Route(RouteError::UnsupportedAutomatic),
+                ModelTransportKind::ProxyAutomaticUnsupported,
+                crate::ModelErrorKind::Unavailable,
+                false,
+            ),
+            (
+                crate::HttpError::Redirect,
+                ModelTransportKind::Request,
+                crate::ModelErrorKind::Unavailable,
+                true,
+            ),
+        ] {
+            let error = crate::model::chat_wire::transport_error(error);
+            assert_eq!(error.kind(), kind);
+            assert_eq!(error.facts(), Some(ModelFailureFacts::Transport(transport)));
+            assert_eq!(error.is_retryable(), retryable);
+        }
+    }
+
     #[tokio::test]
     async fn timeout_and_invalid_requests_keep_safe_transport_facts() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -90,6 +138,9 @@ mod tests {
 pub enum ModelTransportKind {
     Timeout,
     Connection,
+    ProxyConfiguration,
+    ProxyAutomaticUnsupported,
+    ProxyUnavailable,
     Request,
     Other,
 }
@@ -107,10 +158,26 @@ impl ModelTransportKind {
         }
     }
 
+    pub fn from_http(error: &crate::HttpError) -> Self {
+        use crate::{HttpError, network_policy::RouteError};
+        match error {
+            HttpError::Route(RouteError::InvalidConfiguration) => Self::ProxyConfiguration,
+            HttpError::Route(RouteError::UnsupportedAutomatic) => Self::ProxyAutomaticUnsupported,
+            _ if error.is_timeout() => Self::Timeout,
+            HttpError::Route(_) | HttpError::Proxy(_) => Self::ProxyUnavailable,
+            HttpError::Reqwest(error) => Self::from_reqwest(error),
+            HttpError::Redirect => Self::Request,
+            _ => Self::Other,
+        }
+    }
+
     pub fn diagnostic(self) -> &'static str {
         match self {
             Self::Timeout => "model transport timed out",
             Self::Connection => "model transport connection failed",
+            Self::ProxyConfiguration => "invalid host proxy configuration",
+            Self::ProxyAutomaticUnsupported => "automatic proxy configuration is not supported",
+            Self::ProxyUnavailable => "host proxy discovery or connection failed",
             Self::Request => "model transport request failed",
             Self::Other => "model transport failed",
         }

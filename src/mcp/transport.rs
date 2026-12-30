@@ -18,7 +18,7 @@ use super::{
 use crate::{ToolResult, TurnCancellation};
 use futures::{StreamExt, TryStreamExt};
 use reqwest::{
-    Client, Response, StatusCode,
+    Response, StatusCode,
     header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue},
 };
 use rmcp::model::{
@@ -101,35 +101,18 @@ fn quiet() -> tracing::Dispatch {
     tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default())
 }
 
-pub(super) fn build_client() -> Result<Client, McpError> {
-    build_client_from(crate::http_client::plugin_http_client_builder_for(
-        crate::http_client::ProxySelection::current(),
-    ))
-}
-
-fn build_client_from(builder: reqwest::ClientBuilder) -> Result<Client, McpError> {
-    builder
-        .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never())
+pub(super) fn build_client() -> Result<crate::http_client::HttpClient, McpError> {
+    crate::http_client_builder()
+        .no_redirects()
+        .no_retries()
         .connect_timeout(Duration::from_secs(4))
         .build()
         .map_err(|_| McpError::Unavailable)
 }
 
-pub(super) fn build_catalog_client() -> Result<WireClient, McpError> {
-    // Use the same gateway for built-ins and external/OAuth endpoints. In
-    // particular, a configured SOCKS5 hop gets the original domain here too.
-    oauth::build_resource_client(Some(oauth::FakeIpScope::Catalog))
-        .map_err(|_| McpError::Unavailable)
-}
-
 fn wire_failure(error: Failure) -> McpError {
     match error {
-        Failure::Dns => McpError::NetworkDns,
-        Failure::NonPublic => McpError::NetworkPublicDns,
-        Failure::Proxy | Failure::ProxyResponse | Failure::UnsupportedProxy => {
-            McpError::NetworkProxy
-        }
+        Failure::Proxy => McpError::NetworkProxy,
         Failure::Timeout | Failure::ConnectTimeout => McpError::Timeout,
         Failure::Connect | Failure::Unavailable => McpError::Unavailable,
     }
@@ -662,8 +645,6 @@ pub(super) fn auth_error(error: OAuthError) -> McpError {
         | OAuthError::RefreshRejected
         | OAuthError::RefreshUnconfirmed => McpError::AuthRequired,
         OAuthError::InsufficientScope => McpError::InsufficientScope,
-        OAuthError::NetworkDns => McpError::NetworkDns,
-        OAuthError::NetworkPublicDns => McpError::NetworkPublicDns,
         OAuthError::NetworkProxy => McpError::NetworkProxy,
         OAuthError::Timeout => McpError::Timeout,
         _ => McpError::AuthUnavailable,
@@ -1094,8 +1075,7 @@ async fn explicit_external_probe_distinguishes_bare_401_from_forbidden() {
 #[cfg(test)]
 mod proxy_tests {
     use super::*;
-    use crate::http_client::{ProxySelection, plugin_http_client_builder_for};
-    use hyper_util::client::proxy::matcher::Matcher;
+
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
@@ -1119,12 +1099,16 @@ mod proxy_tests {
     async fn manual_mcp_socks5_and_socks5h_delegate_dns_and_complete_http() {
         for scheme in ["socks5", "socks5h"] {
             let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let matcher = Matcher::builder()
-                .all(format!("{scheme}://{}", proxy.local_addr().unwrap()))
-                .build();
-            let client =
-                build_client_from(plugin_http_client_builder_for(ProxySelection::OS(matcher)))
-                    .unwrap();
+            let client = crate::http_client_builder()
+                .proxy_for_tests(
+                    format!("{scheme}://{}", proxy.local_addr().unwrap())
+                        .parse()
+                        .unwrap(),
+                )
+                .no_redirects()
+                .no_retries()
+                .build()
+                .unwrap();
             let fixture = async {
                 let (mut stream, _) = proxy.accept().await.unwrap();
                 let mut greeting = [0; 3];
@@ -1158,10 +1142,11 @@ mod proxy_tests {
             };
             let (response, ()) = tokio::time::timeout(Duration::from_secs(4), async {
                 tokio::join!(
-                    client
-                        .post("http://manual.fixture.invalid/mcp")
-                        .bearer_auth("fixture-token")
-                        .send(),
+                    client.send(
+                        client
+                            .post("http://manual.fixture.invalid/mcp")
+                            .bearer_auth("fixture-token")
+                    ),
                     fixture
                 )
             })
@@ -1175,15 +1160,17 @@ mod proxy_tests {
     async fn manual_http_bearer_uses_shared_proxy_but_loopback_is_direct() {
         let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let proxy_address = proxy.local_addr().unwrap();
-        let matcher = Matcher::builder()
-            .all(format!("http://{proxy_address}"))
-            .build();
-        let client =
-            build_client_from(plugin_http_client_builder_for(ProxySelection::OS(matcher))).unwrap();
-        let request = client
-            .post("http://remote-mcp.invalid/mcp")
-            .bearer_auth("fixture-token")
-            .send();
+        let client = crate::http_client_builder()
+            .proxy_for_tests(format!("http://{proxy_address}").parse().unwrap())
+            .no_redirects()
+            .no_retries()
+            .build()
+            .unwrap();
+        let request = client.send(
+            client
+                .post("http://remote-mcp.invalid/mcp")
+                .bearer_auth("fixture-token"),
+        );
         let (response, received) = tokio::time::timeout(Duration::from_secs(3), async {
             tokio::join!(request, header(proxy))
         })
@@ -1199,9 +1186,8 @@ mod proxy_tests {
 
         // Same frozen client, but localhost must not be sent to the now-closed proxy.
         let local = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let request = client
-            .post(format!("http://{}/mcp", local.local_addr().unwrap()))
-            .send();
+        let request =
+            client.send(client.post(format!("http://{}/mcp", local.local_addr().unwrap())));
         let (response, received) = tokio::time::timeout(Duration::from_secs(3), async {
             tokio::join!(request, header(local))
         })

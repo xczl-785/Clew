@@ -218,7 +218,8 @@ async fn discovery_and_unsent_failures_allow_retry_but_a_lost_reply_does_not() {
         saved
     );
     for error in [
-        OAuthError::NetworkDns,
+        OAuthError::DiscoveryUnavailable,
+        OAuthError::Timeout,
         OAuthError::NetworkProxy,
         OAuthError::RefreshUnconfirmed,
     ] {

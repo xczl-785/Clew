@@ -1,8 +1,8 @@
 //! Offline, certificate-verified proxy fixture; no production trust changes.
 use super::*;
-use hyper_util::client::proxy::matcher::Matcher;
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use std::io::{Read, Write};
+use std::sync::Arc;
 
 trait Stream: Read + Write + Send {}
 impl<T: Read + Write + Send> Stream for T {}
@@ -43,32 +43,16 @@ pub(in crate::mcp) fn tls_proxy(
     );
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    let proxy = Arc::new(ProxySelection::OS(
-        Matcher::builder()
-            .https(format!("{scheme}://{address}"))
-            .build(),
-    ));
-    let upstream = HttpsConnectorBuilder::new()
-        .with_tls_config(tls.clone())
-        .https_or_http()
-        .enable_http1()
-        .build();
-    let connector = HttpsConnectorBuilder::new()
-        .with_tls_config(tls)
-        .https_only()
-        .enable_http1()
-        .wrap_connector(ProxyConnector {
-            proxy: proxy.clone(),
-            upstream,
-        });
-    let client = WireClient::Public(Arc::new(PublicClient {
-        direct: Client::builder().no_proxy().build().unwrap(),
-        scoped: None,
-        proxy,
-        proxied: HyperClient::builder(TokioExecutor::new())
-            .retry_canceled_requests(false)
-            .build(connector),
-    }));
+    let client = WireClient::from(
+        Client::builder()
+            .no_proxy()
+            .proxy(reqwest::Proxy::all(format!("{scheme}://{address}")).unwrap())
+            .use_preconfigured_tls(tls)
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .build()
+            .unwrap(),
+    );
     let secure_proxy = scheme == "https";
     let worker = std::thread::spawn(move || {
         let (tcp, _) = listener.accept().unwrap();
@@ -94,4 +78,61 @@ pub(in crate::mcp) fn tls_proxy(
         (connect, request)
     });
     (client, worker)
+}
+
+/// Several real CONNECT + TLS exchanges, including redirects between hosts.
+/// The timeout prevents a failed client assertion from stranding a fixture thread.
+pub(in crate::mcp) fn tls_redirects(
+    responses: Vec<String>,
+) -> (Url, std::thread::JoinHandle<Vec<String>>) {
+    let cert = CertificateDer::from(
+        include_bytes!("../../tests/fixtures/mcp-proxy-tls/server.der").to_vec(),
+    );
+    let key = PrivatePkcs8KeyDer::from(
+        include_bytes!("../../tests/fixtures/mcp-proxy-tls/server-key.der").to_vec(),
+    );
+    let server = Arc::new(
+        rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key.into())
+            .unwrap(),
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    let worker = std::thread::spawn(move || {
+        let mut requests = Vec::new();
+        for response in responses {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let mut tcp = loop {
+                match listener.accept() {
+                    Ok((tcp, _)) => break tcp,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if std::time::Instant::now() >= deadline {
+                            return requests;
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("fixture accept: {error}"),
+                }
+            };
+            tcp.set_nonblocking(false).unwrap();
+            tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            tcp.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+            let connect = head(&mut tcp);
+            assert!(connect.starts_with("CONNECT "));
+            assert!(!connect.to_ascii_lowercase().contains("authorization:"));
+            tcp.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                .unwrap();
+            let mut origin = rustls::StreamOwned::new(
+                rustls::ServerConnection::new(server.clone()).unwrap(),
+                tcp,
+            );
+            requests.push(head(&mut origin));
+            origin.write_all(response.as_bytes()).unwrap();
+            origin.flush().unwrap();
+        }
+        requests
+    });
+    (address, worker)
 }

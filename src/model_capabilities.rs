@@ -719,22 +719,25 @@ async fn fetch_with_deadline(
 ) -> Result<CapabilityMetadata, String> {
     let (endpoint, auth) = snapshot.config.catalog_target();
     let url = reqwest::Url::parse(endpoint).map_err(|_| "能力获取URL无效")?;
-    let mut builder = clew::http_client_builder()
+    let builder = clew::http_client_builder()
         .connect_timeout(Duration::from_secs(5))
         .read_timeout(Duration::from_secs(10));
-    if matches!(
-        url.host_str(),
-        Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
-    ) {
-        builder = builder.no_proxy();
-    }
     let client = builder.build().map_err(|_| "能力获取HTTP初始化失败")?;
     let mut request = client.get(url.join("models").map_err(|_| "能力获取URL无法组合")?);
     if let ModelAuth::Bearer(key) = auth {
         request = request.bearer_auth(key);
     }
     let fetch = async {
-        let response = request.send().await.map_err(|_| "能力获取网络失败")?;
+        let response = client.send(request).await.map_err(|error| {
+            crate::access_diagnostics::format_failure(
+                clew::ModelErrorKind::Unavailable,
+                Some(clew::ModelFailureFacts::Transport(
+                    clew::ModelTransportKind::from_http(&error),
+                )),
+                crate::access_diagnostics::AccessContext::Generic,
+                crate::access_diagnostics::Operation::Catalog,
+            )
+        })?;
         if !response.status().is_success() {
             return Err(format!(
                 "能力获取HTTP {}；原有效资料保留",

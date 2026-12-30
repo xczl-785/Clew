@@ -12,10 +12,12 @@ fn diagnosis(locale: &LocaleSnapshot, code: &str) -> String {
         "McpAuthRequired" => messages::mcp_panel_hint_auth(),
         "McpAuthUnavailable" => messages::mcp_panel_hint_vault(),
         "McpInsufficientScope" | "McpAccessDenied" => messages::mcp_panel_hint_scope(),
-        "McpUnavailable" | "McpTimeout" => messages::mcp_panel_hint_network(),
-        "McpNetworkDns" | "McpNetworkPublicDns" | "McpNetworkProxy" => {
-            messages::mcp_panel_hint_proxy()
+        // Legacy directory records remain readable without suggesting that
+        // current clients still apply the retired public-address filter.
+        "McpUnavailable" | "McpTimeout" | "McpNetworkDns" | "McpNetworkPublicDns" => {
+            messages::mcp_panel_hint_network()
         }
+        "McpNetworkProxy" => messages::mcp_panel_hint_proxy(),
         "McpLaunchDenied" | "McpRunnerUnavailable" | "McpEnvironmentUnavailable" => {
             messages::mcp_panel_hint_launch()
         }

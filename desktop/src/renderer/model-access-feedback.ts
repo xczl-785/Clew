@@ -39,6 +39,9 @@ export function modelAccessFeedback(
     model_access_server: "服务端错误，请稍后重试。",
     model_access_timeout: "请求超时，请检查网络和服务状态后重试。",
     model_access_network: "连接未完成，请检查网络和 API 端点后重试。",
+    model_access_proxy_config: "代理配置无效，请检查系统代理或环境代理设置。",
+    model_access_proxy_automatic: "当前不支持自动代理配置，请使用受支持的系统、手动代理或直连设置。",
+    model_access_proxy_failed: "代理发现或连接失败，请检查代理是否可用后重试。",
     model_access_authentication: "认证失败，请核对凭据与 API 端点。",
     model_access_rate_limited: "请求受限，请检查服务限额后重试。",
     model_access_request_rejected:

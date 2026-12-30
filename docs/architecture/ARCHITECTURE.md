@@ -15,6 +15,7 @@ Clew 的本地 Rust Harness 是执行与持久事实的所有者。Desktop 与 T
 | 仓库与权限 | `src/repository/` 管理绑定和单次读写视图；`src/permissions.rs` 做可执行权限判定，宿主组合当前有效权限 | 仓库身份、旧 History 和 World State 描述都不授予权限 |
 | 工具与受限命令 | `src/tools/` 拥有工具身份、输入输出契约、分发与 handler；执行域监督命令生命周期和回收；应用显式装配写入和命令能力 | 工具不拥有 Turn 或 History，不在各 handler 重建同一权限规则 |
 | Skills、项目规则与宿主事实 | `src/skills/` 管理有界发现、会话目录与显式使用；`src/project_instructions.rs` 管理来源、预算、轮次快照；`src/world_state.rs` 管理分区快照、纯差异和确定性投影 | 发现、规则和描述不授予权限或独立提交 History |
+| 宿主出站网络 | `src/network_policy.rs` 持有宿主发现与完整目标URL选路，`src/http_client.rs` 按实际路径发送、复用连接、处理允许的重定向与失败 | 不拥有项目权限、业务认证、模型重试或浏览器/命令沙箱；见[网络契约](../contracts/HOST_NETWORK_CONTRACT.md) |
 | 本地设置与观测 | `src/local_data_root.rs` 定位应用数据根；`src/application_settings/` 管理用户级设置；`src/logging/` 发布有界日志；`src/usage.rs` 提供统一用量与累计规则 | 日志和界面统计不成为执行事实；国际化文字不反推领域状态 |
 
 Rust workspace 的主包为 `clew`。独立 crate 负责 [Responses 协议校验](../../crates/responses-protocol/)、补丁与差异（`coding-patch`）、Windows MXC 和 macOS Seatbelt。平台执行由应用适配，Windows 的应用与 helper 分开构建，避免仅 helper 使用的后端引入应用依赖图；不为目录大小继续拆 crate。

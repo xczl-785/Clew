@@ -139,7 +139,12 @@ fn resolve_model_selection(
 }
 
 fn main() -> ExitCode {
-    runtime_entry::run(application_main)
+    runtime_entry::run(|| async {
+        clew::network_policy::bind_host_runtime();
+        let code = application_main().await;
+        clew::network_policy::close().await;
+        code
+    })
 }
 
 /// The failure category is independent of the text printed for human users.

@@ -34,6 +34,7 @@ pub enum AuthErrorKind {
     Busy,
     Storage,
     Network,
+    Proxy(crate::ModelTransportKind),
     HttpStatus(u16),
     Oidc,
     AccountMismatch,
@@ -64,6 +65,13 @@ impl std::fmt::Display for SiwcAuthError {
             AuthErrorKind::Busy => "其他进程正在操作这份账号连接，请稍后重试",
             AuthErrorKind::Storage => "本机凭据保护存储失败，请检查存储位置后重试",
             AuthErrorKind::Network => "未能连接 ChatGPT 授权服务，请检查网络和代理后重试",
+            AuthErrorKind::Proxy(crate::ModelTransportKind::ProxyConfiguration) => {
+                "代理配置无效；请检查系统代理或环境代理设置"
+            }
+            AuthErrorKind::Proxy(crate::ModelTransportKind::ProxyAutomaticUnsupported) => {
+                "当前不支持自动代理配置；请使用受支持的系统、手动代理或直连设置"
+            }
+            AuthErrorKind::Proxy(_) => "代理发现或连接失败；请检查代理是否可用后重试",
             AuthErrorKind::Oidc => "ChatGPT 身份校验失败，请重新登录",
             AuthErrorKind::AccountMismatch => {
                 "浏览器中选择了其他 ChatGPT 账号，请为它添加另一份连接"
@@ -90,6 +98,7 @@ fn auth_reason(kind: AuthErrorKind) -> &'static str {
         AuthErrorKind::Busy => "busy",
         AuthErrorKind::Storage => "storage",
         AuthErrorKind::Network => "network",
+        AuthErrorKind::Proxy(_) => "proxy",
         AuthErrorKind::HttpStatus(_) => "http_status",
         AuthErrorKind::Oidc => "identity_validation",
         AuthErrorKind::AccountMismatch => "account_mismatch",
@@ -193,44 +202,84 @@ struct HttpResponse {
     status: u16,
     body: Vec<u8>,
 }
+type AuthResponseFuture<'a> = futures::future::BoxFuture<'a, Result<HttpResponse, SiwcAuthError>>;
 trait AuthHttp: Send + Sync {
-    fn send(
+    fn send(&self, request: HttpRequest) -> AuthResponseFuture<'_>;
+    // The refresh request must be prepared (including host route) before we
+    // record a rotating-token exchange as uncertain. Preparing never sends.
+    fn prepare(
         &self,
         request: HttpRequest,
-    ) -> futures::future::BoxFuture<'_, Result<HttpResponse, SiwcAuthError>>;
+    ) -> futures::future::BoxFuture<'_, Result<AuthResponseFuture<'_>, SiwcAuthError>> {
+        Box::pin(async move { Ok(self.send(request)) })
+    }
 }
-struct NetworkHttp(reqwest::Client);
+struct NetworkHttp(crate::HttpClient);
+impl NetworkHttp {
+    fn transport_error(error_value: crate::HttpError) -> SiwcAuthError {
+        use crate::ModelTransportKind;
+        match ModelTransportKind::from_http(&error_value) {
+            fact @ (ModelTransportKind::ProxyConfiguration
+            | ModelTransportKind::ProxyAutomaticUnsupported
+            | ModelTransportKind::ProxyUnavailable) => error(AuthErrorKind::Proxy(fact)),
+            _ => error(AuthErrorKind::Network),
+        }
+    }
+    fn request(
+        client: &crate::HttpClient,
+        request: HttpRequest,
+    ) -> Result<reqwest::Request, SiwcAuthError> {
+        let request = if let Some(form) = request.form {
+            let encoded = url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(form)
+                .finish();
+            client
+                .post(&request.url)
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .body(encoded)
+        } else {
+            client.get(&request.url)
+        };
+        request.build().map_err(|_| error(AuthErrorKind::Network))
+    }
+    async fn execute(
+        client: &crate::HttpClient,
+        request: reqwest::Request,
+    ) -> Result<HttpResponse, SiwcAuthError> {
+        let response = client
+            .execute(request)
+            .await
+            .map_err(Self::transport_error)?;
+        let status = response.status().as_u16();
+        let body = response
+            .bytes()
+            .await
+            .map_err(|_| error(AuthErrorKind::Network))?
+            .to_vec();
+        if body.len() > 1024 * 1024 {
+            return Err(error(AuthErrorKind::Protocol));
+        }
+        Ok(HttpResponse { status, body })
+    }
+}
 impl AuthHttp for NetworkHttp {
-    fn send(
+    fn send(&self, request: HttpRequest) -> AuthResponseFuture<'_> {
+        Box::pin(async move { Self::execute(&self.0, Self::request(&self.0, request)?).await })
+    }
+    fn prepare(
         &self,
         request: HttpRequest,
-    ) -> futures::future::BoxFuture<'_, Result<HttpResponse, SiwcAuthError>> {
+    ) -> futures::future::BoxFuture<'_, Result<AuthResponseFuture<'_>, SiwcAuthError>> {
         Box::pin(async move {
-            let request = if let Some(form) = request.form {
-                let encoded = url::form_urlencoded::Serializer::new(String::new())
-                    .extend_pairs(form)
-                    .finish();
-                self.0
-                    .post(&request.url)
-                    .header("Content-Type", "application/x-www-form-urlencoded")
-                    .body(encoded)
-            } else {
-                self.0.get(&request.url)
-            };
-            let response = request
-                .send()
+            let request = Self::request(&self.0, request)?;
+            let pinned = self
+                .0
+                .pin_no_redirect(request.url())
                 .await
-                .map_err(|_| error(AuthErrorKind::Network))?;
-            let status = response.status().as_u16();
-            let body = response
-                .bytes()
-                .await
-                .map_err(|_| error(AuthErrorKind::Network))?
-                .to_vec();
-            if body.len() > 1024 * 1024 {
-                return Err(error(AuthErrorKind::Protocol));
-            }
-            Ok(HttpResponse { status, body })
+                .map_err(Self::transport_error)?;
+            let send: AuthResponseFuture<'_> =
+                Box::pin(async move { Self::execute(&pinned, request).await });
+            Ok(send)
         })
     }
 }
@@ -291,7 +340,7 @@ impl SiwcConnection {
         storage::prepare_root(&root)?;
         let host_id = storage::host_id(&root)?;
         let client = crate::http_client_builder()
-            .redirect(reqwest::redirect::Policy::none())
+            .no_redirects()
             .timeout(Duration::from_secs(20))
             .build()
             .map_err(|_| error(AuthErrorKind::Network))?;
@@ -389,10 +438,19 @@ impl SiwcConnection {
         tokio::spawn(
             async move {
                 tracing::debug!(event = "credential_access_started");
-                let result =
-                    tokio::time::timeout(Duration::from_secs(65), connection.access_token_owned())
-                        .await
-                        .unwrap_or_else(|_| Err(error(AuthErrorKind::RefreshUncertain)));
+                let mut claimed = false;
+                let result = tokio::time::timeout(
+                    Duration::from_secs(65),
+                    connection.access_token_owned(&mut claimed),
+                )
+                .await
+                .unwrap_or_else(|_| {
+                    Err(error(if claimed {
+                        AuthErrorKind::RefreshUncertain
+                    } else {
+                        AuthErrorKind::Network
+                    }))
+                });
                 if let Err(error) = &result {
                     tracing::error!(
                         event = "credential_access_failed",
@@ -408,7 +466,7 @@ impl SiwcConnection {
         .await
         .map_err(|_| error(AuthErrorKind::RefreshUncertain))?
     }
-    async fn access_token_owned(&self) -> Result<String, SiwcAuthError> {
+    async fn access_token_owned(&self, claimed: &mut bool) -> Result<String, SiwcAuthError> {
         let _lock = self.acquire().await?;
         let r = storage::read(&self.root, &self.registration_id)?;
         match r.status {
@@ -441,7 +499,7 @@ impl SiwcConnection {
             return Err(error(AuthErrorKind::Network));
         }
         tracing::info!(event = "credential_refresh_started");
-        let result = self.refresh_token(r, old).await;
+        let result = self.refresh_token(r, old, claimed).await;
         match &result {
             Ok(_) => tracing::info!(event = "credential_refresh_finished", result = "success"),
             Err(error) => tracing::error!(
@@ -453,7 +511,12 @@ impl SiwcConnection {
         result
     }
 
-    async fn refresh_token(&self, mut r: Record, old: Tokens) -> Result<String, SiwcAuthError> {
+    async fn refresh_token(
+        &self,
+        mut r: Record,
+        old: Tokens,
+        claimed: &mut bool,
+    ) -> Result<String, SiwcAuthError> {
         let Some(refresh) = &old.refresh else {
             r.status = ConnectionStatus::NeedsLogin;
             storage::save(&self.root, &self.registration_id, &r)?;
@@ -464,12 +527,9 @@ impl SiwcConnection {
             .as_deref()
             .ok_or_else(|| error(AuthErrorKind::Protocol))?;
         let discovery = self.discovery().await?;
-        // Persist BEFORE sending: a killed future/process cannot blindly reuse a potentially rotated token.
-        r.status = ConnectionStatus::RefreshUncertain;
-        storage::save(&self.root, &self.registration_id, &r)?;
-        let response = self
+        let send = self
             .http
-            .send(HttpRequest {
+            .prepare(HttpRequest {
                 url: discovery.token_endpoint.clone(),
                 form: Some(form(&[
                     ("grant_type", "refresh_token"),
@@ -478,6 +538,12 @@ impl SiwcConnection {
                     ("resource", RESOURCE),
                 ])),
             })
+            .await?;
+        // Persist BEFORE sending: a killed future/process cannot blindly reuse a potentially rotated token.
+        r.status = ConnectionStatus::RefreshUncertain;
+        storage::save(&self.root, &self.registration_id, &r)?;
+        *claimed = true;
+        let response = send
             .await
             .map_err(|_| error(AuthErrorKind::RefreshUncertain))?;
         let body: Value = serde_json::from_slice(&response.body)

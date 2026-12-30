@@ -1192,6 +1192,18 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "Connection failed. Check the network and API endpoint, then retry.",
     "連線未完成，請檢查網路和 API 端點後重試。",
   ],
+  "代理配置无效，请检查系统代理或环境代理设置。": [
+    "Invalid proxy configuration. Check system or environment proxy settings.",
+    "代理設定無效，請檢查系統代理或環境代理設定。",
+  ],
+  "当前不支持自动代理配置，请使用受支持的系统、手动代理或直连设置。": [
+    "Automatic proxy configuration is not supported. Use supported system, manual proxy or direct settings.",
+    "目前不支援自動代理設定，請使用受支援的系統、手動代理或直接連線設定。",
+  ],
+  "代理发现或连接失败，请检查代理是否可用后重试。": [
+    "Proxy discovery or connection failed. Check proxy availability and try again.",
+    "代理探索或連線失敗，請檢查代理是否可用後重試。",
+  ],
   "认证失败，请核对凭据与 API 端点。": [
     "Authentication failed. Check credentials and the API endpoint.",
     "驗證失敗，請核對憑據與 API 端點。",

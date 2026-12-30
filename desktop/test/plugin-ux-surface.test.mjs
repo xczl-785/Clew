@@ -200,7 +200,7 @@ test("all and installed filters have unique entries, explicit empty causes and s
 
 test("network diagnostic copy is categorical, safe and distinct from explicit project policy", () => {
   assert.match(pluginNetworkFailure("McpNetworkDns"), /解析服务域名/);
-  assert.match(pluginNetworkFailure("oauth_network_public_dns"), /未连接服务/);
+  assert.match(pluginNetworkFailure("oauth_network_public_dns"), /旧版网络规则/);
   assert.match(
     pluginNetworkFailure(
       new Error("IPC failure oauth_network_proxy private://do-not-show"),

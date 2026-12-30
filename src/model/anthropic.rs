@@ -319,7 +319,7 @@ impl AnthropicModelConfig {
 
 pub struct AnthropicModel {
     config: AnthropicModelConfig,
-    client: reqwest::Client,
+    client: crate::HttpClient,
     endpoint: Url,
 }
 
@@ -329,17 +329,11 @@ impl AnthropicModel {
             .base
             .join("messages")
             .map_err(|_| rejected("invalid Messages route"))?;
-        let mut builder = crate::http_client_builder()
+        let builder = crate::http_client_builder()
             .connect_timeout(config.connect_timeout)
             .read_timeout(config.read_timeout)
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never());
-        if matches!(
-            endpoint.host_str(),
-            Some("localhost" | "127.0.0.1" | "[::1]")
-        ) {
-            builder = builder.no_proxy();
-        }
+            .no_redirects()
+            .no_retries();
         let client = builder
             .build()
             .map_err(|_| rejected("Anthropic HTTP setup failed"))?;
@@ -399,8 +393,9 @@ impl Model for AnthropicModel {
             }
         };
         observer.request_started();
-        let response = request
-            .send()
+        let response = self
+            .client
+            .send(request)
             .await
             .map_err(super::chat_wire::transport_error)?;
         let (blocks, usage, context_input) = stream::read_stream(response, observer).await?;

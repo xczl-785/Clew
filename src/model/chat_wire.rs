@@ -160,7 +160,7 @@ pub(super) fn request_body_with_images(
 }
 
 pub(super) async fn sample_with_reasoning(
-    client: &reqwest::Client,
+    client: &crate::HttpClient,
     endpoint: &str,
     config: &super::ConfiguredModelConfig,
     body: Value,
@@ -177,7 +177,7 @@ pub(super) async fn sample_with_reasoning(
     if let ModelAuth::Bearer(token) = &config.auth {
         request = request.bearer_auth(token);
     }
-    let mut response = request.send().await.map_err(transport_error)?;
+    let mut response = client.send(request).await.map_err(transport_error)?;
     if !response.status().is_success() {
         let status = response.status();
         if super::http_failure::openai_overflow(&mut response).await {
@@ -291,15 +291,24 @@ pub(super) async fn read_scoped_stream(
     turn.finish(reasoning, requested_tools, false)
 }
 
-pub(super) fn transport_error(error: reqwest::Error) -> ModelError {
-    let kind = if error.is_timeout() {
+pub(super) fn transport_error(error: impl Into<crate::HttpError>) -> ModelError {
+    transport_failure(super::ModelTransportKind::from_http(&error.into()))
+}
+
+pub(super) fn transport_failure(fact: super::ModelTransportKind) -> ModelError {
+    let kind = if fact == super::ModelTransportKind::Timeout {
         ModelErrorKind::DeadlineExceeded
     } else {
         ModelErrorKind::Unavailable
     };
-    let fact = super::ModelTransportKind::from_reqwest(&error);
-    ModelError::transient(kind, fact.diagnostic())
-        .with_facts(super::ModelFailureFacts::Transport(fact))
+    let error = match fact {
+        super::ModelTransportKind::ProxyConfiguration
+        | super::ModelTransportKind::ProxyAutomaticUnsupported => {
+            ModelError::new(kind, fact.diagnostic())
+        }
+        _ => ModelError::transient(kind, fact.diagnostic()),
+    };
+    error.with_facts(super::ModelFailureFacts::Transport(fact))
 }
 
 fn invalid(diagnostic: impl Into<String>) -> ModelError {

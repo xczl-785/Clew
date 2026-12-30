@@ -1,16 +1,11 @@
-//! OAuth keeps URL admission on both routes and guards DNS for direct HTTPS.
+//! OAuth retains URL and credential admission while using the standard host network.
 
 use super::OAuthError;
 use crate::mcp::http_route::{CONNECT_TIMEOUT, Failure, WireClient};
 use futures::TryStreamExt;
-use reqwest::{
-    Client, Method, Response,
-    dns::{Addrs, Name, Resolve, Resolving},
-    redirect::Policy,
-};
-use std::{fmt, io, net::IpAddr, sync::Arc};
+use reqwest::{Method, Response};
 use tracing::instrument::WithSubscriber;
-use url::{Host, Url};
+use url::Url;
 
 const MAX_RESPONSE: usize = 64 * 1024;
 const MAX_REQUEST: usize = 32 * 1024;
@@ -23,94 +18,83 @@ pub(super) struct Http {
     allow_fixture_loopback: bool,
 }
 
-/// Only Clew-owned callers may select a scope. A discovered URL cannot
-/// authorize its own DNS answers. URL literals still use strict_endpoint.
-pub(in crate::mcp) enum FakeIpScope {
-    Catalog,
-    GithubDevice,
-    Google,
-    BuiltinOAuth(url::Origin),
-}
-
-impl FakeIpScope {
-    pub(in crate::mcp) fn accepts(&self, url: &Url) -> bool {
-        if url.scheme() != "https" || url.port().is_some() {
-            return false;
-        }
-        match self {
-            Self::Catalog => crate::plugins::CATALOG
-                .iter()
-                .any(|entry| entry.endpoint == url.as_str()),
-            Self::GithubDevice => url.domain() == Some("github.com"),
-            Self::Google => matches!(
-                url.domain(),
-                Some(
-                    "accounts.google.com"
-                        | "oauth2.googleapis.com"
-                        | "www.googleapis.com"
-                        | "gmail.googleapis.com"
-                )
-            ),
-            Self::BuiltinOAuth(origin) => url.origin() == *origin,
-        }
-    }
-}
-
-fn direct_client(allow_fake_ip: bool) -> Result<Client, OAuthError> {
-    Client::builder()
+pub(in crate::mcp) fn build_resource_client() -> Result<WireClient, OAuthError> {
+    crate::http_client_builder()
         .https_only(true)
-        .no_proxy()
-        .redirect(Policy::none())
-        .retry(reqwest::retry::never())
-        .dns_resolver(Arc::new(PublicResolver { allow_fake_ip }))
+        .no_redirects()
+        .no_retries()
         .connect_timeout(CONNECT_TIMEOUT)
         .build()
+        .map(WireClient::from)
         .map_err(|_| OAuthError::DiscoveryUnavailable)
 }
 
-pub(in crate::mcp) fn build_resource_client(
-    scope: Option<FakeIpScope>,
-) -> Result<WireClient, OAuthError> {
-    // A resolver sees only a hostname. Select the connection pool using the
-    // full URL, so a different port or a discovered issuer stays strict.
-    let scoped = match scope {
-        Some(scope) => Some((scope, direct_client(true)?)),
-        None => None,
-    };
-    WireClient::public(direct_client(false)?, scoped).map_err(http_failure)
-}
-
 /// Catalog URLs keep the caller's query through the guarded HTTPS route,
-/// without an OAuth header or redirect. Issuer validation is unchanged.
+/// without an OAuth header. Readonly HTTPS redirects are bounded; issuer validation is unchanged.
 pub(crate) fn public_metadata_url(raw: &str) -> Option<Url> {
     public_https_endpoint(parse_endpoint_with_fragment(raw).ok()?).ok()
 }
 
+fn catalog_client_builder() -> crate::http_client::HttpClientBuilder {
+    crate::http_client_builder()
+        .catalog_redirects()
+        .no_retries()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(std::time::Duration::from_secs(10))
+}
+
 pub(crate) async fn fetch_public_metadata(raw: &str) -> Result<Response, OAuthError> {
+    let client = catalog_client_builder()
+        .build()
+        .map_err(|_| OAuthError::DiscoveryUnavailable)?;
+    fetch_metadata_with(&client, raw).await
+}
+
+async fn fetch_metadata_with(
+    client: &crate::http_client::HttpClient,
+    raw: &str,
+) -> Result<Response, OAuthError> {
     let mut url = public_metadata_url(raw).ok_or(OAuthError::PolicyDenied)?;
-    // Fragments are client-only and never part of an HTTP request/signature.
-    // The configured source retains its original spelling.
+    // Fragments are client-only; signed queries retain their original semantics.
     url.set_fragment(None);
-    Http::new(None)?
-        .send(Method::GET, &url, Default::default(), Vec::new())
+    client
+        .send(client.get(url))
+        .with_subscriber(quiet())
         .await
+        .map_err(|error| http_failure(Failure::transport(error)))
 }
 
 impl Http {
-    pub(super) fn new(scope: Option<FakeIpScope>) -> Result<Self, OAuthError> {
+    pub(super) fn new() -> Result<Self, OAuthError> {
         Ok(Self {
-            client: build_resource_client(scope)?,
+            client: build_resource_client()?,
             #[cfg(test)]
             allow_fixture_loopback: false,
         })
     }
 
     #[cfg(test)]
-    pub(super) fn for_tests(client: Client) -> Self {
+    pub(super) fn for_tests(client: impl Into<WireClient>) -> Self {
         Self {
             client: client.into(),
             allow_fixture_loopback: true,
         }
+    }
+
+    /// Finish asynchronous host route selection before the grant is claimed.
+    pub(super) async fn pin_token(&self, url: &Url) -> Result<Self, OAuthError> {
+        let url = self.endpoint(url.as_str())?;
+        let client = self
+            .client
+            .pin_no_redirect(&url)
+            .with_subscriber(quiet())
+            .await
+            .map_err(http_failure)?;
+        Ok(Self {
+            client,
+            #[cfg(test)]
+            allow_fixture_loopback: self.allow_fixture_loopback,
+        })
     }
 
     pub(super) fn endpoint(&self, raw: &str) -> Result<Url, OAuthError> {
@@ -129,21 +113,7 @@ impl Http {
     /// configure the browser or promise that it shares Clew's proxy settings.
     pub(super) async fn check_browser_endpoint(&self, url: &Url) -> Result<(), OAuthError> {
         self.endpoint(url.as_str())?;
-        #[cfg(test)]
-        if self.allow_fixture_loopback && url.host_str() == Some("127.0.0.1") {
-            return Ok(());
-        }
-        if self.client.has_configured_proxy_for(url) {
-            return Ok(());
-        }
-        if let Some(Host::Domain(domain)) = url.host() {
-            resolve_public(domain, self.client.allows_fake_ip(url))
-                .await
-                .map_err(|error| match error {
-                    PublicDnsFailure::Lookup => OAuthError::NetworkDns,
-                    PublicDnsFailure::NonPublic => OAuthError::NetworkPublicDns,
-                })?;
-        }
+
         Ok(())
     }
 
@@ -226,23 +196,14 @@ impl Http {
 // A proxy error after CONNECT, like a truncated response, is ambiguous.
 fn rotation_failure(error: Failure) -> OAuthError {
     match error {
-        Failure::Dns
-        | Failure::NonPublic
-        | Failure::UnsupportedProxy
-        | Failure::Proxy
-        | Failure::Connect
-        | Failure::ConnectTimeout => http_failure(error),
+        Failure::Proxy | Failure::Connect | Failure::ConnectTimeout => http_failure(error),
         _ => OAuthError::RefreshUnconfirmed,
     }
 }
 
 fn http_failure(error: Failure) -> OAuthError {
     match error {
-        Failure::Dns => OAuthError::NetworkDns,
-        Failure::NonPublic => OAuthError::NetworkPublicDns,
-        Failure::Proxy | Failure::ProxyResponse | Failure::UnsupportedProxy => {
-            OAuthError::NetworkProxy
-        }
+        Failure::Proxy => OAuthError::NetworkProxy,
         Failure::Timeout | Failure::ConnectTimeout => OAuthError::Timeout,
         Failure::Connect | Failure::Unavailable => OAuthError::DiscoveryUnavailable,
     }
@@ -316,13 +277,7 @@ fn public_https_endpoint(url: Url) -> Result<Url, OAuthError> {
     if url.scheme() != "https" {
         return Err(OAuthError::PolicyDenied);
     }
-    let allowed = match url.host() {
-        Some(Host::Domain(domain)) => public_hostname(domain),
-        Some(Host::Ipv4(ip)) => public_address(ip.into()),
-        Some(Host::Ipv6(ip)) => public_address(ip.into()),
-        None => false,
-    };
-    allowed.then_some(url).ok_or(OAuthError::PolicyDenied)
+    Ok(url)
 }
 
 pub(super) fn strict_issuer(raw: &str) -> Result<Url, OAuthError> {
@@ -333,260 +288,17 @@ pub(super) fn strict_issuer(raw: &str) -> Result<Url, OAuthError> {
     Ok(url)
 }
 
-fn public_hostname(value: &str) -> bool {
-    let host = value.trim_end_matches('.').to_ascii_lowercase();
-    host.contains('.') && !host.ends_with(".localhost") && !host.ends_with(".local")
-}
-
-fn public_address(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => {
-            let [a, b, c, _] = ip.octets();
-            !ip.is_private()
-                && !ip.is_loopback()
-                && !ip.is_link_local()
-                && !ip.is_multicast()
-                && !ip.is_broadcast()
-                && !ip.is_documentation()
-                && a != 0
-                && a < 224
-                && !(a == 100 && (64..=127).contains(&b))
-                && !(a == 169 && b == 254)
-                && !(a == 192 && b == 0 && c == 0)
-                && !(a == 198 && (18..=19).contains(&b))
-        }
-        IpAddr::V6(ip) => {
-            // Global unicast only; do not admit v4-mapped or transition
-            // addresses with a concealed private IPv4 destination.
-            let [first, second, ..] = ip.segments();
-            (first & 0xe000) == 0x2000
-                && first != 0x2002 // 6to4
-                && !(first == 0x2001 && second == 0) // Teredo
-                && !(first == 0x2001 && second == 0x0db8) // documentation
-                && !(first == 0x3fff && second < 0x1000)
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::mcp) enum PublicDnsFailure {
-    Lookup,
-    NonPublic,
-}
-impl fmt::Display for PublicDnsFailure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("public HTTPS DNS verification failed")
-    }
-}
-impl std::error::Error for PublicDnsFailure {}
-
-async fn resolve_public(
-    host: &str,
-    allow_fake_ip: bool,
-) -> Result<Vec<std::net::SocketAddr>, PublicDnsFailure> {
-    if !public_hostname(host) {
-        return Err(PublicDnsFailure::NonPublic);
-    }
-    checked_public_addresses(
-        tokio::net::lookup_host((host, 0))
-            .await
-            .map_err(|_| PublicDnsFailure::Lookup)?
-            .take(33)
-            .collect(),
-        allow_fake_ip,
-    )
-}
-
-fn checked_public_addresses(
-    addresses: Vec<std::net::SocketAddr>,
-    allow_fake_ip: bool,
-) -> Result<Vec<std::net::SocketAddr>, PublicDnsFailure> {
-    if addresses.is_empty() {
-        return Err(PublicDnsFailure::Lookup);
-    }
-    let allowed = |ip| {
-        public_address(ip)
-            || (allow_fake_ip
-                && match ip {
-                    IpAddr::V4(v4) => matches!(v4.octets(), [198, 18 | 19, _, _]),
-                    IpAddr::V6(v6) => v6.is_unique_local(),
-                })
-    };
-    if addresses.len() > 32 || addresses.iter().any(|entry| !allowed(entry.ip())) {
-        return Err(PublicDnsFailure::NonPublic);
-    }
-    Ok(addresses)
-}
-
-struct PublicResolver {
-    allow_fake_ip: bool,
-}
-
-impl Resolve for PublicResolver {
-    fn resolve(&self, name: Name) -> Resolving {
-        let allow_fake_ip = self.allow_fake_ip;
-        Box::pin(async move {
-            Ok(Box::new(
-                resolve_public(name.as_str(), allow_fake_ip)
-                    .await
-                    .map_err(io::Error::other)?
-                    .into_iter(),
-            ) as Addrs)
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn only_proven_pre_dispatch_failures_allow_rotation_retry() {
-        for failure in [
-            Failure::Timeout,
-            Failure::Unavailable,
-            Failure::ProxyResponse,
-        ] {
+        for failure in [Failure::Timeout, Failure::Unavailable] {
             assert_eq!(rotation_failure(failure), OAuthError::RefreshUnconfirmed);
         }
-        for failure in [
-            Failure::Dns,
-            Failure::NonPublic,
-            Failure::Connect,
-            Failure::ConnectTimeout,
-            Failure::UnsupportedProxy,
-            Failure::Proxy,
-        ] {
+        for failure in [Failure::Connect, Failure::ConnectTimeout, Failure::Proxy] {
             assert_eq!(rotation_failure(failure), http_failure(failure));
-        }
-    }
-
-    #[test]
-    fn fake_ip_is_a_dns_only_exception_for_the_two_tunnel_ranges() {
-        let addr = |s: &str| s.parse::<std::net::SocketAddr>().unwrap();
-        let tunnel = vec![
-            addr("198.18.0.0:0"),
-            addr("198.19.255.255:0"),
-            addr("[fc00::1]:0"),
-            addr("[fdfe:dcba:9876::1]:0"),
-        ];
-        for answer in &tunnel {
-            assert_eq!(
-                checked_public_addresses(vec![*answer], false),
-                Err(PublicDnsFailure::NonPublic)
-            );
-            assert_eq!(
-                strict_endpoint(&format!(
-                    "https://{}/",
-                    std::net::SocketAddr::new(answer.ip(), 443)
-                )),
-                Err(OAuthError::PolicyDenied)
-            );
-        }
-        let mut mixed = tunnel;
-        mixed.push(addr("93.184.216.34:0"));
-        assert_eq!(
-            checked_public_addresses(mixed.clone(), true).unwrap(),
-            mixed
-        );
-        for bad in [
-            "127.0.0.1:0",
-            "10.1.1.1:0",
-            "169.254.169.254:0",
-            "[::1]:0",
-            "[fe80::1]:0",
-            "[::ffff:198.18.0.1]:0",
-        ] {
-            let mut answers = mixed.clone();
-            answers.push(addr(bad));
-            assert_eq!(
-                checked_public_addresses(answers, true),
-                Err(PublicDnsFailure::NonPublic),
-                "{bad}"
-            );
-        }
-    }
-
-    #[test]
-    fn builtin_dns_scopes_do_not_follow_an_untrusted_destination() {
-        let url = |s: &str| Url::parse(s).unwrap();
-        let github = Http::new(Some(FakeIpScope::GithubDevice)).unwrap();
-        for endpoint in [
-            "https://github.com/login/device/code",
-            "https://github.com/login/oauth/access_token",
-        ] {
-            assert!(github.client.allows_fake_ip(&url(endpoint)));
-        }
-        for endpoint in [
-            "https://github.com:8443/login",
-            "https://github.com.example.org/login",
-            "https://api.githubcopilot.com/mcp/",
-        ] {
-            assert!(!github.client.allows_fake_ip(&url(endpoint)));
-        }
-        for host in [
-            "accounts.google.com",
-            "oauth2.googleapis.com",
-            "www.googleapis.com",
-            "gmail.googleapis.com",
-        ] {
-            assert!(FakeIpScope::Google.accepts(&url(&format!("https://{host}/"))));
-        }
-        assert!(!FakeIpScope::Google.accepts(&url("https://example.googleapis.com/")));
-        let catalog = crate::mcp::transport::build_catalog_client().unwrap();
-        let strict = build_resource_client(None).unwrap();
-        for id in ["github", "context7", "notion"] {
-            let mut resource = url(crate::plugins::by_id(id).unwrap().endpoint);
-            assert!(catalog.allows_fake_ip(&resource));
-            assert!(!strict.allows_fake_ip(&resource));
-            resource.set_path("/other");
-            assert!(!catalog.allows_fake_ip(&resource));
-        }
-    }
-
-    #[test]
-    fn only_builtin_notion_gets_same_origin_oauth_dns_exception() {
-        use crate::mcp::{
-            McpOwner,
-            oauth::{OAuthBinding, OAuthClient, OAuthConfig},
-        };
-        let notion = crate::plugins::by_id("notion").unwrap();
-        let resource = Url::parse(notion.endpoint).unwrap();
-        let binding = OAuthBinding::new(notion.server, &resource, &OAuthConfig::default()).unwrap();
-        for owner in [
-            McpOwner::Manual,
-            McpOwner::ExternalPlugin("notion".into()),
-            McpOwner::Plugin("github".into()),
-        ] {
-            let client = OAuthClient::for_binding(&binding, &owner).unwrap();
-            assert!(!client.http.client.allows_fake_ip(&resource));
-        }
-        let client =
-            OAuthClient::for_binding(&binding, &McpOwner::Plugin(notion.id.into())).unwrap();
-        for path in [
-            "/.well-known/oauth-authorization-server",
-            "/authorize",
-            "/register",
-            "/token",
-        ] {
-            assert!(
-                client
-                    .http
-                    .client
-                    .allows_fake_ip(&resource.join(path).unwrap())
-            );
-        }
-        for endpoint in [
-            "https://mcp.notion.com:9443/token",
-            "https://mcp.notion.com.example.org/token",
-            "https://github.com/token",
-        ] {
-            assert!(
-                !client
-                    .http
-                    .client
-                    .allows_fake_ip(&Url::parse(endpoint).unwrap())
-            );
         }
     }
 
@@ -646,8 +358,6 @@ mod tests {
 
     #[tokio::test]
     async fn oauth_back_channel_names_proxy_failure_without_sending_credentials() {
-        use crate::http_client::ProxySelection;
-        use hyper_util::client::proxy::matcher::Matcher;
         use tokio::{
             io::{AsyncReadExt, AsyncWriteExt},
             net::TcpListener,
@@ -655,14 +365,8 @@ mod tests {
 
         let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = proxy.local_addr().unwrap();
-        let direct = Client::builder().no_proxy().build().unwrap();
-        let routes = ProxySelection::OS(
-            Matcher::builder()
-                .https(format!("http://{address}"))
-                .build(),
-        );
         let oauth = Http {
-            client: WireClient::public_for_tests(direct, routes),
+            client: proxy_fixture(address),
             allow_fixture_loopback: false,
         };
         let token = Url::parse("https://token.fixture.invalid/oauth/token").unwrap();
@@ -706,8 +410,6 @@ mod tests {
 
     #[tokio::test]
     async fn dynamic_oauth_back_channel_roles_keep_their_distinct_hostnames() {
-        use crate::http_client::ProxySelection;
-        use hyper_util::client::proxy::matcher::Matcher;
         use tokio::{
             io::{AsyncReadExt, AsyncWriteExt},
             net::TcpListener,
@@ -729,16 +431,8 @@ mod tests {
         ] {
             let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = proxy.local_addr().unwrap();
-            let routes = ProxySelection::OS(
-                Matcher::builder()
-                    .https(format!("http://{address}"))
-                    .build(),
-            );
             let oauth = Http {
-                client: WireClient::public_for_tests(
-                    Client::builder().no_proxy().build().unwrap(),
-                    routes,
-                ),
+                client: proxy_fixture(address),
                 allow_fixture_loopback: false,
             };
             let url = Url::parse(&format!("https://{host}{path}")).unwrap();
@@ -775,120 +469,144 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn dynamic_browser_endpoint_uses_selected_proxy_policy_without_local_dns() {
-        use crate::http_client::ProxySelection;
-        use hyper_util::client::proxy::matcher::Matcher;
-
-        for scheme in ["http", "https", "socks5", "socks5h"] {
-            let oauth = Http {
-                client: WireClient::public_for_tests(
-                    Client::builder().no_proxy().build().unwrap(),
-                    ProxySelection::OS(
-                        Matcher::builder()
-                            .https(format!("{scheme}://127.0.0.1:9"))
-                            .build(),
-                    ),
-                ),
-                allow_fixture_loopback: false,
-            };
-            // .invalid has no public destination (or becomes Fake-IP under a
-            // local proxy DNS). No connection is made when
-            // admitting an authorization URL for explicit browser handoff.
-            for raw in [
-                "https://login.fixture.invalid/authorize",
-                "https://other.fixture.invalid:9443/login",
-            ] {
-                assert!(
-                    oauth
-                        .check_browser_endpoint(&Url::parse(raw).unwrap())
-                        .await
-                        .is_ok(),
-                    "{scheme}: {raw}"
-                );
-            }
-            for raw in [
-                "http://login.fixture.invalid/authorize",
-                "https://localhost/authorize",
-                "https://host.local/authorize",
-                "https://192.168.1.2/authorize",
-                "https://198.18.0.1/authorize",
-            ] {
-                assert_eq!(
-                    oauth
-                        .check_browser_endpoint(&Url::parse(raw).unwrap())
-                        .await,
-                    Err(OAuthError::PolicyDenied)
-                );
-            }
-        }
-        // An explicit proxy bypass remains direct, not an authorization
-        // exception just because a proxy exists for another destination.
-        let oauth = Http {
-            client: WireClient::public_for_tests(
-                Client::builder().no_proxy().build().unwrap(),
-                ProxySelection::OS(
-                    Matcher::builder()
-                        .https("http://127.0.0.1:9")
-                        .no("login.fixture.invalid")
-                        .build(),
-                ),
-            ),
-            allow_fixture_loopback: false,
-        };
-        assert!(matches!(
-            oauth
-                .check_browser_endpoint(
-                    &Url::parse("https://login.fixture.invalid/authorize").unwrap()
-                )
-                .await,
-            Err(OAuthError::NetworkDns | OAuthError::NetworkPublicDns)
-        ));
+    fn proxy_fixture(address: std::net::SocketAddr) -> WireClient {
+        crate::http_client_builder()
+            .proxy_for_tests(format!("http://{address}").parse().unwrap())
+            .no_redirects()
+            .no_retries()
+            .build()
+            .unwrap()
+            .into()
     }
 
-    #[test]
-    fn direct_dns_requires_every_answer_to_be_public() {
-        let addr = |s: &str| s.parse().unwrap();
-        assert!(checked_public_addresses(vec![addr("93.184.216.34:0")], false).is_ok());
-        for bad in [
-            "192.168.0.4:0",
-            "198.19.10.1:0",
-            "[::1]:0",
-            "[::ffff:169.254.169.254]:0",
+    #[tokio::test]
+    async fn host_https_admission_does_not_guess_dns_or_address_scope() {
+        let http = Http::new().unwrap();
+        for raw in [
+            "https://localhost/",
+            "https://printer.local/",
+            "https://10.0.0.1/",
+            "https://198.18.0.1/",
+            "https://[fc00::1]/",
+            "https://login.fixture.invalid/",
         ] {
-            assert_eq!(
-                checked_public_addresses(vec![addr("93.184.216.34:0"), addr(bad)], false),
-                Err(PublicDnsFailure::NonPublic)
-            );
+            let url = strict_endpoint(raw).unwrap();
+            assert!(http.check_browser_endpoint(&url).await.is_ok());
         }
-        assert_eq!(
-            checked_public_addresses(vec![], false),
-            Err(PublicDnsFailure::Lookup)
+        for raw in [
+            "http://host/",
+            "https://@host/",
+            "https://user:pass@host/",
+            "https://host:0/",
+            "https://host/#fragment",
+            "https://host\\other/",
+        ] {
+            assert!(strict_endpoint(raw).is_err(), "{raw}");
+        }
+        assert!(strict_issuer("https://host/?query=1").is_err());
+    }
+    fn catalog_fixture(
+        responses: Vec<String>,
+    ) -> (
+        crate::http_client::HttpClient,
+        std::thread::JoinHandle<Vec<String>>,
+    ) {
+        let (proxy, worker) = crate::mcp::http_route::fixture::tls_redirects(responses);
+        let ca = reqwest::Certificate::from_der(include_bytes!(
+            "../../../tests/fixtures/mcp-proxy-tls/ca.der"
+        ))
+        .unwrap();
+        let client = catalog_client_builder()
+            .proxy_for_tests(proxy)
+            .add_root_certificate(ca)
+            .build()
+            .unwrap();
+        (client, worker)
+    }
+
+    fn redirect(location: &str) -> String {
+        format!(
+            "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+    }
+
+    fn catalog_ok() -> String {
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".into()
+    }
+
+    #[tokio::test]
+    async fn catalog_entry_follows_five_https_hops_and_preserves_signed_query() {
+        let mut replies = vec![redirect("/next?sig=a%2Bb&lang=zh&lang=en")];
+        replies.extend((2..=5).map(|n| redirect(&format!("https://cdn.fixture.invalid/hop{n}"))));
+        replies.push(catalog_ok());
+        let (client, worker) = catalog_fixture(replies);
+        let response =
+            fetch_metadata_with(&client, "https://catalog.fixture.invalid/start?raw=1#local")
+                .await
+                .unwrap();
+        assert_eq!(bytes(response).await.unwrap(), b"{}");
+        let requests = worker.join().unwrap();
+        assert_eq!(requests.len(), 6);
+        assert!(requests[0].starts_with("GET /start?raw=1 HTTP/1.1"));
+        assert!(requests[1].starts_with("GET /next?sig=a%2Bb&lang=zh&lang=en HTTP/1.1"));
+        assert!(
+            requests
+                .iter()
+                .all(|head| !head.to_ascii_lowercase().contains("authorization:"))
         );
     }
 
-    #[test]
-    fn rejects_non_public_oauth_endpoint_urls() {
-        for url in [
-            "http://issuer.example.com/oauth",
-            "https://user:pass@issuer.example.com/oauth",
-            "https://@issuer.example.com/oauth",
-            "https://localhost./oauth",
-            "https://foo.local./oauth",
-            "https://127.0.0.1/oauth",
-            "https://[::ffff:192.168.10.1]/oauth",
-            "https://169.254.169.254/oauth",
-            "https://198.18.0.1/oauth",
-            "https://198.19.255.254/oauth",
-            "https://192.168.1.1/oauth",
-            "https://100.65.0.1/oauth",
-            "https://224.0.0.1/oauth",
-            "https://[2002:c0a8:0101::]/oauth",
-            "https://issuer.example.com/oauth#fragment",
+    #[tokio::test]
+    async fn catalog_tls_redirect_strips_origin_credentials_before_next_host() {
+        let (client, worker) = catalog_fixture(vec![
+            redirect("https://cdn.fixture.invalid/next"),
+            catalog_ok(),
+        ]);
+        let response = client
+            .send(
+                client
+                    .get("https://catalog.fixture.invalid/start")
+                    .bearer_auth("synthetic-only")
+                    .header(reqwest::header::COOKIE, "session=synthetic")
+                    .header(reqwest::header::HOST, "catalog.fixture.invalid"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let requests = worker.join().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(
+            requests[0]
+                .to_ascii_lowercase()
+                .contains("authorization: bearer synthetic-only")
+        );
+        let next = requests[1].to_ascii_lowercase();
+        assert!(!next.contains("authorization:") && !next.contains("cookie:"));
+        assert!(next.contains("host: cdn.fixture.invalid"));
+    }
+
+    #[tokio::test]
+    async fn catalog_entry_stops_at_sixth_redirect_and_rejects_unsafe_next_hop() {
+        let (client, worker) = catalog_fixture(vec![redirect("/again"); 6]);
+        assert!(
+            fetch_metadata_with(&client, "https://catalog.fixture.invalid/start")
+                .await
+                .is_err()
+        );
+        assert_eq!(worker.join().unwrap().len(), 6);
+        for location in [
+            "http://127.0.0.1:9/private",
+            "https://user:secret@cdn.fixture.invalid/private",
+            "https://@cdn.fixture.invalid/private",
         ] {
-            assert_eq!(strict_endpoint(url), Err(OAuthError::PolicyDenied), "{url}");
+            let (client, worker) = catalog_fixture(vec![redirect(location)]);
+            assert!(
+                fetch_metadata_with(&client, "https://catalog.fixture.invalid/start")
+                    .await
+                    .is_err(),
+                "{location}"
+            );
+            assert_eq!(worker.join().unwrap().len(), 1);
         }
-        assert!(strict_endpoint("https://issuer.example.com/oauth").is_ok());
-        assert!(strict_issuer("https://issuer.example.com/oauth?does-not-belong=1").is_err());
     }
 }

@@ -575,8 +575,6 @@ mod tests {
         }
         for bad in [
             "http://example.net/index.json",
-            "https://localhost/index.json",
-            "https://127.0.0.1/index.json",
             "https://name@example.net/index.json",
         ] {
             assert_eq!(
@@ -584,6 +582,21 @@ mod tests {
                 Err(IntakeError::InvalidSource),
                 "{bad}"
             );
+        }
+    }
+
+    #[test]
+    fn authorized_https_catalogs_use_host_dns_without_address_classification() {
+        for raw in [
+            "https://localhost/index.json",
+            "https://127.0.0.1/index.json",
+            "https://192.168.1.10/index.json",
+            "https://[fc00::1]/index.json",
+            "https://198.18.0.1/index.json",
+            "https://plugins.local/index.json",
+        ] {
+            let source = Source::Https { url: raw.into() };
+            assert_eq!(source.normalized(), Ok(source.clone()));
         }
     }
 
@@ -622,7 +635,6 @@ mod tests {
             "https://@example.net/index.json?raw=1",
             "https://reader@example.net/index.json?raw=1",
             "https://reader:password@example.net/index.json?raw=1",
-            "https://127.0.0.1/index.json?raw=1",
             "https://[invalid/index.json?raw=1",
         ] {
             assert_eq!(

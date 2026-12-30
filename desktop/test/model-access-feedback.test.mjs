@@ -9,6 +9,9 @@ test("feedback accepts bounded codes, not provider text", () => {
     ["http_429", /429.*重试/],
     ["timeout", /超时.*重试/],
     ["network", /网络.*重试/],
+    ["proxy_config", /代理配置无效.*系统代理/],
+    ["proxy_automatic", /不支持自动代理.*直连/],
+    ["proxy_failed", /代理发现或连接失败.*重试/],
     ["probe_mismatch", /已收到模型回复/],
   ]) {
     assert.match(

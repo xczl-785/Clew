@@ -89,8 +89,8 @@ impl ParallelClient {
             })?;
         runtime.block_on(async {
             let client = crate::http_client_builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .retry(reqwest::retry::never())
+                .no_redirects()
+                .no_retries()
                 .connect_timeout(Duration::from_secs(15))
                 .timeout(OPERATION_TIMEOUT)
                 .build()
@@ -415,7 +415,7 @@ where
 
 #[derive(Clone)]
 struct BoundedHttp {
-    client: reqwest::Client,
+    client: crate::HttpClient,
     failure: Arc<AtomicU16>,
     limit: usize,
 }
@@ -460,8 +460,9 @@ impl BoundedHttp {
         &self,
         request: reqwest::RequestBuilder,
     ) -> Result<reqwest::Response, StreamableHttpError<TransportFailure>> {
-        let response = request
-            .send()
+        let response = self
+            .client
+            .send(request)
             .await
             .map_err(|_| self.failed(TransportFailure::Network))?;
         if !response.status().is_success() {
@@ -570,8 +571,9 @@ impl StreamableHttpClient for BoundedHttp {
         if let Some(id) = last_event_id {
             request = request.header("Last-Event-Id", id);
         }
-        let response = request
-            .send()
+        let response = self
+            .client
+            .send(request)
             .await
             .map_err(|_| self.failed(TransportFailure::Network))?;
         if response.status() == reqwest::StatusCode::METHOD_NOT_ALLOWED {
@@ -598,8 +600,9 @@ impl StreamableHttpClient for BoundedHttp {
         for (name, value) in headers {
             request = request.header(name, value);
         }
-        let response = request
-            .send()
+        let response = self
+            .client
+            .send(request)
             .await
             .map_err(|_| self.failed(TransportFailure::Network))?;
         if response.status().is_success()

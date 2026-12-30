@@ -6,7 +6,7 @@ use super::{NETWORK_DEADLINE, OAuthError, http, tokens};
 use reqwest::{Method, header};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::time::{Instant, sleep, timeout, timeout_at};
+use tokio::time::{Instant, sleep, timeout_at};
 
 pub const VERIFICATION_URI: &str = "https://github.com/login/device";
 const DEVICE_ENDPOINT: &str = "https://github.com/login/device/code";
@@ -122,6 +122,7 @@ async fn post<T: DeserializeOwned>(
     endpoint: &str,
     fields: &[(&str, &str)],
     rotating: bool,
+    deadline: Instant,
 ) -> Result<Reply<T>, OAuthError> {
     let url = client.endpoint(endpoint)?;
     let body = url::form_urlencoded::Serializer::new(String::new())
@@ -137,7 +138,10 @@ async fn post<T: DeserializeOwned>(
         header::HeaderValue::from_static("application/x-www-form-urlencoded"),
     );
     headers.insert(header::USER_AGENT, header::HeaderValue::from_static("Clew"));
-    timeout(NETWORK_DEADLINE, async {
+    if Instant::now() >= deadline {
+        return Err(OAuthError::Timeout);
+    }
+    timeout_at(deadline, async {
         let response = client
             .send_inner(Method::POST, &url, headers, body.into_bytes(), rotating)
             .await?;
@@ -182,16 +186,21 @@ pub async fn start(client_id: &str) -> Result<Challenge, &'static str> {
     if !valid_client_id(client_id) {
         return Err(CLIENT_ERROR);
     }
-    let http = http::Http::new(Some(http::FakeIpScope::GithubDevice)).map_err(|_| UNAVAILABLE)?;
+    let http = http::Http::new().map_err(|_| UNAVAILABLE)?;
     let started = Instant::now();
-    let reply =
-        match post::<DeviceReply>(&http, DEVICE_ENDPOINT, &[("client_id", client_id)], false)
-            .await
-            .map_err(login_failure)?
-        {
-            Reply::Error { error, .. } => return Err(error_code(&error)),
-            Reply::Success(reply) => reply,
-        };
+    let reply = match post::<DeviceReply>(
+        &http,
+        DEVICE_ENDPOINT,
+        &[("client_id", client_id)],
+        false,
+        Instant::now() + NETWORK_DEADLINE,
+    )
+    .await
+    .map_err(login_failure)?
+    {
+        Reply::Error { error, .. } => return Err(error_code(&error)),
+        Reply::Success(reply) => reply,
+    };
     if reply.verification_uri != VERIFICATION_URI
         || !tokens::valid_access(&reply.device_code)
         || reply.user_code.len() != 9
@@ -265,6 +274,7 @@ pub async fn finish(mut challenge: Challenge) -> Result<Tokens, &'static str> {
                     ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
                 ],
                 false,
+                Instant::now() + NETWORK_DEADLINE,
             )
             .await
             .map_err(login_failure)?;
@@ -277,37 +287,98 @@ pub async fn finish(mut challenge: Challenge) -> Result<Tokens, &'static str> {
     .map_err(|_| EXPIRED)?
 }
 
+/// Resolve the fixed token endpoint before its durable rotating-grant claim.
+pub async fn prepare_refresh() -> Result<PreparedRefresh, OAuthError> {
+    prepare_refresh_with(http::Http::new()?).await
+}
+
+async fn prepare_refresh_with(client: http::Http) -> Result<PreparedRefresh, OAuthError> {
+    let deadline = Instant::now() + NETWORK_DEADLINE;
+    let url = client.endpoint(TOKEN_ENDPOINT)?;
+    let http = timeout_at(deadline, client.pin_token(&url))
+        .await
+        .map_err(|_| OAuthError::Timeout)??;
+    Ok(PreparedRefresh { http, deadline })
+}
+
+pub struct PreparedRefresh {
+    http: http::Http,
+    deadline: Instant,
+}
+
+impl PreparedRefresh {
+    pub async fn send(self, client_id: &str, refresh_token: &str) -> Result<Tokens, OAuthError> {
+        if !valid_client_id(client_id) || !tokens::valid_access(refresh_token) {
+            return Err(OAuthError::RefreshRejected);
+        }
+        let started = now().map_err(|_| OAuthError::DiscoveryUnavailable)?;
+        match post::<TokenReply>(
+            &self.http,
+            TOKEN_ENDPOINT,
+            &[
+                ("client_id", client_id),
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh_token),
+            ],
+            true,
+            self.deadline,
+        )
+        .await?
+        {
+            Reply::Success(reply) => reply
+                .grant(started)
+                .map_err(|_| OAuthError::RefreshUnconfirmed),
+            Reply::Error { error, .. } if error_code(&error) == "github_refresh_invalid" => {
+                Err(OAuthError::RefreshRejected)
+            }
+            Reply::Error { .. } => Err(OAuthError::RefreshUnconfirmed),
+        }
+    }
+}
+
 pub async fn refresh(client_id: &str, refresh_token: &str) -> Result<Tokens, OAuthError> {
     if !valid_client_id(client_id) || !tokens::valid_access(refresh_token) {
         return Err(OAuthError::RefreshRejected);
     }
-    let client = http::Http::new(Some(http::FakeIpScope::GithubDevice))?;
-    let started = now().map_err(|_| OAuthError::DiscoveryUnavailable)?;
-    match post::<TokenReply>(
-        &client,
-        TOKEN_ENDPOINT,
-        &[
-            ("client_id", client_id),
-            ("grant_type", "refresh_token"),
-            ("refresh_token", refresh_token),
-        ],
-        true,
-    )
-    .await?
-    {
-        Reply::Success(reply) => reply
-            .grant(started)
-            .map_err(|_| OAuthError::RefreshUnconfirmed),
-        Reply::Error { error, .. } if error_code(&error) == "github_refresh_invalid" => {
-            Err(OAuthError::RefreshRejected)
-        }
-        Reply::Error { .. } => Err(OAuthError::RefreshUnconfirmed),
-    }
+    prepare_refresh()
+        .await?
+        .send(client_id, refresh_token)
+        .await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn device_refresh_prepares_fixed_token_route_before_claim() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let selected = Arc::new(AtomicUsize::new(0));
+        let http = http::Http::for_tests(
+            crate::http_client_builder()
+                .https_only(true)
+                .no_redirects()
+                .no_retries()
+                .route_for_tests({
+                    let selected = selected.clone();
+                    move |url| {
+                        assert_eq!(url.as_str(), TOKEN_ENDPOINT);
+                        selected.fetch_add(1, Ordering::SeqCst);
+                        std::future::pending()
+                    }
+                })
+                .build()
+                .unwrap(),
+        );
+        assert_eq!(
+            prepare_refresh_with(http).await.err(),
+            Some(OAuthError::Timeout)
+        );
+        assert_eq!(selected.load(Ordering::SeqCst), 1);
+    }
 
     fn reply(body: &str) -> Reply<TokenReply> {
         serde_json::from_str(body).unwrap()

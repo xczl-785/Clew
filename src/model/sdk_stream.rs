@@ -249,7 +249,7 @@ pub(super) fn has_images(body: &Value) -> bool {
 }
 
 pub(super) async fn send(
-    client: &reqwest::Client,
+    client: &crate::HttpClient,
     endpoint: &str,
     auth: &ModelAuth,
     body: &Value,
@@ -270,8 +270,8 @@ pub(super) async fn send(
     if let ModelAuth::Bearer(key) = auth {
         request = request.bearer_auth(key);
     }
-    let mut response = request
-        .send()
+    let mut response = client
+        .send(request)
         .await
         .map_err(super::chat_wire::transport_error)?;
     if !response.status().is_success() {
@@ -359,6 +359,7 @@ mod diagnostic_tests {
             .unwrap();
         });
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let client: crate::HttpClient = client.into();
         let error = send(&client, &endpoint, &ModelAuth::None, &json!({}), None)
             .await
             .unwrap_err();

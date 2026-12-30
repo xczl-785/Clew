@@ -23,7 +23,7 @@ fn saved(resource: &str, oauth: Option<Value>) -> Result<McpConfig, serde_json::
 }
 
 #[test]
-fn oauth_settings_public_client_only_and_no_private_resource_fallback() {
+fn oauth_settings_public_clients_require_https_not_public_address_classification() {
     let anonymous = saved("http://127.0.0.1:1234/mcp", None).unwrap();
     anonymous.validate().unwrap();
     assert!(
@@ -51,54 +51,87 @@ fn oauth_settings_public_client_only_and_no_private_resource_fallback() {
         .unwrap();
     assert_ne!(dynamic_binding, explicit_binding);
     for location in [
-        "http://127.0.0.1:1234/mcp",
         "https://127.0.0.1:1234/mcp",
         "https://[::1]:1234/mcp",
         "https://192.168.10.20/mcp",
         "https://fixture.local/mcp",
     ] {
-        assert!(saved(location, Some(json!({}))).map_or(true, |cfg| cfg.validate().is_err()));
+        saved(location, Some(json!({})))
+            .unwrap()
+            .validate()
+            .unwrap();
     }
     for bad in [
         json!({"client_id":"unbound-public-fixture"}),
         json!({"issuer":publisher,"client_id":"public-fixture","client_secret":"fake-must-be-refused"}),
-        json!({"issuer":"https://127.0.0.1/tenant","client_id":"public-fixture"}),
+        json!({"issuer":"http://127.0.0.1/tenant","client_id":"public-fixture"}),
     ] {
         assert!(saved(resource, Some(bad)).map_or(true, |cfg| cfg.validate().is_err()));
     }
 }
 
-// Defense in depth: a persisted private grant or stale state is deserialized
-// as data, not a capability to dial a new authority. Even without re-entering
-// the saved-config constructor, the real OAuth client must not use loopback.
+// Restored configuration still cannot turn OAuth into plaintext access.
 #[tokio::test]
-async fn shipping_oauth_client_denies_restored_loopback_authority_before_socket() {
+async fn shipping_oauth_client_denies_restored_http_before_socket() {
     let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let client = OAuthClient::new().unwrap();
-    for scheme in ["http", "https"] {
-        let binding: OAuthBinding = match serde_json::from_value(json!({
-            "server_id":"fixture",
-            "resource":format!("{scheme}://{}/mcp", peer.local_addr().unwrap()),
-            "config": {}
-        })) {
-            Ok(binding) => binding,
-            // A future deserializer that performs the same validation even
-            // earlier is equally fail-closed.
-            Err(_) => continue,
-        };
-        let cancellation = TurnCancellation::new();
-        let result = timeout(
-            Duration::from_secs(3),
-            client.begin_login(binding, &cancellation),
-        )
-        .await
-        .expect("private locations must be rejected before the connection deadline");
-        assert_eq!(result.err(), Some(OAuthError::PolicyDenied));
-    }
+    let binding: OAuthBinding = serde_json::from_value(json!({
+        "server_id":"fixture",
+        "resource":format!("http://{}/mcp", peer.local_addr().unwrap()),
+        "config": {}
+    }))
+    .unwrap();
+    let cancellation = TurnCancellation::new();
+    let result = timeout(
+        Duration::from_secs(3),
+        client.begin_login(binding, &cancellation),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.err(), Some(OAuthError::PolicyDenied));
     assert!(
         timeout(Duration::from_millis(150), peer.accept())
             .await
-            .is_err(),
-        "the production OAuth client dialed a private resource"
+            .is_err()
     );
+}
+
+// HTTPS loopback is now a legitimate owner-configured destination, but it
+// must still complete real TLS before metadata or authorization can be trusted.
+#[tokio::test]
+async fn shipping_oauth_client_attempts_host_tls_without_accepting_plaintext() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = OAuthClient::new().unwrap();
+    let binding: OAuthBinding = serde_json::from_value(json!({
+        "server_id":"fixture",
+        "resource":format!("https://{}/mcp", peer.local_addr().unwrap()),
+        "config": {}
+    }))
+    .unwrap();
+    let cancellation = TurnCancellation::new();
+    let fixture = async {
+        let (mut stream, _) = peer.accept().await.unwrap();
+        let mut hello = [0; 3];
+        stream.read_exact(&mut hello).await.unwrap();
+        assert_eq!(hello[0], 0x16, "TLS ClientHello, never plaintext HTTP");
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+            .await
+            .unwrap();
+    };
+    let (result, ()) = timeout(Duration::from_secs(4), async {
+        tokio::join!(client.begin_login(binding, &cancellation), fixture)
+    })
+    .await
+    .unwrap();
+    assert_eq!(result.err(), Some(OAuthError::DiscoveryUnavailable));
+}
+
+#[test]
+fn legacy_directory_network_diagnostics_remain_decodable() {
+    for value in ["network_dns", "network_public_dns"] {
+        let error: clew::mcp::McpError = serde_json::from_value(json!(value)).unwrap();
+        assert_eq!(serde_json::to_value(error).unwrap(), json!(value));
+    }
 }

@@ -205,7 +205,7 @@ fn deepseek_request_fields(body: &mut Value) {
 }
 
 pub(super) async fn sample(
-    client: &reqwest::Client,
+    client: &crate::HttpClient,
     endpoint: &str,
     auth: &ModelAuth,
     body: Value,
@@ -219,7 +219,7 @@ pub(super) async fn sample(
     if let ModelAuth::Bearer(token) = auth {
         request = request.bearer_auth(token);
     }
-    let mut response = request.send().await.map_err(transport_error)?;
+    let mut response = client.send(request).await.map_err(transport_error)?;
     if !response.status().is_success() {
         let status = response.status();
         if super::http_failure::openai_overflow(&mut response).await {

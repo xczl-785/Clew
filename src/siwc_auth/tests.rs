@@ -912,3 +912,110 @@ async fn siwc_unadopted_access_only_candidate_revoke_has_no_secret_diagnostic() 
             .any(|(k, v)| k == "token_type_hint" && v == "access_token")
     );
 }
+
+#[tokio::test]
+async fn siwc_prepare_resolves_route_without_http_and_pins_the_send() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/token", listener.local_addr().unwrap());
+    let routes = Arc::new(AtomicUsize::new(0));
+    let http = NetworkHttp(
+        crate::http_client_builder()
+            .no_redirects()
+            .timeout(Duration::from_secs(2))
+            .route_for_tests({
+                let routes = Arc::clone(&routes);
+                move |_| {
+                    let attempt = routes.fetch_add(1, Ordering::SeqCst);
+                    async move {
+                        if attempt == 0 {
+                            Err(crate::network_policy::RouteError::InvalidConfiguration)
+                        } else {
+                            Ok(None)
+                        }
+                    }
+                }
+            })
+            .build()
+            .unwrap(),
+    );
+    let request = || HttpRequest {
+        url: endpoint.clone(),
+        form: Some(vec![("refresh_token".into(), "fake-old-refresh".into())]),
+    };
+    let failure = http.prepare(request()).await.err().expect("route failure");
+    assert_eq!(
+        failure.kind,
+        AuthErrorKind::Proxy(crate::ModelTransportKind::ProxyConfiguration)
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), listener.accept())
+            .await
+            .is_err()
+    );
+    let prepared = http.prepare(request()).await.unwrap();
+    assert_eq!(routes.load(Ordering::SeqCst), 2);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), listener.accept())
+            .await
+            .is_err()
+    );
+    let receive = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut bytes = Vec::new();
+        while !bytes.ends_with(b"refresh_token=fake-old-refresh") {
+            let mut buffer = [0; 1024];
+            let n = stream.read(&mut buffer).await.unwrap();
+            assert!(n > 0 && bytes.len() < 8192);
+            bytes.extend_from_slice(&buffer[..n]);
+        }
+        assert!(bytes.starts_with(b"POST /token HTTP/1.1"));
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+            .await
+            .unwrap();
+    });
+    assert_eq!(prepared.await.unwrap().status, 200);
+    receive.await.unwrap();
+    assert_eq!(
+        routes.load(Ordering::SeqCst),
+        2,
+        "pinned request must not resolve again"
+    );
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn siwc_refresh_prepare_failure_keeps_protected_ready_record() {
+    struct FailingPrepare(Arc<FakeHttp>);
+    impl AuthHttp for FailingPrepare {
+        fn send(&self, request: HttpRequest) -> AuthResponseFuture<'_> {
+            self.0.send(request)
+        }
+        fn prepare(
+            &self,
+            _request: HttpRequest,
+        ) -> futures::future::BoxFuture<'_, Result<AuthResponseFuture<'_>, SiwcAuthError>> {
+            Box::pin(async {
+                Err(error(AuthErrorKind::Proxy(
+                    crate::ModelTransportKind::ProxyConfiguration,
+                )))
+            })
+        }
+    }
+    let dir = Directory::new();
+    let fake = FakeHttp::new(vec![response(200, discovery())]);
+    let mut conn = expired_connection(&dir, fake.clone());
+    let original = std::fs::read(dir.0.join("offline.siwc")).unwrap();
+    conn.http = Arc::new(FailingPrepare(fake.clone()));
+    assert_eq!(
+        conn.access_token().await.unwrap_err().kind,
+        AuthErrorKind::Proxy(crate::ModelTransportKind::ProxyConfiguration)
+    );
+    assert_eq!(conn.status().unwrap(), ConnectionStatus::Ready);
+    assert_eq!(std::fs::read(dir.0.join("offline.siwc")).unwrap(), original);
+    let requests = fake.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1, "only read-only discovery may dispatch");
+    assert!(requests[0].form.is_none());
+}

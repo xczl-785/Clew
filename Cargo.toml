@@ -16,6 +16,7 @@ resolver = "3"
 crossterm = { git = "https://github.com/eitsupi/crossterm", rev = "94ed7154e35d24a2f643c61760e1eb05b8ca9e63" }
 
 [dependencies]
+ipnet = "2"
 base64 = "0.22"
 coding-patch = { path = "crates/coding-patch" }
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
@@ -26,8 +27,6 @@ futures = "0.3"
 genai = "0.6"
 google-cloud-auth = { version = "=1.19.0", default-features = false, features = ["default-rustls-provider"] }
 http = "1"
-hyper-rustls = { version = "0.27.9", default-features = false, features = ["http1", "http2", "rustls-platform-verifier", "aws-lc-rs"] }
-hyper-util = { version = "0.1.20", default-features = false, features = ["client-legacy", "client-proxy", "http1", "tokio"] }
 html5ever = "=0.40.1"
 ignore = "0.4"
 # User-selected raster preparation; no other image formats or threaded codecs.
@@ -51,7 +50,6 @@ serde_yaml_ng = "0.10"
 responses-protocol = { path = "crates/responses-protocol" }
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "test-util", "time", "net", "io-util", "process", "signal"] }
-tower-service = "0.3"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "registry"] }
 tree-sitter = "=0.25.10"
@@ -73,6 +71,7 @@ zip = { version = "6", default-features = false, features = ["deflate"] }
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+system-configuration = "0.7"
 restricted-execution-seatbelt = { path = "crates/restricted-execution-seatbelt" }
 security-framework = "3.7"
 security-framework-sys = "2.17"
@@ -81,7 +80,7 @@ security-framework-sys = "2.17"
 dunce = "1.0.5"
 restricted-execution-mxc = { path = "crates/restricted-execution-mxc", default-features = false }
 windows-registry = "0.6.1"
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_Console", "Win32_Globalization", "Win32_System_SystemInformation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security_Credentials", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_Console", "Win32_Globalization", "Win32_System_SystemInformation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 arboard = { version = "3.7", default-features = false, features = ["image-data"] }

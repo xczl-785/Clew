@@ -2,7 +2,9 @@
 
 截至 2026-12-30，主线已打标签 `v0.1.5`。功能和专属行为见[能力索引](../capabilities/README.md)，跨能力约束见[共享契约](contracts/BEHAVIOR_CONTRACT.md)。
 
-当前没有进行中或待验收的事项。已排入但尚未启动的工作见[计划清单](planned/README.md)。
+网络模块已按 [宿主出站网络契约](contracts/HOST_NETWORK_CONTRACT.md) 完整对齐 Clew 自有宿主传输。待 LC 实机体验：Windows 原生 PAC/WPAD 与系统/环境路由切换、macOS 实际系统 SOCKS/绕过、真实服务授权与模型调用；隔离夹具及交叉编译不代表上述实际网络验证。现有 Vertex ADC 第三方 SDK 内部网络的限制见契约。
+
+已排入但尚未启动的工作见[计划清单](planned/README.md)。
 
 ## 接手入口
 

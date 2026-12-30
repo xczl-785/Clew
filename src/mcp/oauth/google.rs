@@ -76,7 +76,7 @@ fn permissions(raw: &str, id: String) -> GoogleBinding {
 }
 async fn request(url: &str, token: Option<&str>, form: &[(&str, &str)]) -> Result<Value> {
     tokio::time::timeout(Duration::from_secs(15), async {
-        let http = http::Http::new(Some(http::FakeIpScope::Google)).map_err(|_| ERROR)?;
+        let http = http::Http::new().map_err(|_| ERROR)?;
         let mut headers = header::HeaderMap::new();
         let method = if let Some(token) = token {
             let mut header =
@@ -200,7 +200,7 @@ pub async fn authorize(
         ("include_granted_scopes", "true"),
         ("prompt", "consent"),
     ]);
-    http::Http::new(Some(http::FakeIpScope::Google))
+    http::Http::new()
         .map_err(|_| ERROR)?
         .check_browser_endpoint(&url)
         .await

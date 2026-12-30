@@ -181,7 +181,7 @@ impl SiwcModelConfig {
 
 pub struct SiwcModel {
     config: SiwcModelConfig,
-    client: reqwest::Client,
+    client: crate::HttpClient,
     endpoint: String,
 }
 impl SiwcModel {
@@ -196,7 +196,7 @@ impl SiwcModel {
         let client = builder
             .connect_timeout(config.connect_timeout)
             .read_timeout(config.read_timeout)
-            .redirect(reqwest::redirect::Policy::none())
+            .no_redirects()
             .build()
             .expect("validated SIWC transport configuration");
         Self {
@@ -313,6 +313,7 @@ fn auth_failure(kind: AuthErrorKind) -> ModelError {
             ModelErrorKind::Unavailable,
             "SIWC authentication transport failed",
         ),
+        AuthErrorKind::Proxy(fact) => super::chat_wire::transport_failure(fact),
         AuthErrorKind::HttpStatus(status) => {
             let kind = match status {
                 401 | 403 => ModelErrorKind::Authentication,
@@ -368,7 +369,7 @@ fn request_body(config: &SiwcModelConfig, request: &ModelRequest) -> Result<Valu
 }
 
 async fn send_native(
-    client: &reqwest::Client,
+    client: &crate::HttpClient,
     endpoint: &str,
     token: &str,
     body: Value,
@@ -376,12 +377,13 @@ async fn send_native(
     observer: &mut dyn super::ModelContentObserver,
 ) -> Result<ModelSample, ModelError> {
     diagnostics::request(&body);
-    let mut response = client
+    let request = client
         .post(endpoint)
         .bearer_auth(token)
         .header("Accept", "text/event-stream")
-        .json(&body)
-        .send()
+        .json(&body);
+    let mut response = client
+        .send(request)
         .await
         .map_err(super::chat_wire::transport_error)?;
     if !response.status().is_success() {
@@ -533,6 +535,20 @@ mod wire_tests;
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    #[test]
+    fn authorization_proxy_configuration_is_not_retried() {
+        use super::super::{ModelFailureFacts, ModelTransportKind};
+        for (fact, retryable) in [
+            (ModelTransportKind::ProxyConfiguration, false),
+            (ModelTransportKind::ProxyAutomaticUnsupported, false),
+            (ModelTransportKind::ProxyUnavailable, true),
+        ] {
+            let failure = super::auth_failure(super::AuthErrorKind::Proxy(fact));
+            assert_eq!(failure.kind(), super::ModelErrorKind::Unavailable);
+            assert_eq!(failure.is_retryable(), retryable);
+            assert_eq!(failure.facts(), Some(ModelFailureFacts::Transport(fact)));
+        }
+    }
     #[test]
     fn authentication_http_status_keeps_service_failures_distinct_from_login_failures() {
         for (status, kind, retryable) in [

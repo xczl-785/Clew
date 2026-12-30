@@ -366,16 +366,10 @@ pub(crate) async fn fetch_v2_catalog(
     etag: Option<&str>,
 ) -> Result<Option<ModelsDevSnapshot>, String> {
     let parsed = reqwest::Url::parse(url).map_err(|_| "invalid models.dev URL".to_owned())?;
-    let mut builder = clew::http_client_builder()
-        .redirect(reqwest::redirect::Policy::none())
+    let builder = clew::http_client_builder()
+        .no_redirects()
         .connect_timeout(Duration::from_secs(5))
         .read_timeout(Duration::from_secs(15));
-    if matches!(
-        parsed.host_str(),
-        Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
-    ) {
-        builder = builder.no_proxy();
-    }
     let client = builder
         .build()
         .map_err(|_| "models.dev HTTP client init failed".to_owned())?;
@@ -386,8 +380,8 @@ pub(crate) async fn fetch_v2_catalog(
     if let Some(etag) = etag {
         request = request.header(reqwest::header::IF_NONE_MATCH, etag);
     }
-    let mut response = request
-        .send()
+    let mut response = client
+        .send(request)
         .await
         .map_err(|e| format!("models.dev transport error: {e}"))?;
     if response.status() == reqwest::StatusCode::NOT_MODIFIED {

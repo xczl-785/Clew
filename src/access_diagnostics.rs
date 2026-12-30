@@ -39,6 +39,15 @@ impl RequestFailure {
             Some(ModelFailureFacts::Transport(ModelTransportKind::Timeout)) => {
                 "model_access_timeout"
             }
+            Some(ModelFailureFacts::Transport(ModelTransportKind::ProxyConfiguration)) => {
+                "model_access_proxy_config"
+            }
+            Some(ModelFailureFacts::Transport(ModelTransportKind::ProxyAutomaticUnsupported)) => {
+                "model_access_proxy_automatic"
+            }
+            Some(ModelFailureFacts::Transport(ModelTransportKind::ProxyUnavailable)) => {
+                "model_access_proxy_failed"
+            }
             Some(ModelFailureFacts::Transport(_)) => "model_access_network",
             _ => match kind {
                 ModelErrorKind::Authentication => "model_access_authentication",
@@ -228,6 +237,11 @@ pub(crate) fn failure_message(
         Some(ModelFailureFacts::Transport(transport)) => match transport {
             ModelTransportKind::Timeout => messages::diagnostics_timeout(),
             ModelTransportKind::Connection => messages::diagnostics_connection(),
+            ModelTransportKind::ProxyConfiguration => messages::diagnostics_proxy_config(),
+            ModelTransportKind::ProxyAutomaticUnsupported => {
+                messages::diagnostics_proxy_automatic()
+            }
+            ModelTransportKind::ProxyUnavailable => messages::diagnostics_proxy_failed(),
             ModelTransportKind::Request => messages::diagnostics_transport_request(),
             ModelTransportKind::Other => messages::diagnostics_transport(),
         },
@@ -300,6 +314,58 @@ pub(crate) fn format_failure(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn proxy_diagnostics_distinguish_configuration_automatic_and_connection() {
+        let cases = [
+            (
+                ModelTransportKind::ProxyConfiguration,
+                "model_access_proxy_config",
+            ),
+            (
+                ModelTransportKind::ProxyAutomaticUnsupported,
+                "model_access_proxy_automatic",
+            ),
+            (
+                ModelTransportKind::ProxyUnavailable,
+                "model_access_proxy_failed",
+            ),
+        ];
+        for language in ["zh-Hans", "zh-Hant", "en"] {
+            let locale = clew::i18n::LocaleSnapshot::new(language).unwrap();
+            for operation in [
+                Operation::Generation,
+                Operation::DraftProbe,
+                Operation::Catalog,
+            ] {
+                let mut seen = std::collections::BTreeSet::new();
+                for (transport, code) in cases {
+                    let facts = Some(ModelFailureFacts::Transport(transport));
+                    let message = failure_message(
+                        ModelErrorKind::Unavailable,
+                        facts,
+                        AccessContext::Generic,
+                        operation,
+                    );
+                    assert_eq!(
+                        RequestFailure::model(message.clone(), ModelErrorKind::Unavailable, facts)
+                            .code,
+                        code
+                    );
+                    let rendered = locale.format(&message);
+                    assert!(seen.insert(rendered.clone()), "{rendered}");
+                    assert!(
+                        rendered.to_lowercase().contains(if language == "en" {
+                            "proxy"
+                        } else {
+                            "代理"
+                        }),
+                        "{rendered}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn invalid_response_reasons_are_distinct_in_each_locale() {
         use clew::ModelErrorReason::*;

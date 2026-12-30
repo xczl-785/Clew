@@ -42,27 +42,14 @@ pub(super) enum Connection {
 }
 
 impl Target {
-    pub(super) fn needs_public_client(&self) -> bool {
+    pub(super) fn requires_https_client(&self) -> bool {
         matches!(
             self,
-            Self::OAuthHttp { catalog: false, .. }
-                | Self::Http {
-                    public_only: true,
-                    ..
-                }
-                | Self::BearerHttp {
-                    public_only: true,
-                    ..
-                }
-        )
-    }
-
-    pub(super) fn uses_catalog_proxy(&self) -> bool {
-        matches!(
-            self,
-            Self::Http { catalog: true, .. }
+            Self::OAuthHttp { .. }
+                | Self::Http { external: true, .. }
+                | Self::Http { catalog: true, .. }
+                | Self::BearerHttp { external: true, .. }
                 | Self::BearerHttp { catalog: true, .. }
-                | Self::OAuthHttp { catalog: true, .. }
         )
     }
 }
@@ -90,7 +77,7 @@ impl Connection {
             Target::Http {
                 url,
                 headers,
-                public_only,
+                external,
                 catalog: _,
             } => Ok(Self::Http(
                 transport::Connection::new(
@@ -100,7 +87,7 @@ impl Connection {
                     observe_resource_changes,
                 )
                 .with_plugin_headers(headers.clone())
-                .with_managed(*public_only),
+                .with_managed(*external),
             )),
             Target::BearerHttp {
                 url,
@@ -108,7 +95,7 @@ impl Connection {
                 reference,
                 headers,
                 managed,
-                public_only: _,
+                external: _,
                 catalog: _,
             } => Ok(Self::Http(
                 transport::Connection::new_bearer(

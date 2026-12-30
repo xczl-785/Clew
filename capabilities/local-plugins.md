@@ -142,47 +142,17 @@ Gmail attachments are read on demand using the exact message and attachment IDs 
 
 ## Proxies and connection diagnostics
 
-Remote HTTP plugin checks and GitHub package downloads use the same proxy
-selection as model requests: process `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`
-with `NO_PROXY`, or the supported OS proxy settings (including Windows manual
-proxy and its bypass list). Windows bare `host:port` values use `http://`;
-`socks=` supplies a SOCKS5 remote-DNS fallback when no HTTP/HTTPS route is
-set. Explicit process variables take precedence. A process has to inherit environment settings;
-starting Desktop independently of a terminal does not inherit that terminal's
-variables. This is separate from the current project's network permission.
+Plugin HTTP connections, OAuth, catalog and GitHub package downloads use the
+same host routing policy as models; see [Host network contract](../docs/contracts/HOST_NETWORK_CONTRACT.md).
+Normal HTTPS DNS and TLS follow the user's network, including private HTTPS and
+TUN/VPN synthetic addresses; Clew no longer classifies addresses or maintains
+per-host Fake-IP exceptions. Authorization, approved source checks and the
+project's network permission remain distinct from host route selection.
 
-Manual HTTP/Bearer MCP now uses this shared selection too. Loopback hosts
-(`localhost`, 127/8 and `::1`) always remain direct, even with an all-proxy
-route; the numeric OAuth callback also stays local. Proxy authentication stays
-in memory and a failed proxy does not silently retry direct.
-Package and catalog origin requests remain HTTPS-only, do not follow redirects
-and do not retry automatically. For built-in and external HTTP MCP and the OAuth
-endpoints (including the browser authorization URL), Clew validates HTTPS URLs
-and rejects local and reserved targets in the URL itself. If a user-configured HTTP, HTTPS, SOCKS5 or SOCKS5H route
-matches, it forwards the original host over that route without a local DNS
-lookup. **The selected proxy owns public hostname resolution and egress
-routing.** Choose a proxy whose DNS and routing policy you trust; Clew still
-validates the origin's TLS identity. Plugin packages and provider metadata
-cannot supply proxy settings.
-
-If no route matches (including `NO_PROXY`), Clew checks all direct DNS answers.
-A TUN adapter can supply synthetic addresses in `198.18.0.0/15` and `fc00::/7`.
-Clew accepts these DNS answers for the exact built-in MCP endpoints, GitHub
-device login and refresh, Google Workspace's fixed login and API hosts, and
-the built-in Notion service's same-origin OAuth requests. These hosts still
-require valid HTTPS certificates. A VPN or LAN can also use these ranges.
-Check your routing if a trusted host resolves there without a TUN adapter.
-
-The exception does not cover IP literals, external plugins, catalog metadata,
-manual OAuth servers or cross-origin OAuth discovery. A single disallowed
-answer rejects the lookup. A failed proxy does not fall back to direct.
-Authorization-page admission uses the same route policy. The OS browser then
-opens that URL using its own network settings. Manual HTTP/Bearer MCP also forwards
-SOCKS5 hostnames to the proxy while preserving its existing local HTTP support.
-
-Connection feedback distinguishes DNS, direct public-address validation, proxy
-failure, timeout and credential failure where known. It never displays proxy
-credentials or raw network errors.
+Only catalog/package GETs follow up to five validated HTTPS redirects, with
+cross-origin credentials removed. MCP, token exchange, and write requests
+retain their own non-redirecting/non-replaying contract. Connection feedback
+is credential-free; selected proxy failure never triggers a direct retry.
 
 ## External packages
 
@@ -252,7 +222,7 @@ fixed host as package reads. Opening the catalog shows the locally saved
 snapshot. Hosted HTTPS indexes accept ordinary query selectors such as
 `?raw=1` and read-only presigned links. The configured URL and HTTP request
 retain the full query; logs and failures do not expose it. URL userinfo is
-not supported; existing public HTTPS/SSRF checks still apply.
+not supported; the existing source authorization and HTTPS/TLS checks still apply.
 Add and Refresh are explicit reads; an unavailable origin leaves
 the previous snapshot intact. Search and Remove are local; removing a
 marketplace does not uninstall its plugins. Selecting an entry opens the
@@ -315,7 +285,7 @@ ordinary service discovery and tool-call limits are unchanged. Tool
 call approvals remain separate. Reinstall older snapshots when declaration
 or resource data was previously omitted.
 
-Remote services require public HTTPS Streamable HTTP. Legacy SSE and
+Remote services require HTTPS Streamable HTTP. Legacy SSE and
 unsupported custom headers remain blocked. Authentication requirements
 for a supported endpoint are determined during connection. Test Connection only
 negotiates and lists tools. On a fresh, explicitly confirmed install, supported HTTP

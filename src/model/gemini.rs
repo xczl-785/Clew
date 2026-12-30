@@ -70,7 +70,7 @@ pub trait GeminiHeaders: Send + Sync {
 
 pub struct GeminiModel {
     config: GeminiModelConfig,
-    client: reqwest::Client,
+    client: crate::HttpClient,
     endpoint: String,
     headers: Arc<dyn GeminiHeaders>,
 }
@@ -319,8 +319,8 @@ impl GeminiModel {
         let client = crate::http_client_builder()
             .connect_timeout(config.connect_timeout)
             .read_timeout(config.read_timeout)
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
+            .no_redirects()
+            .no_retries()
             .build()
             .map_err(super::chat_wire::transport_error)?;
         Ok(Self {
@@ -372,14 +372,16 @@ impl GeminiModel {
         let mut publisher = super::ContentPublisher::new(observer);
         loop {
             let segment = async {
-                let response = self
+                let request = self
                     .client
                     .post(&self.endpoint)
                     .headers(headers.clone())
                     .header("Accept", "text/event-stream")
                     .header("User-Agent", concat!("clew/", env!("CARGO_PKG_VERSION")))
-                    .json(&body)
-                    .send()
+                    .json(&body);
+                let response = self
+                    .client
+                    .send(request)
                     .await
                     .map_err(super::chat_wire::transport_error)?;
                 if !response.status().is_success() {
@@ -426,7 +428,8 @@ impl GeminiModel {
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .build()
-            .unwrap();
+            .unwrap()
+            .into();
         self
     }
 }

@@ -486,6 +486,13 @@ pub(crate) fn auth_error_message(error: clew::siwc_auth::SiwcAuthError) -> Text 
         AuthErrorKind::Busy => messages::accounts_auth_busy(),
         AuthErrorKind::Storage => messages::accounts_auth_storage(),
         AuthErrorKind::Network => messages::accounts_auth_network(),
+        AuthErrorKind::Proxy(clew::ModelTransportKind::ProxyConfiguration) => {
+            messages::diagnostics_proxy_config()
+        }
+        AuthErrorKind::Proxy(clew::ModelTransportKind::ProxyAutomaticUnsupported) => {
+            messages::diagnostics_proxy_automatic()
+        }
+        AuthErrorKind::Proxy(_) => messages::diagnostics_proxy_failed(),
         AuthErrorKind::Oidc => messages::accounts_auth_oidc(),
         AuthErrorKind::AccountMismatch => messages::accounts_auth_account(),
         AuthErrorKind::Callback => messages::accounts_auth_callback(),

@@ -39,7 +39,7 @@ fn request_body(model: &str, input: &[Value], keep_top_level: bool) -> Value {
 }
 
 async fn sample(
-    client: &reqwest::Client,
+    client: &clew::HttpClient,
     endpoint: &str,
     token: &str,
     model: &str,
@@ -48,10 +48,11 @@ async fn sample(
     keep_top_level: bool,
 ) -> Result<Value, Box<dyn Error>> {
     let response = client
-        .post(endpoint)
-        .bearer_auth(token)
-        .json(&request_body(model, input, keep_top_level))
-        .send()
+        .send(client.post(endpoint).bearer_auth(token).json(&request_body(
+            model,
+            input,
+            keep_top_level,
+        )))
         .await?;
     let status = response.status();
     let body = response.text().await?;
@@ -180,10 +181,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
     verify_sequence(&client, ENDPOINT, &token, model, namespace, keep_top_level).await
 }
 
-fn probe_client() -> Result<reqwest::Client, reqwest::Error> {
+fn probe_client() -> Result<clew::HttpClient, reqwest::Error> {
     clew::http_client_builder()
         .timeout(Duration::from_secs(55))
-        .redirect(reqwest::redirect::Policy::none())
+        .no_redirects()
         .build()
 }
 
@@ -219,7 +220,7 @@ fn stored_openai_key(path: &str, model: &str) -> Result<String, Box<dyn Error>> 
 }
 
 async fn verify_sequence(
-    client: &reqwest::Client,
+    client: &clew::HttpClient,
     endpoint: &str,
     token: &str,
     model: &str,
@@ -308,7 +309,7 @@ async fn verify_sequence(
 }
 
 async fn verify_top_level_replacement(
-    client: &reqwest::Client,
+    client: &clew::HttpClient,
     endpoint: &str,
     token: &str,
     model: &str,
@@ -431,9 +432,16 @@ mod tests {
                 .timeout(Duration::from_secs(5))
                 .build()
                 .unwrap();
-            verify_sequence(&client, &endpoint, "synthetic", "fixture", namespace, false)
-                .await
-                .unwrap();
+            verify_sequence(
+                &client.into(),
+                &endpoint,
+                "synthetic",
+                "fixture",
+                namespace,
+                false,
+            )
+            .await
+            .unwrap();
             let requests = server.await.unwrap();
             for request in &requests {
                 assert_eq!(request["store"], false);

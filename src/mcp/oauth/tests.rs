@@ -162,6 +162,115 @@ async fn refresh_distinguishes_connect_failure_from_a_lost_response_and_rejectio
     );
 }
 
+// The real host owns the durable claim only after prepare_refresh succeeds.
+// Exercise delayed route selection with the actual shared client, not a raw
+// reqwest adapter or an artificially delayed token response.
+#[tokio::test]
+async fn refresh_token_route_is_pinned_before_claim_and_not_repeated_after_it() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::Notify;
+
+    let idp = issuer(true, true).await;
+    let issuer = format!("{}/tenant", idp.url);
+    let resource = resource(&issuer, false, true).await;
+    let grant = OAuthGrant {
+        binding: binding(&resource, OAuthConfig::default()),
+        issuer,
+        client_id: "fixture".into(),
+        token_endpoint: format!("{}/token", idp.url),
+        access: "expired".into(),
+        refresh: Some("refresh-first".into()),
+        expires_at: Some(0),
+        scopes: vec!["files:read".into()],
+    };
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let selected = Arc::new(AtomicUsize::new(0));
+    let client = OAuthClient {
+        http: http::Http::for_tests(
+            crate::http_client_builder()
+                .no_redirects()
+                .no_retries()
+                .route_for_tests({
+                    let (started, release, selected) =
+                        (started.clone(), release.clone(), selected.clone());
+                    let token = Url::parse(&grant.token_endpoint).unwrap();
+                    move |target| {
+                        let (started, release, selected) =
+                            (started.clone(), release.clone(), selected.clone());
+                        let token = token.clone();
+                        async move {
+                            if target.path() == "/token" {
+                                assert_eq!(target, token);
+                                selected.fetch_add(1, Ordering::SeqCst);
+                                started.notify_one();
+                                release.notified().await;
+                            }
+                            Ok(None)
+                        }
+                    }
+                })
+                .build()
+                .unwrap(),
+        ),
+        client_metadata_url: None,
+    };
+    let token_requests = || {
+        idp.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| request.path == "/token")
+            .count()
+    };
+
+    // Cancellation while PAC waits is preclaim, so the previous saved grant
+    // remains usable. None of the discovery traffic carries that refresh token.
+    let cancel = TurnCancellation::new();
+    let mut preparation = Box::pin(client.prepare_refresh(&grant, &cancel));
+    tokio::select! {
+        result = &mut preparation => panic!("prepare finished before token route: {:?}", result.err()),
+        _ = started.notified() => {},
+    }
+    assert_eq!(selected.load(Ordering::SeqCst), 1);
+    assert_eq!(token_requests(), 0);
+    cancel.cancel();
+    assert_eq!(preparation.await.err(), Some(OAuthError::Cancelled));
+
+    // Advance only after real discovery and the token route are pending.
+    // This tests the original overall deadline without a slow wall-clock test.
+    let cancel = TurnCancellation::new();
+    let mut preparation = Box::pin(client.prepare_refresh(&grant, &cancel));
+    tokio::select! {
+        result = &mut preparation => panic!("prepare finished before token route: {:?}", result.err()),
+        _ = started.notified() => {},
+    }
+    assert_eq!(selected.load(Ordering::SeqCst), 2);
+    tokio::time::pause();
+    tokio::time::advance(NETWORK_DEADLINE).await;
+    assert_eq!(preparation.await.err(), Some(OAuthError::Timeout));
+    tokio::time::resume();
+    assert_eq!(token_requests(), 0);
+    assert_eq!(grant.refresh_token(), Some("refresh-first"));
+
+    // A subsequent ordinary refresh can consume the unchanged old grant once.
+    // No second PAC lookup is allowed between preparation and dispatch.
+    let cancel = TurnCancellation::new();
+    let mut preparation = Box::pin(client.prepare_refresh(&grant, &cancel));
+    tokio::select! {
+        result = &mut preparation => panic!("prepare finished before token route: {:?}", result.err()),
+        _ = started.notified() => {},
+    }
+    release.notify_one();
+    let prepared = preparation.await.unwrap();
+    assert_eq!(selected.load(Ordering::SeqCst), 3);
+    assert_eq!(token_requests(), 0);
+    let rotated = prepared.send().await.unwrap();
+    assert_eq!(rotated.refresh_token(), Some("refresh-next"));
+    assert_eq!(selected.load(Ordering::SeqCst), 3);
+    assert_eq!(token_requests(), 1);
+}
+
 async fn issuer(s256: bool, require_iss: bool) -> Peer {
     issuer_with_registration(s256, require_iss, false, true).await
 }
@@ -535,11 +644,15 @@ fn oauth_cimd_release_url_must_be_exact_https_document() {
         checked_client_metadata_url(PUBLISHED_FIXTURE),
         Ok(PUBLISHED_FIXTURE)
     );
+    // Owner HTTPS document URLs share host DNS/TLS regardless of address scope.
+    assert_eq!(
+        checked_client_metadata_url("https://127.0.0.1/client.json"),
+        Ok("https://127.0.0.1/client.json")
+    );
     for value in [
         "https://clew.example.test",
         "https://clew.example.test/",
         "http://clew.example.test/client.json",
-        "https://127.0.0.1/client.json",
         "https://clew.example.test/a/../client.json",
         "https://clew.example.test/client.json?x=1",
         "https://clew.example.test/client.json#fragment",

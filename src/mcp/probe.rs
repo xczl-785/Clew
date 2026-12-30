@@ -159,10 +159,8 @@ impl McpSession {
             if matches!(endpoint.target, Target::OAuthHttp { .. }) && auth.is_none() {
                 return McpProbeReport::failed(McpError::AuthRequired, McpProbeCleanup::NotStarted);
             }
-            let http = if endpoint.target.needs_public_client() {
-                oauth::build_resource_client(None).map_err(|_| McpError::AuthUnavailable)
-            } else if endpoint.target.uses_catalog_proxy() {
-                transport::build_catalog_client()
+            let http = if endpoint.target.requires_https_client() {
+                oauth::build_resource_client().map_err(|_| McpError::AuthUnavailable)
             } else {
                 transport::build_client().map(super::http_route::WireClient::from)
             };
@@ -254,66 +252,35 @@ mod external_tests {
     use crate::mcp::{McpOwner, McpTransport};
 
     #[test]
-    fn fixed_proxy_profile_requires_builtin_owner_identity_and_exact_endpoint() {
-        let catalog = crate::plugins::by_id("context7").unwrap();
-        let build = |owner, url: &str| McpServerConfig {
-            denied_tools: None,
-            owner,
-            enabled: true,
-            transport: McpTransport::StreamableHttp,
-            url: url.to_owned(),
-            description: None,
-            enabled_tools: vec!["query-docs".to_owned()],
-            plugin_headers: None,
-            allow_resources: false,
-        };
-        let owned = McpOwner::Plugin(catalog.id.into());
-        assert!(
-            build(owned.clone(), catalog.endpoint)
-                .endpoint(catalog.server)
-                .unwrap()
-                .target
-                .uses_catalog_proxy()
-        );
-        assert!(
-            !build(owned, "http://127.0.0.1:3000/mcp")
-                .endpoint(catalog.server)
-                .unwrap()
-                .target
-                .uses_catalog_proxy()
-        );
-        assert!(
-            !build(McpOwner::Manual, catalog.endpoint)
-                .endpoint("manual")
-                .unwrap()
-                .target
-                .uses_catalog_proxy()
-        );
-        let unknown = build(
-            McpOwner::ExternalPlugin("fixture".into()),
-            "https://external.example/mcp",
-        )
-        .endpoint("external")
-        .unwrap();
-        assert!(!unknown.target.uses_catalog_proxy());
-        assert!(unknown.target.needs_public_client());
-
-        let notion = crate::plugins::by_id("notion").unwrap();
-        for (owner, trusted) in [
-            (McpOwner::Plugin(notion.id.into()), true),
-            (McpOwner::Manual, false),
-            (McpOwner::ExternalPlugin("notion".into()), false),
+    fn builtin_and_external_https_services_share_host_routing() {
+        let entry = crate::plugins::by_id("notion").unwrap();
+        for owner in [
+            McpOwner::Plugin(entry.id.into()),
+            McpOwner::Manual,
+            McpOwner::ExternalPlugin("notion".into()),
         ] {
-            let mut row = build(owner, notion.endpoint);
-            row.transport = McpTransport::OAuthHttp(Default::default());
-            let target = row.endpoint(notion.server).unwrap().target;
-            assert_eq!(target.uses_catalog_proxy(), trusted);
-            assert_eq!(target.needs_public_client(), !trusted);
+            let row = McpServerConfig {
+                denied_tools: None,
+                owner,
+                enabled: true,
+                transport: McpTransport::OAuthHttp(Default::default()),
+                url: entry.endpoint.into(),
+                description: None,
+                enabled_tools: vec!["notion-fetch".into()],
+                plugin_headers: None,
+                allow_resources: false,
+            };
+            assert!(
+                row.endpoint(entry.server)
+                    .unwrap()
+                    .target
+                    .requires_https_client()
+            );
         }
     }
 
     #[test]
-    fn external_destination_is_https_public_by_construction_even_for_a_disabled_probe() {
+    fn external_destination_requires_https_not_public_ip_even_for_a_disabled_probe() {
         let mut row = McpServerConfig {
             denied_tools: None,
             owner: McpOwner::ExternalPlugin("catalog-reader".into()),
@@ -326,21 +293,34 @@ mod external_tests {
             allow_resources: false,
         };
         let endpoint = row.endpoint("reader").unwrap();
-        assert!(endpoint.target.needs_public_client());
-        for endpoint in [
-            "http://127.0.0.1/mcp",
-            "https://127.0.0.1/mcp",
-            "https://mcp.local/api",
-        ] {
+        assert!(endpoint.target.requires_https_client());
+        row.url = "http://127.0.0.1/mcp".into();
+        assert!(row.endpoint("reader").is_err());
+        for endpoint in ["https://127.0.0.1/mcp", "https://mcp.local/api"] {
             row.url = endpoint.into();
-            assert!(row.endpoint("reader").is_err());
+            assert!(
+                row.endpoint("reader")
+                    .unwrap()
+                    .target
+                    .requires_https_client()
+            );
         }
 
         row.url = "https://api.example.test/mcp".into();
         row.transport = McpTransport::BearerHttp("mcp-bearer-fixture".into());
-        assert!(row.endpoint("reader").unwrap().target.needs_public_client());
+        assert!(
+            row.endpoint("reader")
+                .unwrap()
+                .target
+                .requires_https_client()
+        );
         // The same client hardening is not retrofitted onto unrelated manual services.
         row.owner = McpOwner::Manual;
-        assert!(!row.endpoint("reader").unwrap().target.needs_public_client());
+        assert!(
+            !row.endpoint("reader")
+                .unwrap()
+                .target
+                .requires_https_client()
+        );
     }
 }

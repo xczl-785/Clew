@@ -89,7 +89,9 @@ pub enum McpError {
     CatalogBudget,
     CatalogChanged,
     Unavailable,
+    /// Decode older persisted ServiceDirectory diagnostics; no longer emitted.
     NetworkDns,
+    /// Decode older persisted ServiceDirectory diagnostics; no longer emitted.
     NetworkPublicDns,
     NetworkProxy,
     StaleTool,
@@ -455,27 +457,16 @@ impl McpSession {
             .0
             .endpoints
             .iter()
-            .any(|endpoint| {
-                endpoint.target.is_http()
-                    && !endpoint.target.needs_public_client()
-                    && !endpoint.target.uses_catalog_proxy()
-            })
+            .any(|endpoint| endpoint.target.is_http() && !endpoint.target.requires_https_client())
             .then(transport::build_client)
             .and_then(Result::ok)
             .map(http_route::WireClient::from);
-        let catalog_client = self
-            .0
-            .endpoints
-            .iter()
-            .any(|endpoint| endpoint.target.uses_catalog_proxy())
-            .then(transport::build_catalog_client)
-            .and_then(Result::ok);
         let oauth_client = self
             .0
             .endpoints
             .iter()
-            .any(|endpoint| endpoint.target.needs_public_client())
-            .then(|| oauth::build_resource_client(None))
+            .any(|endpoint| endpoint.target.requires_https_client())
+            .then(|| oauth::build_resource_client())
             .and_then(Result::ok);
         #[cfg(test)]
         let oauth_client = self
@@ -516,10 +507,8 @@ impl McpSession {
                 let connection = match Connection::open(
                     &endpoint.target,
                     self.0.permissions.as_ref(),
-                    if endpoint.target.needs_public_client() {
+                    if endpoint.target.requires_https_client() {
                         oauth_client.as_ref()
-                    } else if endpoint.target.uses_catalog_proxy() {
-                        catalog_client.as_ref()
                     } else {
                         client.as_ref()
                     },

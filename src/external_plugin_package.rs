@@ -1,6 +1,7 @@
 //! Inert, bounded Agent Plugins 1.0 snapshots; never grants runtime authority.
+use crate::http_client::{HttpClient as Client, HttpError};
 use crate::mcp::oauth::OAuthAccess;
-use reqwest::{Client, Request, Response, StatusCode, Url};
+use reqwest::{Request, Response, StatusCode, Url};
 use ring::digest::{Context, SHA1_FOR_LEGACY_USE_ONLY, SHA256};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::future::Future;
@@ -295,10 +296,16 @@ fn network_gate(allowed: bool) -> Result<(), IntakeError> {
     }
 }
 fn github_client() -> Result<Client, IntakeError> {
-    github_client_with(crate::http_client::plugin_http_client_builder_for(
-        crate::http_client::ProxySelection::current(),
-    ))
+    crate::http_client_builder()
+        .https_only(true)
+        .catalog_redirects()
+        .no_retries()
+        .user_agent("Clew-Agent-Plugins")
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|_| IntakeError::FetchFailed)
 }
+#[cfg(test)]
 fn github_client_with(builder: reqwest::ClientBuilder) -> Result<Client, IntakeError> {
     builder
         .https_only(true)
@@ -307,9 +314,11 @@ fn github_client_with(builder: reqwest::ClientBuilder) -> Result<Client, IntakeE
         .user_agent("Clew-Agent-Plugins")
         .timeout(Duration::from_secs(10))
         .build()
+        .map(Client::from)
         .map_err(|_| IntakeError::FetchFailed)
 }
-fn fetch_error(error: reqwest::Error) -> IntakeError {
+fn fetch_error(error: impl Into<HttpError>) -> IntakeError {
+    let error = error.into();
     if error.is_timeout() {
         IntakeError::FetchTimeout
     } else if error.is_connect() {
@@ -343,7 +352,7 @@ async fn fetch(
     {
         return Err(IntakeError::InvalidSource);
     }
-    let response = client.get(url).send().await.map_err(fetch_error)?;
+    let response = client.send(client.get(url)).await.map_err(fetch_error)?;
     accept_fetch_status(response.status())?;
     bounded_body(response, limit).await
 }
@@ -592,9 +601,8 @@ struct GitEntry {
 }
 
 // These API URLs are all constructed from a validated repository and fixed REST
-// segments. Keep credential replay on api.github.com and never follow redirects.
-// Private blobs use GitHub's raw media response on that same API host rather
-// than sending the login credential to a redirected download URL.
+// segments. Private blobs use GitHub's raw media response on that API host.
+// Readonly redirects stay HTTPS and strip credentials on cross-origin hops.
 async fn github_api_request<S, R>(
     client: &Client,
     url: Url,
@@ -2116,16 +2124,19 @@ mod proxy_tests {
 
     #[tokio::test]
     async fn github_package_fetch_socks5_and_socks5h_send_domain_without_local_dns() {
-        use crate::http_client::{ProxySelection, plugin_http_client_builder_for};
-        use hyper_util::client::proxy::matcher::Matcher;
         for scheme in ["socks5", "socks5h"] {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let routes = ProxySelection::OS(
-                Matcher::builder()
-                    .https(format!("{scheme}://{}", listener.local_addr().unwrap()))
-                    .build(),
-            );
-            let client = github_client_with(plugin_http_client_builder_for(routes)).unwrap();
+            let client = crate::http_client_builder()
+                .proxy_for_tests(
+                    format!("{scheme}://{}", listener.local_addr().unwrap())
+                        .parse()
+                        .unwrap(),
+                )
+                .https_only(true)
+                .catalog_redirects()
+                .no_retries()
+                .build()
+                .unwrap();
             let fixture = async {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let mut greeting = [0; 3];

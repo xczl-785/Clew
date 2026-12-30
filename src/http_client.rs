@@ -1,757 +1,676 @@
-//! Shared HTTP transport setup; keep platform proxy discovery out of model and auth logic.
-use base64::Engine;
-use hyper_util::client::proxy::matcher::{Intercept, Matcher};
-use reqwest::ClientBuilder;
+//! Host HTTP transport. Route the actual request once, before selecting a
+//! connection pool; a PAC decision can depend on the full target (not only
+//! the destination origin used by reqwest's synchronous proxy matcher).
+use crate::network_policy::{self, RouteError};
+use reqwest::{
+    Client, Error, IntoUrl, Method, Request, RequestBuilder, Response, StatusCode, Url,
+    header::{self},
+};
+use std::{
+    collections::HashMap,
+    fmt,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
-/// A frozen copy of Clew's effective proxy selection, also used by guarded
-/// transports that validate the destination separately from the proxy hop.
-pub(crate) enum ProxySelection {
-    OS(Matcher),
-    #[cfg(any(windows, test))]
-    Windows(WindowsProxy),
+#[cfg(windows)]
+pub(crate) use network_policy::stdio_system_proxy_env;
+
+pub enum HttpError {
+    Reqwest(Error),
+    Proxy(Error),
+    Route(RouteError),
+    Redirect,
+    Timeout,
 }
 
-impl ProxySelection {
-    pub(crate) fn current() -> Self {
-        #[cfg(windows)]
-        if let Some(settings) = windows_proxy_settings() {
-            return Self::Windows(settings);
-        }
-        Self::OS(Matcher::from_system())
+impl From<Error> for HttpError {
+    fn from(error: Error) -> Self {
+        Self::Reqwest(error)
     }
-
-    pub(crate) fn match_url(&self, uri: &http::Uri) -> Option<Intercept> {
-        if loopback_host(uri.host()?) {
-            return None;
-        }
+}
+impl HttpError {
+    pub fn is_timeout(&self) -> bool {
         match self {
-            Self::OS(matcher) => matcher.intercept(uri),
-            #[cfg(any(windows, test))]
-            Self::Windows(settings) => {
-                let url = reqwest::Url::parse(&uri.to_string()).ok()?;
-                let address = settings.address(&url)?;
-                Matcher::builder().all(address).build().intercept(uri)
-            }
+            Self::Reqwest(error) | Self::Proxy(error) => error.is_timeout(),
+            Self::Route(error) => error.is_timeout(),
+            Self::Timeout => true,
+            _ => false,
         }
     }
-}
-
-fn loopback_host(host: &str) -> bool {
-    let host = host.trim_end_matches('.');
-    host.eq_ignore_ascii_case("localhost")
-        || host
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| match ip {
-                std::net::IpAddr::V4(ip) => ip.is_loopback(),
-                std::net::IpAddr::V6(ip) => {
-                    ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback())
-                }
-            })
-}
-
-impl ProxySelection {
-    fn into_reqwest_proxy(self, remote_dns: bool) -> reqwest::Proxy {
-        reqwest::Proxy::custom(move |url| {
-            let uri = url.as_str().parse().ok()?;
-            let mut hop = reqwest_hop(&self.match_url(&uri)?)?;
-            if remote_dns && hop.scheme() == "socks5" {
-                // MCP/plugin requests delegate hostname resolution to the user's
-                // selected proxy, including a proxy spelled SOCKS5.
-                hop.set_scheme("socks5h").ok()?;
-            }
-            Some(hop)
-        })
-    }
-}
-
-fn reqwest_hop(selected: &Intercept) -> Option<reqwest::Url> {
-    // A proxy URI parsed by Matcher isn't necessarily a valid reqwest URL.
-    let mut hop = reqwest::Url::parse(&selected.uri().to_string()).ok()?;
-    hop.host()?;
-    // Matcher strips userinfo and percent-decodes credentials. Restore them
-    // in memory without letting reqwest decode any literal %HH a second time.
-    let basic;
-    let credentials = if let Some(header) = selected.basic_auth() {
-        let encoded = header.to_str().ok()?.strip_prefix("Basic ")?;
-        basic = String::from_utf8(
-            base64::engine::general_purpose::STANDARD
-                .decode(encoded)
-                .ok()?,
-        )
-        .ok()?;
-        Some(basic.split_once(':')?)
-    } else {
-        selected.raw_auth()
-    };
-    if let Some((user, pass)) = credentials {
-        hop.set_username(&user.replace('%', "%25")).ok()?;
-        hop.set_password(Some(&pass.replace('%', "%25"))).ok()?;
-    }
-    Some(hop)
-}
-
-pub fn http_client_builder() -> ClientBuilder {
-    // Explicit selection disables reqwest's automatic fallback, so a bypass
-    // remains direct and a failed configured proxy never falls back to direct.
-    http_client_builder_for(ProxySelection::current())
-}
-
-pub(crate) fn http_client_builder_for(selection: ProxySelection) -> ClientBuilder {
-    reqwest::Client::builder().proxy(selection.into_reqwest_proxy(false))
-}
-
-pub(crate) fn plugin_http_client_builder_for(selection: ProxySelection) -> ClientBuilder {
-    reqwest::Client::builder().proxy(selection.into_reqwest_proxy(true))
-}
-
-#[cfg(any(windows, test))]
-#[derive(Clone, Copy, Default)]
-enum RouteOrigin {
-    #[default]
-    System,
-    Environment,
-}
-
-#[cfg(any(windows, test))]
-#[derive(Default)]
-struct ProxyRoutes {
-    http: Option<String>,
-    https: Option<String>,
-    http_origin: RouteOrigin,
-    https_origin: RouteOrigin,
-}
-#[cfg(any(windows, test))]
-fn normalize_proxy_address(address: &str, scheme: &str) -> Option<String> {
-    let address = address.trim();
-    if address.is_empty() {
-        None
-    } else if address.contains("://") {
-        Some(address.to_owned())
-    } else {
-        Some(format!("{scheme}://{address}"))
-    }
-}
-
-#[cfg(any(windows, test))]
-fn parse_windows_routes(server: &str) -> ProxyRoutes {
-    let per_protocol = server.split(';').any(|part| {
-        part.split_once('=').is_some_and(|(key, _)| {
-            matches!(
-                key.trim().to_ascii_lowercase().as_str(),
-                "http" | "https" | "ftp" | "socks"
-            )
-        })
-    });
-    if !per_protocol {
-        let address = normalize_proxy_address(server, "http");
-        return ProxyRoutes {
-            http: address.clone(),
-            https: address,
-            ..ProxyRoutes::default()
-        };
-    }
-    let mut routes = ProxyRoutes::default();
-    let mut socks = None;
-    for part in server.split(';') {
-        if let Some((scheme, address)) = part.split_once('=') {
-            match scheme.trim().to_ascii_lowercase().as_str() {
-                "http" => routes.http = normalize_proxy_address(address, "http"),
-                "https" => routes.https = normalize_proxy_address(address, "http"),
-                "socks" => socks = normalize_proxy_address(address, "socks5h"),
-                _ => {}
-            }
+    pub fn is_connect(&self) -> bool {
+        match self {
+            Self::Reqwest(error) | Self::Proxy(error) => error.is_connect(),
+            Self::Route(_) => true, // The request has not reached its transport.
+            _ => false,
         }
     }
-    routes.http = routes.http.or_else(|| socks.clone());
-    routes.https = routes.https.or(socks);
-    routes
+    pub fn is_request(&self) -> bool {
+        matches!(self, Self::Reqwest(error) | Self::Proxy(error) if error.is_request())
+            || matches!(self, Self::Redirect)
+    }
+    pub fn is_builder(&self) -> bool {
+        matches!(self, Self::Reqwest(error) | Self::Proxy(error) if error.is_builder())
+    }
+    pub fn is_proxy(&self) -> bool {
+        matches!(self, Self::Proxy(_) | Self::Route(_))
+    }
 }
-
-#[cfg(any(windows, test))]
-fn overlay_environment(
-    system: ProxyRoutes,
-    environment: ProxyRoutes,
-    all: Option<String>,
-) -> ProxyRoutes {
-    let http = environment
-        .http
-        .or_else(|| all.clone())
-        .and_then(|address| normalize_proxy_address(&address, "http"));
-    let https = environment
-        .https
-        .or(all)
-        .and_then(|address| normalize_proxy_address(&address, "http"));
-    ProxyRoutes {
-        http_origin: if http.is_some() {
-            RouteOrigin::Environment
+impl fmt::Display for HttpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // A provider URL, query, request body or proxy credential must never
+        // become a diagnostic through the underlying library's error text.
+        if let Self::Route(error) = self {
+            return write!(f, "{error}");
+        }
+        f.write_str(if self.is_timeout() {
+            "HTTP request timed out"
+        } else if self.is_proxy() {
+            "HTTP proxy connection failed"
+        } else if self.is_connect() {
+            "HTTP connection failed"
+        } else if matches!(self, Self::Redirect) {
+            "HTTP redirect destination or limit rejected"
         } else {
-            RouteOrigin::System
-        },
-        https_origin: if https.is_some() {
-            RouteOrigin::Environment
-        } else {
-            RouteOrigin::System
-        },
-        http: http.or(system.http),
-        https: https.or(system.https),
-    }
-}
-
-#[cfg(windows)]
-fn windows_proxy_settings() -> Option<WindowsProxy> {
-    // Keep CGI's HTTP_PROXY protection under reqwest's ownership.
-    if std::env::var_os("REQUEST_METHOD").is_some() {
-        return None;
-    }
-    let settings = windows_registry::CURRENT_USER
-        .open("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings")
-        .ok()?;
-    if settings.get_u32("ProxyEnable").unwrap_or(0) == 0 {
-        return None;
-    }
-    let server = settings.get_string("ProxyServer").ok()?;
-    let env = |keys: &[&str]| {
-        keys.iter().find_map(|key| {
-            std::env::var(key)
-                .ok()
-                .filter(|value| !value.trim().is_empty())
+            "HTTP request failed"
         })
-    };
-    let routes = overlay_environment(
-        parse_windows_routes(&server),
-        ProxyRoutes {
-            http: env(&["HTTP_PROXY", "http_proxy"]),
-            https: env(&["HTTPS_PROXY", "https_proxy"]),
-            ..ProxyRoutes::default()
-        },
-        env(&["ALL_PROXY", "all_proxy"]),
-    );
-    let no_proxy = std::env::var("NO_PROXY")
-        .or_else(|_| std::env::var("no_proxy"))
-        .ok();
-    let bypass = if no_proxy.is_some() {
-        String::new()
-    } else {
-        settings.get_string("ProxyOverride").unwrap_or_default()
-    };
-    Some(WindowsProxy::new(routes, bypass, no_proxy))
+    }
 }
-
-// Children which only understand proxy environment variables can use the
-// registry fallback when its bypass policy is representable. Do not silently
-// lose WinINET-specific wildcard or <local> rules and proxy internal names.
-#[cfg(windows)]
-pub(crate) fn stdio_system_proxy_env() -> Vec<(String, String)> {
-    let Some(settings) = windows_proxy_settings() else {
-        return Vec::new();
-    };
-    let bypass = settings
-        .bypass
-        .split(';')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .map(|part| {
-            let part = part
-                .strip_prefix("*.")
-                .map(|domain| format!(".{domain}"))
-                .unwrap_or_else(|| part.to_owned());
-            (!part.contains(['*', '?', '<', '>', ',', ' '])).then_some(part)
-        })
-        .collect::<Option<Vec<_>>>();
-    let Some(bypass) = bypass else {
-        return Vec::new();
-    };
-    let mut variables = Vec::new();
-    for (name, url, origin) in [
-        (
-            "HTTP_PROXY",
-            settings.routes.http,
-            settings.routes.http_origin,
-        ),
-        (
-            "HTTPS_PROXY",
-            settings.routes.https,
-            settings.routes.https_origin,
-        ),
-    ] {
-        if matches!(origin, RouteOrigin::System)
-            && let Some(url) = url
-        {
-            variables.push((name.to_owned(), url));
-        }
+impl fmt::Debug for HttpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
     }
-    if !variables.is_empty() && !bypass.is_empty() {
-        variables.push(("NO_PROXY".to_owned(), bypass.join(",")));
-    }
-    variables
 }
+impl std::error::Error for HttpError {}
 
-#[cfg(any(windows, test))]
-pub(crate) struct WindowsProxy {
-    routes: ProxyRoutes,
-    bypass: String,
-    bypass_matcher: Option<Matcher>,
-}
-
-#[cfg(any(windows, test))]
-impl WindowsProxy {
-    fn new(routes: ProxyRoutes, bypass: String, no_proxy: Option<String>) -> Self {
-        // reqwest's custom proxy matcher doesn't apply NoProxy itself.
-        let bypass_matcher = no_proxy.map(|rules| {
-            Matcher::builder()
-                .all("http://unused-proxy.invalid:1")
-                .no(rules)
-                .build()
-        });
-        Self {
-            routes,
-            bypass,
-            bypass_matcher,
-        }
-    }
-
-    fn address(&self, url: &reqwest::Url) -> Option<String> {
-        let (address, origin) = match url.scheme() {
-            "http" => (&self.routes.http, self.routes.http_origin),
-            "https" => (&self.routes.https, self.routes.https_origin),
-            _ => return None,
-        };
-        if matches!(origin, RouteOrigin::System) && system_bypasses(&self.bypass, url) {
-            return None;
-        }
-        if let Some(matcher) = &self.bypass_matcher {
-            let uri = url.as_str().parse().ok()?;
-            matcher.intercept(&uri)?;
-        }
-        address.clone()
-    }
+#[derive(Clone, Copy)]
+enum Redirects {
+    None,
+    Ordinary,
+    Catalog,
 }
 
 #[cfg(test)]
-fn proxy_for_routes(
-    routes: ProxyRoutes,
-    bypass: String,
-    no_proxy: Option<String>,
-) -> reqwest::Proxy {
-    let settings = WindowsProxy::new(routes, bypass, no_proxy);
-    reqwest::Proxy::custom(move |url| settings.address(url))
+type TestRoute = Arc<
+    dyn Fn(Url) -> futures::future::BoxFuture<'static, Result<Option<Url>, RouteError>>
+        + Send
+        + Sync,
+>;
+
+#[derive(Clone)]
+pub struct HttpClientBuilder {
+    connect: Option<Duration>,
+    read: Option<Duration>,
+    timeout: Option<Duration>,
+    direct: bool,
+    retry: bool,
+    redirects: Redirects,
+    https_only: bool,
+    user_agent: Option<String>,
+    #[cfg(test)]
+    test_route: Option<TestRoute>,
+    #[cfg(test)]
+    root_certificates: Vec<reqwest::Certificate>,
 }
 
-#[cfg(any(windows, test))]
-fn system_bypasses(patterns: &str, url: &reqwest::Url) -> bool {
-    let Some(host) = url.host_str() else {
-        return false;
-    };
-    let host = host.to_ascii_lowercase();
-    let host_port = format!("{host}:{}", url.port_or_known_default().unwrap_or(0));
-    patterns
-        .split(';')
-        .map(str::trim)
-        .filter(|pattern| !pattern.is_empty())
-        .any(|pattern| {
-            if pattern.eq_ignore_ascii_case("<local>") {
-                !host.contains('.')
-            } else {
-                let pattern = pattern.to_ascii_lowercase();
-                wildcard_match(pattern.as_bytes(), host.as_bytes())
-                    || wildcard_match(pattern.as_bytes(), host_port.as_bytes())
-            }
+pub fn http_client_builder() -> HttpClientBuilder {
+    HttpClientBuilder {
+        connect: None,
+        read: None,
+        timeout: None,
+        direct: false,
+        retry: true,
+        redirects: Redirects::Ordinary,
+        https_only: false,
+        user_agent: None,
+        #[cfg(test)]
+        test_route: None,
+        #[cfg(test)]
+        root_certificates: Vec::new(),
+    }
+}
+
+impl HttpClientBuilder {
+    pub fn connect_timeout(mut self, value: Duration) -> Self {
+        self.connect = Some(value);
+        self
+    }
+    pub fn read_timeout(mut self, value: Duration) -> Self {
+        self.read = Some(value);
+        self
+    }
+    pub fn timeout(mut self, value: Duration) -> Self {
+        self.timeout = Some(value);
+        self
+    }
+    pub fn no_proxy(mut self) -> Self {
+        self.direct = true;
+        self
+    }
+    pub fn no_redirects(mut self) -> Self {
+        self.redirects = Redirects::None;
+        self
+    }
+    pub fn catalog_redirects(mut self) -> Self {
+        self.https_only = true;
+        self.redirects = Redirects::Catalog;
+        self
+    }
+    pub fn no_retries(mut self) -> Self {
+        self.retry = false;
+        self
+    }
+    pub fn https_only(mut self, value: bool) -> Self {
+        self.https_only = value;
+        self
+    }
+    pub fn user_agent(mut self, value: impl Into<String>) -> Self {
+        self.user_agent = Some(value.into());
+        self
+    }
+    #[cfg(test)]
+    pub(crate) fn proxy_for_tests(self, mut proxy: Url) -> Self {
+        if matches!(proxy.scheme(), "socks" | "socks5") {
+            proxy.set_scheme("socks5h").unwrap();
+        }
+        self.route_for_tests(move |target| {
+            let route = (!network_policy::is_loopback_url(&target)).then(|| proxy.clone());
+            async move { Ok(route) }
         })
+    }
+    #[cfg(test)]
+    pub(crate) fn route_for_tests<F, Fut>(mut self, select: F) -> Self
+    where
+        F: Fn(Url) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = Result<Option<Url>, RouteError>> + Send + 'static,
+    {
+        self.test_route = Some(Arc::new(move |target| Box::pin(select(target))));
+        self
+    }
+    #[cfg(test)]
+    pub(crate) fn add_root_certificate(mut self, cert: reqwest::Certificate) -> Self {
+        self.root_certificates.push(cert);
+        self
+    }
+    fn make_client(&self, route: Option<&Url>) -> Result<Client, Error> {
+        let mut builder = Client::builder()
+            .no_proxy()
+            // Only the route layer follows redirects, so every next target is
+            // resolved before it may acquire a connection.
+            .redirect(reqwest::redirect::Policy::none())
+            .https_only(self.https_only);
+        if let Some(proxy) = route {
+            builder = builder.proxy(reqwest::Proxy::all(proxy.clone())?);
+        }
+        if let Some(value) = self.connect {
+            builder = builder.connect_timeout(value);
+        }
+        if let Some(value) = self.read {
+            builder = builder.read_timeout(value);
+        }
+        if let Some(value) = self.timeout {
+            builder = builder.timeout(value);
+        }
+        if !self.retry {
+            builder = builder.retry(reqwest::retry::never());
+        }
+        if let Some(value) = &self.user_agent {
+            builder = builder.user_agent(value);
+        }
+        #[cfg(test)]
+        if !self.root_certificates.is_empty() {
+            builder = builder.tls_certs_only(self.root_certificates.clone());
+        }
+        builder.build()
+    }
+    pub fn build(self) -> Result<HttpClient, Error> {
+        let direct = self.make_client(None)?;
+        Ok(HttpClient {
+            direct,
+            routing: Some(Arc::new(Routing {
+                policy: self,
+                pools: Mutex::new(HashMap::new()),
+            })),
+            pinned: None,
+        })
+    }
 }
 
-#[cfg(any(windows, test))]
-fn wildcard_match(pattern: &[u8], value: &[u8]) -> bool {
-    let (mut p, mut v, mut star, mut resume) = (0, 0, None, 0);
-    while v < value.len() {
-        if p < pattern.len() && (pattern[p] == b'?' || pattern[p] == value[v]) {
-            p += 1;
-            v += 1;
-        } else if p < pattern.len() && pattern[p] == b'*' {
-            star = Some(p);
-            p += 1;
-            resume = v;
-        } else if let Some(previous) = star {
-            resume += 1;
-            v = resume;
-            p = previous + 1;
-        } else {
-            return false;
+struct Routing {
+    policy: HttpClientBuilder,
+    // The key is the actual route, not the target origin. A change of route
+    // can never reuse another proxy's connection pool. Builder settings are
+    // fixed for this consumer; independent consumers keep their own limits.
+    pools: Mutex<HashMap<Url, Client>>,
+}
+
+#[derive(Clone)]
+pub struct HttpClient {
+    direct: Client,
+    routing: Option<Arc<Routing>>,
+    pinned: Option<(Url, bool)>,
+}
+
+/// Explicitly supplied clients are only used for existing injected fixture
+/// transports. Production clients are created through http_client_builder.
+impl From<Client> for HttpClient {
+    fn from(direct: Client) -> Self {
+        Self {
+            direct,
+            routing: None,
+            pinned: None,
         }
     }
-    while p < pattern.len() && pattern[p] == b'*' {
-        p += 1;
+}
+
+impl HttpClient {
+    pub fn request(&self, method: Method, url: impl IntoUrl) -> RequestBuilder {
+        self.direct.request(method, url)
     }
-    p == pattern.len()
+    pub fn get(&self, url: impl IntoUrl) -> RequestBuilder {
+        self.request(Method::GET, url)
+    }
+    pub fn post(&self, url: impl IntoUrl) -> RequestBuilder {
+        self.request(Method::POST, url)
+    }
+    pub fn delete(&self, url: impl IntoUrl) -> RequestBuilder {
+        self.request(Method::DELETE, url)
+    }
+    pub async fn send(&self, builder: RequestBuilder) -> Result<Response, HttpError> {
+        self.execute(builder.build()?).await
+    }
+    /// Complete route preparation before a caller claims an irreversible or
+    /// rotating exchange. The returned client can send only the pinned target
+    /// on this selected connection pool; no late proxy lookup or redirect.
+    pub(crate) async fn pin_no_redirect(&self, url: &Url) -> Result<Self, HttpError> {
+        if let Some((target, _)) = &self.pinned {
+            return if target == url {
+                Ok(self.clone())
+            } else {
+                Err(HttpError::Redirect)
+            };
+        }
+        let (direct, proxied) = if let Some(routing) = &self.routing {
+            if !matches!(routing.policy.redirects, Redirects::None) {
+                return Err(HttpError::Redirect);
+            }
+            self.select_client(routing, url).await?
+        } else {
+            (self.direct.clone(), false)
+        };
+        Ok(Self {
+            direct,
+            routing: None,
+            pinned: Some((url.clone(), proxied)),
+        })
+    }
+    pub async fn execute(&self, request: Request) -> Result<Response, HttpError> {
+        if let Some((target, proxied)) = &self.pinned {
+            if request.url() != target {
+                return Err(HttpError::Redirect);
+            }
+            return self
+                .direct
+                .execute(request)
+                .await
+                .map_err(|error| request_error(error, *proxied));
+        }
+        let Some(routing) = &self.routing else {
+            return Ok(self.direct.execute(request).await?);
+        };
+        let deadline = request
+            .timeout()
+            .copied()
+            .or(routing.policy.timeout)
+            .map(|timeout| tokio::time::Instant::now() + timeout);
+        let work = self.execute_routed(request, routing, deadline);
+        match deadline {
+            Some(deadline) => tokio::time::timeout_at(deadline, work)
+                .await
+                .map_err(|_| HttpError::Timeout)?,
+            None => work.await,
+        }
+    }
+
+    async fn select_client(
+        &self,
+        routing: &Routing,
+        url: &Url,
+    ) -> Result<(Client, bool), HttpError> {
+        let settings = &routing.policy;
+        let proxy = if settings.direct {
+            None
+        } else {
+            #[cfg(test)]
+            let injected = match &settings.test_route {
+                Some(select) => Some(select(url.clone()).await),
+                None => None,
+            };
+            #[cfg(not(test))]
+            let injected: Option<Result<Option<Url>, RouteError>> = None;
+            let result = match injected {
+                Some(result) => result,
+                None => network_policy::route(url).await,
+            };
+            result.map_err(|error| {
+                tracing::warn!(target: "clew::network", event = "host_route_failed", reason = %error);
+                HttpError::Route(error)
+            })?
+        };
+        if tracing::enabled!(tracing::Level::DEBUG) {
+            let facts = network_policy::diagnostics();
+            tracing::debug!(target: "clew::network", event = "host_route_selected",
+                route = if proxy.is_some() { "proxy" } else { "direct" },
+                mode = if settings.direct { "direct" } else { facts.as_ref().map(|d| d.mode).unwrap_or("auto") },
+                source = if settings.direct { "explicit-direct" } else { facts.as_ref().map(|d| d.source).unwrap_or("loopback") },
+                scope = facts.as_ref().map(|d| d.scope).unwrap_or("none"),
+                bypass_rules = facts.as_ref().map(|d| d.bypass_rules).unwrap_or(0),
+                proxy_scheme = proxy.as_ref().map(|p| p.scheme()).unwrap_or(""),
+                proxy_host = proxy.as_ref().and_then(|p| p.host_str()).unwrap_or(""),
+                proxy_port = proxy.as_ref().and_then(|p| p.port_or_known_default()).unwrap_or(0));
+        }
+        let client = if let Some(proxy) = &proxy {
+            let mut pools = routing
+                .pools
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(client) = pools.get(proxy) {
+                client.clone()
+            } else {
+                let client = settings
+                    .make_client(Some(proxy))
+                    .map_err(HttpError::Proxy)?;
+                // PAC can name new routes over time. Evict an old cached pool, not
+                // active requests, whose cloned client remains alive.
+                if pools.len() >= 64
+                    && let Some(old) = pools.keys().next().cloned()
+                {
+                    pools.remove(&old);
+                }
+                pools.insert(proxy.clone(), client.clone());
+                client
+            }
+        } else {
+            self.direct.clone()
+        };
+        Ok((client, proxy.is_some()))
+    }
+
+    async fn execute_routed(
+        &self,
+        mut request: Request,
+        routing: &Routing,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<Response, HttpError> {
+        let settings = &routing.policy;
+        let limit = match settings.redirects {
+            Redirects::None => 0,
+            Redirects::Ordinary => 10,
+            Redirects::Catalog => 5,
+        };
+        let catalog = matches!(settings.redirects, Redirects::Catalog);
+        for hop in 0.. {
+            if catalog && (request.method() != Method::GET || !valid_catalog_url(request.url())) {
+                return Err(HttpError::Redirect);
+            }
+            let (client, proxied) = self.select_client(routing, request.url()).await?;
+            // Remaining total timeout must survive route preparation and redirects.
+            if let Some(deadline) = deadline {
+                *request.timeout_mut() = Some(
+                    deadline
+                        .checked_duration_since(tokio::time::Instant::now())
+                        .ok_or(HttpError::Timeout)?,
+                );
+            }
+
+            let previous = request.url().clone();
+            let method = request.method().clone();
+            let mut headers = request.headers().clone();
+            // A streaming request is never replayed if it cannot be cloned.
+            let replay = if limit > 0 { request.try_clone() } else { None };
+            let response = client
+                .execute(request)
+                .await
+                .map_err(|error| request_error(error, proxied))?;
+            if limit == 0 || !is_redirect(response.status()) {
+                return Ok(response);
+            }
+            let location = response
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|value| value.to_str().ok());
+            let Some(location) = location else {
+                return if catalog {
+                    Err(HttpError::Redirect)
+                } else {
+                    Ok(response)
+                };
+            };
+            if hop >= limit {
+                return Err(HttpError::Redirect);
+            }
+            let next = match previous.join(location) {
+                Ok(next) => next,
+                Err(_) if !catalog => return Ok(response),
+                Err(_) => return Err(HttpError::Redirect),
+            };
+            // Catalog only: enforce the original raw authority as well, since
+            // URL normalization can erase an empty userinfo marker.
+            if catalog
+                && (!valid_catalog_url(&next)
+                    || raw_has_userinfo(location)
+                    || location
+                        .chars()
+                        .any(|ch| ch.is_whitespace() || ch.is_control() || ch == '\\'))
+            {
+                return Err(HttpError::Redirect);
+            }
+            if !matches!(next.scheme(), "http" | "https")
+                || (settings.https_only && next.scheme() != "https")
+            {
+                return Err(HttpError::Redirect);
+            }
+            if next.origin() != previous.origin() {
+                for name in [
+                    header::AUTHORIZATION,
+                    header::PROXY_AUTHORIZATION,
+                    header::COOKIE,
+                    header::HOST,
+                    header::HeaderName::from_static("cookie2"),
+                    header::HeaderName::from_static("www-authenticate"),
+                ] {
+                    headers.remove(name);
+                }
+            }
+            // Preserve method semantics of reqwest's ordinary 301/302/303
+            // handling. Never convert a 307/308 into a different request.
+            let drop_body = response.status() == StatusCode::SEE_OTHER
+                || (matches!(
+                    response.status(),
+                    StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND
+                ) && method == Method::POST);
+            if drop_body {
+                for name in [
+                    header::CONTENT_LENGTH,
+                    header::CONTENT_TYPE,
+                    header::CONTENT_ENCODING,
+                    header::TRANSFER_ENCODING,
+                ] {
+                    headers.remove(name);
+                }
+                request = Request::new(
+                    if method == Method::HEAD {
+                        Method::HEAD
+                    } else {
+                        Method::GET
+                    },
+                    next,
+                );
+            } else if let Some(mut cloned) = replay {
+                *cloned.url_mut() = next;
+                request = cloned;
+            } else {
+                return Ok(response);
+            }
+            *request.headers_mut() = headers;
+            // The discarded response releases the old body before the new route.
+            drop(response);
+        }
+        unreachable!("redirect loop is bounded")
+    }
+}
+
+fn request_error(error: Error, proxied: bool) -> HttpError {
+    if proxied && error.is_connect() {
+        HttpError::Proxy(error)
+    } else {
+        HttpError::Reqwest(error)
+    }
+}
+
+fn is_redirect(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::MOVED_PERMANENTLY
+            | StatusCode::FOUND
+            | StatusCode::SEE_OTHER
+            | StatusCode::TEMPORARY_REDIRECT
+            | StatusCode::PERMANENT_REDIRECT
+    )
+}
+
+fn valid_catalog_url(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.host().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port() != Some(0)
+}
+
+fn raw_has_userinfo(location: &str) -> bool {
+    let authority = location
+        .strip_prefix("//")
+        .or_else(|| location.split_once("://").map(|(_, tail)| tail));
+    authority.is_some_and(|tail| {
+        tail.split(['/', '?', '#'])
+            .next()
+            .is_some_and(|value| value.contains('@'))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn windows_per_protocol_proxy_selects_the_destination_scheme() {
-        let routes = super::parse_windows_routes(
-            "http=one.invalid:8080;https=two.invalid:7890;ftp=unused.invalid:1",
-        );
-        assert_eq!(routes.http.as_deref(), Some("http://one.invalid:8080"));
-        assert_eq!(routes.https.as_deref(), Some("http://two.invalid:7890"));
-    }
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    #[test]
-    fn environment_overrides_system_per_scheme_and_single_proxy_remains_valid() {
-        let system = parse_windows_routes("http=one.invalid:1; HTTPS=two.invalid:2");
-        let routes = overlay_environment(
-            system,
-            ProxyRoutes {
-                http: None,
-                https: Some("http://environment.invalid:3".to_owned()),
-                ..ProxyRoutes::default()
-            },
-            Some("socks5h://all.invalid:4".to_owned()),
-        );
-        assert_eq!(routes.http.as_deref(), Some("socks5h://all.invalid:4"));
-        assert_eq!(
-            routes.https.as_deref(),
-            Some("http://environment.invalid:3")
-        );
-        let single = parse_windows_routes(" http://proxy.invalid:8080 ");
-        assert_eq!(single.http, single.https);
-        assert_eq!(single.http.as_deref(), Some("http://proxy.invalid:8080"));
-        assert!(parse_windows_routes("https=two.invalid:2").http.is_none());
-    }
-
-    #[test]
-    fn windows_bypass_rules_support_local_names_wildcards_ports_and_no_false_matches() {
-        let rules = "<local>;*.INTERNAL;10.*;specific.invalid:8443";
-        for url in [
-            "http://intranet/",
-            "https://api.internal/",
-            "http://10.2.3.4/",
-            "https://specific.invalid:8443/",
-        ] {
-            assert!(system_bypasses(rules, &reqwest::Url::parse(url).unwrap()));
-        }
-        for url in [
-            "https://notinternal.invalid/",
-            "https://specific.invalid/",
-            "https://auth.openai.com/",
-        ] {
-            assert!(!system_bypasses(rules, &reqwest::Url::parse(url).unwrap()));
-        }
-    }
-
-    fn proxy_server(connect: bool) -> (String, std::thread::JoinHandle<String>) {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = format!("http://{}", listener.local_addr().unwrap());
-        listener.set_nonblocking(true).unwrap();
-        let worker = std::thread::spawn(move || {
-            let start = std::time::Instant::now();
-            let mut stream = loop {
-                match listener.accept() {
-                    Ok((stream, _)) => break stream,
-                    Err(error)
-                        if error.kind() == std::io::ErrorKind::WouldBlock
-                            && start.elapsed() < std::time::Duration::from_secs(3) =>
-                    {
-                        std::thread::sleep(std::time::Duration::from_millis(5))
-                    }
-                    Err(error) => panic!("proxy was not reached: {error}"),
-                }
-            };
-            stream.set_nonblocking(false).unwrap();
-            stream
-                .set_read_timeout(Some(std::time::Duration::from_secs(3)))
-                .unwrap();
-            let mut request = Vec::new();
-            while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
-                let mut buffer = [0; 1024];
-                let count = stream.read(&mut buffer).unwrap();
-                assert!(count > 0);
-                request.extend_from_slice(&buffer[..count]);
-            }
-            stream
-                .write_all(if connect {
-                    b"HTTP/1.1 403 Denied\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                } else {
-                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
-                })
-                .unwrap();
-            String::from_utf8(request).unwrap()
-        });
-        (address, worker)
-    }
-
-    #[tokio::test]
-    async fn environment_proxy_is_not_overridden_by_windows_bypass_rules() {
-        let (address, worker) = proxy_server(false);
-        let routes = overlay_environment(
-            parse_windows_routes("http=127.0.0.1:1;https=127.0.0.1:1"),
-            ProxyRoutes {
-                http: Some(address),
-                ..ProxyRoutes::default()
-            },
-            None,
-        );
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(2))
-            .proxy(proxy_for_routes(routes, "*".to_owned(), None))
-            .build()
-            .unwrap();
-        assert_eq!(
-            client
-                .get("http://fixture.invalid/environment-route")
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            200
-        );
-        assert!(
-            worker
-                .join()
-                .unwrap()
-                .starts_with("GET http://fixture.invalid/environment-route ")
-        );
-    }
-
-    #[tokio::test]
-    async fn actual_requests_choose_http_and_https_proxy_and_honor_bypass() {
-        let (http, http_worker) = proxy_server(false);
-        let (https, https_worker) = proxy_server(true);
-        let routes = parse_windows_routes(&format!(
-            "http={};https={}",
-            http.strip_prefix("http://").unwrap(),
-            https.strip_prefix("http://").unwrap(),
-        ));
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(2))
-            .proxy(proxy_for_routes(routes, String::new(), None))
-            .build()
-            .unwrap();
-        assert_eq!(
-            client
-                .get("http://fixture.invalid/path")
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            200
-        );
-        assert!(
-            client
-                .get("https://fixture.invalid/path")
-                .send()
-                .await
-                .is_err()
-        );
-        assert!(
-            http_worker
-                .join()
-                .unwrap()
-                .starts_with("GET http://fixture.invalid/path ")
-        );
-        assert!(
-            https_worker
-                .join()
-                .unwrap()
-                .starts_with("CONNECT fixture.invalid:443 ")
-        );
-        let (local, worker) = proxy_server(false);
-        let routes = parse_windows_routes("http=127.0.0.1:1;https=127.0.0.1:1");
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(2))
-            .proxy(proxy_for_routes(routes, "127.*".to_owned(), None))
-            .build()
-            .unwrap();
-        assert_eq!(
-            client
-                .get(format!("{local}/local"))
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            200
-        );
-        assert!(worker.join().unwrap().starts_with("GET /local "));
-        let (local, worker) = proxy_server(false);
-        let routes = parse_windows_routes("http=127.0.0.1:1;https=127.0.0.1:1");
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(2))
-            .proxy(proxy_for_routes(
-                routes,
-                String::new(),
-                Some("127.0.0.1".to_owned()),
-            ))
-            .build()
-            .unwrap();
-        assert_eq!(
-            client
-                .get(format!("{local}/environment-bypass"))
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            200
-        );
-        assert!(
-            worker
-                .join()
-                .unwrap()
-                .starts_with("GET /environment-bypass ")
-        );
-    }
-    #[tokio::test]
-    async fn windows_socks_only_connects_with_proxy_dns() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let proxy = tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut greeting = [0; 3];
-            stream.read_exact(&mut greeting).await.unwrap();
-            assert_eq!(greeting, [5, 1, 0]);
-            stream.write_all(&[5, 0]).await.unwrap();
-            let mut connect = [0; 5];
-            stream.read_exact(&mut connect).await.unwrap();
-            assert_eq!(connect, [5, 1, 0, 3, 15]);
-            let mut destination = [0; 17];
-            stream.read_exact(&mut destination).await.unwrap();
-            assert_eq!(&destination[..15], b"fixture.invalid");
-            assert_eq!(&destination[15..], &[0, 80]);
-            stream
-                .write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 80])
-                .await
-                .unwrap();
+    async fn proxy(response: &'static str) -> (Url, tokio::task::JoinHandle<String>) {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("http://{}", server.local_addr().unwrap())).unwrap();
+        let task = tokio::spawn(async move {
+            let (mut socket, _) = server.accept().await.unwrap();
             let mut request = Vec::new();
             while !request.ends_with(b"\r\n\r\n") {
-                request.push(stream.read_u8().await.unwrap());
+                request.push(socket.read_u8().await.unwrap());
+                assert!(request.len() < 16384);
             }
-            assert!(request.starts_with(b"GET /registry-socks HTTP/1.1"));
-            stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
-                .await
-                .unwrap();
+            socket.write_all(response.as_bytes()).await.unwrap();
+            String::from_utf8(request).unwrap()
         });
-        let client = http_client_builder_for(ProxySelection::Windows(WindowsProxy::new(
-            parse_windows_routes(&format!("socks={address}")),
-            String::new(),
-            None,
-        )))
-        .timeout(std::time::Duration::from_secs(3))
-        .build()
-        .unwrap();
+        (url, task)
+    }
+
+    #[tokio::test]
+    async fn full_url_redirect_reselects_proxy_even_for_same_origin() {
+        let (first, read_first) = proxy("HTTP/1.1 302 Found\r\nLocation: /next?route=other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+        let (second, read_second) =
+            proxy("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").await;
+        let builder = http_client_builder()
+            .timeout(Duration::from_secs(3))
+            .route_for_tests(move |target| {
+                let route = if target.path() == "/next" {
+                    second.clone()
+                } else {
+                    first.clone()
+                };
+                async move { Ok(Some(route)) }
+            });
+        let client = builder.build().unwrap();
         let response = client
-            .get("http://fixture.invalid/registry-socks")
-            .send()
+            .send(client.get("http://fixture.invalid/first"))
             .await
             .unwrap();
         assert_eq!(response.text().await.unwrap(), "ok");
-        proxy.await.unwrap();
-    }
-
-    #[test]
-    fn windows_socks_only_routes_honor_proxy_override() {
-        for (server, expected) in [
-            ("socks=127.0.0.1:1080", "socks5h://127.0.0.1:1080"),
-            ("socks=socks5://127.0.0.1:1080", "socks5://127.0.0.1:1080"),
-        ] {
-            let selection = ProxySelection::Windows(WindowsProxy::new(
-                parse_windows_routes(server),
-                "<local>;*.intranet.test;specific.test:443".into(),
-                None,
-            ));
-            for url in ["http://fixture.invalid/", "https://fixture.invalid/"] {
-                assert_eq!(
-                    selection.match_url(&url.parse().unwrap()).unwrap().uri(),
-                    expected
-                );
-            }
-            for url in [
-                "http://localname/",
-                "https://sub.intranet.test/",
-                "https://specific.test/",
-            ] {
-                assert!(
-                    selection.match_url(&url.parse().unwrap()).is_none(),
-                    "{url}"
-                );
-            }
-            assert!(
-                selection
-                    .match_url(&"http://specific.test/".parse().unwrap())
-                    .is_some()
-            );
-        }
-    }
-
-    #[test]
-    fn windows_bare_proxy_matches_and_socks_is_a_protocol_fallback() {
-        let routes = parse_windows_routes("http=127.0.0.1:7890;socks=127.0.0.1:1080");
-        assert_eq!(routes.http.as_deref(), Some("http://127.0.0.1:7890"));
-        assert_eq!(routes.https.as_deref(), Some("socks5h://127.0.0.1:1080"));
-        let selection = ProxySelection::Windows(WindowsProxy::new(
-            parse_windows_routes("127.0.0.1:7890"),
-            String::new(),
-            None,
-        ));
-        for destination in ["http://fixture.invalid", "https://fixture.invalid"] {
-            assert_eq!(
-                selection
-                    .match_url(&destination.parse().unwrap())
-                    .unwrap()
-                    .uri(),
-                "http://127.0.0.1:7890"
-            );
-        }
-    }
-
-    #[test]
-    fn all_proxy_selection_bypasses_loopback_without_dns_guessing() {
-        let selection =
-            ProxySelection::OS(Matcher::builder().all("http://proxy.invalid:7890").build());
-        for url in [
-            "http://localhost/",
-            "https://LOCALHOST./",
-            "http://127.0.0.2/",
-            "http://[::1]/",
-            "http://[::ffff:127.0.0.2]/",
-        ] {
-            assert!(
-                selection.match_url(&url.parse().unwrap()).is_none(),
-                "{url}"
-            );
-        }
-        for url in ["http://localhost.example/", "https://notlocalhost.example/"] {
-            assert!(
-                selection.match_url(&url.parse().unwrap()).is_some(),
-                "{url}"
-            );
-        }
+        assert!(
+            read_first
+                .await
+                .unwrap()
+                .starts_with("GET http://fixture.invalid/first ")
+        );
+        assert!(
+            read_second
+                .await
+                .unwrap()
+                .starts_with("GET http://fixture.invalid/next?route=other ")
+        );
     }
 
     #[tokio::test]
-    async fn bare_windows_routes_reach_proxy_and_preserve_basic_credentials() {
-        let (address, worker) = proxy_server(false);
-        let bare = address.strip_prefix("http://").unwrap();
-        let selection = ProxySelection::Windows(WindowsProxy::new(
-            parse_windows_routes(&format!("us%2540er:p%40ss%3A%2F%2540@{bare}")),
-            String::new(),
-            None,
-        ));
-        let client = http_client_builder_for(selection).build().unwrap();
+    async fn redirected_origin_never_gets_previous_credentials() {
+        let (first, read_first) = proxy("HTTP/1.1 302 Found\r\nLocation: http://other.invalid/next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+        let (second, read_second) =
+            proxy("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").await;
+        let builder = http_client_builder()
+            .timeout(Duration::from_secs(3))
+            .route_for_tests(move |target| {
+                let route = if target.host_str() == Some("other.invalid") {
+                    second.clone()
+                } else {
+                    first.clone()
+                };
+                async move { Ok(Some(route)) }
+            });
+        let client = builder.build().unwrap();
+        let response = client
+            .send(
+                client
+                    .get("http://fixture.invalid/first")
+                    .bearer_auth("fixture-only")
+                    .header(header::COOKIE, "test=private"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let first = read_first.await.unwrap().to_lowercase();
+        assert!(first.contains("authorization: bearer fixture-only"));
+        let second = read_second.await.unwrap().to_lowercase();
+        assert!(!second.contains("authorization:") && !second.contains("cookie:"));
+    }
+
+    #[tokio::test]
+    async fn proxy_auth_percent_encoding_is_applied_exactly_once() {
+        use base64::Engine;
+        let (proxy, worker) =
+            proxy("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").await;
+        let proxy = Url::parse(&format!(
+            "http://us%2540er:p%40ss%3A%2F%2540@{}:{}",
+            proxy.host_str().unwrap(),
+            proxy.port().unwrap()
+        ))
+        .unwrap();
+        let client = http_client_builder()
+            .proxy_for_tests(proxy)
+            .timeout(Duration::from_secs(2))
+            .build()
+            .unwrap();
         assert_eq!(
             client
-                .get("http://fixture.invalid/bare")
-                .send()
+                .send(client.get("http://fixture.invalid/"))
                 .await
                 .unwrap()
                 .status(),
             200
         );
-        let request = worker.join().unwrap();
-        assert!(request.starts_with("GET http://fixture.invalid/bare "));
+        let request = worker.await.unwrap();
         let auth = request
             .lines()
             .filter_map(|line| line.split_once(':'))
@@ -766,77 +685,96 @@ mod tests {
         assert_eq!(auth, Some(expected.as_str()));
     }
 
-    #[test]
-    fn invalid_matcher_hop_is_ignored_without_panicking() {
-        let matcher = Matcher::builder().all("http://:80").build();
-        let dest = "https://fixture.invalid/".parse().unwrap();
+    #[tokio::test]
+    async fn chosen_proxy_failure_does_not_fallback_to_direct() {
+        let destination = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = Url::parse(&format!("http://{}", dead.local_addr().unwrap())).unwrap();
+        drop(dead);
+        let builder = http_client_builder()
+            .timeout(Duration::from_secs(2))
+            .route_for_tests(move |_| {
+                let proxy = proxy.clone();
+                async move { Ok(Some(proxy)) }
+            });
+        let client = builder.build().unwrap();
+        let error = client
+            .send(client.get(format!("http://{}/", destination.local_addr().unwrap())))
+            .await
+            .unwrap_err();
+        assert!(error.is_proxy() && error.is_connect());
         assert!(
-            matcher
-                .intercept(&dest)
-                .and_then(|selected| reqwest_hop(&selected))
-                .is_none()
+            tokio::time::timeout(Duration::from_millis(40), destination.accept())
+                .await
+                .is_err()
         );
     }
 
     #[tokio::test]
-    async fn shared_selection_keeps_loopback_direct_and_preserves_no_proxy() {
-        let (local, worker) = proxy_server(false);
-        let selection = ProxySelection::Windows(WindowsProxy::new(
-            parse_windows_routes("127.0.0.1:1"),
-            String::new(),
-            None,
+    async fn pinned_exchange_resolves_before_send_and_cannot_change_destination() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (hop, worker) =
+            proxy("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").await;
+        let routes = Arc::new(AtomicUsize::new(0));
+        let called = routes.clone();
+        let client = http_client_builder()
+            .no_redirects()
+            .no_retries()
+            .timeout(Duration::from_secs(2))
+            .route_for_tests(move |_| {
+                called.fetch_add(1, Ordering::SeqCst);
+                let hop = hop.clone();
+                async move { Ok(Some(hop)) }
+            })
+            .build()
+            .unwrap();
+        let url = Url::parse("http://fixture.invalid/rotate").unwrap();
+        let prepared = client.pin_no_redirect(&url).await.unwrap();
+        assert_eq!(routes.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            prepared
+                .send(prepared.post("http://fixture.invalid/other"))
+                .await,
+            Err(HttpError::Redirect)
         ));
-        let client = http_client_builder_for(selection).build().unwrap();
+        assert_eq!(routes.load(Ordering::SeqCst), 1);
         assert_eq!(
-            client
-                .get(format!("{local}/loopback"))
-                .send()
+            prepared
+                .send(prepared.post(url).body("refresh=fixture"))
                 .await
                 .unwrap()
                 .status(),
             200
         );
-        assert!(worker.join().unwrap().starts_with("GET /loopback "));
-        let selection = ProxySelection::Windows(WindowsProxy::new(
-            parse_windows_routes("127.0.0.1:1"),
-            String::new(),
-            Some("fixture.invalid".into()),
-        ));
+        assert_eq!(routes.load(Ordering::SeqCst), 1);
         assert!(
-            selection
-                .match_url(&"https://fixture.invalid/".parse().unwrap())
-                .is_none()
+            worker
+                .await
+                .unwrap()
+                .starts_with("POST http://fixture.invalid/rotate ")
         );
     }
+
     #[tokio::test]
-    async fn failed_selected_proxy_never_falls_back_to_direct() {
-        let destination = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let dead_proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let proxy_address = dead_proxy.local_addr().unwrap();
-        drop(dead_proxy);
-        let client = http_client_builder_for(ProxySelection::OS(
-            Matcher::builder()
-                .all(format!("http://{proxy_address}"))
-                .build(),
-        ))
-        .resolve("fixture.invalid", destination.local_addr().unwrap())
-        .timeout(std::time::Duration::from_secs(2))
-        .build()
-        .unwrap();
+    async fn no_redirects_does_not_resolve_or_send_followup() {
+        let (hop, worker) = proxy("HTTP/1.1 307 Temporary Redirect\r\nLocation: http://fixture.invalid/no-follow\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+        let client = http_client_builder()
+            .proxy_for_tests(hop)
+            .no_redirects()
+            .no_retries()
+            .timeout(Duration::from_secs(2))
+            .build()
+            .unwrap();
+        let response = client
+            .send(client.post("http://fixture.invalid/first").body("payload"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
         assert!(
-            client
-                .get(format!(
-                    "http://fixture.invalid:{}/",
-                    destination.local_addr().unwrap().port()
-                ))
-                .send()
+            worker
                 .await
-                .is_err()
-        );
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(30), destination.accept())
-                .await
-                .is_err()
+                .unwrap()
+                .starts_with("POST http://fixture.invalid/first ")
         );
     }
 }

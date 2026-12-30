@@ -152,7 +152,11 @@ fn local_response(content_type: &str, body: &str) -> (String, std::thread::JoinH
 
 fn http(limit: usize) -> BoundedHttp {
     BoundedHttp {
-        client: reqwest::Client::builder().no_proxy().build().unwrap(),
+        client: reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .into(),
         failure: Arc::new(AtomicU16::new(0)),
         limit,
     }

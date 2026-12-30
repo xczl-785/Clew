@@ -428,7 +428,7 @@ pub(super) enum Target {
     Http {
         url: Url,
         headers: Option<McpPluginHeaders>,
-        public_only: bool,
+        external: bool,
         catalog: bool,
     },
     OAuthHttp {
@@ -443,7 +443,7 @@ pub(super) enum Target {
         reference: String,
         headers: Option<McpPluginHeaders>,
         managed: bool,
-        public_only: bool,
+        external: bool,
         catalog: bool,
     },
     GoogleWorkspace(GoogleBinding),
@@ -834,7 +834,7 @@ impl McpServerConfig {
             McpTransport::StreamableHttp => Target::Http {
                 url: remote_url()?,
                 headers: self.plugin_headers.clone(),
-                public_only: external,
+                external: external,
                 catalog,
             },
             McpTransport::BearerHttp(reference) => {
@@ -851,7 +851,7 @@ impl McpServerConfig {
                     reference: reference.clone(),
                     headers: self.plugin_headers.clone(),
                     managed: !self.owner.is_manual(),
-                    public_only: external,
+                    external: external,
                     catalog,
                 }
             }

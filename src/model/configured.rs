@@ -291,8 +291,8 @@ impl ConfiguredModelConfig {
 }
 
 pub struct ConfiguredModel {
-    client: reqwest::Client,
-    image_client: Option<reqwest::Client>,
+    client: crate::HttpClient,
+    image_client: Option<crate::HttpClient>,
     config: ConfiguredModelConfig,
     endpoint: String,
 }
@@ -312,17 +312,10 @@ impl ConfiguredModel {
             .connect_timeout(config.connect_timeout)
             .read_timeout(config.read_timeout);
         if !follow_redirects {
-            transport = transport.redirect(reqwest::redirect::Policy::none());
+            transport = transport.no_redirects();
         }
         if no_retry {
-            transport = transport.retry(reqwest::retry::never());
-        }
-        // Local service traffic must stay local even when the machine uses a cloud proxy.
-        if matches!(
-            url.host_str(),
-            Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
-        ) {
-            transport = transport.no_proxy();
+            transport = transport.no_retries();
         }
         let endpoint = url
             .join(match config.protocol {
@@ -334,17 +327,11 @@ impl ConfiguredModel {
             .into();
         let capabilities = config.custom_capabilities();
         let image_client = (capabilities.user_images || capabilities.tool_images).then(|| {
-            let mut builder = crate::http_client_builder()
+            let builder = crate::http_client_builder()
                 .connect_timeout(config.connect_timeout)
                 .read_timeout(config.read_timeout)
-                .redirect(reqwest::redirect::Policy::none())
-                .retry(reqwest::retry::never());
-            if matches!(
-                url.host_str(),
-                Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
-            ) {
-                builder = builder.no_proxy();
-            }
+                .no_redirects()
+                .no_retries();
             builder.build().expect("image model HTTP client")
         });
         Self {

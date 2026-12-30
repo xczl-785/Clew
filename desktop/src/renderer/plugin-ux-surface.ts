@@ -74,7 +74,8 @@ export function pluginNetworkFailure(error: unknown) {
   if (/\b(?:McpNetworkDns|oauth_network_dns)\b/.test(value))
     return "无法解析服务域名。请检查 DNS 设置后重试。";
   if (/\b(?:McpNetworkPublicDns|oauth_network_public_dns)\b/.test(value))
-    return "DNS 未返回可校验的公网地址，未连接服务。请检查代理的 DNS 设置。";
+    // Historical diagnostics from before host-network alignment, not a current policy.
+    return "旧版网络规则曾阻止连接。请重新检查服务连接状态。";
   if (/\b(?:McpNetworkProxy|oauth_network_proxy)\b/.test(value))
     return "未能通过代理连接服务。请检查代理设置和兼容性后重试。";
   if (

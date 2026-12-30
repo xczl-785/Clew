@@ -23,6 +23,7 @@ pub mod mcp;
 mod model;
 #[doc(hidden)]
 pub mod model_reference;
+pub mod network_policy;
 pub mod permissions;
 pub mod plugins;
 pub mod project_instructions;
@@ -44,7 +45,7 @@ pub mod web;
 #[cfg(windows)]
 mod windows_powershell;
 pub mod world_state;
-pub use http_client::http_client_builder;
+pub use http_client::{HttpClient, HttpClientBuilder, HttpError, http_client_builder};
 
 pub use agent::{
     Agent, AgentLimits, AgentLimitsError, CompactionFailureReason, CompactionOutcome, ContentScope,
