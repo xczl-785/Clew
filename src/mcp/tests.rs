@@ -1052,7 +1052,7 @@ async fn cancel_retires_only_published_catalog_and_does_not_resend_the_call() {
 }
 
 #[tokio::test]
-async fn rejects_duplicate_catalog_and_never_rediscovers_in_same_session() {
+async fn catalog_all_conflicts_rejects_selection_without_rediscovering() {
     let (config, mut requests, server) = fixture(|request| {
         if request.method == "DELETE" {
             return Some(response("200 OK", "", ""));
@@ -2676,6 +2676,90 @@ async fn github_upstream_catalog_probe_runtime_and_read_only_call_agree() {
     }
     session.shutdown().await;
     server.abort();
+}
+
+#[tokio::test]
+async fn catalog_more_than_sixteen_pages_isolates_duplicate_names_in_probe_and_runtime() {
+    let (mut config, _requests, server) = fixture(|request| {
+        if request.method == "DELETE" {
+            return Some(response("204 No Content", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_response(request),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "tools/list" => {
+                let i = request.body["params"]["cursor"].as_str().map_or(0, |v| v.parse::<usize>().unwrap());
+                let page = match i {
+                    0 => json!({"tools":[definition("conflict")], "nextCursor":"1"}),
+                    17 => json!({"tools":[definition("lookup"),definition("conflict")]}),
+                    _ => json!({"tools":[definition(&format!("item{i}"))], "nextCursor":(i+1).to_string()}),
+                };
+                json_response(request, page)
+            }
+            _ => panic!("unexpected fixture request"),
+        })
+    }).await;
+    let selection = vec!["lookup".to_string(), "conflict".to_string()];
+    config.servers.get_mut("fixture").unwrap().enabled_tools = selection.clone();
+    let cancel = TurnCancellation::new();
+    let report =
+        McpSession::probe_saved("fixture", &config.servers["fixture"], None, &cancel).await;
+    assert_eq!(
+        report.selected_diagnostic(&selection),
+        Some("McpPartialTools")
+    );
+    assert_eq!(
+        report.selected_diagnostic(&selection[1..]),
+        Some(McpError::Catalog.code())
+    );
+    let mut conflicts = report.tools.iter().filter(|t| t.name == "conflict");
+    let conflict = conflicts.next().unwrap();
+    assert!(conflicts.next().is_none());
+    assert!(!conflict.schema_supported);
+    assert_eq!(
+        conflict.schema_diagnostic.as_ref().unwrap().code,
+        "duplicate_tool_name"
+    );
+    let session = McpSession::new(config).unwrap();
+    session.discover(&cancel).await.unwrap();
+    assert_eq!(session.specifications().len(), 1);
+    assert!(session.resolve("mcp__fixture__lookup").is_some());
+    assert!(session.resolve("mcp__fixture__conflict").is_none());
+    session.shutdown().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn catalog_rejects_repeated_cursor_and_counts_duplicate_entries() {
+    for repeat_cursor in [true, false] {
+        let (config, _requests, server) = fixture(move |request| {
+            if request.method == "DELETE" {
+                return Some(response("204 No Content", "", ""));
+            }
+            Some(match request.body["method"].as_str().unwrap() {
+                "initialize" => init_response(request),
+                "notifications/initialized" => response("202 Accepted", "", ""),
+                "tools/list" if repeat_cursor => json_response(
+                    request,
+                    json!({"tools":[definition("lookup")],"nextCursor":"repeat"}),
+                ),
+                "tools/list" => {
+                    let mut tools = vec![definition("conflict"); MAX_CATALOG_ENTRIES];
+                    tools.push(definition("lookup"));
+                    json_response(request, json!({"tools":tools}))
+                }
+                _ => panic!("unexpected fixture request"),
+            })
+        })
+        .await;
+        let session = McpSession::new(config).unwrap();
+        assert_eq!(
+            session.discover(&TurnCancellation::new()).await,
+            Err(McpError::Catalog)
+        );
+        session.shutdown().await;
+        server.abort();
+    }
 }
 
 #[tokio::test]

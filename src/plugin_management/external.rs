@@ -477,11 +477,19 @@ fn materialize(
     Ok(true)
 }
 
-fn remove_digest(root: &LocalDataRoot, id: &str, digest: &str) -> Result<(), &'static str> {
+fn remove_digest(
+    root: &LocalDataRoot,
+    id: &str,
+    digest: &str,
+    retained: bool,
+) -> Result<(), &'static str> {
     if !intake::valid_plugin_id(id) || id == "external" || !intake::valid_digest(digest) {
         return Err("protected_path");
     }
-    remove_revision_directory(&external_directory(root, id, digest))?;
+    if !retained {
+        remove_revision_directory(&external_directory(root, id, digest))?;
+    }
+    remove_revision_directory(&plugins::external_trials(root, id, digest))?;
     for runtime in ["npm", "uv"] {
         remove_revision_directory(
             &root
@@ -539,11 +547,14 @@ pub(super) fn retire(doc: &mut ConfigFile, root: &LocalDataRoot, id: &str, old: 
             true
         }
     });
-    if old.materialized {
-        if !pending.external_digests.contains(&old.digest) {
-            pending.external_digests.push(old.digest.clone());
+    for digest in std::iter::once(&old.digest)
+        .filter(|_| old.materialized)
+        .chain(old.recovery.iter().map(|r| &r.digest))
+    {
+        if !pending.external_digests.contains(digest) {
+            pending.external_digests.push(digest.clone());
         }
-        let path = external_directory(root, id, &old.digest);
+        let path = external_directory(root, id, digest);
         doc.skills
             .disabled
             .retain(|choice| !choice.starts_with(&path));
@@ -586,11 +597,12 @@ pub(super) fn settle(
                     .is_err(),
             });
         pending.external_digests.retain(|digest| {
-            next.plugins
-                .external
-                .get(id)
-                .is_some_and(|want| want.digest == *digest && want.materialized)
-                || remove_digest(root, id, digest).is_err()
+            let current = next.plugins.external.get(id);
+            let retained = current
+                .and_then(|want| want.recovery.as_ref())
+                .is_some_and(|r| r.digest == *digest);
+            current.is_some_and(|want| want.digest == *digest && want.materialized)
+                || remove_digest(root, id, digest, retained).is_err()
         });
         changed |= saved_counts
             != (
@@ -710,41 +722,88 @@ pub(crate) async fn install(
     } else {
         base
     };
+    activate(store, root, base, &package, &vault, false)
+}
+
+fn activate(
+    store: &ConfigStore,
+    root: &LocalDataRoot,
+    base: ConfigSnapshot,
+    package: &Package,
+    vault: &McpAuthVault,
+    restoring: bool,
+) -> Reply {
     let old = document(&base)?;
-    conflict_for(old, &package)?;
+    let id = &package.id;
+    conflict_for(old, package)?;
     let prior = old.plugins.external.get(id);
     let same_snapshot = prior.filter(|w| w.materialized && w.digest == package.digest);
     // The current configuration remains authoritative until this candidate
     // has passed on-disk validation and the single configuration CAS succeeds.
-    let created = materialize(root, &package, same_snapshot.is_some())?;
+    let created = !restoring && materialize(root, package, same_snapshot.is_some())?;
     let mut next = old.clone();
     if let Some(current) = same_snapshot {
         // A repair replaces exact locked bytes, not account or tool choices.
         // Reconcile services disabled while the package was missing.
-        let origin = package_source(&package);
-        reproject(&mut next, root, id, current, &package);
+        let origin = package_source(package);
+        reproject(&mut next, root, id, current, package);
         if current.origin == origin && next.mcp == old.mcp {
-            return view(&base, root, None, &vault);
+            return view(&base, root, None, vault);
         }
         next.plugins.external.get_mut(id).unwrap().origin = origin;
-        return view(&save(store, &base, &next)?, root, None, &vault);
+        return view(&save(store, &base, &next)?, root, None, vault);
     }
+    let mut recovery = None;
     if let Some(previous) = prior.filter(|w| w.materialized) {
+        // The first update can retain a pristine predecessor. Once there is
+        // one, replace it only after real calls succeeded on every service.
+        if !restoring {
+            recovery = previous
+                .recovery
+                .clone()
+                .filter(|r| r.digest != package.digest);
+            if let Some(current) = previous.package(root, id)
+                && (previous.recovery.is_none() || plugins::external_verified(root, &current))
+            {
+                recovery = Some(plugins::ExternalRecovery {
+                    origin: previous.origin.clone(),
+                    digest: previous.digest.clone(),
+                });
+            }
+        }
         retire(&mut next, root, id, previous);
+        // Restoring (or installing the same revision explicitly) promotes
+        // the retained directory. Never schedule the new active payload for deletion.
+        if let Some(pending) = next.plugins.cleanup.get_mut(id) {
+            pending.external_digests.retain(|d| *d != package.digest);
+        }
+        if let Some(retained) = &recovery {
+            let kept = external_directory(root, id, &retained.digest);
+            next.skills.disabled.extend(
+                old.skills
+                    .disabled
+                    .iter()
+                    .filter(|p| p.starts_with(&kept))
+                    .cloned(),
+            );
+        }
         // Disabled Skill choices are path-based. Carry only matching Skills
         // over to the new version so an update never re-enables a muted Skill.
         let prior_skills = external_directory(root, id, &previous.digest).join("skills");
         let updated_skills = external_directory(root, id, &package.digest).join("skills");
         for skill in &package.skills {
             let file = Path::new(&skill.name).join("SKILL.md");
-            if old.skills.disabled.contains(&prior_skills.join(&file)) {
+            if old.skills.disabled.contains(&prior_skills.join(&file))
+                || old.skills.disabled.contains(&updated_skills.join(&file))
+            {
                 next.skills.disabled.push(updated_skills.join(file));
             }
         }
     }
     let fresh_install = prior.is_none();
     let mut wanted = ExternalInstall {
-        origin: package_source(&package),
+        origin: package_source(package),
+        recovery,
         digest: package.digest.clone(),
         enabled: prior.is_none_or(|w| w.enabled),
         materialized: true,
@@ -778,19 +837,29 @@ pub(crate) async fn install(
             }
         }
     }
-    reproject(&mut next, root, id, &wanted, &package);
+    reproject(&mut next, root, id, &wanted, package);
+    let trials = plugins::external_trials(root, id, &package.digest);
+    let record_trials = wanted.recovery.is_some() && !package.servers.is_empty();
     next.plugins.external.insert(id.clone(), wanted);
-    let saved = match save(store, &base, &next) {
+    let saved = match (|| {
+        if record_trials {
+            create_dir(&trials)?;
+        }
+        save(store, &base, &next)
+    })() {
         Ok(doc) => doc,
         Err(code) => {
+            if record_trials {
+                let _ = fs::remove_dir(&trials);
+            }
             if created {
                 let _ = remove_revision_directory(&external_directory(root, id, &package.digest));
             }
             return Err(code);
         }
     };
-    let settled = settle(store, root, saved, std::slice::from_ref(id), &vault)?;
-    view(&settled, root, None, &vault)
+    let settled = settle(store, root, saved, std::slice::from_ref(id), vault)?;
+    view(&settled, root, None, vault)
 }
 
 pub(super) fn edit(
@@ -802,7 +871,11 @@ pub(super) fn edit(
 ) -> Reply {
     if !matches!(
         action,
-        Action::Enable | Action::Disable | Action::Uninstall | Action::RetryCleanup
+        Action::Enable
+            | Action::Disable
+            | Action::Uninstall
+            | Action::RetryCleanup
+            | Action::Restore
     ) {
         return Err("invalid_plugin_edit");
     }
@@ -813,6 +886,16 @@ pub(super) fn edit(
     let vault = McpAuthVault::system(root, store);
     let mut next = old.clone();
     match action {
+        Action::Restore => {
+            let recovery = old
+                .plugins
+                .external
+                .get(id)
+                .and_then(|wanted| wanted.recovery.as_ref())
+                .ok_or("invalid_plugin_edit")?;
+            let package = recovery.package(root, id).ok_or("plugin_source_changed")?;
+            return activate(store, root, base, &package, &vault, true);
+        }
         Action::RetryCleanup => {
             let settled = settle(store, root, base, &[id.into()], &vault)?;
             return view(&settled, root, None, &vault);
@@ -1355,7 +1438,7 @@ pub(super) fn items(
             .map(|p| p.skills.as_slice())
             .unwrap_or_default();
         items.push(json!({"id":id,"name":id,"source":"external","origin":wanted.origin,
-            "digest":wanted.digest,"description":package.as_ref().and_then(|p|p.description.as_deref()),
+            "digest":wanted.digest,"recoveryDigest":wanted.recovery.as_ref().map(|r|&r.digest),"description":package.as_ref().and_then(|p|p.description.as_deref()),
             "version":package.as_ref().and_then(|p|p.version.as_deref()),"icon":"external",
             "status":summary,"authKind":"none","hasCredential":false,"options":[],
             "installed":true,"enabled":wanted.enabled,"cleanupPending":cleanup,"packageReady":package.is_some(),

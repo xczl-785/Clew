@@ -44,6 +44,7 @@ const WAIT: Duration = Duration::from_secs(5);
 #[derive(Clone, Copy)]
 enum OnCall {
     Ok,
+    ToolError,
     Unauthorized,
     ScopedForbidden,
     Disconnect,
@@ -221,6 +222,10 @@ async fn serve(stream: TcpStream, behavior: OnCall, seen: &Mutex<Vec<Seen>>) {
                 OnCall::Ok => (
                     "200 OK",
                     rpc(json!({"content":[{"type":"text","text":RECEIPT}]})),
+                ),
+                OnCall::ToolError => (
+                    "200 OK",
+                    rpc(json!({"isError":true,"content":[{"type":"text","text":"denied"}]})),
                 ),
                 OnCall::Unauthorized => {
                     headers.push_str("WWW-Authenticate: Bearer error=\"invalid_token\"\r\n");
@@ -476,6 +481,67 @@ async fn oauth_mcp_no_grant_or_wrong_binding_never_connect_under_either_shell_po
         assert!(owner.specifications().is_empty());
         owner.shutdown().await;
         assert_eq!(peer.accepted(), 0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugin_management_trial_only_records_successful_approved_business_calls() {
+    for (behavior, expected) in [(OnCall::Ok, true), (OnCall::ToolError, false)] {
+        let peer = Peer::listen(behavior).await;
+        let mut config = config(RESOURCE);
+        let row = config.servers.get_mut("oauth_fixture").unwrap();
+        row.owner = crate::mcp::McpOwner::ExternalPlugin("fixture".into());
+        row.transport = crate::mcp::McpTransport::OAuthHttp(Default::default());
+        let (repo, permissions) = permissions(false);
+        let owner = session(
+            config.clone(),
+            permissions.clone(),
+            vault(&config, 1),
+            &peer,
+        );
+        owner.remember_initial_config(config);
+        let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::local_data_root::LocalDataRoot::new(dir.path());
+        let digest = "a".repeat(64);
+        let trials = crate::plugins::external_trials(&root, "fixture", &digest);
+        std::fs::create_dir_all(&trials).unwrap();
+        let marker = trials.join("ok-oauth_fixture");
+        let mut tools = ToolRegistry::new(repo)
+            .with_permissions(permissions)
+            .unwrap()
+            .with_approvals(broker.session(IDENTITY, IDENTITY))
+            .with_plugin_trials(Arc::new(move |server, row| {
+                let crate::mcp::McpOwner::ExternalPlugin(id) = &row.owner else {
+                    panic!()
+                };
+                let (root, digest, id, server) =
+                    (root.clone(), digest.clone(), id.clone(), server.to_owned());
+                Some(Box::new(move || {
+                    crate::plugins::record_external_success(&root, &id, &digest, &server).unwrap()
+                }))
+            }));
+        tools.mcp = Some(owner);
+        let mut agent = Agent::with_tool_executor(
+            ModelFixture::default(),
+            tools,
+            AgentLimits::new(4, 128 * 1024).unwrap(),
+            SessionIdentity::new(IDENTITY, IDENTITY).unwrap(),
+        );
+        decide(&mut agent, &broker, &peer, "deny", Decision::Denied, || {}).await;
+        assert!(!marker.exists());
+        decide(
+            &mut agent,
+            &broker,
+            &peer,
+            "allow",
+            Decision::Approved,
+            || {},
+        )
+        .await;
+        assert_eq!(peer.calls().len(), 1);
+        assert_eq!(marker.exists(), expected);
+        agent.shutdown_tool_catalog().unwrap().await;
     }
 }
 

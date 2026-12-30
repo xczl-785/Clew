@@ -47,7 +47,7 @@ export function ExternalDetails({
   cleanupPending?: boolean;
   back: () => void;
   action: (
-    action: "enable" | "disable" | "uninstall" | "retry_cleanup",
+    action: "enable" | "disable" | "uninstall" | "retry_cleanup" | "restore",
   ) => Promise<boolean>;
   restore: () => void;
   checkUpdate: () => void;
@@ -56,7 +56,9 @@ export function ExternalDetails({
   onWorking: (working: boolean) => void;
   problem: (error: unknown) => void;
 }) {
-  const [remove, setRemove] = useState(initialUninstall);
+  const [confirm, setConfirm] = useState<"uninstall" | "restore" | undefined>(
+    initialUninstall ? "uninstall" : undefined,
+  );
   const [working, setWorking] = useState(false);
   const [busyId, setBusyId] = useState("");
   const [busyOperation, setBusyOperation] = useState<"probe" | "save">();
@@ -310,19 +312,62 @@ export function ExternalDetails({
             {st("重试清理")}
           </Button>
         )}
+        {installed && item.recoveryDigest && (
+          <Button
+            variant="secondary"
+            type="button"
+            disabled={operating}
+            onClick={() => setConfirm("restore")}
+          >
+            {st("恢复前版")}
+          </Button>
+        )}
         {installed && (
           <Button
             variant="danger"
             className="cba-settings-danger"
             type="button"
             disabled={operating}
-            onClick={() => setRemove(true)}
+            onClick={() => setConfirm("uninstall")}
           >
             {st("卸载插件")}
           </Button>
         )}
       </div>
-      {remove && (
+      {confirm === "restore" && item.recoveryDigest && (
+        <section className="cba-settings-card" aria-label={st("恢复前版")}>
+          <h3>
+            {st("恢复前版")} · {item.recoveryDigest.slice(0, 12)}
+          </h3>
+          <p>
+            {st(
+              "保留当前启停状态。旧凭证和权限不会恢复，启动命令和工具需要重新批准。",
+            )}
+          </p>
+          <div className="clew-plugin-actions flex flex-wrap items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={operating}
+              onClick={() => setConfirm(undefined)}
+            >
+              {st("取消")}
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={operating}
+              onClick={async () => {
+                setConfirm(undefined);
+                await action("restore");
+              }}
+            >
+              {st("确认恢复前版")}
+            </Button>
+          </div>
+        </section>
+      )}
+      {confirm === "uninstall" && (
         <section
           className="clew-plugin-confirm rounded-control border border-danger bg-danger-tint px-3 py-2.5 [&_h3]:mt-0 [&_h3]:mb-1.5 [&_p]:mt-0 [&_p]:mb-1.5"
           aria-label={st("卸载插件")}
@@ -335,7 +380,7 @@ export function ExternalDetails({
               variant="secondary"
               className="cba-settings-secondary aria-busy:cursor-progress"
               disabled={operating}
-              onClick={() => setRemove(false)}
+              onClick={() => setConfirm(undefined)}
             >
               {st("取消")}
             </Button>
@@ -355,7 +400,7 @@ export function ExternalDetails({
         item.source?.kind === "github" &&
         !packageMissing &&
         !cleanupPending &&
-        !remove && (
+        !confirm && (
           <section className="cba-settings-area">
             <div className="cba-settings-card cba-settings-row">
               <p className="cba-settings-row-description">
@@ -500,9 +545,12 @@ export function ExternalDetails({
                         {" "}
                         <code>{name}</code> ·{" "}
                         {st(
-                          result.tools.some((tool) => tool.name === name)
-                            ? "不支持的工具参数结构"
-                            : "本次未发现",
+                          result.tools.find((tool) => tool.name === name)
+                            ?.schemaDiagnostic?.code === "duplicate_tool_name"
+                            ? "工具名称重复"
+                            : result.tools.some((tool) => tool.name === name)
+                              ? "不支持的工具参数结构"
+                              : "本次未发现",
                         )}
                       </span>
                     ))}
@@ -546,7 +594,12 @@ export function ExternalDetails({
                             )}
                             {!tool.schemaSupported && (
                               <small>
-                                {st("不支持的工具参数结构")}{" "}
+                                {st(
+                                  tool.schemaDiagnostic?.code ===
+                                    "duplicate_tool_name"
+                                    ? "工具名称重复"
+                                    : "不支持的工具参数结构",
+                                )}{" "}
                                 {tool.schemaDiagnostic?.code}{" "}
                                 {tool.schemaDiagnostic?.path || "/"}
                               </small>

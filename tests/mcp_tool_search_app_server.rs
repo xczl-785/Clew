@@ -4,7 +4,7 @@ mod http;
 
 use clew::app_server_client::{
     Client,
-    wire::{Command, Frame, VERSION},
+    wire::{Command, Frame, HumanDecision, VERSION},
 };
 use http::{Reply, Request, Server};
 use serde_json::{Value, json};
@@ -228,23 +228,7 @@ async fn exercise(protocol: &'static str, count: usize) {
                 "context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,
                 "compact_threshold_tokens":40960}}}
     }).to_string()).unwrap();
-    let mut proc = Process::new(env!("CARGO_BIN_EXE_clew"));
-    proc.args(["app-server", "--stdio", "--repo"])
-        .arg(root.join("repo"))
-        .arg("--config")
-        .arg(&config)
-        .current_dir(root.join("repo"))
-        .env("HOME", root.join("home"))
-        .env("USERPROFILE", root.join("home"))
-        .env("LOCALAPPDATA", root.join("home"))
-        .env("XDG_DATA_HOME", root.join("home"))
-        .env("NO_PROXY", "127.0.0.1")
-        .env("no_proxy", "127.0.0.1")
-        .env("TMPDIR", root.join("temp"))
-        .env("CLEW_LANG", "en")
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    let mut client = Client::spawn(proc, 256).unwrap();
+    let mut client = fresh_client(&root);
     timeout(Duration::from_secs(15), async {
         client
             .request(Command::Hello { version: VERSION })
@@ -281,6 +265,141 @@ async fn exercise(protocol: &'static str, count: usize) {
             .count(),
         1
     );
+}
+
+fn fresh_client(root: &std::path::Path) -> Client {
+    let mut proc = Process::new(env!("CARGO_BIN_EXE_clew"));
+    proc.args(["app-server", "--stdio", "--repo"])
+        .arg(root.join("repo"))
+        .arg("--config")
+        .arg(root.join("home/.clew/config.json"))
+        .current_dir(root.join("repo"))
+        .env("HOME", root.join("home"))
+        .env("USERPROFILE", root.join("home"))
+        .env("LOCALAPPDATA", root.join("home"))
+        .env("XDG_DATA_HOME", root.join("home"))
+        .env("NO_PROXY", "127.0.0.1")
+        .env("no_proxy", "127.0.0.1")
+        .env("TMPDIR", root.join("temp"))
+        .env("CLEW_LANG", "en")
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    Client::spawn(proc, 256).unwrap()
+}
+
+#[tokio::test]
+async fn production_stdio_plugin_inspection_and_one_time_repair_approval() {
+    for approve in [false, true] {
+        plugin_repair(approve).await;
+    }
+}
+
+async fn plugin_repair(approve: bool) {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    for dir in ["home/.clew", "repo", "temp"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    let app = clew::local_data_root::LocalDataRoot::new(root.join("home/.clew"));
+    let builtin = clew::plugins::by_id("context7").unwrap();
+    let directory = builtin.directory(&app);
+    let samples = Arc::new(AtomicUsize::new(0));
+    let model = Server::listen({
+        let samples = samples.clone();
+        move |req| {
+            let protocol = "chat_completions";
+            if req.body["stream"] != true || !req.body.to_string().contains(MARKER) {
+                return response(protocol, 700, None);
+            }
+            let step = samples.fetch_add(1, Ordering::Relaxed);
+            let tools = req.body["tools"].as_array().unwrap();
+            assert_eq!(tools.iter().filter(|tool| tool["function"]["name"]=="manage_plugins").count(),1);
+            let messages = req.body["messages"].as_array().unwrap();
+            let outputs: Vec<Value> = messages.iter().filter(|m| m["role"]=="tool")
+                .map(|m|serde_json::from_str(m["content"].as_str().unwrap()).unwrap()).collect();
+            let request = match step {
+                0 => Some(json!({"action":"inspect","plugin_id":"context7"})),
+                1 => {
+                    let status = &outputs[0];
+                    assert_eq!(status["plugin"]["enabled"],false);
+                    assert_eq!(status["plugin"]["installed"],true);
+                    Some(json!({"action":"repair","plugin_id":"context7","revision":status["revision"]}))
+                }
+                2 => {
+                    if approve {
+                        assert_eq!(outputs[1]["plugin"]["enabled"],false);
+                        assert_eq!(outputs[1]["plugin"]["plugin_id"],"context7");
+                    } else {
+                        assert_eq!(outputs[1]["started"],false);
+                    }
+                    None
+                }
+                _ => panic!("unexpected plugin call"),
+            };
+            response(protocol,step,request.map(|args|("manage_plugins",args)))
+        }
+    }).await;
+    fs::write(app.config_path(), json!({
+        "permissions":{"mode":"ask","include_temp":false},
+        "plugins":{"installed":{"context7":{"enabled":false}}},
+        "models":{"default_profile":"fixture",
+            "services":{"fixture":{"backend":"custom","base_url":model.url("/v1"),"auth":{"type":"none"}}},
+            "profiles":{"fixture":{"service":"fixture","model":"fixture-model","protocol":"chat_completions",
+                "context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,
+                "compact_threshold_tokens":40960}}}
+    }).to_string()).unwrap();
+    let mut client = fresh_client(&root);
+    timeout(Duration::from_secs(30), async {
+        client
+            .request(Command::Hello { version: VERSION })
+            .await
+            .unwrap();
+        client
+            .request(Command::Start {
+                desktop_user: false,
+                skills: vec![],
+                input_id: "repair".into(),
+                text: MARKER.into(),
+            })
+            .await
+            .unwrap();
+        let mut approvals = 0;
+        loop {
+            match client.next_event().await.unwrap() {
+                Frame::Approval { request } => {
+                    assert!(request.to_string().contains("manage_plugins"));
+                    assert!(request.to_string().contains("context7"));
+                    assert!(!directory.join("plugin.json").exists());
+                    assert_eq!(approvals, 0);
+                    let decision = if approve {
+                        HumanDecision::Once
+                    } else {
+                        HumanDecision::Deny
+                    };
+                    approvals += 1;
+                    client
+                        .request(Command::Approval {
+                            request_id: request["request_id"].as_u64().unwrap(),
+                            decision,
+                        })
+                        .await
+                        .unwrap();
+                }
+                Frame::Event { event, .. } if event["type"] == "turn_result" => {
+                    assert_eq!(event["outcome"], "completed", "{event}");
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(approvals, 1);
+        client.close().await.unwrap();
+    })
+    .await
+    .unwrap();
+    assert_eq!(samples.load(Ordering::Relaxed), 3);
+    assert_eq!(builtin.skill_present(&app), approve);
+    assert_eq!(builtin.mcp_present(&app), approve);
 }
 
 #[tokio::test]

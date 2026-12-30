@@ -44,6 +44,7 @@ const actions: PluginAction[] = [
   "disable",
   "uninstall",
   "retry_cleanup",
+  "restore",
   "credential_save",
   "credential_clear",
   "set_options",

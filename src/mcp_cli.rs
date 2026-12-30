@@ -375,6 +375,17 @@ pub(crate) async fn run(
                     for tool in &report.tools {
                         if tool.schema_supported {
                             println!("{}", tool.name);
+                        } else if tool
+                            .schema_diagnostic
+                            .as_ref()
+                            .is_some_and(|d| d.code == "duplicate_tool_name")
+                        {
+                            println!(
+                                "{}",
+                                locale.format(&messages::cli_mcp_check_duplicate_name(
+                                    tool.name.clone()
+                                ))
+                            );
                         } else {
                             println!(
                                 "{}",

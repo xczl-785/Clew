@@ -1557,6 +1557,7 @@ export const settingsCatalog: Record<string, [string, string]> = {
   检查连接: ["Check connection", "檢查連接"],
   "，没有发现工具。": ["; no tools found.", "，沒有發現工具。"],
   允许的工具: ["Allowed tools", "允許的工具"],
+  工具名称重复: ["Duplicate tool name", "工具名稱重複"],
   不支持的工具参数结构: [
     "Unsupported tool parameter schema",
     "不支援的工具參數結構",
@@ -1853,6 +1854,16 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "本機外掛程式套件缺失或驗證失敗。請從原來源還原此版本。",
   ],
   重试清理: ["Retry cleanup", "重試清理"],
+  恢复前版: ["Restore previous version", "還原前版"],
+  确认恢复前版: ["Confirm restore", "確認還原前版"],
+  "保留当前启停状态。旧凭证和权限不会恢复，启动命令和工具需要重新批准。": [
+    "The enabled state stays the same. Old credentials and permissions are not restored. Approve launch commands and tools again.",
+    "保留目前啟停狀態。舊憑證和權限不會還原，啟動命令和工具需要重新核准。",
+  ],
+  "已恢复前版。请检查服务授权和工具权限。": [
+    "Previous version restored. Check service authorization and tool permissions.",
+    "已還原前版。請檢查服務授權和工具權限。",
+  ],
   "当前平台不支持 OAuth 登录": [
     "OAuth sign-in is not supported on this platform",
     "目前平台不支援 OAuth 登入",

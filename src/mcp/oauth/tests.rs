@@ -153,6 +153,23 @@ async fn refresh_distinguishes_connect_failure_from_a_lost_response_and_rejectio
         Some(OAuthError::RefreshUnconfirmed)
     );
     assert_eq!(lost.requests.lock().unwrap().len(), 1);
+    assert_eq!(
+        crate::mcp::transport::auth_error(OAuthError::RefreshUnconfirmed),
+        crate::mcp::McpError::Unavailable
+    );
+    for status in [
+        "408 Request Timeout",
+        "429 Too Many Requests",
+        "503 Service Unavailable",
+    ] {
+        let outage = peer(move |_, _| json_reply(status, &json!({"error":"invalid_grant"}))).await;
+        grant.token_endpoint = format!("{}/token", outage.url);
+        assert_eq!(
+            tokens::refresh(&client.http, &grant).await.err(),
+            Some(OAuthError::RefreshUnconfirmed)
+        );
+        assert_eq!(outage.requests.lock().unwrap().len(), 1);
+    }
     let rejected =
         peer(|_, _| json_reply("400 Bad Request", &json!({"error":"invalid_grant"}))).await;
     grant.token_endpoint = format!("{}/token", rejected.url);

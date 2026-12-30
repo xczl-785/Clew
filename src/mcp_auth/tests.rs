@@ -205,7 +205,7 @@ async fn mcp_oauth_lazy_status_superseeds_stale_ticket_and_never_exposes_secret(
 
 #[cfg(any(target_os = "macos", windows))]
 #[tokio::test]
-async fn discovery_and_unsent_failures_allow_retry_but_a_lost_reply_does_not() {
+async fn discovery_and_lost_replies_preserve_the_grant_until_explicit_rejection() {
     let f = Fixture::new();
     f.install(Some(0));
     let cancel = TurnCancellation::new();
@@ -222,6 +222,7 @@ async fn discovery_and_unsent_failures_allow_retry_but_a_lost_reply_does_not() {
         OAuthError::Timeout,
         OAuthError::NetworkProxy,
         OAuthError::RefreshUnconfirmed,
+        OAuthError::RefreshRejected,
     ] {
         let Access::Refresh {
             old,
@@ -236,6 +237,13 @@ async fn discovery_and_unsent_failures_allow_retry_but_a_lost_reply_does_not() {
         f.vault.claim_refresh(&old, epoch).unwrap();
         let result = f.vault.finish_exchange(old, epoch, Err(error), &cancel);
         assert_eq!(result.err(), Some(error));
+        if error != OAuthError::RefreshRejected {
+            assert_eq!(
+                f.memory.get(&f.vault.record_name("fixture")).unwrap(),
+                saved
+            );
+            assert!(matches!(f.vault.access_step(&f.binding), Ok(Access::Wait)));
+        }
     }
     assert_eq!(
         f.vault.status(&f.binding),
@@ -353,7 +361,7 @@ async fn mcp_oauth_refresh_rotates_same_epoch_and_abandoned_rotation_is_not_retr
     drop(guard); // simulated disappearance; persistent record retains uncertainty.
     assert!(matches!(
         f.vault.access_step(&f.binding),
-        Err(OAuthError::RefreshUnconfirmed)
+        Err(OAuthError::Required)
     ));
     assert!(matches!(
         f.vault.access_step(&f.binding),
@@ -1166,6 +1174,7 @@ fn external_oauth_fixture(f: &Fixture) -> (LocalDataRoot, McpServerConfig, Strin
     doc.plugins.external.insert(
         OWNER.into(),
         plugins::ExternalInstall {
+            recovery: None,
             origin: plugins::ExternalOrigin::from_package(&origin),
             digest: inspected.digest,
             enabled: true,

@@ -70,7 +70,6 @@ fn discovery_timeout(target: &Target) -> Duration {
 }
 const CALL_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_CATALOG_BYTES: usize = 2 * 1024 * 1024;
-const MAX_CATALOG_PAGES: usize = 16;
 const MAX_CATALOG_ENTRIES: usize = 256;
 const MAX_DESCRIPTION_BYTES: usize = 2 * 1024;
 const MAX_CURSOR_BYTES: usize = 1024;
@@ -304,6 +303,29 @@ struct Inner {
 pub struct McpSession(Arc<Inner>);
 
 impl McpSession {
+    pub(crate) fn external_binding(&self, id: &str) -> Option<McpServerConfig> {
+        let state = self.0.state.lock().unwrap();
+        state
+            .live
+            .pinned
+            .as_ref()?
+            .servers
+            .get(id)
+            .filter(|row| matches!(row.owner, McpOwner::ExternalPlugin(_)))
+            .cloned()
+    }
+
+    pub(crate) fn invalidate_catalog(&self, id: &str) {
+        let state = self.0.state.lock().unwrap();
+        if let Some(catalog) = state
+            .connections
+            .get(id)
+            .and_then(|connection| connection.catalog())
+        {
+            catalog.invalidate();
+        }
+    }
+
     /// For existing HTTP-only embedders. This entry cannot authorize local launches.
     pub fn new(config: McpConfig) -> Result<Self, McpError> {
         let endpoints = config.endpoints()?;
@@ -987,10 +1009,11 @@ async fn collect_catalog(
     initial_bytes: usize,
     resources: bool,
 ) -> Result<Vec<McpToolSnapshot>, McpError> {
-    let tools = collect_listing(connection, initial_bytes).await?;
+    let listing = collect_listing(connection, initial_bytes).await?;
     let mut catalog = Vec::new();
     let mut matched = false;
-    for tool in tools
+    for tool in listing
+        .tools
         .into_iter()
         .filter(|tool| endpoint.includes_tool(tool.name.as_ref()))
     {
@@ -1027,6 +1050,12 @@ async fn collect_catalog(
     if catalog.is_empty() && !resources {
         return Err(if matched {
             McpError::InvalidSchema
+        } else if listing
+            .duplicates
+            .iter()
+            .any(|name| endpoint.includes_tool(name))
+        {
+            McpError::Catalog
         } else {
             McpError::NoMatchingTools
         });
@@ -1045,38 +1074,50 @@ fn requires_mcp_approval(annotations: Option<&rmcp::model::ToolAnnotations>) -> 
     destructive != Some(false) || annotations.and_then(|hints| hints.open_world_hint) != Some(false)
 }
 
+#[derive(Default)]
+struct ToolListing {
+    tools: Vec<rmcp::model::Tool>,
+    duplicates: BTreeSet<String>,
+}
+
 async fn collect_listing(
     connection: &Connection,
     mut bytes: usize,
-) -> Result<Vec<rmcp::model::Tool>, McpError> {
+) -> Result<ToolListing, McpError> {
     let mut cursor = None;
     let mut cursors = BTreeSet::new();
     let mut names = BTreeSet::new();
-    let mut listed = Vec::new();
-    for _ in 0..MAX_CATALOG_PAGES {
+    let mut listing = ToolListing::default();
+    let mut entries = 0;
+    loop {
         let remaining = MAX_CATALOG_BYTES.saturating_sub(bytes).min(MAX_WIRE_BYTES);
         if remaining == 0 {
             return Err(McpError::Catalog);
         }
         let (page, read) = connection.list(cursor.take(), remaining).await?;
         bytes += read;
-        // Never publish pages across revisions. Relisting consumes the same
-        // page, byte and time budget and does not replay a tools/call.
+        // Byte and time limits span retries; count declarations per revision.
         if let Some(catalog) = connection.catalog()
             && catalog.dirty()
         {
             catalog.begin_listing();
             cursor = None;
+            entries = 0;
             names.clear();
-            listed.clear();
+            listing = ToolListing::default();
             cursors.clear();
             continue;
         }
+        entries += page.tools.len();
+        if entries > MAX_CATALOG_ENTRIES {
+            return Err(McpError::Catalog);
+        }
         for mut tool in page.tools {
-            if names.len() >= MAX_CATALOG_ENTRIES || !names.insert(tool.name.to_string()) {
-                return Err(McpError::Catalog);
-            }
             if !valid_tool_name(&tool.name) {
+                continue;
+            }
+            if !names.insert(tool.name.to_string()) {
+                listing.duplicates.insert(tool.name.to_string());
                 continue;
             }
             if let Some(description) = tool.description.as_mut()
@@ -1085,10 +1126,15 @@ async fn collect_listing(
                 let end = description.floor_char_boundary(MAX_DESCRIPTION_BYTES - '…'.len_utf8());
                 *description = format!("{}…", &description[..end]).into();
             }
-            listed.push(tool);
+            listing.tools.push(tool);
         }
         match page.next_cursor {
-            None => return Ok(listed),
+            None => {
+                listing
+                    .tools
+                    .retain(|tool| !listing.duplicates.contains(tool.name.as_ref()));
+                return Ok(listing);
+            }
             Some(next)
                 if !next.is_empty()
                     && next.len() <= MAX_CURSOR_BYTES
@@ -1099,7 +1145,6 @@ async fn collect_listing(
             _ => return Err(McpError::Catalog),
         }
     }
-    Err(McpError::Catalog)
 }
 
 #[cfg(test)]

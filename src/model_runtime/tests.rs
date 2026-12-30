@@ -989,6 +989,7 @@ fn system_skills_share_cli_tui_desktop_factory_and_survive_reopen_and_child_crea
 
 #[test]
 fn existing_parent_and_child_follow_installed_plugin_skills_and_saved_choices() {
+    use clew::ToolExecutor;
     use clew::approvals::{ApprovalBroker, ApprovalMode};
     use clew::subagent_context::{ForkHistory, SubagentOrigin};
     use clew::{TurnCancellation, local_data_root::LocalDataRoot, skills::SkillsSession};
@@ -1068,6 +1069,18 @@ fn existing_parent_and_child_follow_installed_plugin_skills_and_saved_choices() 
         // No new discovery or file notification is needed to reject the old identity.
         assert!(session.read_main(&skill, &token).is_err());
         check(session, false);
+    }
+    // Inherited permissions and the parent's approval broker allow using
+    // granted tools in the child, but do not delegate installation management.
+    for (session, allowed) in [(parent, true), (child, false)] {
+        let (_, tools, _) = session.agent.into_parts();
+        assert_eq!(
+            tools
+                .specifications()
+                .iter()
+                .any(|s| s.name() == "manage_plugins"),
+            allowed
+        );
     }
 }
 

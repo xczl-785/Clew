@@ -640,10 +640,10 @@ async fn cleanup_current(auth: &AuthTransport, access: Option<&OAuthAccess>) -> 
 pub(super) fn auth_error(error: OAuthError) -> McpError {
     match error {
         OAuthError::Cancelled => McpError::Cancelled,
-        OAuthError::Required
-        | OAuthError::BindingChanged
-        | OAuthError::RefreshRejected
-        | OAuthError::RefreshUnconfirmed => McpError::AuthRequired,
+        OAuthError::Required | OAuthError::BindingChanged | OAuthError::RefreshRejected => {
+            McpError::AuthRequired
+        }
+        OAuthError::RefreshUnconfirmed => McpError::Unavailable,
         OAuthError::InsufficientScope => McpError::InsufficientScope,
         OAuthError::NetworkProxy => McpError::NetworkProxy,
         OAuthError::Timeout => McpError::Timeout,
@@ -724,6 +724,10 @@ impl CatalogUpdates {
         self.dirty.store(false, Ordering::Release);
     }
 
+    pub(super) fn invalidate(&self) {
+        self.dirty.store(true, Ordering::Release);
+    }
+
     pub(super) fn decode<T: DeserializeOwned>(
         &self,
         bytes: &[u8],
@@ -745,7 +749,7 @@ impl CatalogUpdates {
                 if method == "notifications/tools/list_changed"
                     || (self.resources && method == "notifications/resources/list_changed")
                 {
-                    self.dirty.store(true, Ordering::Release);
+                    self.invalidate();
                 }
                 Ok(Incoming::Notification)
             }

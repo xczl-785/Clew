@@ -623,6 +623,16 @@ impl SessionFactory {
                 // authorization state. Immediate tool-admission checks must
                 // not query the credential store for display-only facts.
                 let application = environment.application.clone();
+                // Managed children may use granted services, but never change
+                // their parent's plugin installation through the model.
+                let tools = if store.subagent_origin().is_none() {
+                    tools.with_plugin_management(crate::plugin_management::agent_management(
+                        config.clone(),
+                        application.clone(),
+                    ))
+                } else {
+                    tools
+                };
                 let hints: Option<clew::mcp::McpDirectoryHintsSource> =
                     store.subagent_origin().is_none().then(|| {
                         let config = config.clone();
@@ -643,6 +653,8 @@ impl SessionFactory {
                                 })
                         }) as clew::mcp::McpDirectoryHintsSource
                     });
+                let trial_config = config.clone();
+                let trial_root = application.clone();
                 let source = std::sync::Arc::new(move || {
                     use clew::mcp::McpError;
                     config
@@ -658,6 +670,42 @@ impl SessionFactory {
                 tools
                     .with_mcp_config_source(mcp, Some(auth), source)
                     .map(|tools| {
+                        let tools = tools.with_plugin_trials(std::sync::Arc::new(
+                            move |server, binding| {
+                                let clew::mcp::McpOwner::ExternalPlugin(id) = &binding.owner else {
+                                    return None;
+                                };
+                                let doc = trial_config.load_unobserved().ok()?.document.ok()?;
+                                let installed = doc.plugins.external.get(id)?;
+                                if installed.recovery.is_none()
+                                    || !installed.enabled
+                                    || crate::plugin_management::effective_mcp(
+                                        &doc,
+                                        Some(&trial_root),
+                                    )
+                                    .servers
+                                    .get(server)
+                                        != Some(binding)
+                                {
+                                    return None;
+                                }
+                                let (id, digest, server, root) = (
+                                    id.clone(),
+                                    installed.digest.clone(),
+                                    server.to_owned(),
+                                    trial_root.clone(),
+                                );
+                                Some(Box::new(move || {
+                                    if clew::plugins::record_external_success(
+                                        &root, &id, &digest, &server,
+                                    )
+                                    .is_err()
+                                    {
+                                        tracing::warn!(event = "external_plugin_trial_not_saved");
+                                    }
+                                }))
+                            },
+                        ));
                         if let Some(hints) = hints {
                             tools.with_mcp_directory_hints(hints)
                         } else {

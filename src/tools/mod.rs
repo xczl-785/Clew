@@ -25,6 +25,8 @@ pub(crate) use editing::patch_model_receipt;
 mod execution;
 mod find_files;
 mod mcp_resources;
+mod plugin_management;
+pub use plugin_management::{PluginManagement, PluginRequest};
 #[cfg(any(windows, target_os = "macos"))]
 mod run_command;
 mod web;
@@ -583,6 +585,8 @@ pub struct ToolRegistry {
     mcp: Option<crate::mcp::McpSession>,
     mcp_source: Option<crate::mcp::McpConfigSource>,
     mcp_directory_hints: Option<crate::mcp::McpDirectoryHintsSource>,
+    plugin_management: Option<PluginManagement>,
+    plugin_trials: Option<plugin_management::TrialSource>,
     mcp_search_loaded: std::sync::Arc<std::sync::Mutex<Vec<ToolSpec>>>,
     #[cfg(any(windows, target_os = "macos"))]
     command_execution: Option<run_command::CommandExecution>,
@@ -603,6 +607,8 @@ impl ToolRegistry {
             mcp: None,
             mcp_source: None,
             mcp_directory_hints: None,
+            plugin_management: None,
+            plugin_trials: None,
             mcp_search_loaded: Default::default(),
             #[cfg(any(windows, target_os = "macos"))]
             command_execution: None,
@@ -682,6 +688,16 @@ impl ToolRegistry {
 
     pub fn with_mcp_directory_hints(mut self, source: crate::mcp::McpDirectoryHintsSource) -> Self {
         self.mcp_directory_hints = Some(source);
+        self
+    }
+
+    pub fn with_plugin_management(mut self, management: PluginManagement) -> Self {
+        self.plugin_management = Some(management);
+        self
+    }
+
+    pub fn with_plugin_trials(mut self, source: plugin_management::TrialSource) -> Self {
+        self.plugin_trials = Some(source);
         self
     }
 
@@ -1293,6 +1309,9 @@ impl ToolExecutor for ToolRegistry {
         if name == MCP_TOOL_SEARCH {
             return None;
         }
+        if name == plugin_management::NAME {
+            return Some(self.authorize_plugin(args, context, cancellation));
+        }
         if name == MCP_DISPATCH_TOOL || is_mcp_operation(name) {
             return Some(self.authorize_mcp(name, args, context, cancellation));
         }
@@ -1322,6 +1341,9 @@ impl ToolExecutor for ToolRegistry {
         context: ToolCallContext<'_>,
         authorization: &crate::approvals::Authorization,
     ) -> ToolJob {
+        if name == plugin_management::NAME {
+            return self.prepare_authorized_plugin(args, &context, authorization);
+        }
         if name == MCP_DISPATCH_TOOL || is_mcp_operation(name) {
             return self.prepare_authorized_mcp(name, args, &context, authorization);
         }
@@ -1594,6 +1616,9 @@ impl ToolExecutor for ToolRegistry {
         }
         if self.mcp_deferred_declarations().is_some() {
             specs.push(mcp_search::specification());
+        }
+        if self.plugin_management.is_some() && self.approvals.is_some() {
+            specs.push(plugin_management::specification());
         }
         if self.mcp_access().is_some() {
             specs.push(

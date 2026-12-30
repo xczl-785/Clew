@@ -6,12 +6,21 @@
 
 已排入但尚未启动的工作见[计划清单](planned/README.md)。
 
+## 插件与 MCP 待实机确认
+
+Windows 和 macOS 分别记录以下体验。反馈注明平台、客户端、版本及实际结果，诊断只保留脱敏错误码。
+
+- **真实账号**。在已连接的 GitHub 和通用 [MCP OAuth](../capabilities/mcp-client.md) 服务上，遇到续期超时或临时故障，恢复连接后再发起只读操作，确认可以按需续期。服务明确拒绝旧授权时应提示重新登录。原业务调用不自动重放。
+- **Desktop**。更新可用的外部插件后，在插件详情[恢复前版](../capabilities/local-plugins.md#recovering-an-external-package)。核对原有停用选择和工具限制，确认旧凭据与执行授权未恢复，重新授权后再试用。
+- **TUI**。在根会话委托 Agent [诊断和维护插件](../capabilities/local-plugins.md#plugin-maintenance-in-a-root-session)。询问状态时不启动服务。在询问模式下先拒绝再批准同版修复，确认拒绝时文件不变，成功后停用的插件仍停用。
+
 ## 接手入口
 
 | 关注点 | 权威入口 |
 | --- | --- |
 | Desktop 日常流、右侧工作区、批注、会话输入 | [桌面能力](../capabilities/desktop-local.md)、[桌面架构](architecture/desktop.md)、[共享 H5 预览](../desktop/preview/README.md) |
 | 模型接入、图片输入、用量及缓存 | [模型服务能力](../capabilities/model-services.md)、[模型协议](../capabilities/model-protocols.md) |
+| 插件维护、恢复与工具接入 | [本机扩展与插件](../capabilities/local-plugins.md)、[通用 MCP](../capabilities/mcp-client.md) |
 | 工具、命令、运行、规则与会话恢复 | [运行时能力](../capabilities/agent-runtime.md)、[子 Agent](../capabilities/subagents.md)、[项目规则](../capabilities/project-instructions.md#行为规则) |
 
 暂缓项和重启条件由 [DEFERRED.md](DEFERRED.md) 维护。原实施方案与固定证据见[归档索引](archive/README.md)与 Git 历史，不在本页重复维护逐批流水账。

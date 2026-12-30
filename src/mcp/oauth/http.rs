@@ -157,6 +157,14 @@ impl Http {
                     http_failure(error)
                 }
             })?;
+        // A transient HTTP failure is not a definitive rejection, even when
+        // its body resembles an OAuth invalid_grant response.
+        if rotating
+            && (response.status().is_server_error()
+                || matches!(response.status().as_u16(), 408 | 429))
+        {
+            return Err(OAuthError::RefreshUnconfirmed);
+        }
         if response.status().is_redirection() {
             return Err(if rotating {
                 OAuthError::RefreshUnconfirmed
@@ -293,7 +301,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_proven_pre_dispatch_failures_allow_rotation_retry() {
+    fn rotation_distinguishes_pre_dispatch_failures_from_uncertain_delivery() {
         for failure in [Failure::Timeout, Failure::Unavailable] {
             assert_eq!(rotation_failure(failure), OAuthError::RefreshUnconfirmed);
         }

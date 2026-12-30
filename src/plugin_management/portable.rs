@@ -615,6 +615,7 @@ fn merge_external(
         PortableSource::Local { .. } => ExternalOrigin::Local { path: None },
     };
     let mut wanted = ExternalInstall {
+        recovery: None,
         origin,
         digest,
         enabled,
@@ -632,6 +633,7 @@ fn merge_external(
                 wanted.origin = old.origin;
             }
             wanted.materialized = old.materialized;
+            wanted.recovery = old.recovery;
             for (server, tools) in &wanted.wanted_tools {
                 if let Some(granted) = old.granted_tools.get(server) {
                     let keep = granted

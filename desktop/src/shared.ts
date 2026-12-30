@@ -489,6 +489,7 @@ export type PluginAction =
   | "disable"
   | "uninstall"
   | "retry_cleanup"
+  | "restore"
   | "credential_save"
   | "credential_clear"
   | "set_options"
@@ -577,6 +578,7 @@ export type ExternalPackage = {
   version?: string;
   source?: ExternalSource;
   digest?: string;
+  recoveryDigest?: string;
   packageReady?: boolean;
   skills: ExternalSkill[];
   services: ExternalService[];

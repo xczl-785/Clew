@@ -110,6 +110,7 @@ cli-mcp-check-resources =
         [advertised] 服务已声明
        *[not-advertised] 服务未声明
     }. 本次检查未列出或读取资源。
+cli-mcp-check-duplicate-name = { $name }（工具名称重复）
 cli-mcp-check-unsupported-schema = { $name }（不支持此参数结构）
 cli-mcp-check-no-availability = 本次检查未能确认服务可用。
 cli-mcp-settings-saved =

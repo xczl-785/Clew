@@ -83,7 +83,13 @@ impl McpProbeReport {
             return Some("McpNoMatchingTools");
         }
         let usable = matched.iter().filter(|t| t.schema_supported).count();
-        if usable == 0 {
+        if matched.iter().all(|t| {
+            t.schema_diagnostic
+                .as_ref()
+                .is_some_and(|d| d.code == "duplicate_tool_name")
+        }) {
+            Some(McpError::Catalog.code())
+        } else if usable == 0 {
             Some("McpInvalidSchema")
         } else if usable < selected.len() {
             Some("McpPartialTools")
@@ -196,7 +202,7 @@ impl McpSession {
             let tools = if negotiated.tools {
                 collect_listing(&connection, negotiated.bytes).await?
             } else {
-                Vec::new()
+                super::ToolListing::default()
             };
             Ok((tools, negotiated.resources))
         };
@@ -217,6 +223,7 @@ impl McpSession {
             Err(error) => McpProbeReport::failed(error, cleanup),
             Ok((listed, resources)) => {
                 let tools = listed
+                    .tools
                     .into_iter()
                     .map(|tool| {
                         let schema_diagnostic =
@@ -229,6 +236,15 @@ impl McpSession {
                             schema_diagnostic,
                         }
                     })
+                    .chain(listed.duplicates.into_iter().map(|name| McpProbeTool {
+                        name,
+                        description: None,
+                        schema_supported: false,
+                        schema_diagnostic: Some(schema::SchemaDiagnostic {
+                            code: "duplicate_tool_name",
+                            path: "/name".to_owned(),
+                        }),
+                    }))
                     .collect();
                 McpProbeReport {
                     status: McpProbeStatus::Available,

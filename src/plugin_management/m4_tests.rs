@@ -1333,7 +1333,11 @@ async fn update_keeps_old_package_until_publish_and_resets_permission_after_swit
         McpTransport::StreamableHttp
     ));
     assert!(!after.plugins.cleanup.contains_key(id));
-    assert!(!original.exists());
+    assert!(original.exists());
+    assert_eq!(
+        after.plugins.external[id].recovery.as_ref().unwrap().digest,
+        old.digest
+    );
     assert!(!cache.exists());
     assert!(
         after
@@ -1341,6 +1345,225 @@ async fn update_keeps_old_package_until_publish_and_resets_permission_after_swit
             .disabled
             .contains(&plugins::external_directory(&f.root, id, digest).join(skill_path))
     );
+}
+
+#[tokio::test]
+async fn agent_maintenance_is_redacted_versioned_and_never_activates_or_upgrades_during_repair() {
+    let f = Fixture::new();
+    let id = "m4-fixture";
+    let callback = agent_management(f.store.clone(), f.root.clone());
+    let request = |action: &str, id: Option<&str>| clew::PluginRequest {
+        action: action.into(),
+        plugin_id: id.map(str::to_owned),
+        server_id: None,
+        revision: (!matches!(action, "list" | "inspect")).then(|| f.version()),
+    };
+    let call = |action: &str| callback(request(action, Some(id)), TurnCancellation::new());
+    assert_eq!(call("repair").await, Err("plugin_not_installed"));
+    f.install(&f.preview(&f.version()).await.unwrap())
+        .await
+        .unwrap();
+    let active = f.config().plugins.external[id].clone();
+    let listed = callback(request("list", None), TurnCancellation::new())
+        .await
+        .unwrap();
+    assert!(
+        listed["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["plugin_id"] == id)
+    );
+    let inspected = call("inspect").await.unwrap();
+    assert_eq!(inspected["plugin"]["services"][0]["server_id"], "m4_reader");
+    assert_eq!(
+        inspected["plugin"]["services"][0]["excluded_tools"],
+        json!([])
+    );
+    assert_eq!(call("check_update").await, Err("invalid_plugin_source"));
+    for payload in [listed, inspected] {
+        let text = payload.to_string();
+        for private in [
+            "external-source",
+            "https://",
+            "documentation.example.com",
+            "endpoint",
+            "command",
+            "@",
+        ] {
+            assert!(!text.contains(private));
+        }
+    }
+    let stale = request("repair", Some(id));
+    edit(
+        &f.store,
+        &f.root,
+        &f.version(),
+        id,
+        Action::Disable,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        callback(stale, TurnCancellation::new()).await,
+        Err("version_conflict")
+    );
+    assert_eq!(call("check").await, Err("plugin_service_not_enabled"));
+    let file = plugins::external_directory(&f.root, id, &active.digest).join("plugin.json");
+    fs::remove_file(&file).unwrap();
+    let repaired = call("repair").await.unwrap();
+    assert_eq!(repaired["plugin"]["enabled"], false);
+    assert!(file.exists());
+    f.skill("Newer");
+    assert_eq!(call("repair").await, Err("plugin_source_changed"));
+    assert_eq!(f.config().plugins.external[id].digest, active.digest);
+    f.install(&f.preview(&f.version()).await.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        call("inspect").await.unwrap()["plugin"]["can_restore"],
+        true
+    );
+    let restored = call("restore").await.unwrap();
+    assert_eq!(restored["plugin"]["enabled"], false);
+    assert_eq!(f.config().plugins.external[id].digest, active.digest);
+    assert!(
+        f.config().plugins.external[id]
+            .granted_denied_tools
+            .is_empty()
+    );
+    assert_eq!(call("enable").await, Err("invalid_plugin_edit"));
+    assert_eq!(
+        call("retry_cleanup").await,
+        Err("plugin_cleanup_not_pending")
+    );
+    let mut cfg = f.config();
+    let plugin = cfg.plugins.external.get_mut(id).unwrap();
+    let commit = "a".repeat(40);
+    plugin.origin = plugins::ExternalOrigin::Github {
+        repository: "https://github.com/lab/fixture".into(),
+        commit: commit.clone(),
+        reference: Some(commit),
+        subdirectory: None,
+    };
+    cfg.plugins
+        .cleanup
+        .entry(id.into())
+        .or_default()
+        .external_digests
+        .push("c".repeat(64));
+    save(&f.store, &f.snap(), &cfg).unwrap();
+    assert_eq!(
+        call("check_update").await.unwrap()["tracked_commit"],
+        "pinned"
+    );
+    assert_eq!(
+        call("retry_cleanup").await.unwrap()["cleanup_pending"],
+        false
+    );
+    assert_eq!(f.config().plugins.external[id].digest, active.digest);
+}
+
+#[tokio::test]
+async fn recovery_keeps_a_single_verified_predecessor_and_does_not_restore_grants() {
+    let f = Fixture::new();
+    let id = "m4-fixture";
+    let change = |action| edit(&f.store, &f.root, &f.version(), id, action, None, None);
+    let revision = || f.config().plugins.external[id].digest.clone();
+    let active = |digest: &str| plugins::external_directory(&f.root, id, digest);
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(f.source.join("mcp.json")).unwrap()).unwrap();
+    manifest["mcpServers"]["second_reader"] =
+        json!({"type":"streamable-http","url":"https://docs.example.com/mcp"});
+    fs::write(f.source.join("mcp.json"), manifest.to_string()).unwrap();
+    f.install(&f.preview(&f.version()).await.unwrap())
+        .await
+        .unwrap();
+    let first = revision();
+    f.skill("Broken update");
+    f.install(&f.preview(&f.version()).await.unwrap())
+        .await
+        .unwrap();
+    let second = revision();
+    plugins::record_external_success(&f.root, id, &second, "m4_reader").unwrap();
+    f.skill("Another update");
+    f.install(&f.preview(&f.version()).await.unwrap())
+        .await
+        .unwrap();
+    let third = revision();
+    assert!(!active(&second).exists());
+    plugins::record_external_success(&f.root, id, &second, "m4_reader").unwrap();
+    assert!(!plugins::external_trials(&f.root, id, &second).exists());
+    assert_eq!(
+        f.config().plugins.external[id]
+            .recovery
+            .as_ref()
+            .unwrap()
+            .digest,
+        first
+    );
+    let before = f.version();
+    plugins::record_external_success(&f.root, id, &third, "m4_reader").unwrap();
+    plugins::record_external_success(&f.root, id, &third, "second_reader").unwrap();
+    assert_eq!(before, f.version());
+    f.skill("Still broken");
+    f.install(&f.preview(&f.version()).await.unwrap())
+        .await
+        .unwrap();
+    let fourth = revision();
+    assert!(!active(&first).exists());
+    assert_eq!(
+        f.config().plugins.external[id]
+            .recovery
+            .as_ref()
+            .unwrap()
+            .digest,
+        third
+    );
+    assert_eq!(
+        edit(&f.store, &f.root, &before, id, Action::Restore, None, None),
+        Err("version_conflict")
+    );
+    change(Action::Disable).unwrap();
+    fs::remove_dir_all(&f.source).unwrap();
+    change(Action::Restore).unwrap();
+    let doc = f.config();
+    let restored = &doc.plugins.external[id];
+    assert_eq!(restored.digest, third);
+    assert!(!restored.enabled);
+    assert!(restored.granted_tools.is_empty() && restored.granted_denied_tools.is_empty());
+    assert!(!doc.mcp.servers["m4_reader"].enabled);
+    assert!(!active(&fourth).exists());
+    assert!(restored.recovery.is_none());
+    assert!(!doc.plugins.cleanup.contains_key(id));
+}
+
+#[tokio::test]
+async fn recovery_checks_previous_bytes_and_uninstalls_both_skill_only_revisions() {
+    let f = Fixture::new();
+    let id = "m4-fixture";
+    fs::remove_file(f.source.join("mcp.json")).unwrap();
+    f.install(&f.preview(&f.version()).await.unwrap())
+        .await
+        .unwrap();
+    let path = || plugins::external_directory(&f.root, id, &f.config().plugins.external[id].digest);
+    let first = path();
+    for body in ["Second", "Third"] {
+        f.skill(body);
+        f.install(&f.preview(&f.version()).await.unwrap())
+            .await
+            .unwrap();
+    }
+    let third = path();
+    let change = |action| edit(&f.store, &f.root, &f.version(), id, action, None, None);
+    fs::write(first.join("plugin.json"), "bad").unwrap();
+    let before = f.version();
+    assert_eq!(change(Action::Restore), Err("plugin_source_changed"));
+    assert_eq!(before, f.version());
+    assert!(third.exists());
+    change(Action::Uninstall).unwrap();
+    assert!(!first.exists() && !third.exists());
 }
 
 #[tokio::test]

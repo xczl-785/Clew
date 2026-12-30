@@ -40,7 +40,7 @@ function App(){
  {mode==='menu'&&<div style={{position:'fixed',bottom:12,right:12}}><PluginActionMenu label="插件菜单" disabled={false} actions={[{label:'打开',icon:'folder-open',run:origin=>event('open',origin?.tagName)},{label:'不可用',disabled:true,run:()=>event('unexpected')},{label:'删除',danger:true,icon:'trash',run:()=>event('delete')}]} testId="action"/></div>}
  {mode==='install'&&<InstallExternal preview={preview} pending={false} back={back} inspect={(kind,url)=>{event('inspect',kind,url);setPreview({kind:'package',ticket:'preview',package:candidate})}} choose={id=>{event('choose',id);setPreview({kind:'package',ticket:'preview',package:candidate})}} apply={()=>event('apply')}/>}
  {mode==='market'&&<PluginMarketplace snapshot={marketplace} pending={false} back={back} retry={()=>{}} add={(kind,url)=>event('add',kind,url)} refresh={id=>event('refresh',id)} remove={id=>event('remove',id)} install={(id,entry)=>event('install',id,entry)}/>}
- {mode==='details'&&<ExternalDetails item={candidate} pending={false} version="1" pluginStatus="ready" installed enabled={enabled} action={async value=>{event('action',value);if(value==='disable'||value==='enable')setEnabled(value==='enable');return true}} back={back} restore={()=>event('restore')} checkUpdate={()=>event('update')} problem={e=>event('error',String(e))} update={()=>{}} onWorking={()=>{}}/>}
+ {mode==='details'&&<ExternalDetails item={{...candidate,recoveryDigest:'b'.repeat(64)}} pending={false} version="1" pluginStatus="ready" installed enabled={enabled} action={async value=>{event('action',value);if(value==='disable'||value==='enable')setEnabled(value==='enable');return true}} back={back} restore={()=>event('restore')} checkUpdate={()=>event('update')} problem={e=>event('error',String(e))} update={()=>{}} onWorking={()=>{}}/>}
  {mode==='skills'&&<Skills pid="project" surface="settings"/>}
  {mode==='guide'&&<GoogleWorkspaceSetup plugin={{installed:true,enabled:true,options:[{id:'drive',value:true}]}} setup={guided} pending={false} authorizing={false} authorize={()=>event('guide-auth')}/>}
  </main>;
@@ -272,7 +272,7 @@ try {
   assert.deepEqual((await events()).at(-1), ["add", "local", undefined]);
   await page.getByRole("searchbox", { name: "搜索市场插件" }).fill("Two");
   assert.equal(await page.getByText("One fixture", { exact: true }).count(), 0);
-  await button("安装 Two fixture").click();
+  await button("预览安装 Two fixture").click();
   assert.deepEqual((await events()).at(-1), ["install", "catalog", "two"]);
   pass(
     "market source selection/local address removed, filter and specific install",
@@ -296,6 +296,18 @@ try {
   pass(
     "external tool allowlist writes only enabled supported item; blocked service and schema, disabled plugin gate",
   );
+  await button("恢复前版").click();
+  const recovery = page.getByRole("region", { name: "恢复前版" });
+  await recovery.getByText(/bbbbbbbbbbbb/).waitFor();
+  await recovery.getByRole("button", { name: "取消", exact: true }).click();
+  assert.equal(
+    (await events()).some((e) => e[1] === "restore"),
+    false,
+  );
+  await button("恢复前版").click();
+  await button("确认恢复前版").click();
+  assert.deepEqual((await events()).at(-1), ["action", "restore"]);
+  pass("restoring the retained revision requires confirmation");
   await button("卸载插件").click();
   const confirm = page.getByRole("region", { name: "卸载插件" });
   await confirm.waitFor();

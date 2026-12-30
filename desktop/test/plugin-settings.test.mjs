@@ -559,6 +559,57 @@ test("schema skip diagnostics retain only bounded tool name, category and JSON p
   );
 });
 
+test("restore uses the retained digest from the installed package and only sends the versioned action", async () => {
+  const external = {
+    ...item,
+    id: "fixture",
+    source: "external",
+    authKind: "none",
+    mcp: undefined,
+    skill: undefined,
+    origin: { kind: "local" },
+    digest: "a".repeat(64),
+    recoveryDigest: "b".repeat(64),
+    services: [],
+    skills: [],
+  };
+  const read = (row) =>
+    visiblePluginSnapshot({ ...snapshot, items: [row] }).items[0].external;
+  assert.equal(read(external).recoveryDigest, external.recoveryDigest);
+  assert.equal(
+    read({ ...external, recoveryDigest: null }).recoveryDigest,
+    undefined,
+  );
+  assert.throws(() => read({ ...external, recoveryDigest: "untrusted" }));
+  const { routes, calls, update } = setup();
+  update({
+    ...snapshot,
+    items: [
+      { ...external, digest: external.recoveryDigest, recoveryDigest: null },
+    ],
+  });
+  const result = await routes.pluginsWrite(
+    undefined,
+    revision,
+    external.id,
+    "restore",
+  );
+  assert.deepEqual(calls, [
+    {
+      op: "pluginsWrite",
+      version: revision,
+      pluginId: external.id,
+      action: "restore",
+    },
+  ]);
+  assert.equal(result.items[0].external.digest, external.recoveryDigest);
+  await assert.rejects(
+    routes.pluginsWrite(undefined, revision, external.id, "restore", {
+      digest: "other",
+    }),
+  );
+});
+
 test("cleanup retry sends its own action and preserves the installed plugin", async () => {
   const { routes, calls } = setup();
   const result = await routes.pluginsWrite(

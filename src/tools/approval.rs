@@ -238,7 +238,7 @@ fn resources(
     })
 }
 
-fn action_context(history: &[crate::HistoryEntry]) -> String {
+pub(super) fn action_context(history: &[crate::HistoryEntry]) -> String {
     let mut messages = history
         .iter()
         .rev()
@@ -300,7 +300,7 @@ fn action_context(history: &[crate::HistoryEntry]) -> String {
     context
 }
 
-fn mcp_action_identity(context: &ToolCallContext<'_>) -> Identity {
+pub(super) fn action_identity(context: &ToolCallContext<'_>) -> Identity {
     Identity {
         thread_id: context.identity.thread_id().as_str().to_owned(),
         session_id: context.identity.session_id().as_str().to_owned(),
@@ -553,7 +553,7 @@ impl ToolRegistry {
                 .with_permission_scope(scope)
                 .with_context(action_context(context.history))
                 .with_mcp_binding(invocation.approval_tag);
-            Ok((session, action, mcp_action_identity(context), admission))
+            Ok((session, action, action_identity(context), admission))
         })();
         Box::pin(async move {
             let (session, action, identity, admission) = prepared?;
@@ -580,7 +580,7 @@ impl ToolRegistry {
             if authorization.is_forced_ask()
                 != matches!(invocation.admission(), AdmissionDecision::ForceAsk)
                 || authorization.version() != version
-                || authorization.identity() != &mcp_action_identity(context)
+                || authorization.identity() != &action_identity(context)
                 || action.tool_name() != name
                 || action.arguments() != &payload
                 || action.reason() != Some(invocation.reason.as_str())
@@ -605,9 +605,18 @@ impl ToolRegistry {
             ))
         })();
         let source = self.mcp_source.clone();
+        let trials = self.plugin_trials.clone();
         match prepared {
             Ok((mcp, target, arguments, broker, version, runtime)) => {
                 Box::new(move |cancellation| {
+                    // Capture the admitted package before dispatch. A late response
+                    // must never be attributed to a newly installed revision.
+                    let trial = match (&target, trials) {
+                        (McpTarget::Tool(tool), Some(source)) => mcp
+                            .external_binding(tool.server_id())
+                            .and_then(|row| source(tool.server_id(), &row)),
+                        _ => None,
+                    };
                     // This closure runs in the existing supervised blocking Worker.
                     // Do not accept a result under an obsolete session policy. Once
                     // sent, a remote effect is unconfirmed; never replay it.
@@ -633,6 +642,9 @@ impl ToolRegistry {
                             }
                             result = &mut operation => {
                                 if broker.mode_snapshot().1 == version {
+                                    if !result.is_error() && let Some(record) = trial {
+                                        record();
+                                    }
                                     result
                                 } else {
                                     revoke();

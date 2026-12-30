@@ -1236,14 +1236,14 @@ impl McpAuthVault {
             }
             Phase::Refreshing { binding: ref prior } if prior == binding => {
                 // Having acquired the refresh lock proves the previous owner has
-                // disappeared. A rotated refresh token cannot be retried.
+                // disappeared. Its token-free crash marker has no grant to retry.
                 self.write(
                     id,
                     &base.advance(Phase::Reauthorization {
                         binding: binding.clone(),
                     })?,
                 )?;
-                Err(OAuthError::RefreshUnconfirmed)
+                Err(OAuthError::Required)
             }
             _ => Ok(Access::Missing),
         }
@@ -1280,13 +1280,10 @@ impl McpAuthVault {
     ) -> Result<Option<OAuthAccess>, OAuthError> {
         let binding = old.binding().clone();
         match update {
-            Err(e)
-                if !matches!(
-                    e,
-                    OAuthError::RefreshUnconfirmed | OAuthError::RefreshRejected
-                ) =>
-            {
-                let valid = usable(&old, 0);
+            Err(e) if e != OAuthError::RefreshRejected => {
+                // A lost response may mean rotation succeeded. Keep the pair for
+                // the next serialized refresh, but don't dispatch with it now.
+                let valid = e != OAuthError::RefreshUnconfirmed && usable(&old, 0);
                 let access = self.settle_refresh(&binding, epoch, Ok(old), cancel)?;
                 if valid { Ok(access) } else { Err(e) }
             }

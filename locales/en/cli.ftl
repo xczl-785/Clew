@@ -110,6 +110,7 @@ cli-mcp-check-resources =
         [advertised] advertised by the server
        *[not-advertised] not advertised by the server
     }. The check did not list or read resources.
+cli-mcp-check-duplicate-name = { $name } (duplicate tool name)
 cli-mcp-check-unsupported-schema = { $name } (unsupported schema)
 cli-mcp-check-no-availability = The check did not confirm that the server is available.
 cli-mcp-settings-saved =

@@ -2,8 +2,8 @@
 
 Desktop → Settings → Extensions & Plugins contains Plugins, Skills and MCP
 services. Plugin details open in the same full-page settings view. Desktop owns
-installation and configuration; enabled plugin Skills and approved MCP tools
-are exposed to Desktop and TUI through the same local runtime.
+installation and configuration. Desktop and TUI share the same local runtime
+for enabled Skills, approved MCP tools and root-session maintenance.
 
 The All view keeps the four built-ins in their catalog positions in a borderless
 2×2 grid. Install/uninstall changes only the trailing add/menu action; installed
@@ -42,9 +42,10 @@ launch failures and expired codes have separate messages.
 A completed login replaces the previous credential only if the settings revision
 still matches. Cancelling before authorization leaves the old credential intact.
 Clew keeps the token pair in protected storage and refreshes it on demand.
-If the connection fails before the refresh request goes out, Clew keeps
-the login. If GitHub may have rotated the token and the reply was lost,
-sign in again. Disconnect clears the local
+Clew keeps the login across temporary failures and lost refresh responses.
+After an uncertain rotation it stops the current request. The next active
+request can try refreshing again. If GitHub rejects that token, sign in again.
+Disconnect clears the local
 credential. Manage remote access in GitHub's application settings.
 
 Local and release builds use [Clew by xczl-785](https://github.com/apps/clew-by-xczl-785/installations/new)
@@ -195,14 +196,58 @@ that finds identical content dismisses the current update badge.
 An approved replacement is staged and read back before switching the saved
 revision and its service definitions together. Failed staging or a conflicting
 configuration write leaves the old revision active. After the switch Clew
-retires the previous credentials, package and revision-specific npm/uv caches.
+retires the previous credentials, trial records and revision-specific npm/uv caches.
 Cleanup failure does not roll back the new version. Matching disabled Skills
 stay disabled. Tool choices are retained as intent and require a fresh grant.
 Changing a local runner also requires a fresh launch review and tool grant.
 Toggling the plugin or changing another service cannot approve the new runner.
 
+### Recovering an external package
+
+The first replacement keeps one intact local copy of the previous package.
+Later replacements move that fallback forward only after a successful tool
+call on every service of the active revision. Discovery alone, a failed call
+or a late result from another revision cannot qualify it. With a Skill-only
+package the existing fallback stays in place. A retained revision is inactive
+and stays out of portable exports.
+
+Open the installed external plugin's details in Desktop and confirm the
+retained revision, or request a restore in the root session. Clew uses the
+retained package without re-downloading it and checks
+the saved configuration revision, publisher, plugin ID, package digest and
+service ownership before switching. A damaged fallback or conflicting
+service leaves the current revision active. Restore keeps the enabled state
+and disabled Skills, consumes the fallback and requires fresh service grants.
+It never restores a credential or replays a call. Uninstall retires both
+revisions. Failed removal stays in the same plugin's cleanup queue.
+
 There is no automatic package replacement, clone hook,
 dependency installation command, or registry-driven trust.
+
+### Plugin maintenance in a root session
+
+Desktop and TUI root sessions with a host settings store expose
+`manage_plugins`. Managed child sessions have no maintenance tool.
+`list` and `inspect` read local status without a network check or a new
+approval. Other actions go through the session approval policy.
+The model receives service IDs, status codes and setup guidance without
+local paths, endpoints, command lines, account names or credentials.
+`check` reports usable and unavailable selected tools with diagnostic codes.
+It only probes already enabled services with current launch
+approval. A successful check does not prove a business operation succeeded.
+An explicit `check_update` compares the tracked GitHub commit without changing
+the installation. An unavailable lookup does not imply the package is current.
+
+Maintenance targets the revision from the latest list or inspection.
+The session can request `retry_cleanup` for one plugin, `repair` for
+installed bytes or `restore` for the retained package. A repair uses the bundled plugin or the
+original external source and exact installed digest. GitHub repairs keep
+the locked commit and tracked ref. A changed source requires review in
+Plugins settings. A disabled plugin stays disabled. New installs, sign-in,
+new launches and tool grants remain owner decisions.
+
+Regression coverage in `src/plugin_management/m4_tests.rs` includes
+`recovery_` and `agent_maintenance_` fixtures.
 
 ### Catalog marketplace
 

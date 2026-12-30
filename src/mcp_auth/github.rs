@@ -229,13 +229,15 @@ impl McpAuthVault {
         }
         match update {
             Ok(tokens) => self.store_device(device, client, &tokens).map(Some),
-            Err(e @ (OAuthError::RefreshRejected | OAuthError::RefreshUnconfirmed)) => {
+            Err(e @ OAuthError::RefreshRejected) => {
                 self.storage.clear(&device.key)?;
                 Err(e)
             }
             Err(e) => {
                 let access = self.store_device(device, client, &old)?;
-                if old.expires_at.is_some_and(|end| end > time_now()) {
+                if e != OAuthError::RefreshUnconfirmed
+                    && old.expires_at.is_some_and(|end| end > time_now())
+                {
                     Ok(Some(access))
                 } else {
                     Err(e)
@@ -533,7 +535,7 @@ mod tests {
     }
 
     #[test]
-    fn device_renewal_restores_only_unsent_requests_and_never_revives_logout() {
+    fn device_renewal_preserves_uncertain_grants_but_not_rejection_or_logout() {
         let f = super::super::tests::Fixture::new();
         let db = &f.vault;
         let id = "clew_github";
@@ -552,7 +554,12 @@ mod tests {
             OAuthError::RefreshRejected,
             OAuthError::RefreshUnconfirmed,
         ] {
-            db.store_device(&key, client, &fixture_tokens("old", 0))
+            let expires = if error == OAuthError::RefreshUnconfirmed {
+                time_now() + 5
+            } else {
+                0
+            };
+            db.store_device(&key, client, &fixture_tokens("old", expires))
                 .unwrap();
             let Step::Refresh(old, _guard) = db.device_step(&key, client, true).unwrap() else {
                 panic!()
@@ -562,11 +569,16 @@ mod tests {
                 db.settle_device(&key, client, old, Err(error)).err(),
                 Some(error)
             );
-            let eligible = matches!(
-                error,
-                OAuthError::DiscoveryUnavailable | OAuthError::Timeout | OAuthError::NetworkProxy
-            );
-            assert_eq!(db.read_device(&key).unwrap().is_some(), eligible);
+            assert!(matches!(db.device_step(&key, client, true), Ok(Step::Busy)));
+            drop(_guard);
+            if error == OAuthError::RefreshRejected {
+                assert!(db.read_device(&key).unwrap().is_none());
+            } else {
+                let Step::Refresh(retry, _) = db.device_step(&key, client, true).unwrap() else {
+                    panic!("expected an on-demand retry");
+                };
+                assert_eq!(retry.refresh_token.as_deref(), Some("synthetic-refresh"));
+            }
         }
         db.store_device(&key, client, &fixture_tokens("old", 0))
             .unwrap();

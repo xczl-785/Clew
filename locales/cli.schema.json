@@ -306,6 +306,13 @@
     "context": "MCP CLI verified server capability declaration, not runtime readiness",
     "max_columns": null
   },
+  "cli-mcp-check-duplicate-name": {
+    "args": {
+      "name": "text"
+    },
+    "context": "MCP CLI multiple declarations for the same tool name",
+    "max_columns": null
+  },
   "cli-mcp-check-unsupported-schema": {
     "args": {
       "name": "text"

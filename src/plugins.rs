@@ -13,8 +13,9 @@ use std::{
 pub(crate) mod external;
 pub(crate) use external::external_skill_snapshot;
 pub use external::{
-    ExternalCredential, ExternalInstall, ExternalOrigin, external_directory,
-    external_skill_enabled, external_skill_identity, external_skill_roots,
+    ExternalCredential, ExternalInstall, ExternalOrigin, ExternalRecovery, external_directory,
+    external_skill_enabled, external_skill_identity, external_skill_roots, external_trials,
+    external_verified, record_external_success,
 };
 
 const MANIFEST: &str = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";

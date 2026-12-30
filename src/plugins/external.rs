@@ -100,9 +100,38 @@ impl ExternalOrigin {
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct ExternalRecovery {
+    pub origin: ExternalOrigin,
+    pub digest: String,
+}
+
+impl ExternalOrigin {
+    fn verified_package(&self, root: &LocalDataRoot, id: &str, digest: &str) -> Option<Package> {
+        if !valid_id(id) || !valid_digest(digest) {
+            return None;
+        }
+        let snapshot = read_installed(
+            &external_directory(root, id, digest),
+            self.package_origin()?,
+        )
+        .ok()?;
+        (snapshot.digest == digest && snapshot.id == id).then_some(snapshot)
+    }
+}
+impl ExternalRecovery {
+    pub fn package(&self, root: &LocalDataRoot, id: &str) -> Option<Package> {
+        self.origin.verified_package(root, id, &self.digest)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExternalInstall {
     pub origin: ExternalOrigin,
     pub digest: String,
+    /// Previous immutable package only. Grants and credentials never travel with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<ExternalRecovery>,
     pub enabled: bool,
     #[serde(default)]
     pub materialized: bool,
@@ -119,9 +148,9 @@ pub struct ExternalInstall {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub granted_denied_tools: BTreeMap<String, Vec<String>>,
 }
-impl ExternalInstall {
-    pub fn well_formed(&self) -> bool {
-        let valid_portable_origin = match &self.origin {
+impl ExternalOrigin {
+    fn valid(&self) -> bool {
+        match self {
             ExternalOrigin::Github {
                 repository,
                 commit,
@@ -136,8 +165,19 @@ impl ExternalInstall {
             ExternalOrigin::Local { path } => path
                 .as_ref()
                 .is_none_or(|p| p.is_absolute() && p.as_os_str().len() <= 4096),
-        };
-        valid_portable_origin
+        }
+    }
+}
+impl ExternalInstall {
+    pub fn well_formed(&self) -> bool {
+        self.origin.valid()
+            && self.recovery.as_ref().is_none_or(|r| {
+                self.materialized
+                    && r.origin.valid()
+                    && self.origin.same_publisher(&r.origin)
+                    && valid_digest(&r.digest)
+                    && r.digest != self.digest
+            })
             && valid_digest(&self.digest)
             && (!self.materialized || !matches!(&self.origin, ExternalOrigin::Local { path: None }))
             && (self.materialized
@@ -162,15 +202,10 @@ impl ExternalInstall {
     }
 
     pub fn package(&self, root: &LocalDataRoot, id: &str) -> Option<Package> {
-        if !self.materialized || !valid_id(id) || !valid_digest(&self.digest) {
+        if !self.materialized {
             return None;
         }
-        let snapshot = read_installed(
-            &external_directory(root, id, &self.digest),
-            self.origin.package_origin()?,
-        )
-        .ok()?;
-        (snapshot.digest == self.digest && snapshot.id == id).then_some(snapshot)
+        self.origin.verified_package(root, id, &self.digest)
     }
 }
 
@@ -225,6 +260,47 @@ pub fn valid_id(value: &str) -> bool {
 
 pub fn external_directory(root: &LocalDataRoot, id: &str, digest: &str) -> PathBuf {
     root.path().join("plugins/external").join(id).join(digest)
+}
+
+/// Keep trial evidence outside both the immutable package and config.json.
+/// A successful call must not change the configuration revision of an open UI.
+pub fn external_trials(root: &LocalDataRoot, id: &str, digest: &str) -> PathBuf {
+    external_directory(root, id, digest).with_file_name(format!(".trials-{digest}"))
+}
+
+pub fn record_external_success(
+    root: &LocalDataRoot,
+    id: &str,
+    digest: &str,
+    server_id: &str,
+) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    if !valid_id(id)
+        || !valid_digest(digest)
+        || !crate::external_plugin_package::valid_server_id(server_id)
+    {
+        return Err(Error::from(ErrorKind::InvalidInput));
+    }
+    // Only activation can create this directory. Late results cannot create a
+    // trial for a retired package, or credit the revision which replaced it.
+    let dir = external_trials(root, id, digest);
+    if !super::is_direct(&dir) {
+        return Ok(());
+    }
+    match fs::File::create_new(dir.join(format!("ok-{server_id}"))) {
+        Ok(_) => Ok(()),
+        Err(e) if matches!(e.kind(), ErrorKind::AlreadyExists | ErrorKind::NotFound) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+pub fn external_verified(root: &LocalDataRoot, package: &Package) -> bool {
+    let dir = external_trials(root, &package.id, &package.digest);
+    !package.servers.is_empty()
+        && package
+            .servers
+            .iter()
+            .all(|s| direct_file(&dir.join(format!("ok-{}", s.id)), 0))
 }
 
 fn settings(root: &Path) -> Option<PluginSettings> {

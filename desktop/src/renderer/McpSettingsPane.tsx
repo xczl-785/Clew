@@ -880,7 +880,9 @@ function ServerDetails({
                       {unavailable && (
                         <small>
                           {tool
-                            ? `${st("不支持的工具参数结构")} ${tool.schemaDiagnostic?.code ?? ""} ${tool.schemaDiagnostic?.path || "/"}`
+                            ? tool.schemaDiagnostic?.code === "duplicate_tool_name"
+                              ? st("工具名称重复")
+                              : `${st("不支持的工具参数结构")} ${tool.schemaDiagnostic?.code ?? ""} ${tool.schemaDiagnostic?.path || "/"}`
                             : report?.status === "available"
                               ? st("本次未发现")
                               : st("已保存，未经本次检查")}

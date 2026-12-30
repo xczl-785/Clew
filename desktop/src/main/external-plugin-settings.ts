@@ -188,6 +188,9 @@ export function visibleExternalPackage(
     ...(typeof row.packageReady === "boolean"
       ? { packageReady: row.packageReady }
       : {}),
+    ...(envelope && row.installed === true && row.recoveryDigest != null
+      ? { recoveryDigest: hex(row.recoveryDigest, [64]) }
+      : {}),
     services: unique(
       list(row.services, null, (item) => {
         const svc = extObject(item);

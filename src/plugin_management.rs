@@ -24,6 +24,8 @@ use std::{
     time::Duration,
 };
 
+mod agent;
+pub(crate) use agent::agent_management;
 pub(crate) mod catalog;
 mod external;
 #[cfg(test)]
@@ -50,6 +52,7 @@ pub(crate) enum Action {
     Disable,
     Uninstall,
     RetryCleanup,
+    Restore,
     CredentialSave,
     CredentialClear,
     SetOptions,
@@ -949,7 +952,7 @@ fn edit_with(
                 .retain(|path| !path.starts_with(plugin.directory(root)));
         }
         Action::RetryCleanup => return settle_builtin(store, root, base, plugin, vault),
-        Action::OAuthDisconnect => return Err("invalid_plugin_edit"),
+        Action::OAuthDisconnect | Action::Restore => return Err("invalid_plugin_edit"),
     }
     let saved = match save(store, &base, &next) {
         Ok(saved) => saved,

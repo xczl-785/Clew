@@ -1701,6 +1701,7 @@ export function ExtensionSettings({
             {
               install: item.installed ? "插件包已修复。" : "插件已安装并启用。",
               retry_cleanup: "旧资源已清理。",
+              restore: "已恢复前版。请检查服务授权和工具权限。",
               enable: "插件已启用。",
               disable: "插件已停用。保存的凭证已保留。",
 

@@ -96,7 +96,8 @@ pub use thread_store::{
     ThreadRecoveryEvent, ThreadStoreError, ThreadToolCall, is_thread_occupied,
 };
 pub use tools::{
-    ManagedToolJob, NoTools, ScriptedTool, ToolAuthorizationFuture, ToolCallContext,
-    ToolConcurrency, ToolExecutionKind, ToolExecutionRuntime, ToolExecutionSnapshot, ToolExecutor,
-    ToolFuture, ToolInvocation, ToolJob, ToolRegistry, ToolResult, ToolResultPublisher, ToolSpec,
+    ManagedToolJob, NoTools, PluginManagement, PluginRequest, ScriptedTool,
+    ToolAuthorizationFuture, ToolCallContext, ToolConcurrency, ToolExecutionKind,
+    ToolExecutionRuntime, ToolExecutionSnapshot, ToolExecutor, ToolFuture, ToolInvocation, ToolJob,
+    ToolRegistry, ToolResult, ToolResultPublisher, ToolSpec,
 };

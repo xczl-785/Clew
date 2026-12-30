@@ -168,7 +168,7 @@ async fn stream_controls_preserve_result_and_relist_the_same_peer_without_replay
                 "initialize" => init_response(request),
                 "notifications/initialized" => response("202 Accepted", "", ""),
                 "tools/list" => match listings.fetch_add(1, Ordering::SeqCst) {
-                    0 => sse(json!({"tools":[definition("obsolete")]})),
+                    0 => sse(json!({"tools":vec![definition("obsolete"); MAX_CATALOG_ENTRIES]})),
                     1 => json_response(request, json!({"tools":[definition("lookup")]})),
                     _ => json_response(request, json!({"tools":[definition("updated")]})),
                 },
