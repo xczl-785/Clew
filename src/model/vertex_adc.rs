@@ -5,8 +5,12 @@
 //! start a background refresh task. Never build it while opening settings or
 //! listing models. Clones share the same credential provider and token cache.
 
-use super::{ModelError, ModelErrorKind, ModelFailureFacts};
-use google_cloud_auth::credentials::{self, CacheableResource, Credentials};
+use super::{ModelError, ModelErrorKind, ModelFailureFacts, ModelTransportKind};
+use google_cloud_auth::{
+    credentials::{self, CacheableResource, Credentials},
+    errors::CredentialsError,
+    http_client::{RequestOptions, Transport},
+};
 use http::Extensions;
 use reqwest::header::HeaderMap;
 use ring::{
@@ -32,6 +36,10 @@ pub enum VertexAdcError {
     UnsupportedSource,
     TokenUnavailable,
     TokenTemporarilyUnavailable,
+    HostTransport {
+        kind: ModelTransportKind,
+        transient: bool,
+    },
     InvalidHeaders,
     LeaseUnavailable,
 }
@@ -43,11 +51,25 @@ impl VertexAdcError {
             Self::UnsupportedSource => "vertex_adc_source_unsupported",
             Self::TokenUnavailable => "vertex_adc_token_unavailable",
             Self::TokenTemporarilyUnavailable => "vertex_adc_token_temporarily_unavailable",
+            Self::HostTransport { .. } => "vertex_adc_host_transport",
             Self::InvalidHeaders => "vertex_adc_headers_invalid",
             Self::LeaseUnavailable => "vertex_adc_lease_unavailable",
         }
     }
     pub fn into_model_error(self) -> ModelError {
+        if let Self::HostTransport { kind, transient } = self {
+            let failure = if kind == ModelTransportKind::Timeout {
+                ModelErrorKind::DeadlineExceeded
+            } else {
+                ModelErrorKind::Unavailable
+            };
+            let error = if transient {
+                ModelError::transient(failure, kind.diagnostic())
+            } else {
+                ModelError::new(failure, kind.diagnostic())
+            };
+            return error.with_facts(ModelFailureFacts::Transport(kind));
+        }
         match self {
             Self::TokenTemporarilyUnavailable => {
                 ModelError::transient(ModelErrorKind::Unavailable, self.code())
@@ -205,13 +227,23 @@ impl VertexAdcCredentials {
         let cell = self.0.sampling_cell().unwrap_or_default();
         let credentials = cell
             .get_or_init(|| async {
+                // Build only on the first actual ADC request. The Google SDK
+                // continues to own source detection, credentials and refresh;
+                // only its non-metadata HTTP requests use the host transport.
+                let client = crate::http_client_builder()
+                    .no_redirects()
+                    .no_retries()
+                    .build()
+                    .map_err(|_| VertexAdcError::TokenUnavailable)?;
+                let transport = host_adc_transport(client);
                 match &self.0.source {
                     Source::AuthorizedUser {
                         json,
                         quota_override,
                     } => {
                         let mut builder = credentials::user_account::Builder::new(json.clone())
-                            .with_scopes([CLOUD_PLATFORM_SCOPE]);
+                            .with_scopes([CLOUD_PLATFORM_SCOPE])
+                            .with_http_transport(transport.clone());
                         if let Some(quota) = quota_override {
                             builder = builder.with_quota_project_id(quota);
                         }
@@ -219,6 +251,7 @@ impl VertexAdcCredentials {
                     }
                     Source::StandardChain => credentials::Builder::default()
                         .with_scopes([CLOUD_PLATFORM_SCOPE])
+                        .with_http_transport(transport)
                         .build()
                         .map_err(map_build_error),
                 }
@@ -239,11 +272,7 @@ impl VertexAdcCredentials {
             }
             // No EntityTag is provided, so the SDK contract requires New.
             Ok(CacheableResource::NotModified) => Err(VertexAdcError::InvalidHeaders),
-            Err(error) => Err(if error.is_transient() {
-                VertexAdcError::TokenTemporarilyUnavailable
-            } else {
-                VertexAdcError::TokenUnavailable
-            }),
+            Err(error) => Err(map_credential_error(error)),
         }
     }
 }
@@ -307,6 +336,64 @@ fn standard_adc_path() -> Option<std::path::PathBuf> {
         std::path::PathBuf::from(p).join(".config/gcloud/application_default_credentials.json")
     })
 }
+// The vendor's HTTP factory owns Google authentication semantics (including
+// retries). The host receives each finished HTTP request and selects its
+// actual, complete URL route; it adds neither retry nor redirect behavior.
+fn host_adc_transport(client: crate::HttpClient) -> Transport {
+    Transport::new(
+        move |mut request: reqwest::Request, options: RequestOptions| {
+            let client = client.clone();
+            async move {
+                if let Some(timeout) = options.timeout {
+                    let effective = request
+                        .timeout()
+                        .copied()
+                        .map_or(timeout, |own| own.min(timeout));
+                    *request.timeout_mut() = Some(effective);
+                }
+                client.execute(request).await.map_err(|error| {
+                    let fact = ModelTransportKind::from_http(&error);
+                    // Mirror the official SDK's reqwest connection/request error
+                    // retry class; known host configuration failures cannot recover.
+                    let transient = !matches!(
+                        fact,
+                        ModelTransportKind::ProxyConfiguration
+                            | ModelTransportKind::ProxyAutomaticUnsupported
+                    ) && !matches!(
+                        &error,
+                        crate::HttpError::Redirect
+                            | crate::HttpError::Route(crate::network_policy::RouteError::Closed)
+                    ) && (error.is_timeout()
+                        || error.is_connect()
+                        || error.is_request());
+                    CredentialsError::from_source(transient, error)
+                })
+            }
+        },
+    )
+}
+
+fn map_credential_error(error: CredentialsError) -> VertexAdcError {
+    // Retain host network facts without examining or formatting SDK/provider
+    // messages, which may include sensitive response bodies.
+    use std::error::Error as _;
+    let mut source = error.source();
+    while let Some(cause) = source {
+        if let Some(http) = cause.downcast_ref::<crate::HttpError>() {
+            return VertexAdcError::HostTransport {
+                kind: ModelTransportKind::from_http(http),
+                transient: error.is_transient(),
+            };
+        }
+        source = cause.source();
+    }
+    if error.is_transient() {
+        VertexAdcError::TokenTemporarilyUnavailable
+    } else {
+        VertexAdcError::TokenUnavailable
+    }
+}
+
 fn map_build_error(error: google_cloud_auth::build_errors::Error) -> VertexAdcError {
     if error.is_loading() {
         VertexAdcError::SourceUnavailable
@@ -409,6 +496,80 @@ mod tests {
         serde_json::json!({"type":"authorized_user","client_id":"synthetic-client","client_secret":"synthetic-secret","refresh_token":refresh,"quota_project_id":quota,"token_uri":endpoint})
     }
     #[tokio::test]
+    async fn official_sdk_token_requests_route_by_full_url_not_only_origin() {
+        async fn token_proxy(
+            token: &'static str,
+        ) -> (reqwest::Url, tokio::task::JoinHandle<String>) {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let worker = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let request = read_request(&mut socket).await;
+                token_response(&mut socket, token, 3600).await;
+                request
+            });
+            (
+                reqwest::Url::parse(&format!("http://{address}")).unwrap(),
+                worker,
+            )
+        }
+        let (first_proxy, first_worker) = token_proxy("synthetic-one").await;
+        let (second_proxy, second_worker) = token_proxy("synthetic-two").await;
+        let selected = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = selected.clone();
+        let client = crate::http_client_builder()
+            .no_redirects()
+            .no_retries()
+            .timeout(std::time::Duration::from_secs(3))
+            .route_for_tests(move |url| {
+                seen.lock().unwrap().push(url.as_str().into());
+                let proxy = if url.query() == Some("lane=two") {
+                    second_proxy.clone()
+                } else {
+                    first_proxy.clone()
+                };
+                async move { Ok(Some(proxy)) }
+            })
+            .build()
+            .unwrap();
+        let transport = host_adc_transport(client);
+        for (lane, token) in [("one", "synthetic-one"), ("two", "synthetic-two")] {
+            let url = format!("http://adc.fixture.invalid/token?lane={lane}");
+            let provider = credentials::user_account::Builder::new(user_json(
+                &url,
+                "synthetic-refresh",
+                "quota",
+            ))
+            .with_scopes([CLOUD_PLATFORM_SCOPE])
+            .with_http_transport(transport.clone())
+            .build()
+            .unwrap();
+            let (auth, _scope) = with_credentials(provider);
+            let headers = auth.request_headers().await.unwrap();
+            assert_eq!(headers["authorization"], format!("Bearer {token}"));
+        }
+        assert_eq!(
+            selected.lock().unwrap().as_slice(),
+            [
+                "http://adc.fixture.invalid/token?lane=one",
+                "http://adc.fixture.invalid/token?lane=two"
+            ]
+        );
+        assert!(
+            first_worker
+                .await
+                .unwrap()
+                .starts_with("POST http://adc.fixture.invalid/token?lane=one ")
+        );
+        assert!(
+            second_worker
+                .await
+                .unwrap()
+                .starts_with("POST http://adc.fixture.invalid/token?lane=two ")
+        );
+    }
+
+    #[tokio::test]
     async fn local_snapshot_does_not_start_auth_and_scope_tracks_source_not_access_token() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let json = user_json(
@@ -468,6 +629,13 @@ mod tests {
     const INITIAL_TOKEN_TTL_SECS: u64 = 3600;
 
     #[test]
+    fn official_adc_token_requests_use_host_proxy_and_its_configuration_errors() {
+        run_isolated_adc_case("proxy");
+        run_isolated_adc_case("proxy-invalid");
+        run_isolated_adc_case("redirect");
+    }
+
+    #[test]
     fn standard_adc_lookup_snapshot_and_metadata_in_isolated_processes() {
         for mode in [
             "known",
@@ -498,7 +666,11 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
-        let endpoint = format!("http://{address}/token");
+        let endpoint = if matches!(mode, "proxy" | "proxy-invalid") {
+            "http://adc.fixture.invalid/token?path=host-route".to_owned()
+        } else {
+            format!("http://{address}/token")
+        };
         let path = match mode {
             "known" => {
                 #[cfg(windows)]
@@ -511,11 +683,13 @@ mod tests {
         };
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         match mode {
-            "known" | "explicit" | "transport" => std::fs::write(
-                &path,
-                user_json(&endpoint, "synthetic-original-refresh", "quota-json").to_string(),
-            )
-            .unwrap(),
+            "known" | "explicit" | "transport" | "proxy" | "proxy-invalid" | "redirect" => {
+                std::fs::write(
+                    &path,
+                    user_json(&endpoint, "synthetic-original-refresh", "quota-json").to_string(),
+                )
+                .unwrap()
+            }
             "malformed" => std::fs::write(&path, "{invalid synthetic-json").unwrap(),
             "unknown" => std::fs::write(&path, r#"{"type":"synthetic_unknown"}"#).unwrap(),
             _ => {}
@@ -542,6 +716,14 @@ mod tests {
                 let Some(request) = read_isolated_request(&mut socket) else {
                     continue;
                 };
+                if mode == "redirect" && request.starts_with("POST /token ") {
+                    thread_captured.lock().unwrap().push(request);
+                    let response = format!(
+                        "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{address}/forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    socket.write_all(response.as_bytes()).unwrap();
+                    continue;
+                }
                 let (content_type, body) = if mode == "transport" {
                     if request.starts_with("POST /token ") {
                         token_requests += 1;
@@ -605,7 +787,25 @@ mod tests {
         ] {
             cmd.env_remove(name);
         }
-        cmd.env("NO_PROXY", "*");
+        cmd.env("CLEW_PROXY_MODE", "auto")
+            .env_remove("no_proxy")
+            .env("NO_PROXY", "*");
+        if matches!(mode, "proxy" | "proxy-invalid") {
+            cmd.env_remove("NO_PROXY")
+                .env("HTTP_PROXY", format!("http://{address}"));
+            if mode == "proxy-invalid" {
+                cmd.env("CLEW_PROXY_MODE", "invalid-fixture-mode");
+            }
+        }
+        if mode == "metadata" {
+            // Google's credential implementation, not a user proxy, owns
+            // GCE/AWS metadata traffic. A configured proxy must not receive it.
+            let unavailable = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let proxy = unavailable.local_addr().unwrap();
+            drop(unavailable);
+            cmd.env_remove("NO_PROXY")
+                .env("ALL_PROXY", format!("http://{proxy}"));
+        }
         if !matches!(mode, "known" | "metadata") {
             cmd.env("GOOGLE_APPLICATION_CREDENTIALS", &path);
         }
@@ -624,10 +824,28 @@ mod tests {
         );
         let requests = captured.lock().unwrap();
         match mode {
-            "known" | "explicit" => {
+            "known" | "explicit" | "proxy" => {
                 assert_eq!(requests.len(), 2, "{mode}");
+                if mode == "proxy" {
+                    assert!(
+                        requests.iter().all(|request| request
+                            .starts_with("POST http://adc.fixture.invalid/token?path=host-route "))
+                    );
+                }
                 assert!(requests[0].contains("synthetic-original-refresh"));
                 assert!(requests[1].contains("synthetic-new-refresh"));
+            }
+            "proxy-invalid" => assert!(
+                requests.is_empty(),
+                "invalid host configuration must not send ADC tokens"
+            ),
+            "redirect" => {
+                assert_eq!(
+                    requests.len(),
+                    1,
+                    "ADC refresh token must not be redirected or replayed"
+                );
+                assert!(requests[0].starts_with("POST /token "));
             }
             "metadata" => {
                 assert!(requests.iter().any(|r| r.starts_with(
@@ -782,11 +1000,14 @@ mod tests {
         assert!(auth.0.sampling_cell().is_none());
         assert_eq!(
             auth.can_reopen_captured_identity(),
-            matches!(mode.as_str(), "known" | "explicit"),
+            matches!(
+                mode.as_str(),
+                "known" | "explicit" | "proxy" | "proxy-invalid" | "redirect"
+            ),
             "do not reuse non-captured identity for an auxiliary request"
         );
         match mode.as_str() {
-            "known" | "explicit" => {
+            "known" | "explicit" | "proxy" => {
                 let mut replacement: Value =
                     serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
                 replacement["refresh_token"] = Value::String("synthetic-new-refresh".into());
@@ -800,6 +1021,27 @@ mod tests {
                 assert_eq!(headers, auth.clone().request_headers().await.unwrap());
                 let next_headers = next.request_headers().await.unwrap();
                 assert_eq!(next_headers["authorization"], "Bearer synthetic-new-token");
+            }
+            "proxy-invalid" => {
+                let got = auth.request_headers().await.unwrap_err();
+                assert_eq!(
+                    got,
+                    VertexAdcError::HostTransport {
+                        kind: ModelTransportKind::ProxyConfiguration,
+                        transient: false,
+                    }
+                );
+                let model = got.into_model_error();
+                assert!(!model.is_retryable());
+                assert_eq!(
+                    model.facts(),
+                    Some(ModelFailureFacts::Transport(
+                        ModelTransportKind::ProxyConfiguration
+                    ))
+                );
+            }
+            "redirect" => {
+                assert!(auth.request_headers().await.is_err());
             }
             "missing" | "malformed" | "unknown" => {
                 let expected = match mode.as_str() {

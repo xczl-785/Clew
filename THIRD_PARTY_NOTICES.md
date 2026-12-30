@@ -26,10 +26,13 @@ terms and availability are separate from these library licenses.
 ## Google Cloud Application Default Credentials
 
 Vertex AI authentication uses the official Apache-2.0 `google-cloud-auth`
-1.19.0 via Cargo. The new dependency closure's original license texts and
+1.19.0, vendored from the exact published package with a local HTTP transport
+injection patch and 1.20.0 redirect/metadata backports. See
+[upstream provenance and modified files](third_party/google-cloud-auth/UPSTREAM.md).
+The dependency closure's original license texts and
 attribution are in [LICENSES](licenses/google-cloud-auth/LICENSES.txt);
 the pinned package checksums and license sources are in
-[SOURCES](licenses/google-cloud-auth/SOURCES.json). CBA owns its Gemini
+[SOURCES](licenses/google-cloud-auth/SOURCES.json). Clew owns its Gemini
 request, replay and credential lifetime; it does not embed the Google Cloud
 CLI or the Vertex AI client library.
 

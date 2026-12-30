@@ -8,12 +8,15 @@ publish = false
 [workspace]
 members = ["crates/responses-protocol", "crates/restricted-execution-mxc", "crates/coding-patch", "crates/restricted-execution-seatbelt"]
 default-members = ["."]
+exclude = ["third_party/google-cloud-auth"]
 resolver = "3"
 
 # Windows bracketed paste transport (upstream PR #1030); pin until released upstream.
 # Keep ratatui and this application on the same crossterm event/backend types.
 [patch.crates-io]
 crossterm = { git = "https://github.com/eitsupi/crossterm", rev = "94ed7154e35d24a2f643c61760e1eb05b8ca9e63" }
+# Pinned official ADC source; only HTTP transport injection and upstream redirect/metadata backports.
+google-cloud-auth = { path = "third_party/google-cloud-auth" }
 
 [dependencies]
 ipnet = "2"

@@ -77,7 +77,13 @@
       "sourcePath": "src/auth",
       "upstreamLicenseFile": "LICENSE",
       "licenseSha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-      "upstreamLicenseURL": "https://raw.githubusercontent.com/googleapis/google-cloud-rust/e24ad834c5625ad15769f16f47c2f8a148848366/LICENSE"
+      "upstreamLicenseURL": "https://raw.githubusercontent.com/googleapis/google-cloud-rust/e24ad834c5625ad15769f16f47c2f8a148848366/LICENSE",
+      "vendoredPath": "third_party/google-cloud-auth",
+      "localModifications": "Per-credential HTTP transport injection for standard ADC access-token requests; 1.20.0 auth no-redirect, metadata-direct and 3xx error handling backports.",
+      "backportSourceCommit": "1b8920d5a65557416e80ffb7778dfa94185c6857",
+      "backportRegistry": "https://crates.io/crates/google-cloud-auth/1.20.0",
+      "backportRegistryChecksum": "1ef43ddb4282a429a9fc5b7da70f24448325577cc3e4c69a1e629c656178d9ea",
+      "modificationRecord": "third_party/google-cloud-auth/UPSTREAM.md"
     },
     {
       "crate": "google-cloud-gax",

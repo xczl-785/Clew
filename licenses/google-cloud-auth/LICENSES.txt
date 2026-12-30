@@ -1,5 +1,6 @@
 === Google Cloud Rust authentication dependencies (Apache-2.0; upstream LICENSE) ===
 google-cloud-auth 1.19.0: Copyright 2024 Google LLC; Copyright 2025 Google LLC; Copyright 2026 Google LLC
+Clew modifications (2026-12-30): credential-owned HTTP transport injection; selected 1.20.0 redirect/metadata and 3xx backports (Copyright 2026 Google LLC). Upstream source: googleapis/google-cloud-rust e24ad834c5625ad15769f16f47c2f8a148848366 and 1b8920d5a65557416e80ffb7778dfa94185c6857. See SOURCES.json and the source distribution for details.
 google-cloud-gax 1.15.0: Copyright 2024 Google LLC; Copyright 2025 Google LLC; Copyright 2026 Google LLC
 google-cloud-rpc 1.6.0: Copyright 2024 Google LLC
 google-cloud-wkt 1.11.0: Copyright 2024 Google LLC; Copyright 2025 Google LLC

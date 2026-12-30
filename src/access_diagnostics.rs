@@ -185,6 +185,7 @@ pub(crate) fn failure_message(
             VertexAdcError::InvalidHeaders | VertexAdcError::LeaseUnavailable => {
                 messages::diagnostics_invalid_response()
             }
+            VertexAdcError::HostTransport { .. } => messages::diagnostics_transport(),
         },
         Some(ModelFailureFacts::Gemini { status, reason }) => {
             use GeminiFailureReason::*;

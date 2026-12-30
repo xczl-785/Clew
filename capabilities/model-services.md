@@ -222,7 +222,7 @@ auto压缩阈值按`(窗口 - 输出预留) × 80%`重算；manual阈值保留�
 - 本机loopback服务请求不被系统云代理转发；云服务保留正常代理环境行为。
 - 连接与读取空闲超时由适配层执行，请求总期限、重试和取消仍由Agent执行。终止等待不等于服务或底层工具立即停止。
 
-模型推理、目录、认证和连接测试通过 `http_client_builder` / `HttpClient` 统一宿主出站路径（Vertex ADC 官方SDK内部凭据链例外见契约），与 MCP 和插件共享[宿主出站网络契约](../docs/contracts/HOST_NETWORK_CONTRACT.md)。环境变量优先级、系统读取、自动代理与 direct 见该契约。按目标 loopback 直连，而非因初始服务地址把整客户端固定为直连。
+模型推理、目录、认证和连接测试通过 `http_client_builder` / `HttpClient` 统一宿主出站路径（含 Vertex ADC 官方 SDK 的非 metadata HTTP 请求，metadata 保持官方直连），与 MCP 和插件共享[宿主出站网络契约](../docs/contracts/HOST_NETWORK_CONTRACT.md)。环境变量优先级、系统读取、自动代理与 direct 见该契约。按目标 loopback 直连，而非因初始服务地址把整客户端固定为直连。
 
 ### MS-010: 接入操作的安全错误提示
 
@@ -252,7 +252,7 @@ Anthropic API SDK 是上述兼容 SDK 规则的明确例外：固定官方 API�
 ### Google Gemini 接入
 
 - `gemini_developer` 是独立固定接入，使用官方 Gemini Developer API 与原生 `gemini_generate_content`，不通过 Custom 或其他 SDK 地址发送 Key。Key 使用既有受保护凭据或明确的环境来源；不把地址和协议留给表单覆盖。
-- `google_vertex` 使用同一个 `gemini_generate_content`，创建时选择 Google ADC 或 API Key，认证方式不在已存接入内切换。ADC 配置精确项目及位置，SDK 取标准 ADC；配置或模型选择不取令牌，开始采样才初始化，轮内固定身份，SDK 可续期，空闲不保活。ADC 项目路由与 quota header 分离，不在断开时删除操作系统 ADC 或撤销云账号。
+- `google_vertex` 使用同一个 `gemini_generate_content`，创建时选择 Google ADC 或 API Key，认证方式不在已存接入内切换。ADC 配置精确项目及位置，SDK 取标准 ADC；配置或模型选择不取令牌，开始采样才初始化，轮内固定身份，SDK 可续期，空闲不保活。SDK 的标准非 metadata HTTP 请求使用宿主实际 URL 路由；实例 metadata 保持官方专用直连、不跳转。ADC 项目路由与 quota header 分离，不在断开时删除操作系统 ADC 或撤销云账号。
 - Vertex API Key 是 Cloud Console 标准项目内绑定服务账号的授权 Key。模型走 Vertex 官方全球 publisher 路径并使用敏感 `x-goog-api-key` 请求头，不带 project/location、Bearer 或 Key 查询参数。Key 使用现有受保护凭据或配置内显式环境来源；从不退回 ADC、Gemini Developer 或另一个 Key。更换 Key 保留同一接入 ID，下一轮采用新身份，不复用旧签名。
 - Google 接入与其他固定 SDK 共用服务、目录与选型生命周期：保存接入后自动触发后台/异步目录刷新，打开模型管理/选择器时按 24h TTL 后台静默更新，并保留 TUI F5 与桌面「刷新模型」手动入口；打开输入栏下拉或选择模型不发远端请求。目录更新不会改默认或当前选择，也不会发一轮推理来验证每个模型。采用已接受的配置和缓存；同一接入下已有模型及其手填名称、设置与隐藏状态优先。
 - Gemini Developer 以现有 Key 分页查询官方 Models API，仅采用返回支持 GenerateContent 的候选。Vertex ADC 使用标准 OAuth 分页查询官方 Google publisher 目录（按所配置区域端点），接受线上返回的所有有效生成式 `gemini-*` 模型（跨页去重 `@<digits>` 版本别名，过滤 embedding/tts/live/image 等非对话模型，不再由内置静态列表截断）；它不是项目权限或完整 Model Garden 枚举。匹配指定项目、位置和本地 ADC 来源的结果才能接纳；不可从本地识别的标准链不沿用另一进程的目录资料。Vertex Key 与所有固定 SDK 的次级能力参考统一采用 `models.dev` v2（随包离线快照 + 24h `ETag` 无密钥后台静默刷新，`https://models.dev/experimental/v2.0/api.json?type=chat`，`gzip` 压缩，端点实报与显式否定始终优先于参考快照）。不读取、发送用户 Key 或检查项目权限。
