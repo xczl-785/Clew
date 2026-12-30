@@ -100,7 +100,7 @@ impl McpAuthVault {
         self.storage.clear(&device.key)
     }
 
-    pub(super) fn device_rejected(
+    pub(crate) fn device_rejected(
         &self,
         id: &str,
         endpoint: &str,

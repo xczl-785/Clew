@@ -340,7 +340,8 @@ fn builtin_details(
     if enabled {
         match plugin.auth {
             AuthKind::GoogleWorkspace => {
-                let current = next_receipt.filter(|b| vault.google_status(Some(b)).1.is_some());
+                let current = next_receipt
+                    .filter(|b| matches!(vault.google_status(Some(b)), Ok((_, Some(_)))));
                 if current.is_none_or(|b| {
                     (options.drive_enabled() && !b.drive) || (options.gmail_enabled() && !b.gmail)
                 }) {
@@ -374,7 +375,7 @@ fn builtin_details(
             AuthKind::GithubDevice | AuthKind::OptionalKey => {
                 let saved = owned_mcp(projected, plugin).and_then(|row| active_bearer(plugin, row));
                 if saved.is_some_and(|reference| {
-                    vault.bearer_rejected(plugin.server, plugin.endpoint, reference)
+                    vault.bearer_status(plugin, reference) != AuthorizationStatus::Authorized
                 }) || (plugin.auth == AuthKind::GithubDevice && saved.is_none())
                 {
                     prerequisites.push(Prerequisite::CredentialsRequired);

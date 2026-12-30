@@ -115,6 +115,14 @@ test("native Google settings expose only the exact callback and public connectio
   ])
     assert.throws(() => view(v));
   const f = setup();
+  f.update({
+    version: revision,
+    items: [{ ...guide, authorization: "unavailable" }],
+  });
+  await assert.rejects(
+    f.routes.pluginsOAuthStart(undefined, revision, guide.id, "attempt"),
+    /invalid_plugin_request/,
+  );
   f.update({ version: revision, items: [guide] });
   await assert.rejects(f.routes.pluginsCheck(undefined, revision, guide.id));
   await f.routes.pluginsOAuthStart(undefined, revision, guide.id, "attempt", {
@@ -351,6 +359,7 @@ test("GitHub device sign-in requires the configured built-in and returns only pu
   for (const change of [
     {},
     { githubDeviceLogin: true, enabled: false },
+    { githubDeviceLogin: true, authorization: "unavailable" },
     { githubDeviceLogin: true, mcp: item.mcp },
     { githubDeviceLogin: true, githubDeviceConnected: true },
   ]) {

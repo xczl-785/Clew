@@ -548,6 +548,7 @@ export function createPluginSettingsHandlers(deps: Options) {
         if (
           !item.mcp ||
           !item.enabled ||
+          item.authorization === "unavailable" ||
           (!githubLogin && !oauthLogin && !isGoogle)
         )
           throw invalid();

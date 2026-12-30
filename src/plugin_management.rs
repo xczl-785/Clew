@@ -49,6 +49,7 @@ pub(crate) enum Action {
     CredentialSave,
     CredentialClear,
     SetOptions,
+    #[serde(rename = "oauth_disconnect")]
     OAuthDisconnect,
 }
 
@@ -264,10 +265,14 @@ fn directory_hints(
                 return None;
             }
             let needs_sign_in = match plugin.auth {
-                AuthKind::GithubDevice => active_bearer(plugin, &row)
-                    .is_none_or(|reference| vault.bearer_rejected(plugin, reference)),
+                AuthKind::GithubDevice => active_bearer(plugin, &row).is_none_or(|reference| {
+                    vault.bearer_status(plugin, reference)
+                        == AuthorizationStatus::ReauthorizationRequired
+                }),
                 AuthKind::Oauth => oauth_requires_sign_in(plugin.server, &row, vault),
-                AuthKind::GoogleWorkspace => vault.google_status(google_binding(&row)).1.is_none(),
+                AuthKind::GoogleWorkspace => {
+                    matches!(vault.google_status(google_binding(&row)), Ok((_, None)))
+                }
                 AuthKind::OptionalKey => false,
             };
             if !needs_sign_in {
@@ -386,15 +391,23 @@ fn view(
         let valid=mcp.is_some_and(|row|valid_projection(doc,plugin,row)) && package_ready;
         let collision=doc.mcp.servers.get(plugin.server).is_some_and(|row|!owned(plugin,row));
         let check=checked.filter(|(id,_)|*id==plugin.id).map(|(_,check)|check);
-        let auth=if plugin.auth==AuthKind::Oauth && valid {
-            mcp.and_then(|mcp|OAuthBinding::for_server(plugin.server,mcp).ok().flatten())
-                .map(|binding|vault.status(&binding))
-        } else {None};
         let credential=mcp.and_then(|row|active_bearer(plugin,row));
         let has_bearer=credential.is_some();
-        let google=(plugin.auth==AuthKind::GoogleWorkspace).then(||vault.google_status(mcp.and_then(google_binding)));
-        let auth_expired=credential.is_some_and(|reference|vault.bearer_rejected(plugin, reference))
-            || matches!(check,Some(Check::AuthExpired)) || auth==Some(AuthorizationStatus::ReauthorizationRequired);
+        let bearer_status=credential.map(|reference|vault.bearer_status(plugin,reference));
+        let (google,auth)=match plugin.auth {
+            AuthKind::Oauth if valid => (None,mcp.and_then(|row|OAuthBinding::for_server(plugin.server,row).ok().flatten())
+                .map(|binding|vault.status(&binding))),
+            AuthKind::GoogleWorkspace => {
+                let setup=if installed.is_some() {vault.google_status(mcp.and_then(google_binding))} else {Ok((false,None))};
+                match setup {
+                    Ok(data)=>(Some(data),None),
+                    Err(_)=>(Some((false,None)),Some(AuthorizationStatus::Unavailable)),
+                }
+            }
+            AuthKind::GithubDevice => (None,bearer_status),
+            _ => (None,None),
+        };
+        let auth_expired=matches!(check,Some(Check::AuthExpired)) || auth.or(bearer_status)==Some(AuthorizationStatus::ReauthorizationRequired);
         let no_setup=match plugin.auth {
             AuthKind::GithubDevice=>!has_bearer,
             AuthKind::Oauth=>auth==Some(AuthorizationStatus::SignedOut),
@@ -407,12 +420,12 @@ fn view(
             else if !enabled {("disabled",None)}
             else if collision {("error",Some("plugin_mcp_owner_conflict"))}
             else if !package_ready {("error",Some("plugin_mcp_package_invalid"))}
+            else if auth==Some(AuthorizationStatus::Unavailable) {("error",Some(if McpAuthVault::supported() {"plugin_credential_unavailable"} else {"plugin_oauth_platform_unsupported"}))}
             else if let Some((_,email))=&google {
                 if email.is_some() && valid && mcp.is_some_and(|r| !r.enabled_tools.is_empty()) {("ready",None)}
                 else {("needs_setup",None)}
             }
             else if !valid {("error",Some(if mcp.is_none() {"plugin_mcp_owner_conflict"} else {"plugin_mcp_package_invalid"}))}
-            else if auth==Some(AuthorizationStatus::Unavailable) {("error",Some(if McpAuthVault::supported() {"plugin_credential_unavailable"} else {"plugin_oauth_platform_unsupported"}))}
             else if auth_expired {("auth_expired",Some("plugin_auth_expired"))}
             else if no_setup {("needs_setup",(plugin.auth==AuthKind::GithubDevice).then_some("plugin_credential_required"))}
             else {match check {
@@ -427,7 +440,7 @@ fn view(
             else if installed.is_none() {"not_installed"} else if !enabled {"disabled"}
             else if matches!(mcp_status,"connected"|"ready"|"needs_setup"|"auth_expired") {mcp_status}
             else {"enabled"};
-        let authorization=auth.map(|auth|if auth_expired {"expired"} else {match auth {
+        let authorization=auth.map(|auth|if auth_expired && auth!=AuthorizationStatus::Unavailable {"expired"} else {match auth {
             AuthorizationStatus::SignedOut=>"signedOut",AuthorizationStatus::Authorized=>"authorized",
             AuthorizationStatus::ReauthorizationRequired=>"expired",AuthorizationStatus::Unavailable=>"unavailable",
         }});
@@ -444,7 +457,7 @@ fn view(
                 || matches!(auth,Some(AuthorizationStatus::Authorized|AuthorizationStatus::ReauthorizationRequired)),
             "authorization":authorization,"cleanupPending":cleanup.is_some(),
             "githubDeviceLogin":plugin.id=="github" && McpAuthVault::supported() && github_device::client_id().is_some(),
-            "githubDeviceConnected":plugin.auth==AuthKind::GithubDevice && has_bearer,
+            "githubDeviceConnected":plugin.auth==AuthKind::GithubDevice && auth==Some(AuthorizationStatus::Authorized) && !auth_expired,
             "mcpStatus":mcp_status,"skillStatus":skill_status,
             "diagnostic":if cleanup.is_some() {Some("plugin_cleanup_pending")} else {diagnostic},
             "mcp":mcp_view,"google":guide,
@@ -536,8 +549,11 @@ fn remove_package(plugin: &Builtin, root: &LocalDataRoot) -> Result<(), &'static
     }
 }
 trait PluginCredentials {
-    fn google_status(&self, _b: Option<&clew::mcp::GoogleBinding>) -> (bool, Option<String>) {
-        (false, None)
+    fn google_status(
+        &self,
+        _b: Option<&clew::mcp::GoogleBinding>,
+    ) -> Result<(bool, Option<String>), &'static str> {
+        Ok((false, None))
     }
     fn clear_google(&self) -> Result<(), &'static str> {
         Ok(())
@@ -551,22 +567,25 @@ trait PluginCredentials {
     fn status(&self, _binding: &OAuthBinding) -> AuthorizationStatus {
         AuthorizationStatus::SignedOut
     }
-    fn bearer_rejected(&self, _plugin: &Builtin, _reference: &str) -> bool {
-        false
+    fn bearer_status(&self, _plugin: &Builtin, _reference: &str) -> AuthorizationStatus {
+        AuthorizationStatus::Authorized
     }
     fn purge_oauth(&self, _plugin: &Builtin) -> Result<(), &'static str> {
         Ok(())
     }
 }
 impl PluginCredentials for McpAuthVault {
-    fn google_status(&self, b: Option<&clew::mcp::GoogleBinding>) -> (bool, Option<String>) {
-        match self.google_account() {
-            Ok(Some(a)) => (
+    fn google_status(
+        &self,
+        b: Option<&clew::mcp::GoogleBinding>,
+    ) -> Result<(bool, Option<String>), &'static str> {
+        Ok(match self.google_account()? {
+            Some(a) => (
                 true,
                 a.grant.filter(|g| Some(&g.binding) == b).map(|g| g.email),
             ),
-            _ => (false, None),
-        }
+            None => (false, None),
+        })
     }
     fn clear_google(&self) -> Result<(), &'static str> {
         self.commit_google(None, || Ok(()))
@@ -590,8 +609,17 @@ impl PluginCredentials for McpAuthVault {
     fn status(&self, binding: &OAuthBinding) -> AuthorizationStatus {
         McpAuthVault::status(self, binding)
     }
-    fn bearer_rejected(&self, plugin: &Builtin, reference: &str) -> bool {
-        McpAuthVault::bearer_rejected(self, plugin.server, plugin.endpoint, reference)
+    fn bearer_status(&self, plugin: &Builtin, reference: &str) -> AuthorizationStatus {
+        let rejected = if plugin.auth == AuthKind::GithubDevice {
+            self.device_rejected(plugin.server, plugin.endpoint, reference)
+        } else {
+            Ok(self.bearer_rejected(plugin.server, plugin.endpoint, reference))
+        };
+        match rejected {
+            Ok(true) => AuthorizationStatus::ReauthorizationRequired,
+            Ok(false) => AuthorizationStatus::Authorized,
+            Err(_) => AuthorizationStatus::Unavailable,
+        }
     }
     fn purge_oauth(&self, plugin: &Builtin) -> Result<(), &'static str> {
         self.purge_retired_plugin_oauth(plugin.server)
@@ -995,9 +1023,9 @@ pub(crate) async fn check(
     let Some(row) = live.servers.get(plugin.server).filter(|r| owned(plugin, r)) else {
         return view(&base, root, None, &vault);
     };
-    if bearer(row)
-        .is_some_and(|reference| vault.bearer_rejected(plugin.server, plugin.endpoint, reference))
-    {
+    if bearer(row).is_some_and(|reference| {
+        vault.bearer_status(plugin, reference) != AuthorizationStatus::Authorized
+    }) {
         return view(&base, root, None, &vault);
     }
     if plugin.auth == AuthKind::Oauth
@@ -1184,8 +1212,26 @@ mod tests {
         count: Cell<usize>,
         failed_purge: Cell<bool>,
         oauth_status: Cell<Option<AuthorizationStatus>>,
+        unreadable: Cell<bool>,
     }
     impl PluginCredentials for Vault {
+        fn bearer_status(&self, _: &Builtin, _: &str) -> AuthorizationStatus {
+            if self.unreadable.get() {
+                AuthorizationStatus::Unavailable
+            } else {
+                AuthorizationStatus::Authorized
+            }
+        }
+        fn google_status(
+            &self,
+            _: Option<&clew::mcp::GoogleBinding>,
+        ) -> Result<(bool, Option<String>), &'static str> {
+            if self.unreadable.get() {
+                Err("plugin_credential_unavailable")
+            } else {
+                Ok((false, None))
+            }
+        }
         fn create_device(&self, grant: &github_device::Tokens) -> Result<String, &'static str> {
             let reference = "mcp-bearer-github-device-test".to_owned();
             self.records
@@ -1584,6 +1630,28 @@ mod tests {
         f.edit_plugin("github", Action::Disable, None, None)
             .unwrap();
         assert_eq!(f.finish_github(&f.version()), Err("invalid_plugin_edit"));
+    }
+
+    #[test]
+    fn unreadable_accounts_are_neither_connected_nor_signed_out() {
+        let f = Fixture::new();
+        for id in ["github", "google-workspace"] {
+            f.edit_plugin(id, Action::Install, None, None).unwrap();
+        }
+        f.finish_github(&f.version()).unwrap();
+        let base = load(&f.store, None).unwrap();
+        f.vault.unreadable.set(true);
+        let snapshot = view(&base, &f.root, None, &f.vault).unwrap();
+        for id in ["github", "google-workspace"] {
+            let plugin = item(&snapshot, id);
+            assert_eq!(plugin["authorization"], "unavailable");
+            assert_eq!(plugin["mcpStatus"], "error");
+            assert_eq!(plugin["githubDeviceConnected"], false);
+        }
+        f.vault.unreadable.set(false);
+        let recovered = view(&base, &f.root, None, &f.vault).unwrap();
+        assert_eq!(item(&recovered, "github")["githubDeviceConnected"], true);
+        assert_eq!(f.vault.records.borrow().len(), 1);
     }
 
     #[test]

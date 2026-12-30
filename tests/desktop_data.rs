@@ -3759,6 +3759,40 @@ fn plugin_preview_reports_the_observed_package_limit_without_truncation() {
 
 #[cfg(any(windows, target_os = "macos"))]
 #[test]
+fn builtin_oauth_disconnect_accepts_desktop_action_and_preserves_install() {
+    let c = Case::new();
+    for id in ["notion", "google-workspace"] {
+        let initial = c.call(json!({"op":"pluginsSettings"}), true);
+        let installed = c.call(
+            json!({"op":"pluginsWrite","version":initial["version"],
+            "pluginId":id,"action":"install"}),
+            true,
+        );
+        c.call(
+            json!({"op":"pluginsWrite","version":installed["version"],
+            "pluginId":id,"action":"oauth_disconnect"}),
+            true,
+        );
+        let saved = c.call(json!({"op":"pluginsSettings"}), true);
+        let row = saved["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["id"] == id)
+            .unwrap();
+        assert_eq!(row["installed"], true);
+        assert_eq!(row["enabled"], true);
+        assert_eq!(row["status"], "needs_setup");
+        if id == "notion" {
+            assert_eq!(row["authorization"], "signedOut");
+        } else {
+            assert!(row["google"]["email"].is_null());
+        }
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
 fn google_workspace_private_login_rejects_invalid_client_without_saving_secrets() {
     let c = Case::new();
     let initial = c.call(json!({"op":"pluginsSettings"}), true);

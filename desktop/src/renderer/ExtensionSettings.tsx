@@ -636,7 +636,10 @@ function PluginDetails({
       )}
 
       {guided && optionsSection}
-      {guided && plugin.installed && plugin.enabled && (
+      {guided && plugin.installed && plugin.enabled && oauthUnavailable && (
+        <p className="cba-settings-footnote">{st(authTitle)}</p>
+      )}
+      {guided && plugin.installed && plugin.enabled && !oauthUnavailable && (
         <>
           <GoogleWorkspaceSetup
             plugin={plugin}
@@ -686,7 +689,7 @@ function PluginDetails({
                 </Button>
               ) : (
                 <>
-                  {githubLogin && (!githubConnected || expired) && (
+                  {githubLogin && !oauthUnavailable && (!githubConnected || expired) && (
                     <Button
                       variant="primary"
                       className="cba-settings-primary justify-self-start aria-busy:cursor-progress"
@@ -694,10 +697,10 @@ function PluginDetails({
                       disabled={!plugin.enabled || pending || editingKey}
                       onClick={() => authorize()}
                     >
-                      {st(githubConnected ? "重新连接" : "登录 GitHub")}
+                      {st(expired ? "重新连接" : "登录 GitHub")}
                     </Button>
                   )}
-                  {githubConnected && (
+                  {plugin.hasCredential && !oauthUnavailable && (
                     <Button
                       type="button"
                       variant="secondary"
@@ -1680,9 +1683,7 @@ export function ExtensionSettings({
       if (
         item.id === "github"
           ? actual?.githubDeviceConnected
-          : actual?.google?.email ||
-            actual?.authorization === "authorized" ||
-            actual?.hasCredential
+          : actual?.google?.email || actual?.authorization === "authorized"
       )
         feedback("success", st("已完成授权。"));
       else feedback("failure", st("未能完成授权，请重试。"));
