@@ -139,7 +139,7 @@ OAuth 和 GitHub 设备登录遇到 401 时，仅使实际发送的访问令牌�
 
 模型适配器依据[World State](world-state.md#行为规则)已发布目录与当前路由选择原生增量、固定入口或重建顶层工具。保持历史顺序，不用拼接文字模拟未声明的 Schema。SIWC 和官方 OpenAI Responses 的 `gpt-6.1-sol`、`gpt-6.2-sol`、`gpt-6.2-astra` 可追加声明。由 `additional_tools` 引入的定义可以同名更新。旧顶层声明若变化，当前窗口撤回其执行资格，新定义在新窗口生效。普通 OpenAI API 的 `gpt-6.1-sol` 实测接受了对原顶层工具的追加请求，但调用仍用了旧参数形状。
 
-Custom Chat Completions 的新模型窗口使用固定 `call_mcp_tool` 声明，各会话经 World State 追加 MCP 目录更新。调用按当前目录复核，审批展示实际 MCP 目标和参数，结果归原模型 Call。未走按需发现时，缺少追加能力或固定入口的旧窗口需等新模型窗口才能看到新增或更新的声明。执行层拒绝未声明、撤回和与当前定义不符的调用。GUI 和 TUI 的状态指运行时目录。 [当前状态](../docs/STATUS.md)
+Custom Chat Completions 的新模型窗口使用固定 `call_mcp_tool` 声明，各会话经 World State 追加 MCP 目录更新。调用按当前目录复核，审批展示实际 MCP 目标和参数，结果归原模型 Call。未走按需发现时，缺少追加能力或固定入口的旧窗口需等新模型窗口才能看到新增或更新的声明。执行层拒绝未声明、撤回和与当前定义不符的调用。GUI 和 TUI 的状态指运行时目录。
 
 ### MCP-010: 大目录的宿主搜索
 
@@ -149,7 +149,7 @@ Custom Chat Completions 的新模型窗口使用固定 `call_mcp_tool` 声明，
 
 服务目录公开当前启用范围、状态及可选的受信任有界单行服务简介（来自可信配置或内置/外部插件元数据，不采纳远端服务器未受信任提示词、URL 或凭据）；全部工具停用后从当前目录撤回，不重复发送未变服务；World State 渲染受总字节预算约束，超出时优先保留全部服务名与状态并按需省略简介。GitHub 的 `get_me` 在有效工具集下独立于 Issues 分类；未连接或服务器未实际提供时按实况报告，不推定当前账号身份。传统基于顶层声明的 Messages 路由在追加定义时可按既有规则回退历史文本表示，保持 Call→Output 事实，不承诺签名状态或供应商缓存命中不变。
 
-**Evidence**: `src/tools/mcp_search.rs`、`src/mcp/directory.rs`、`tests/mcp_tool_search_app_server.rs`、各协议合成回环和 World State 差量测试。真实供应商和 Windows 原生未验。
+**Evidence**: `src/tools/mcp_search.rs`、`src/mcp/directory.rs`、`tests/mcp_tool_search_app_server.rs`、各协议合成回环和 World State 差量测试。这些测试覆盖本地回环与协议投影，不能据此推断真实供应商或 Windows 原生表现。
 
 ## Google Workspace
 

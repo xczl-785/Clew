@@ -1,6 +1,6 @@
 # Skills 本地包、目录同步与上下文事实
 
-使用 `$` 精确选择本地方法，或让模型通过 `read_skill` 读取允许隐式调用的包。技能目录、成功读取的正文、压缩后保留的使用线索是三种不同的事实。实机和用户验收见[当前状态](../docs/STATUS.md)，范围取舍见[历史功能比较](../docs/archive/skills/skills-scope-comparison.md)和[延期事项](../docs/DEFERRED.md)。
+使用 `$` 精确选择本地方法，或让模型通过 `read_skill` 读取允许隐式调用的包。技能目录、成功读取的正文、压缩后保留的使用线索是三种不同的事实。范围取舍见[历史功能比较](../docs/archive/skills/skills-scope-comparison.md)和[延期事项](../docs/DEFERRED.md)。
 
 ## 行为规则
 
@@ -140,7 +140,7 @@ Desktop 的目录重读只更新展示。「刷新当前会话技能」在空闲
 
 ## 证据入口与限制
 
-以下为回归入口，具体执行和验收状态见[当前状态](../docs/STATUS.md)。
+以下列出可复跑的检查及其覆盖范围。
 
 - `src/skills/system.rs`：干净home发现、按需正文、同名/按路径禁用、重复启动不写、版本/缺失恢复、并发初始化、无权限/外部占用隔离与链接拒绝测试。
 - `tests/system_skills.rs`：实际Agent工具调用前只有元数据，`read_skill`后正文成为工具事实，`read_skill_resource`后参考文档才成为工具事实；显式`$clew-docs`按原链路加载；JSONL恢复不伪造第二次读取。`src/model_runtime.rs::system_skills_share_cli_tui_desktop_factory_and_survive_reopen_and_child_creation`覆盖共同Factory、恢复和子代理入口；`src/desktop_extensions.rs`覆盖GUI元数据投影与同名来源。

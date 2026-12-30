@@ -80,4 +80,4 @@
 
 外部包的客户端依赖安装、安装期钩子、托管商城及静默安装或覆盖均未开放。出现具体分发需求并明确来源信任、执行权限与更新确认边界后，再逐项讨论是否启动。
 
-当前安装与更新能力见[本机插件](../capabilities/local-plugins.md)，工具发现见[大目录的宿主搜索](../capabilities/mcp-client.md#mcp-010-大目录的宿主搜索)，真实账号和平台复验归[当前状态](STATUS.md#待实机复验)。
+当前安装与更新能力见[本机插件](../capabilities/local-plugins.md)，工具发现见[大目录的宿主搜索](../capabilities/mcp-client.md#mcp-010-大目录的宿主搜索)。
