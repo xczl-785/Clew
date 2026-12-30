@@ -1,6 +1,6 @@
 # Chat Completions 是否仍需支持：实施前求证
 
-本文回答用户在其他Agent中没有感知Chat/Responses选择，是否说明CBA可以移除Chat，以及接入方式应如何简化。本轮仅调查和提出建议，未修改协议代码、未访问凭据、未调用真实模型。用户随后已确认官方接入自动确定协议、Custom保留显式两格式；后续执行顺序见[渐进计划](../plans/model-provider-expansion-plan.md)。当前动作归[STATUS](../../STATUS.md)，现行规则归[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)和[模型协议契约](../../contracts/MODEL_PROTOCOL_CONTRACT.md)。
+本文回答用户在其他Agent中没有感知Chat/Responses选择，是否说明CBA可以移除Chat，以及接入方式应如何简化。本轮仅调查和提出建议，未修改协议代码、未访问凭据、未调用真实模型。用户随后已确认官方接入自动确定协议、Custom保留显式两格式；后续执行顺序见[渐进计划](../plans/model-provider-expansion-plan.md)。当前动作归[STATUS](../../STATUS.md)，现行规则归[模型服务规则](../../../capabilities/model-services.md#行为规则)和[模型协议规则](../../../capabilities/model-protocols.md#行为规则)。
 
 调查日期：2026-11-09。Codex为本机`D:\Program\codex`提交`013972416711fafcc05fee618d42d22d1a4e3c7c`；OpenCode为官方仓库dev提交`30c90b7a19e099a46ca654497928d5be2eaac9c6`（提交日期2026-11-09）。未编译或运行参考仓库。OpenCode本机目录不存在，使用固定提交原始源码和当日官方文档；不把搜索索引中的旧版页面当作当前源码。
 

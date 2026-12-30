@@ -1,6 +1,6 @@
 # 未决调研与评估
 
-这里保留仍可影响后续判断的调查输入，不是功能排期。当前行为归[契约](../contracts/BEHAVIOR_CONTRACT.md)和[能力](../../capabilities/README.md)，延期与重开条件归 [DEFERRED](../DEFERRED.md)；已落地方案和旧对照包在 [archive](../archive/README.md)。
+这里保留仍可影响后续判断的调查输入，不是功能排期。当前行为归[各项能力](../../capabilities/README.md)和[共享契约](../contracts/BEHAVIOR_CONTRACT.md)，已确认排入的工作归[计划](../planned/README.md)，延期与重开条件归 [DEFERRED](../DEFERRED.md)；已落地方案和旧对照包在 [archive](../archive/README.md)。
 
 | 材料 | 保留用途与阅读边界 |
 | --- | --- |

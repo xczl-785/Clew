@@ -110,7 +110,7 @@ Install and enable Google Workspace under Extensions & Plugins. Select Gmail, Dr
 
 An existing CLI installation and its tokens are left untouched. Users upgrading from the CLI need a one-time Web authorization. Credentials use Windows protected storage or macOS Keychain. The ten-minute replacement flow keeps the existing connection until the same account, selected services, requested permissions and new refresh token are verified. Disconnect before switching accounts. Disconnecting removes local access only. Clearing the client also removes its stored secret.
 
-Desktop and TUI use the same runtime and Ask / Auto / Full Access approvals. Sending and replying are irreversible. Drafts are never sent automatically. The connector cannot change sharing permissions or delete files. Only a verified, project-readable, repository-relative regular file can be uploaded (up to 100 MiB, in 4 MiB chunks). Drive text reads are limited to 10 MiB. Google Sheets CSV export covers the first sheet. Text creation and mail composition accept up to 8 MiB of JSON arguments.
+Desktop and TUI use the same runtime and Ask / Auto / Full Access approvals. Sending and replying are irreversible. Drafts are never sent automatically. The connector cannot change sharing permissions or delete files. Only a verified, project-readable, repository-relative regular file can be uploaded (up to 100 MiB, in 4 MiB chunks). Drive text reads are limited to 10 MiB. Google Sheets CSV export covers the first sheet. The JSON argument limit is 8 MiB for `create_file`, `create_draft`, `send_message` and `reply`.
 
 Gmail attachments are read on demand using the exact message and attachment IDs from `get_thread`, including inline MIME file parts. The 25 MiB limit applies per attachment. PDF, DOCX, XLSX, CSV and UTF-8 text support outlines and section windows (12,000 UTF-16 units by default, 50,000 maximum). There is no OCR. The normal MCP output and paging budgets still apply.
 
@@ -323,8 +323,8 @@ authorization URLs/callbacks and tokens out of normal renderer access.
 Availability changes don't grant approval, bypass the underlying policy, or
 automatically retry a tool.
 
-See the [MCP contract](../docs/contracts/MCP_CONTRACT.md), the
-[Skills contract](../docs/contracts/SKILLS_CONTRACT.md), and
+See the [MCP contract](mcp-client.md#行为规则), the
+[Skills contract](skills-local-packages.md#行为规则), and
 [future plugin work](../docs/DEFERRED.md#插件体系后续阶段).
 
 

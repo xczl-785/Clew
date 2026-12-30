@@ -1,6 +1,6 @@
 # Model protocol architecture
 
-本文说明模型适配、流接受、历史状态与目标请求投影；行为约束见[模型协议契约](../contracts/MODEL_PROTOCOL_CONTRACT.md)。配置与运行实例装配见[接入架构](model-access.md)，整体责任见[架构总览](ARCHITECTURE.md)。
+本文说明模型适配、流接受、历史状态与目标请求投影；行为约束见[模型协议规则](../../capabilities/model-protocols.md#行为规则)。配置与运行实例装配见[接入架构](model-access.md)，整体责任见[架构总览](ARCHITECTURE.md)。
 
 ## Response stream and domain acceptance
 

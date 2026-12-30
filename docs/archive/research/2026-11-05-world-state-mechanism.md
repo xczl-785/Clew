@@ -1,6 +1,6 @@
 # World State 机制：问题边界与参考核对
 
-本文保留World State机制形成方案时的一手依据与比较，不作为现行能力说明。用户已接受整体方案并授权按[渐进计划](../plans/world-state-plan.md)实施；现行行为归[World State契约](../../contracts/WORLD_STATE_CONTRACT.md)，当前阶段只看[STATUS](../../STATUS.md)。推进顺序为通用机制先行、Skills随后；Skills监控、目录发现及S22-D后续接入不混入机制阶段。
+本文保留World State机制形成方案时的一手依据与比较，不作为现行能力说明。用户已接受整体方案并授权按[渐进计划](../plans/world-state-plan.md)实施；现行行为归[World State规则](../../../capabilities/world-state.md#行为规则)，当前阶段只看[STATUS](../../STATUS.md)。推进顺序为通用机制先行、Skills随后；Skills监控、目录发现及S22-D后续接入不混入机制阶段。
 
 ## 问题简述
 

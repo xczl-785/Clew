@@ -27,11 +27,17 @@
 | `RepositoryAccess::resolve` | 工具解析相对目标路径 | `src/repository/mod.rs` — `RepositoryAccess::resolve` | 解析符号链接后重新验证根内边界和真实目标的有效权限 |
 | `ToolRegistry::prepare` | Agent 执行模型提出的工具名称与参数 | `src/tools/mod.rs` — `ToolExecutor for ToolRegistry::prepare` | 四个已注册只读工具声明 Shared，并准备独立任务；调度规则见 agent-runtime 的 AR-009；直接调用 execute 仍可同步运行 |
 
-## Current Rules
+[路径与权限](#repository-safety-rules)覆盖四个工具。参数与分页见[工具说明](#repository-tools)，执行失败和 Call/Output 因果见[共享契约](../docs/contracts/BEHAVIOR_CONTRACT.md)。
+
+## 行为规则
+
+### Repository safety rules
+
+绑定根划定路径范围，宿主有效权限决定是否可读。两项检查同时适用。
 
 ### RR-001: One canonical repository boundary
 
-RepositoryRoot 在绑定时必须存在且为目录，并被规范化。不传 `cwd` 时仍使用该根；普通应用工具可以显式指定可读绝对目录，RepositoryAccess 解析成单次目录视图，不改变会话绑定或权限。
+- 创建 Repository Binding 时，RepositoryRoot 必须已存在且是目录；创建过程将其规范化为稳定的绝对根路径，否则 Session 不能开始仓库访问。
 
 **Evidence**:
 - implementation: `src/repository/mod.rs` — `RepositoryBinding::new`
@@ -39,7 +45,10 @@ RepositoryRoot 在绑定时必须存在且为目录，并被规范化。不传 `
 
 ### RR-002: Escape paths are rejected before reading
 
-绝对文件参数和包含 `..` 的路径被拒绝；已有符号链接解析后必须仍位于当次规范化目录内。根内链接允许，根外链接拒绝。
+- `cwd` 是唯一选择调用根的绝对目录字段；`path` 只接受相对路径。绝对 `path` 和包含父目录分量 `..` 的路径在目标访问前直接拒绝。
+- 输入路径相对于当次规范化目录解析；已有符号链接的实际目标仍须位于该目录内。不同调用不会共享上次的 `cwd`。
+- 最终目标仍在调用范围内的符号链接允许显式读取；链接指向范围外则返回 `PathEscapesRepository`，不读取目标内容。
+- 通过词法边界检查但目标不存在时返回稳定的 `NotFound`。
 
 **Evidence**:
 - implementation: `src/repository/mod.rs` — `RepositoryAccess::resolve`, `normalize_relative_path`
@@ -47,7 +56,11 @@ RepositoryRoot 在绑定时必须存在且为目录，并被规范化。不传 `
 
 ### RR-003: Effective permissions and file limits govern reads
 
-文件名不构成独立黑名单；权限层决定 read/deny，RepositoryAccess 对逻辑路径和真实目标执行检查。直接读取被拒绝的目标同样不会进入列举、查找和搜索结果；聚合跳过数量保留。无 deny 时元数据、环境文件和 key/pem 文件可读。二进制和超过 1 MiB 的文件被拒绝或在批量工具中跳过。
+- RepositoryAccess 在实际读取与枚举前，对逻辑绝对路径及符号链接解析后的真实目标执行同一有效权限的 read 判定；普通别名不得绕过目标的 deny，命中时返回稳定的 `AccessDenied`。RepositoryBinding 只拥有仓库身份与根内路径边界，不拥有会话授权。
+- 文件名本身不再构成独立拒读名单；没有 deny 时，`.git/`、`.svn/`、`.hg/`、`.env`、`.env.*`、`*.pem`、`*.key` 可被读取、列举和搜索。默认元数据只读是写保护，不是拒读。
+- deny 同时约束直接读取、列举、查找与搜索。枚举在返回条目、递归和分页之前过滤拒绝目标，保留聚合跳过计数；这不构成完全隐藏路径存在性的承诺，也不宣称命令沙箱的父目录枚举与工具输出完全相同。
+- 有效权限由会话工具上下文提供，与命令可用性分离；非 Windows 和禁用命令不跳过权限检查。纯库 `ToolRegistry::new` 使用明确的只读默认快照；调用方可通过 `with_permissions` 注入同仓库权限。应用新建/恢复重新计算，子 Agent 继承父方快照，History 中的绑定身份不携带授权。
+- 被拒绝的读取要返回可理解的错误类型，不泄露目标内容。
 
 **Evidence**:
 - implementation: `src/repository/mod.rs` — `RepositoryAccess::resolve`; `src/permissions.rs` — `EffectivePermissions::can_read`; `src/tools/mod.rs` — `ToolRegistry::read_file`, `ToolRegistry::search_text`, `ToolRegistry::list_files`
@@ -55,9 +68,33 @@ RepositoryRoot 在绑定时必须存在且为目录，并被规范化。不传 `
 
 ### RR-004: Tool outputs are deterministic and limited
 
-列表按路径排序且单层返回，搜索按路径和行号排序，读取保留原始行号；列表数量、搜索匹配、读取行数和包含元数据在内的最终序列化输出均有硬上限。
+#### Repository tools
 
-`find_files` 按路径字面子串及扩展名递归过滤，目录内排序、深度优先，不读取文件内容；跳过发现的符号链接、特殊条目和被拒绝路径。列表与发现通过 `offset` / `next_offset` 分页，偏移依据实际返回条目数，含字节截断。分页依赖仓库不变且过滤条件相同，不建立快照。发现工具在取得一页加一个匹配后停止，不保证全仓库扫描时间上限。
+应用中的四个工具都接受可选 `cwd`：一个可读取、已存在的本机绝对目录。省略时使用当前会话绑定根；显式无效、缺失、非目录或拒读时失败，不回落。调用内 `path` 和结果条目相对该目录，显式调用的结果另含规范化 `cwd`（元数据超出输出限额时可省略并标记截断）；分页须重复相同的 cwd、路径及过滤条件。只选本次工具目标，不切换项目、会话、指令来源、配置或权限，不从上次命令继承 cwd。独立只读库默认和审批审查器仍不能选择绑定根外的目录。
+
+##### `list_files`
+
+列出某个相对目录下的有限文件集合，不递归。`path` 缺省为 `.`；`limit` 缺省为 200，允许模型指定 `1..=500`，超出范围返回 `InvalidArguments` 而不是静默修正。结果包含目录、实际返回数、limit、`truncated` 和按路径稳定排序的条目，并同时受 32 KiB 总输出上限约束。`offset` 是权限过滤后的零起始偏移，缺省为 0；截断时通过 `next_offset` 继续读取，未截断时为 null。下一偏移按实际返回数计算，包含因字节上限裁剪的情况。偏移超过结果范围返回空页。
+
+##### `find_files`
+
+在 `path` 指定的相对目录内递归查找普通文件，不读取内容。`path` 缺省为 `.`；`query` 缺省为空，按仓库相对路径（使用 `/` 分隔）执行区分大小写的字面子串匹配，不是 glob 或正则；`extensions` 缺省为空，非空时再按扩展名过滤，规则与 `search_text` 一致。空条件用于列举指定范围内的文件。
+
+按每层目录路径排序、深度优先遍历，结果不是全局路径排序。遍历中遇到的符号链接与特殊条目跳过，拒绝目录不进入；显式起始目录由 RepositoryAccess 解析、复验并检查权限。`skipped_entries` 只计本次已访问范围内的跳过项，不代表全仓库总数。工具不应用 `.gitignore` 或默认构建目录过滤。
+
+`limit` 缺省为 200、范围为 `1..=500`；`offset` 缺省为 0，表示符合过滤条件的文件偏移。返回文件路径、实际数量、`truncated` 和 `next_offset`，最终 JSON 最多 32 KiB；路径按整项裁剪。达到一页数量后再发现一个匹配即可停止遍历，不为获取总数扫描余下仓库。该边界不限制无匹配扫描或单目录枚举的工作量。
+
+两个发现工具的分页均无服务端快照：继续时保持相同目录及过滤条件，仓库不变时保证按顺序续读；仓库变化可能导致遗漏或重复，应从头查询。分页会重新枚举，深偏移不保证常数时间。截断后模型可缩小查询范围，也可用 `next_offset` 继续。
+
+##### `search_text`
+
+`path`指定相对目录，缺省为`.`；不支持单文件路径，传入文件返回`NotADirectory`。检查单文件使用`read_file`，目录搜索可通过`extensions`缩小范围。
+
+在可选相对范围和扩展名过滤内递归执行区分大小写的字面文本搜索，返回按路径和行号稳定排序的相对路径、行号和短文本。最多返回 50 个匹配，每行文本最多 300 个字符，包含查询和范围等元数据在内的最终序列化输出最多 32 KiB；匹配或元数据因上限被裁剪时返回成功并标记 `truncated`。搜索不跟随目录符号链接；二进制、超过 1 MiB 和被拒绝文件被跳过并计数。
+
+##### `read_file`
+
+读取一个相对文件路径的 1-based 闭区间，保留原始行号。`start_line` 和 `end_line` 必须显式提供且顺序合法；单次最多返回 200 行和 32 KiB，受上限截断时返回成功并标记 `truncated`。起始行超过文件末尾返回 `LineRangeOutOfBounds`；二进制、超过 1 MiB 或被拒绝文件分别返回稳定失败。
 
 **Evidence**:
 - implementation: `src/tools/mod.rs` — `ToolRegistry::list_files`, `ToolRegistry::search_text`, `ToolRegistry::read_file`, `serialize_bounded`
@@ -65,7 +102,7 @@ RepositoryRoot 在绑定时必须存在且为目录，并被规范化。不传 `
 
 ### RR-005: Tool errors remain model-visible data
 
-未知工具、参数错误、路径拒绝、文件类型和大小问题被转换为稳定错误 envelope，由 Agent 作为失败 Output 记录，而不是触发未定义文件操作。
+四个工具使用统一的稳定错误分类：`InvalidArguments`、`NotFound`、`NotAFile`、`NotADirectory`、`PathEscapesRepository`、`AccessDenied`、`BinaryFile`、`FileTooLarge`、`LineRangeOutOfBounds`、`Io` 和 `UnknownTool`。工具失败是可恢复 Output，不直接终止 Turn。
 
 **Evidence**:
 - implementation: `src/tools/mod.rs` — `ToolExecutor for ToolRegistry::prepare`, `failure`, `repository_failure`
@@ -73,11 +110,10 @@ RepositoryRoot 在绑定时必须存在且为目录，并被规范化。不传 `
 
 ### RR-006: The path boundary does not claim adversarial TOCTOU protection
 
-当前实现先规范化并复验路径，再通过普通文件系统 API 打开目标；它不保证抵抗另一个进程在复验与打开之间恶意替换路径组件。该限制不能被解释为目标仓库可主动配合攻击时仍然安全。
+当前的路径安全保证假定另一个进程不会在“最终路径复验”和“实际打开”之间对抗性地替换路径组件。普通的仓库内容变化仍需正常处理，但针对恶意并发符号链接替换的 TOCTOU 防护不在保证范围内；若未来把目标仓库视为能主动配合攻击的主体，文件访问必须升级为基于受控目录句柄或 capability 的实现后，才能扩大该安全声明。
 
 **Evidence**:
 - implementation: `src/repository/mod.rs` — `RepositoryAccess::resolve`, `RepositoryAccess::read_text`
-- contract: `docs/contracts/REPOSITORY_CONTRACT.md` — `Repository safety rules`
 
 ## Impact Surface
 

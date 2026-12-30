@@ -1,6 +1,6 @@
 # 官方接入与 Responses 渐进实施计划
 
-本文定义本专题的建议行为、职责映射、实施顺序和验收切片；当前进度及是否进入实现只看[STATUS](../../STATUS.md)。现行行为仍归[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)和[协议契约](../../contracts/MODEL_PROTOCOL_CONTRACT.md)，不因计划存在宣称已实现。方案依据见[完整接入评估](../research/2026-11-09-sdk-integration-assessment.md)、[协议求证](../research/2026-11-09-model-protocol-evidence.md)与[厂商扩展建议](../research/2026-11-09-provider-expansion-proposal.md)。
+本文定义本专题的建议行为、职责映射、实施顺序和验收切片；当前进度及是否进入实现只看[STATUS](../../STATUS.md)。现行行为仍归[模型服务规则](../../../capabilities/model-services.md#行为规则)和[协议规则](../../../capabilities/model-protocols.md#行为规则)，不因计划存在宣称已实现。方案依据见[完整接入评估](../research/2026-11-09-sdk-integration-assessment.md)、[协议求证](../research/2026-11-09-model-protocol-evidence.md)与[厂商扩展建议](../research/2026-11-09-provider-expansion-proposal.md)。
 
 ## 目标与范围
 

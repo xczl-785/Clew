@@ -39,7 +39,7 @@
 
 ## 文档收口及下个 thread
 
-当前行为由[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)、[仓库契约](../contracts/REPOSITORY_CONTRACT.md)拥有；结构见[架构总览](../architecture/ARCHITECTURE.md)，实际能力见[受限命令](../../capabilities/restricted-commands.md)，复测方法见[清单](../guides/permission-command-checklist.md)。原[提案](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-10-29-permission-execution-proposal.md)及[分阶段计划](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-10-29-permission-implementation-plan.md)只作历史追溯，不再成为开工指令。
+当前行为由[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)、[仓库规则](../../capabilities/bounded-repository-access.md#行为规则)拥有；结构见[架构总览](../architecture/ARCHITECTURE.md)，实际能力见[受限命令](../../capabilities/restricted-commands.md)，复测方法见[清单](../guides/permission-command-checklist.md)。原[提案](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-10-29-permission-execution-proposal.md)及[分阶段计划](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-10-29-permission-implementation-plan.md)只作历史追溯，不再成为开工指令。
 
 本次治理范围限定于009、相关粘贴收口及008交接入口，保留其他Deferred和Closed专题；没有重新审计全工程文档或修改运行代码。检查冷启动入口、历史材料与当前职责分离、被移动材料内容保留及相对链接，不新建并行状态来源。
 

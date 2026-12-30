@@ -12,7 +12,7 @@
 - **核心控制面自持**：Thread / Session / Turn / Step 主循环、History 事实、Call/Output 因果闭环、权限审批、命令沙箱、取消/重试与持久恢复全部由本地 Rust Harness 拥有并经确定性测试验证；不引入黑盒高层 Agent 编排框架替代控制面。
 - **双端同源**：Desktop 与 TUI 均只承担展示与交互，不成为第二套状态所有者；不同会话可并行，同一 Thread 保持单写者。
 - **开放多厂商模型接入**：支持 OpenAI Responses、Chat Completions（含主流推理方言）、Google Gemini / Vertex AI 原生 GenerateContent、ChatGPT SIWC、OpenCode Go 及自定义服务；能力元数据与协议级 Lowering 分层，跨协议历史投影保持真实、不伪造签名或推理状态。
-- **权限与安全边界**：仓库读取工具保持只读；编辑与命令执行遵守[权限执行契约](contracts/PERMISSION_EXECUTION_CONTRACT.md)与[编辑契约](contracts/EDITING_CONTRACT.md)，禁止绕过准入或静默扩权；显式 Full Access 仍受统一监督、取消与回收。
+- **权限与安全边界**：仓库读取工具保持只读；编辑与命令执行遵守[权限执行契约](contracts/PERMISSION_EXECUTION_CONTRACT.md)与[编辑规则](../capabilities/coding-edits.md#行为规则)，禁止绕过准入或静默扩权；显式 Full Access 仍受统一监督、取消与回收。
 - **双轨验证**：核心行为先由离线确定性测试（模型替身 / 回环 wire / 夹具）证明，再结合真实模型与本机实机体验收敛；如实区分已验证、未验证与未完成事项。
 - **外部参考边界**：可参考 Codex、OpenCode 等优秀实现的设计边界，但本工程保持完全独立（不作为他人 workspace 成员、submodule 或源码依赖）；确需复用第三方代码或资产时严格核对许可证、NOTICE 与来源标注。
 

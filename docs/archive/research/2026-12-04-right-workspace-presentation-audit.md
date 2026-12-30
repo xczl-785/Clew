@@ -1,6 +1,6 @@
 # CBA 右侧工作区展示：实现偏差与约束复审
 
-**性质：审计与待裁决建议，不是新契约。** 基线 `5c7533b2b0b2a6a63c916e0a513f8a7b759af58f`，Electron `45.5.0`。本次未改产品，不把实验或现有实现反推成产品限制。现行要求看 [Desktop Contract §11–15](../../contracts/DESKTOP_CONTRACT.md)；公网及操作权限的完整专项仍见[原 Deferred](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/DEFERRED.md#审视审视限制的边界)。
+**性质：审计与待裁决建议，不是新契约。** 基线 `5c7533b2b0b2a6a63c916e0a513f8a7b759af58f`，Electron `45.5.0`。本次未改产品，不把实验或现有实现反推成产品限制。现行要求看 [右侧工作区和审阅](../../../capabilities/desktop-local.md#右侧工作区和审阅)；公网及操作权限的完整专项仍见[原 Deferred](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/DEFERRED.md#审视审视限制的边界)。
 
 ## 会改变方向的结论
 

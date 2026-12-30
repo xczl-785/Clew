@@ -9,12 +9,12 @@
 - 已确认范围包含聊天待发送附件与发送后的截图、条数和 hover 摘要。右侧浮条发送结束批注并回到聊天，最终提交沿普通聊天发送。
 - 用户已用 Codex 参考方向替代先前自拟的 hover + 尾部 X 方案。Hover 可按实测融合，不默认保留尾部 X 或其他未经核实的规则。
 - 本机网页资源对照已完成只读调查，见[专项调查](local-page-loading.md)；实现尚未启动。
-- 用户已确认：聊天批注附件 hover 展开；附件铅笔返回网页原位编辑，与直接在网页编辑一致。状态转换和场景走查见[交互闭环草案](interaction-loop.md)，已体验通过的语义已转为[桌面批注契约](../../contracts/DESKTOP_CONTRACT.md#网页元素批注)，不再因早期草案措辞重复确认。
+- 用户已确认：聊天批注附件 hover 展开；附件铅笔返回网页原位编辑，与直接在网页编辑一致。状态转换和场景走查见[交互闭环草案](interaction-loop.md)，已体验通过的语义已转为[桌面批注规则](../../../capabilities/desktop-local.md#网页元素批注)，不再因早期草案措辞重复确认。
 - [原专项 H5](https://github.com/xczl-785/Clew/blob/191fdfa4428c0b732017e57f6cc6784b75ff6fd2/desktop/prototypes/browser-annotations/README.md)已退役，固定提交保留设计历史；体验当前界面或创建新需求实验，使用[预览基线与实验入口](../../../desktop/preview/README.md)，方法见[项目策略](../../guides/ui-prototyping-strategy.md)。资源加载继续暂缓，见[调查](local-page-loading.md)。
 - H5 反馈已确认：移除“按住查看原始页面”；聊天输入工具栏直接复用正式组件；保存批注后在左侧输入框实时显示紧凑条数入口，hover 按原图展开缩略图、摘要与编辑/删除。下文 Codex tooltip 仍仅作为原始证据，不代表此按钮要在 Clew 实施。
 - 发送后截图补充确认：`codex-sent-comment.png` 的条数入口上方有网页截图，只是部分被 hover 预览卡遮挡；H5 已补此图片位置及放大预览。发送后的紧凑呈现不能省略网页截图。
 
-当前已实现能力与权限边界仍见[桌面能力](../../../capabilities/desktop-local.md)与[桌面契约](../../contracts/DESKTOP_CONTRACT.md)。此处不覆盖它们。
+当前已实现能力与权限边界仍见[桌面能力](../../../capabilities/desktop-local.md)与[桌面规则](../../../capabilities/desktop-local.md#行为规则)。此处不覆盖它们。
 
 ## 原问题与 Clew 截图
 
@@ -70,7 +70,7 @@
 
 ## 暂拟交互模型与关键未知
 
-本节保留推演阶段的模型及当时未知项。Clew 后续选择已写入[契约](../../contracts/DESKTOP_CONTRACT.md#网页元素批注)，不因这里的“仍需确认”重新开需求；尚未证实的 Codex 行为继续按参考未知项处理。
+本节保留推演阶段的模型及当时未知项。Clew 后续选择已写入[规则](../../../capabilities/desktop-local.md#网页元素批注)，不因这里的“仍需确认”重新开需求；尚未证实的 Codex 行为继续按参考未知项处理。
 
 结合新截图，当前路径模型为：进入批注 → 选择页面元素 → 原位编辑 → 保存为编号标记 → 查看短气泡/再次编辑 → 从右侧浮条将批注转入聊天输入框附件 → 检查批注、可另写普通文字 → 点击聊天发送按钮提交。输入框附件阶段与已发送聊天均有紧凑条数入口，不能混作同一个状态。右侧转入动作的连续过程仍待用户操作描述确认。
 

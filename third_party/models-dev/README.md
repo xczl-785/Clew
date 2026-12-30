@@ -20,7 +20,7 @@ standalone model built without application evidence reads the same bundled
 snapshot for its existing exact OpenAI default. The library reads no config or
 catalog over the network to resolve that default. Role encoders still decide
 which user and tool image forms can be sent. See the
-[wire contract](../../docs/contracts/MODEL_PROTOCOL_CONTRACT.md#用户图片请求).
+[wire contract](../../capabilities/model-protocols.md#用户图片请求).
 
 Maintain a single bundled snapshot. On a reviewed update, check the upstream
 revision and license, preserve the provider/model and missing-versus-negative

@@ -1,6 +1,6 @@
 # Subagent 协作界面原渐进实施计划
 
-本计划U1–U5已实施，用户于2026-11-10明确确认该Deferred完成，现仅保留设计与实施依据，不再作为开工或待验收入口。验收与证据见[收口记录](2026-11-10-subagent-collaboration-ui-delivery.md#用户验收与收口)，现行行为见[界面契约](../contracts/INTERFACE_CONTRACT.md#read-only-collaboration-navigation)，当前动作只看[STATUS](../STATUS.md)。下文保留当时选定的范围、切片和验收设计。
+本计划U1–U5已实施，用户于2026-11-10明确确认该Deferred完成，现仅保留设计与实施依据，不再作为开工或待验收入口。验收与证据见[收口记录](2026-11-10-subagent-collaboration-ui-delivery.md#用户验收与收口)，现行行为见[界面契约](../../capabilities/tui-conversation.md#read-only-collaboration-navigation)，当前动作只看[STATUS](../STATUS.md)。下文保留当时选定的范围、切片和验收设计。
 
 ## 已确定目标
 

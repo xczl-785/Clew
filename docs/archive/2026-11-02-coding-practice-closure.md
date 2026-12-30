@@ -1,6 +1,6 @@
 # 008编码能力回顾与收口
 
-2026-11-02。用户在真实编码及差异体验后，确认关键机制理解一致，并明确要求“收口吧”。008已确认范围关闭；下一动作及Deferred只看[STATUS](../STATUS.md)，现行行为归[编辑契约](../contracts/EDITING_CONTRACT.md)，当前入口及回归定位归[编辑能力](../../capabilities/coding-edits.md)。
+2026-11-02。用户在真实编码及差异体验后，确认关键机制理解一致，并明确要求“收口吧”。008已确认范围关闭；下一动作及Deferred只看[STATUS](../STATUS.md)，现行行为归[编辑规则](../../capabilities/coding-edits.md#行为规则)，当前入口及回归定位归[编辑能力](../../capabilities/coding-edits.md)。
 
 ## 完成的能力和机制
 

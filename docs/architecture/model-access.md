@@ -1,6 +1,6 @@
 # Model access architecture
 
-本文说明应用层模型配置、认证、选择与目录资料的所有权；整体依赖见[架构总览](ARCHITECTURE.md)，行为约束见[模型接入契约](../contracts/MODEL_SERVICE_CONTRACT.md)。协议状态与请求投影见[模型协议架构](model-protocols.md)。
+本文说明应用层模型配置、认证、选择与目录资料的所有权；整体依赖见[架构总览](ARCHITECTURE.md)，行为约束见[模型接入规则](../../capabilities/model-services.md#行为规则)。协议状态与请求投影见[模型协议架构](model-protocols.md)。
 
 ## Configuration and credentials
 

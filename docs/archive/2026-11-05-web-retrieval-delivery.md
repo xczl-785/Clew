@@ -10,7 +10,7 @@
 
 网络deny在宿主MCP访问前拒绝，续读/find仅查当前缓存。响应在JSON/SSE解析前累计限制8MiB，每调用owned运行体、115秒操作及5秒有界关闭；取消迟到不安装，执行容量沿原Worker回收，不绕Exclusive。三语活动名称/参数摘要已接入。
 
-当前稳定语义归[网页契约](../contracts/WEB_RETRIEVAL_CONTRACT.md)，能力与测试入口见[能力页](../../capabilities/web-retrieval.md)。
+当前稳定语义归[网页规则](../../capabilities/web-retrieval.md#行为规则)，能力与测试入口见[能力页](../../capabilities/web-retrieval.md)。
 
 ## 验证
 

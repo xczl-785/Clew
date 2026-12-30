@@ -1,6 +1,6 @@
 # S22-D Skills同步交付记录（2026-11-05）
 
-本记录保存实施基线、固定验证及交付限制，不拥有当前阶段；状态只看[STATUS](../STATUS.md)，现行语义归[Skills契约](../contracts/SKILLS_CONTRACT.md)。原[调查](../archive/skills/2026-11-05-skills-sync.md)与[渐进计划](../archive/skills/skills-sync-plan.md)保留决策来源。本专题已由用户明确验收，收口证据如下。
+本记录保存实施基线、固定验证及交付限制，不拥有当前阶段；状态只看[STATUS](../STATUS.md)，现行语义归[Skills规则](../../capabilities/skills-local-packages.md#行为规则)。原[调查](../archive/skills/2026-11-05-skills-sync.md)与[渐进计划](../archive/skills/skills-sync-plan.md)保留决策来源。本专题已由用户明确验收，收口证据如下。
 
 ## 用户验收与收口
 

@@ -6,7 +6,7 @@
 
 用户已确定上述方向与先后顺序，并要求按工作节奏启动。本文件维护实施路径；当前阶段、启动范围及验证状态只看 [STATUS](../../STATUS.md)。通用节奏见 [WORKFLOW](https://github.com/xczl-785/Clew/blob/228b146a382f9a68cb3b2ac57eeac2266e95a046/WORKFLOW.md)：范围内连续推进，每两个切片集中轻量复核，必要验证随片进行。
 
-现行规则仍由 [Turn 控制](../../contracts/TURN_CONTROL_CONTRACT.md)、[持久恢复](../../contracts/PERSISTENCE_CONTRACT.md)、[协作](../../contracts/SUBAGENT_CONTRACT.md)、[架构](../../architecture/ARCHITECTURE.md)拥有。实施时随实际落地更新相应所有者，不提前把计划写成现行能力。
+现行规则仍由 [Turn 控制](../../contracts/TURN_CONTROL_CONTRACT.md)、[持久恢复](../../contracts/PERSISTENCE_CONTRACT.md)、[协作](../../../capabilities/subagents.md#行为规则)、[架构](../../architecture/ARCHITECTURE.md)拥有。实施时随实际落地更新相应所有者，不提前把计划写成现行能力。
 
 ## 参考事实与当前差距
 

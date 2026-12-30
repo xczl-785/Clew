@@ -30,7 +30,7 @@ JSONL的schema不因本次改变，日志读取与只读历史展示继续使用
 
 自动压缩遇到已记录但尚未采样的协作输入时，原文和来源必须保留在摘要之外，并一并参与容量及有效缩减检查。专用CollaborationCompactionCheckpoint保存摘要及保留尾部；恢复投影与运行态替换一致，不追加第二条消息事实。普通checkpoint与手动compact保持原规则，不补造模型已读证据。
 
-M4使用独立版本化`<子Thread ID>.lifecycle.json`保存模型身份与永久关闭意图；它属于协作元数据，不是对话事实，不与Agent争写JSONL。关系发现只读，不补写恢复事实。仅显式继续取得Thread独占锁后，沿用已有Interrupted与CallOutcomeUnknown修复规则，修复幂等且不重放旧执行。缺失或损坏的生命周期信息不能视为可继续执行；旧子日志仍可只读解析，但缺少关闭证据时拒绝继续。永久关闭先持久化，退出卸载不写关闭；精确语义见[Subagent契约](SUBAGENT_CONTRACT.md)。
+M4使用独立版本化`<子Thread ID>.lifecycle.json`保存模型身份与永久关闭意图；它属于协作元数据，不是对话事实，不与Agent争写JSONL。关系发现只读，不补写恢复事实。仅显式继续取得Thread独占锁后，沿用已有Interrupted与CallOutcomeUnknown修复规则，修复幂等且不重放旧执行。缺失或损坏的生命周期信息不能视为可继续执行；旧子日志仍可只读解析，但缺少关闭证据时拒绝继续。永久关闭先持久化，退出卸载不写关闭；精确语义见[Subagent规则](../../capabilities/subagents.md#行为规则)。
 
 ### 受管根会话归档与恢复
 
@@ -54,15 +54,15 @@ WorldState事件在当前活动Turn范围内保存一次已接纳更新，更新
 
 缩窗的轮前 checkpoint 以 `pre_sampling_downshift` 标识，按实际活跃普通轮的持久输入记录复原本轮原文、已有图片引用（若有）和已载入的 Skill 上下文，按既有协作身份复原待采样消息。使用同一缩窗检查点，不再另加图片检查点、重复人类输入或伪造采样；上一模型的摘要不携带历史或本轮图片字节，冷重开也不自动重发。候选需先通过目标模型的完整输入容量校验；落盘失败不安装候选、当前 Session 停写。旧二进制不理解新增 checkpoint 或阶段用量，不提供兼容层；当前版本继续读旧历史，不迁移或靠显示名猜模型。
 
-WorldStateCompactionCheckpoint在一条记录内保存摘要、Skills清单、待采样协作输入及完整宿主快照；恢复以full_update重建新上下文的宿主状态，包含skill_catalog分区。自动压缩的compactor可读取prepared候选，但最终Skills清单刷新/核对后才单次捕获current_world_state；replacement容量、checkpoint和运行态安装共同使用该快照。显式管理式compact及重复checkpoint保留最近已接纳状态，不读取现场来源。写入失败不安装replacement，沿用fail-stop；恢复继续验证全量旧事实。目录同步与旧使用事实的边界见[Skills契约](SKILLS_CONTRACT.md#两份清单与实际可见性)。
+WorldStateCompactionCheckpoint在一条记录内保存摘要、Skills清单、待采样协作输入及完整宿主快照；恢复以full_update重建新上下文的宿主状态，包含skill_catalog分区。自动压缩的compactor可读取prepared候选，但最终Skills清单刷新/核对后才单次捕获current_world_state；replacement容量、checkpoint和运行态安装共同使用该快照。显式管理式compact及重复checkpoint保留最近已接纳状态，不读取现场来源。写入失败不安装replacement，沿用fail-stop；恢复继续验证全量旧事实。目录同步与旧使用事实的边界见[Skills规则](../../capabilities/skills-local-packages.md#两份清单与实际可见性)。
 
-日志读取继续支持schema 1／2及已有checkpoint；缺少宿主上下文基线时，下一真实请求建立完整状态，不从旧描述推导当前权限。此日志兼容不包括为缺少权限旁路元数据的旧根Thread自动补齐或迁移。旧读取器遇到world_state、world_state_compaction_checkpoint等未知事件必须明确拒绝。类型化项目规则版本只存身份，不持久化源正文或渲染后的规则项；冷恢复受读取授权与范围验证影响。同步与身份规则唯一见[World State契约](WORLD_STATE_CONTRACT.md)。
+日志读取继续支持schema 1／2及已有checkpoint；缺少宿主上下文基线时，下一真实请求建立完整状态，不从旧描述推导当前权限。此日志兼容不包括为缺少权限旁路元数据的旧根Thread自动补齐或迁移。旧读取器遇到world_state、world_state_compaction_checkpoint等未知事件必须明确拒绝。类型化项目规则版本只存身份，不持久化源正文或渲染后的规则项；冷恢复受读取授权与范围验证影响。同步与身份规则唯一见[World State规则](../../capabilities/world-state.md#行为规则)。
 
 ### 用户图片引用
 
 含图用户事件仍是一次输入提交，保存 `input_id`、原文字、已有技能选择和有界图片引用（SHA-256、MIME、尺寸、长度），不把 data URL 或文件来源路径写进日志。Thread 私有图片以先写并同步字节、后提交引用的顺序处理；普通历史只投影 metadata；桌面可见缩略及显式大图都按项目、Thread 和已提交引用读取并复验。小缩略是在读时生成的有界派生图，不另写 blob 或历史，也不参与模型输入。丢失或损坏字节只使图片不可见。失败/不确定同步不删除可能被引用的字节；原有归档保留，永久删除沿 Thread 清理，不删用户源文件。
 
-自动压缩可在 checkpoint 保存本轮必须保留的原输入与同一已提交引用，不重复保存图片字节或伪装为另一次用户消息。冷重开保留可视历史，不重发旧图片；实际模型可见范围见[模型协议](MODEL_PROTOCOL_CONTRACT.md#用户图片请求)。
+自动压缩可在 checkpoint 保存本轮必须保留的原输入与同一已提交引用，不重复保存图片字节或伪装为另一次用户消息。冷重开保留可视历史，不重发旧图片；实际模型可见范围见[模型协议](../../capabilities/model-protocols.md#用户图片请求)。
 
 ### 过程回复的持久来源
 
@@ -104,7 +104,7 @@ WorldStateCompactionCheckpoint在一条记录内保存摘要、Skills清单、�
 - 普通根会话的自动／手动模型压缩使用 `input_compaction_checkpoint` 同次落盘摘要、现有宿主事实及原用户记录引用。只从已提交的有效日志选择，不从摘要、协作正文或显示文本推断用户输入。保留本轮已记录原输入，另保最近至多四项、合计 4 KiB 的旧轮真实原文（过长可保标明首尾的逐字节节选）。旧输入序号和已有 `input_id` 是引用，不是第二份用户记录。冷恢复、历史编辑与正式分叉尊重引用及有效前缀；早期检查点仍照旧读取，不批量回填。仅本轮旧有已批准的图片持有者仍带像素，冷恢复不会重新读取或发送历史图片。
 - 近期保留窗从有效模型历史尾部按连续、完整协议单元逆向确定，不按工具名、业务阶段、场景措辞或固定批次数选材。尾段使用供应商无关历史投影的本地加权估算，独立上限 20,000；不是供应商 token 或计费用量。整个恢复请求仍遵守现有模型容量、字节硬限与续跑余量。优先原样保留公开消息及成组 Call/Output；次邻组仅因长结果装不下时，优先截短最长的结果（同长按原顺序），按 UTF-8 边界保首尾并明确标记省略；只有较长结果腾出的空间仍不足，才考虑下一条；省略标记若会增加同口径估算或编码字节则保持原文。完整参数、身份、配对与失败语义不变。若最小合法组也放不下，则整组进入摘要，不跨过去取更早历史。截短的完整原组只进入同次、无工具的摘要输入；原样保留的其他尾段不重复输入。完整工具日志不改，持久裁剪引用按来源重建，同一会话冷热和正式分叉不复活已省略片段；更旧的读者不得误读为未截短。未采样 Steer、既有原话和图片按原身份处理，不复活旧原生续链、批准、Skill 权威、图片像素，也不重放工具或改触发点。最终替换仍以实际摘要和请求原有限额、缩减检查为准。
 - Responses本地摘要必须由支持新上下文压缩的Model显式准入，摘要请求经过当前目标的统一投影，兼容scope复用原生状态、异源使用完整可读内容与工具事实；工具结果未收口时不得压缩。自动checkpoint记录`model_context="new_context"`，明确摘要建立新的模型上下文，在同一Turn继续，不能宣称保留原思考链。Production Custom/SDK/SIWC及直接Configured接入均可显式支持该路径；无原生状态的普通Chat压缩保持旧checkpoint和usage比较语义，不因能力声明新增new_context标记。切换本身不触发压缩，仍按原容量阈值运行。旧日志保留全部状态和真实Output；恢复仍校验旧事实，再从摘要和其后事实重建。旧checkpoint字段缺失保持旧语义，不能覆盖Responses状态；普通显式Thread压缩仍拒绝此状态，防止泛用命令偷偷丢链。
-- 自动压缩只在当前 Turn 已完成至少一个 Step、因工具结果或 Steer 需要下一 Step，且下一次完整 ModelRequest 达到配置 token 阈值时运行。Compactor 使用当前 instructions 和按保留窗规则选出的有效历史来源，追加内置压缩 prompt，并以空 ToolSpec 请求独立的真实 Model 实例；只接受最终文本作为 replacement。Agent 验证摘要非空、请求确实缩减且不超过输入 token 容量及字节安全上限，然后先持久化 checkpoint、再替换运行态 History，并在原 Turn 中采样下一 Step。压缩等待期间接受的输入保留在待消费队列，replacement 安装后再记录并纳入请求，不被旧摘要覆盖。生产composition root从当前profile解析window、输出预留及自动压缩阈值，并冻结于运行快照；auto/manual资料同步与明确应用归[模型服务契约](MODEL_SERVICE_CONTRACT.md#自动上下文预算与应用)，不在Agent内置固定厂商容量。
+- 自动压缩只在当前 Turn 已完成至少一个 Step、因工具结果或 Steer 需要下一 Step，且下一次完整 ModelRequest 达到配置 token 阈值时运行。Compactor 使用当前 instructions 和按保留窗规则选出的有效历史来源，追加内置压缩 prompt，并以空 ToolSpec 请求独立的真实 Model 实例；只接受最终文本作为 replacement。Agent 验证摘要非空、请求确实缩减且不超过输入 token 容量及字节安全上限，然后先持久化 checkpoint、再替换运行态 History，并在原 Turn 中采样下一 Step。压缩等待期间接受的输入保留在待消费队列，replacement 安装后再记录并纳入请求，不被旧摘要覆盖。生产composition root从当前profile解析window、输出预留及自动压缩阈值，并冻结于运行快照；auto/manual资料同步与明确应用归[模型服务规则](../../capabilities/model-services.md#自动上下文预算与应用)，不在Agent内置固定厂商容量。
 - 压缩请求最终失败、没有有效缩减、缩减后仍超过硬上限分别以稳定失败结束当前 Turn；既有 UserMessage、Call 和 Output 保留，不安装无效 checkpoint。每个容量检查点最多接受一次自动压缩结果，不进入无限压缩循环；请求尝试、取消与提交竞争按[压缩请求重试契约](TURN_CONTROL_CONTRACT.md#compaction-request-retry)执行。
 - 最小持久事件显式表达 ThreadCreated；Session 本身不作为可恢复对象写入持久日志，也不需要 SessionStarted/SessionEnded 领域事件。Turn、Call 和恢复事实可以携带产生它们的 SessionId 作为来源与局部 ID 作用域，但这只是事实归属，不代表旧 Session 仍然存在。恢复记录明确引用被中断的旧 Turn。
 - UserMessage 必须在请求 Model 前持久化，FunctionCallBatch 必须在执行任何工具前持久化，FunctionCallOutput 必须在下一次模型请求前持久化，AssistantMessage 和 TurnCompleted 必须在向用户宣告成功前依次持久化。进程只能在已持久化事实的基础上推进副作用。

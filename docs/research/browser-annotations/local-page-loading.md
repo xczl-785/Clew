@@ -17,7 +17,7 @@ Codex 已核对的导航路径采用真实 URL 和浏览器加载器，而 Clew 
 
 因此，只放宽 `../` 路径仍不能完整修复当前静态资源收集模型。值得进一步评估的是：保留正常相对 URL 解析，让资源按请求加载，再由宿主沿已有读取权限逐个准入。
 
-不据此直接采用无限制 `file://` 读取。[Electron 安全文档](https://www.electronjs.org/docs/latest/tutorial/security#18-avoid-usage-of-the-file-protocol-and-prefer-usage-of-custom-protocols)建议优先受控自定义协议；Clew 的 Rust 权限所有者和[桌面契约](../../contracts/DESKTOP_CONTRACT.md)也不因主文件展示而扩大读取范围。
+不据此直接采用无限制 `file://` 读取。[Electron 安全文档](https://www.electronjs.org/docs/latest/tutorial/security#18-avoid-usage-of-the-file-protocol-and-prefer-usage-of-custom-protocols)建议优先受控自定义协议；Clew 的 Rust 权限所有者和[桌面规则](../../../capabilities/desktop-local.md#行为规则)也不因主文件展示而扩大读取范围。
 
 ## 未证明与待决定
 

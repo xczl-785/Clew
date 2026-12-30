@@ -1,6 +1,6 @@
 # Clew 当前状态
 
-截至 2026-12-30，主线已打标签 `v0.1.5`。已实现内容见[能力索引](../capabilities/README.md)，可观察行为见[行为契约](contracts/BEHAVIOR_CONTRACT.md)。
+截至 2026-12-30，主线已打标签 `v0.1.5`。功能和专属行为见[能力索引](../capabilities/README.md)，跨能力约束见[共享契约](contracts/BEHAVIOR_CONTRACT.md)。
 
 ## Desktop UI 地基迁移
 
@@ -31,6 +31,6 @@ Context7、GitHub、Notion、Google Workspace 及外部插件管理已进入主�
 | --- | --- |
 | Desktop 日常流、右侧工作区、批注、会话输入 | [桌面能力](../capabilities/desktop-local.md)、[桌面架构](architecture/desktop.md)、[共享 H5 预览](../desktop/preview/README.md) |
 | 模型接入、图片输入、用量及缓存 | [模型服务能力](../capabilities/model-services.md)、[模型协议](../capabilities/model-protocols.md) |
-| 工具、命令、运行、规则与会话恢复 | [运行时能力](../capabilities/agent-runtime.md)、[子 Agent](../capabilities/subagents.md)、[项目规则契约](contracts/PROJECT_INSTRUCTIONS_CONTRACT.md) |
+| 工具、命令、运行、规则与会话恢复 | [运行时能力](../capabilities/agent-runtime.md)、[子 Agent](../capabilities/subagents.md)、[项目规则](../capabilities/project-instructions.md#行为规则) |
 
 暂缓项和重启条件由 [DEFERRED.md](DEFERRED.md) 维护。原实施方案与固定证据见[归档索引](archive/README.md)与 Git 历史，不在本页重复维护逐批流水账。

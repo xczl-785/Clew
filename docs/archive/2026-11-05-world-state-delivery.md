@@ -1,6 +1,6 @@
 # World State 机制交付与验证记录（2026-11-05）
 
-本文保存本轮固定基线、实施及验证证据，不拥有当前阶段。当前状态只看[STATUS](../STATUS.md)；现行行为见[World State契约](../contracts/WORLD_STATE_CONTRACT.md)，实现入口见[能力说明](../../capabilities/world-state.md)。用户验收与技术验证分别记录。
+本文保存本轮固定基线、实施及验证证据，不拥有当前阶段。当前状态只看[STATUS](../STATUS.md)；现行行为见[World State规则](../../capabilities/world-state.md#行为规则)，实现入口见[能力说明](../../capabilities/world-state.md)。用户验收与技术验证分别记录。
 
 ## 第一阶段：基线与旧路径
 

@@ -1,6 +1,6 @@
 # 本地模型接入与人工测试流程
 
-本文负责当前接入操作与人工验收步骤。当前工作见[STATUS](../STATUS.md)，字段见[`config.example.json`](../../config.example.json)，协议边界见[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)；已结束的真实样本和阶段结果见验收归档。
+本文负责当前接入操作与人工验收步骤。当前工作见[STATUS](../STATUS.md)，字段见[`config.example.json`](../../config.example.json)，协议边界见[模型服务规则](../../capabilities/model-services.md#行为规则)；已结束的真实样本和阶段结果见验收归档。
 
 ## 清理与准备
 
@@ -34,7 +34,7 @@
 - 正在运行的任务继续本轮快照；每个主/子Agent实际开始下一轮前读当前配置和密钥。排队在执行时读，当前轮补充消息、工具、重试和压缩不刷新。删除、缺认证或无效文件在新轮明确报错，不自动用旧模型或其他服务。
 - ChatGPT账号还可登录或对仍绑定的接入重新授权；主动断开后应不再出现原接入，新增登录是新接入，不声称撤销共享账号授权。短期token仍按账号机制取得。
 
-完整语义见[生命周期契约](../contracts/MODEL_SERVICE_CONTRACT.md#接入生命周期与按轮刷新)。管理页的连接勾选表示配置状态；真实连通性用连接测试或实际请求核对。
+完整语义见[生命周期规则](../../capabilities/model-services.md#接入生命周期与按轮刷新)。管理页的连接勾选表示配置状态；真实连通性用连接测试或实际请求核对。
 
 ## ChatGPT账号（SIWC）接入
 

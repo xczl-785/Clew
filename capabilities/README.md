@@ -1,9 +1,13 @@
-# Capability Index
+# Clew 能力索引
 
-本索引只负责把“工程当前已经实现并验证了什么”路由到对应能力文档。稳定行为要求仍以 [Behavior Contract](../docs/contracts/BEHAVIOR_CONTRACT.md) 为准，模块所有权以 [Architecture](../docs/architecture/ARCHITECTURE.md) 为准，进行中的工作与待验状态见 [Current Status](../docs/STATUS.md)，未启动候选及重开条件见 [Deferred](../docs/DEFERRED.md)。测试入口存在不等于各目标平台或真实模型已经通过。
+按任务选择下表中的能力。对应文档维护该能力已实现的行为、必须守住的专属规则、使用入口和回归范围。多项能力共同遵守的约束见[共享契约](../docs/contracts/BEHAVIOR_CONTRACT.md)，模块归属见[架构](../docs/architecture/ARCHITECTURE.md)。修改规则时同步核对测试，引用共享要求即可。
+
+测试入口只说明如何验证。实际待验见[当前状态](../docs/STATUS.md)，尚未启动的工作见[已计划事项](../docs/planned/README.md)或[延期事项](../docs/DEFERRED.md)。
 
 | ID | 能力摘要 | 入口 | 共享关系 | 文档 |
 | --- | --- | --- | --- | --- |
+| `project-instructions` | 全局和项目规则的发现、冻结与请求投影 | 用户配置、项目 AGENTS.md | 会话权限、模型请求与恢复 | [项目规则](project-instructions.md) |
+| `file-references` | 输入框路径候选与文本插入 | TUI 输入框 `@` | 只读访问、草稿与消息交付 | [文件路径引用](file-references.md) |
 | `world-state` | 分区宿主状态、追加式上下文、持久恢复与压缩重建；验证状态见STATUS | ToolExecutor::world_state、Agent请求准备 | 复用History/model/Thread store；子方隔离父状态 | [宿主状态](world-state.md) |
 | `web-retrieval` | 公开搜索、URL正文、Session内存续读/定位与来源 | web_search、web_open、web_find；库显式注入 | 复用权限、受监督执行、History与Session装配 | [网页检索](web-retrieval.md) |
 | `restricted-commands` | 三档权限、人工／模型审批、Windows MXC／Mac Seatbelt及显式无沙箱命令、续接／停止与回收 | `/permissions`、`run_command`、`wait_command`、`read_command_output`、`poll_command`、`stop_command` | 审批先于Worker；可续接命令独立受监管，receipt不恢复授权 | [命令与权限审批](restricted-commands.md) |

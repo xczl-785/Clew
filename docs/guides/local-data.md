@@ -1,6 +1,6 @@
 # 本地数据与维护
 
-本文说明当前保存位置、备份边界和Windows维护脚本。行为约束见[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)，模块职责见[模型接入架构](../architecture/model-access.md)，历史搬迁结果见[交付记录](../archive/2026-11-12-model-access-storage-delivery.md)。
+本文说明当前保存位置、备份边界和Windows维护脚本。行为约束见[模型服务规则](../../capabilities/model-services.md#行为规则)，模块职责见[模型接入架构](../architecture/model-access.md)，历史搬迁结果见[交付记录](../archive/2026-11-12-model-access-storage-delivery.md)。
 
 ## 保存位置
 
@@ -16,7 +16,7 @@
 | ChatGPT账号 | `<配置文件>.siwc/`内DPAPI保护记录，不属于可丢弃目录缓存 |
 | 全局设置、会话、日志 | 应用根下`settings.json`、`threads/`、`logs/`；会话搬移须保留sidecar，不改写JSONL |
 | 技能、全局规则 | 应用根下`skills/`、`AGENTS.md`及`AGENTS.override.md`，作者内容不可当作缓存删除 |
-| 系统内置技能缓存 | `skills/.system/`，由内嵌包和所有权marker管理；程序升级或文件缺失时恢复，不在这里编辑用户技能。失败仅诊断隔离系统来源，见[Skills契约](../contracts/SKILLS_CONTRACT.md#系统内置包) |
+| 系统内置技能缓存 | `skills/.system/`，由内嵌包和所有权marker管理；程序升级或文件缺失时恢复，不在这里编辑用户技能。失败仅诊断隔离系统来源，见[Skills规则](../../capabilities/skills-local-packages.md#系统内置包) |
 
 旧 `model-memory.json` 不读取或转换。macOS Keychain 须由系统为当前进程提供无交互访问；锁定、无权限或无法读取会保持失败，不自动退回明文、放宽权限或解锁。Linux 可使用环境认证，暂无持久化 API key 系统后端；原 Windows 专属账号凭据不在本轮迁移，见[Deferred](../DEFERRED.md#模型接入协议与上下文候选)。保留配置备份时，其旧系统引用不会因换 key 被自动删除。
 

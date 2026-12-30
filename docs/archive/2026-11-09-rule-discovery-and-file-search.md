@@ -1,6 +1,6 @@
 # 2026-11-09 项目规则发现与文件候选增强
 
-本记录承接用户已选择的两项增强及本轮验证事实；当前动作归[STATUS](../STATUS.md)，现行语义分别归[项目规则契约](../contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)和[文件路径引用契约](../contracts/FILE_REFERENCES_CONTRACT.md)。
+本记录承接用户已选择的两项增强及本轮验证事实；当前动作归[STATUS](../STATUS.md)，现行语义分别归[项目规则](../../capabilities/project-instructions.md#行为规则)和[文件路径引用规则](../../capabilities/file-references.md#行为规则)。
 
 ## 已接受范围
 

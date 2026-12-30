@@ -1,6 +1,6 @@
 # 模型接入生命周期与按轮读取配置历史方案
 
-本文保留本专题的决定依据、实施前差距、场景和L0–L3原切片，仅用于追溯，不再作为实施队列。2026-11-09用户确认本轮通过；交付与验收见[记录](2026-11-09-model-access-lifecycle-delivery.md)，现行行为归[模型接入契约](../contracts/MODEL_SERVICE_CONTRACT.md)，职责归[模型接入架构](../architecture/model-access.md)，当前动作只看[STATUS](../STATUS.md)。
+本文保留本专题的决定依据、实施前差距、场景和L0–L3原切片，仅用于追溯，不再作为实施队列。2026-11-09用户确认本轮通过；交付与验收见[记录](2026-11-09-model-access-lifecycle-delivery.md)，现行行为归[模型接入规则](../../capabilities/model-services.md#行为规则)，职责归[模型接入架构](../architecture/model-access.md)，当前动作只看[STATUS](../STATUS.md)。
 
 ## 来源与决定
 

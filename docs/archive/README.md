@@ -4,7 +4,7 @@
 
 - 现行目标与范围：[MISSION.md](../MISSION.md)
 - 当前状态：[STATUS.md](../STATUS.md)
-- 现行行为契约：[BEHAVIOR_CONTRACT.md](../contracts/BEHAVIOR_CONTRACT.md)
+- 现行行为：[各项能力](../../capabilities/README.md)与[共享契约](../contracts/BEHAVIOR_CONTRACT.md)
 - 延期事项：[DEFERRED.md](../DEFERRED.md)
 
 ## 保留目录结构

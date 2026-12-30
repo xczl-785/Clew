@@ -69,7 +69,7 @@
 
 ## 阶段 3：契约与文档清洗 — 已完成
 
-- 已规范化 [model-services.md](../../../capabilities/model-services.md)、[desktop-local.md](../../../capabilities/desktop-local.md)、[MODEL_SERVICE_CONTRACT.md](../../contracts/MODEL_SERVICE_CONTRACT.md) 与 [STATUS.md](../../STATUS.md)。
+- 已规范化 [model-services.md](../../../capabilities/model-services.md)、[desktop-local.md](../../../capabilities/desktop-local.md)、[模型服务行为规则](../../../capabilities/model-services.md#行为规则) 与 [STATUS.md](../../STATUS.md)。
 
 ---
 

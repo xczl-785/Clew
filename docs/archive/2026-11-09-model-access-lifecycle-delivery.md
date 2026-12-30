@@ -1,6 +1,6 @@
 # 模型接入生命周期交付记录（2026-11-09）
 
-本记录保存本次实施的截止证据，不拥有当前阶段。当前动作见[STATUS](../STATUS.md)，行为归[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)，原讨论与切片见[方案](model-access-lifecycle-plan.md)。
+本记录保存本次实施的截止证据，不拥有当前阶段。当前动作见[STATUS](../STATUS.md)，行为归[模型服务规则](../../capabilities/model-services.md#行为规则)，原讨论与切片见[方案](model-access-lifecycle-plan.md)。
 
 ## 范围与基线
 

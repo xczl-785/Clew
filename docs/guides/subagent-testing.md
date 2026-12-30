@@ -6,7 +6,7 @@
 
 在父方执行或空闲时输入`/agents`、按`Ctrl+G`或点击底部协作摘要；列表支持搜索、方向选择及Enter/整行点击打开。`Ctrl+R`刷新，详情可展开信息、错误和工具结果，沿用正文滚动与复制。详情Esc回列表，列表Esc回父方，`Ctrl+G`可直接回父方；父方任务继续运行，草稿和阅读位置保留。有人工审批时先处理审批模态，Esc仍属于对应审批Turn。
 
-未加载表示只有历史，查看不占运行名额、不启动模型，也不消费结果邮箱。界面没有子方直接输入、派工或关闭按钮；需要追加工作仍告诉父方使用既有工具。不可读会显示诊断，不能将它当作空对话或已完成。提交水位与交互边界见[界面契约](../contracts/INTERFACE_CONTRACT.md#read-only-collaboration-navigation)，本轮技术证据与体验待办见[交付记录](../archive/2026-11-10-subagent-collaboration-ui-delivery.md)。
+未加载表示只有历史，查看不占运行名额、不启动模型，也不消费结果邮箱。界面没有子方直接输入、派工或关闭按钮；需要追加工作仍告诉父方使用既有工具。不可读会显示诊断，不能将它当作空对话或已完成。提交水位与交互边界见[界面契约](../../capabilities/tui-conversation.md#read-only-collaboration-navigation)，本轮技术证据与体验待办见[交付记录](../archive/2026-11-10-subagent-collaboration-ui-delivery.md)。
 
 ## 第一轮完整委派
 

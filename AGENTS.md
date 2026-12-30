@@ -15,9 +15,10 @@ Clew是面向任意本地代码库、长期用于个人本地日常开发的通�
 | --- | --- |
 | 判断项目定位、范围或非目标 | [docs/MISSION.md](docs/MISSION.md) |
 | 决定 UI 设计与交互是否先做 H5、以及如何复用和验证 | [界面原型先行策略](docs/guides/ui-prototyping-strategy.md)（基线复制实验、正式落地后同步、实验用完退出；按条件使用） |
-| 实现、修改或评审可观察行为、工具、权限、协议、桌面/TUI | 从 [行为契约总入口](docs/contracts/BEHAVIOR_CONTRACT.md) 进入对应主题契约 |
+| 实现、修改或评审可观察行为、工具、权限、协议、桌面/TUI | 先查[对应能力](capabilities/README.md)的行为规则，再核对涉及的[共享契约](docs/contracts/BEHAVIOR_CONTRACT.md) |
 | 决定模块责任、类型归属或依赖方向 | [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) |
 | 判断当前已实现能力、入口与回归影响面 | [capabilities/README.md](capabilities/README.md) |
+| 登记或查找已决定做、尚未启动的工作 | [docs/planned/README.md](docs/planned/README.md)，按其中的转入、启动与收尾规则维护 |
 | 评估延期主题或判断能否重开 | [docs/DEFERRED.md](docs/DEFERRED.md) |
 | 回溯既往实现决策、取舍或收口记录 | [docs/archive/README.md](docs/archive/README.md)（仅作历史回溯，不代表当前状态） |
 | 设计或检查测试夹具代码库 | [tests/fixtures/repositories/README.md](tests/fixtures/repositories/README.md) |
@@ -26,7 +27,7 @@ Clew是面向任意本地代码库、长期用于个人本地日常开发的通�
 ## 不可越过的边界
 
 - 仓库读取工具保持只读；命令在宿主有效权限及具体批准范围内执行，遵守[权限执行契约](docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)，不得绕过准入、自动扩权或因沙箱失败静默普通执行；显式 Full Access 仍受统一监督。
-- 仓库访问、工具输出、Call/Output 因果关系和证据要求以 `BEHAVIOR_CONTRACT.md` 路由的主题契约为准，不能为实现便利弱化。
+- 仓库访问、工具输出、Call/Output 因果关系和证据要求遵守对应能力的行为规则和共享契约，不能为实现便利弱化。
 - 只推进已确认范围，不批量生成无当前需求的骨架，不引入黑盒高层编排框架替代本工程控制面；长期只面向个人本地使用，不建设服务端/云端多租户。
 - 不提交 API key、token、`.env` 或机器相关的绝对路径配置。
 - 外部仓库（如 Codex、OpenCode 等）只可作为只读参考；不得成为 workspace 成员、submodule 或源码依赖；确需复用第三方代码或资产时先核对许可证、NOTICE 与来源标注。
@@ -41,7 +42,8 @@ Clew是面向任意本地代码库、长期用于个人本地日常开发的通�
 
 ## 文档维护
 
-- 稳定目标归 `MISSION.md`，可测试语义归 `contracts/`，模块责任归 `architecture/`，已实现能力归仓库根目录的 `capabilities/`，进行中状态归 `STATUS.md`，延期项归 `DEFERRED.md`，可回溯的历史实现/收口记录归 `archive/`。
+- 各能力的入口、专属规则和回归范围由根目录 `capabilities/` 维护。多项能力共同遵守的约束只在 `docs/contracts/` 定义，各能力引用对应章节。
+- 项目目标、架构、计划、进度、延期与历史材料按[文档导航](docs/README.md)归位。
 - 不在 `AGENTS.md`、`README.md` 和稳定契约中复制当前进度；统一链接到唯一事实来源。
 
 ## Desktop UI 原语与样式

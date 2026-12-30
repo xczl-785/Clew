@@ -1,30 +1,17 @@
-﻿# Behavior Contract
+# 跨能力行为契约
 
-这组文档规定 Clew 已确认、需要由测试守住的可观察行为。主要供学习者、实现 Agent 和行为审查者按主题查阅；不是用户手册、当前任务状态或实现说明。实现类型与第三方库可以变化，但不能在没有明确决定和测试更新的情况下改变这些语义。
+这里规定多项能力共同依赖的可观察行为。实现类型和依赖库可以替换，改变这些语义需要明确决定并同步更新测试。
 
-| 行为领域 | 唯一契约位置 |
+| 共享边界 | 维护位置 |
 | --- | --- |
-| Turn 的核心实体、循环、不变量与跨领域终态 | 本文 |
-| Subagent 创建、通信、容量和生命周期 | [协作契约](SUBAGENT_CONTRACT.md)（目标行为，实现进度见STATUS） |
-| 取消和模型请求重试 | [Turn 控制契约](TURN_CONTROL_CONTRACT.md) |
-| Thread 持久事实、恢复与自动压缩 | [持久恢复契约](PERSISTENCE_CONTRACT.md) |
-| 宿主状态的分区同步、接纳与模型身份 | [World State契约](WORLD_STATE_CONTRACT.md) |
-| 仓库工具与只读安全边界 | [仓库访问契约](REPOSITORY_CONTRACT.md) |
-| 公开搜索、网页正文、会话内存续读与来源 | [网页检索契约](WEB_RETRIEVAL_CONTRACT.md) |
-| 通用外部 MCP 的配置、工具准入与生命周期 | [MCP 客户端契约](MCP_CONTRACT.md) |
-| 项目根规则的读取、作用域与轮次快照 | [项目规则契约](PROJECT_INSTRUCTIONS_CONTRACT.md) |
-| 有效权限、受限命令及沙箱边界 | [权限执行契约](PERMISSION_EXECUTION_CONTRACT.md) |
-| 显式文件编辑、部分结果与Turn累计差异 | [编辑契约](EDITING_CONTRACT.md) |
-| Skills 默认来源、使用清单、压缩与按需重读 | [Skills 接入契约](SKILLS_CONTRACT.md)（已确认目标行为，实现状态见 STATUS） |
-| 桌面端、共存与交互边界 | [桌面契约](DESKTOP_CONTRACT.md) |
-| 输入输出与 CLI/TUI | [界面契约](INTERFACE_CONTRACT.md) |
-| 输入框文件／目录路径引用与搜索生命周期 | [文件路径引用契约](FILE_REFERENCES_CONTRACT.md)（已确认目标行为，实现状态见 STATUS） |
-| Trace 生产、作用域与进程内观察 | [观测契约](OBSERVABILITY_CONTRACT.md) |
-| 模型服务配置、选择、认证与目录 | [模型接入契约](MODEL_SERVICE_CONTRACT.md) |
-| 模型请求、完整响应与历史状态续接 | [模型协议契约](MODEL_PROTOCOL_CONTRACT.md) |
-| 全体系本地诊断日志、过滤、保留与故障隔离 | [日志契约](LOGGING_CONTRACT.md) |
+| 核心实体、Turn 循环、工具调度、Call 与 Output 的因果关系、终态 | [本文](#core-entities) |
+| 输入接纳、取消、请求重试与压缩重试 | [Turn 控制](TURN_CONTROL_CONTRACT.md) |
+| Thread 持久事实、恢复、分叉与自动压缩 | [持久化与恢复](PERSISTENCE_CONTRACT.md) |
+| 权限来源、审批、资源许可与命令沙箱 | [权限与执行](PERMISSION_EXECUTION_CONTRACT.md) |
+| 客户端交付、错误呈现与共享交互 | [界面边界](INTERFACE_CONTRACT.md) |
+| Trace 的生产、顺序、作用域与安全 | [观测事件](OBSERVABILITY_CONTRACT.md) |
 
-每条规则以所属主题文件为唯一权威；跨主题引用只给出链接，不复制规则。[能力索引](../../capabilities/README.md)描述当前实现与回归证据，[STATUS](../STATUS.md)决定当前切片，[ARCHITECTURE](../architecture/ARCHITECTURE.md)说明模块责任。
+单项功能的行为规则和回归入口由[对应能力文档](../../capabilities/README.md)维护。涉及多项能力时，各自引用共享约束，不另存规则副本。模块责任见[架构](../architecture/ARCHITECTURE.md)，待验事项见[当前状态](../STATUS.md)。
 
 ## Core entities
 
@@ -50,7 +37,7 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 - 按项目要求与改动性质选择必要检查，不固定要求每次修改编译或运行全量测试。可处理的失败继续定位；受限时如实说明阻碍，不通过换工具或命令包装绕过权限拒绝。
 - 交付说明分别陈述实际修改、验证结果和未完成事项；命令退出成功、Turn 完成及业务验收是不同事实，不相互替代。
 
-稳定指令正文位于 [`src/prompts/coding.md`](../../src/prompts/coding.md)，由 Agent 编译时嵌入；工具能力与权限说明改由[World State](WORLD_STATE_CONTRACT.md)以宿主历史事实提供，[项目规则快照](PROJECT_INSTRUCTIONS_CONTRACT.md)在接纳的 World State 位置投影为独立 user 项，规则不是宿主授权。稳定正文修改需重新构建安装后生效，不新增该正文的运行时配置或加载机制。
+稳定指令正文位于 [`src/prompts/coding.md`](../../src/prompts/coding.md)，由 Agent 编译时嵌入；工具能力与权限说明改由[World State](../../capabilities/world-state.md#行为规则)以宿主历史事实提供，[项目规则快照](../../capabilities/project-instructions.md#行为规则)在接纳的 World State 位置投影为独立 user 项，规则不是宿主授权。稳定正文修改需重新构建安装后生效，不新增该正文的运行时配置或加载机制。
 
 ## Normal turn loop
 
@@ -88,7 +75,7 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 6. `provider_call_id` 由 Model adapter 提供并保存在 Call 中，只用于无损重建供应商协议关联；它不替代内部 `call_id`，也不被假定为跨 Step 或 Session 唯一。
 7. 未知工具、参数错误、文件不存在和读取拒绝不会触发未定义外部动作。
 8. 非致命工具失败作为 Output 进入下一 Step，使模型有机会修正。
-9. 仓库工具的文件访问只能落在当次规范化目录内，缺省为 RepositoryRoot；显式目标遵守相同有效权限，不改 Session 绑定。Skills 的读取只允许进入按 [Skills 接入契约](SKILLS_CONTRACT.md)发现的本地包，不改变仓库工具边界，也不授予任意文件访问或执行能力。
+9. 仓库工具的文件访问只能落在当次规范化目录内，缺省为 RepositoryRoot；显式目标遵守相同有效权限，不改 Session 绑定。Skills 的读取只允许进入按 [Skills 接入规则](../../capabilities/skills-local-packages.md#行为规则)发现的本地包，不改变仓库工具边界，也不授予任意文件访问或执行能力。
 10. 所有工具结果必须受文件大小、行数、匹配数和输出长度硬上限约束。
 11. 最终代码事实应来自本 Turn 获得的仓库证据；不得把未验证的实现、调用关系或配置说成事实。关键结论尽可能引用相对文件路径和行号，证据不足时明确说明无法确认，但不强制固定回答层级或逐句引用格式。
 12. 模型只返回完整回答且没有待处理调用时，可 Steer Turn 还须复查待输入，再完成收尾；普通单问题入口保持原结束行为。Turn 结束后 Thread 仍然存在。

@@ -50,7 +50,7 @@ TurnCancelled 成功提交后，同一 Session 可以接收用户的新问题，
 
 ## Model request retry
 
-[World State](WORLD_STATE_CONTRACT.md)在新Step准备时采集；同一Step所有尝试复用同一已冻结请求，不因重试重新观察或重复追加状态。已接纳状态不会因随后HTTP失败或取消而回滚；接纳前取消及持久失败的边界由该契约规定。
+[World State](../../capabilities/world-state.md#行为规则)在新Step准备时采集；同一Step所有尝试复用同一已冻结请求，不因重试重新观察或重复追加状态。已接纳状态不会因随后HTTP失败或取消而回滚；接纳前取消及持久失败的边界由该契约规定。
 
 - 重试只覆盖同一 Step 尚未交付完整 `ModelResponse` 的模型请求；Agent 复用同一份 `ModelRequest`，不追加 History、不分配新 Step，也不重放工具 Call。一次 `ModelRequested` 表示该 Step 的采样，尝试与退避仅进入低敏感 Trace，不成为 Thread 的独立持久事实。
 - 本地投影、图片和请求体积检查通过，进入发送才消费采样输入。传输结果未知时保留已开始事实。明确输入超窗、此前尝试均可确认未生成且启用了自动压缩时，可压缩后重新采样一次。此时将可选工具历史一并摘要，仍保留固定输入和宿主执行事实。
@@ -84,4 +84,4 @@ Model adapter 不自行重试；Agent 的显式策略在同一 Step 内有界重
 
 ## Model response normalization
 
-Model adapter 只有在完整响应通过所属协议校验后，才向 Agent 交付回答或保持供应商顺序的工具批次；正文预览不构成接受或工具执行许可。Chat、Responses 及 SIWC 的准入、过程正文和思考策略由[模型协议契约](MODEL_PROTOCOL_CONTRACT.md)统一规定，助手状态的原子提交与续接由[持久恢复契约](PERSISTENCE_CONTRACT.md)规定。本契约只拥有请求尝试与取消边界，不另设厂商思考开关或响应解析规则。
+Model adapter 只有在完整响应通过所属协议校验后，才向 Agent 交付回答或保持供应商顺序的工具批次；正文预览不构成接受或工具执行许可。Chat、Responses 及 SIWC 的准入、过程正文和思考策略由[模型协议规则](../../capabilities/model-protocols.md#行为规则)统一规定，助手状态的原子提交与续接由[持久恢复契约](PERSISTENCE_CONTRACT.md)规定。本契约只拥有请求尝试与取消边界，不另设厂商思考开关或响应解析规则。

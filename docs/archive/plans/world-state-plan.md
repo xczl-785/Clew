@@ -85,7 +85,7 @@
 
 | 内容 | 文档落点与更新要求 |
 | --- | --- |
-| 同步行为、位置及基线定义 | 新建`contracts/WORLD_STATE_CONTRACT.md`并从行为总入口路由；持久/压缩细节归`PERSISTENCE_CONTRACT.md`，重试/子方对应契约只写各自边界，不复制两份规则 |
+| 同步行为、位置及基线定义 | 原专题契约现归[宿主状态](../../../capabilities/world-state.md#行为规则)；持久/压缩细节归`PERSISTENCE_CONTRACT.md`，重试/子方对应契约只写各自边界，不复制两份规则 |
 | 模块所有权和依赖 | `architecture/ARCHITECTURE.md`；补充新模块并修正动态权限文本原所有者说明 |
 | 已实现能力及证据入口 | 新建`capabilities/world-state.md`并更新能力索引；不把仍分散投影的规则/Skills列为已迁入 |
 | 当前版本、待验收与下一动作 | `STATUS.md`；用户确认后才关闭本专题，Skills未自动关闭或启动 |

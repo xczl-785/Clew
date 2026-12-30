@@ -41,9 +41,9 @@ CBA 桌面选择 Vertex API Key 接入下的 `gemini-4-neon`。发送一个简�
 | app-server 失败终态 | `turn_result` 把内部错误投影为固定 `failure_kind`。Google 等白名单类别有专门分支，对适用的 Google 失败加上本轮实际尝试的接入 ID，供跳转修复。Google 状态码没有进入本次桌面终态。 [失败终态及接入归属](https://github.com/xczl-785/Clew/blob/14c49bfe18d11f0de6330e2e7493e36fcff5c04f/CodebaseAgent/src/app_server/server.rs#L1980-L2065) |
 | 桌面 UI | renderer 按失败码查固定文案。无法识别的码回落到通用提示。本例 `google_model_or_location` 得到“核对模型 ID 与位置”的文字，无法从该码恢复具体区域。 [固定提示](https://github.com/xczl-785/Clew/blob/14c49bfe18d11f0de6330e2e7493e36fcff5c04f/CodebaseAgent/desktop/src/renderer/session.ts#L277-L381) · [终态 reducer](https://github.com/xczl-785/Clew/blob/14c49bfe18d11f0de6330e2e7493e36fcff5c04f/CodebaseAgent/desktop/src/renderer/session.ts#L979-L1004) |
 | TUI | 普通对话错误交给 Rust 的诊断格式化，调用时仍传入具体原因、事实和接入上下文。Google 的 HTTP 状态可与分类文案一起展示，正文丢失的资源位置无法从这里恢复。 [TUI 错误展示入口](https://github.com/xczl-785/Clew/blob/14c49bfe18d11f0de6330e2e7493e36fcff5c04f/CodebaseAgent/src/tui.rs#L4275-L4295) · [Google 状态格式化](https://github.com/xczl-785/Clew/blob/14c49bfe18d11f0de6330e2e7493e36fcff5c04f/CodebaseAgent/src/access_diagnostics.rs#L187-L203) |
-| 本地诊断日志 | 模型请求失败记录固定类别和原因。按事实类型另行记录例如 HTTP 状态、Google 分类、ADC 原因或传输种类。通用诊断字符串在 DEBUG 级别也被排除。专门的 Responses DEBUG 诊断能记录有界的协议形状和白名单值。 [模型失败日志](https://github.com/xczl-785/Clew/blob/14c49bfe18d11f0de6330e2e7493e36fcff5c04f/CodebaseAgent/src/model/mod.rs#L997-L1048) · [Responses 日志约束](../contracts/LOGGING_CONTRACT.md#responses失败诊断) |
+| 本地诊断日志 | 模型请求失败记录固定类别和原因。按事实类型另行记录例如 HTTP 状态、Google 分类、ADC 原因或传输种类。通用诊断字符串在 DEBUG 级别也被排除。专门的 Responses DEBUG 诊断能记录有界的协议形状和白名单值。 [模型失败日志](https://github.com/xczl-785/Clew/blob/14c49bfe18d11f0de6330e2e7493e36fcff5c04f/CodebaseAgent/src/model/mod.rs#L997-L1048) · [Responses 日志约束](../../capabilities/local-diagnostics.md#responses失败诊断) |
 
-对 Vertex 现场而言，**区域从适配器输出开始就已缺失，HTTP 状态则在 app-server 投影给桌面的阶段丢失**。两种信息在不同边界被省略。CBA 的现行模型服务契约明确限制原始响应正文、供应商消息和请求凭据透传。 [模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md#认证与传输)
+对 Vertex 现场而言，**区域从适配器输出开始就已缺失，HTTP 状态则在 app-server 投影给桌面的阶段丢失**。两种信息在不同边界被省略。CBA 的现行模型服务契约明确限制原始响应正文、供应商消息和请求凭据透传。 [模型服务规则](../../capabilities/model-services.md#认证与传输)
 
 ## 其他入口与失败生命周期
 

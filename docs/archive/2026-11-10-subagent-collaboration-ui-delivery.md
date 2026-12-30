@@ -14,7 +14,7 @@
 - 主方 `TuiState` 与执行 Future 保留原所有权；子方只有独立的展示、折叠、选择和阅读状态。刷新同一时刻最多一个后台作业，父 ID、子 ID 和代次阻止迟到结果覆盖当前视图。
 - 未记录结果与真实未知结果分别展示；列表缺席不能推断已关闭。只有持久关闭事实才显示已关闭；读取失败保留最后快照并显示不可用。查看不消费邮箱、不占驻留名额、不加载模型或发送请求。
 
-不增加直接输入、创建、派工、恢复执行、中断、关闭、多窗口控制或跨根会话后台运行。人工控制边界归[协作契约](../contracts/SUBAGENT_CONTRACT.md#界面与证据)，多窗口与后台生命周期仍是[独立延期专题](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/DEFERRED.md#多窗口与切换对话时的-subagent-生命周期调研deferred)。
+不增加直接输入、创建、派工、恢复执行、中断、关闭、多窗口控制或跨根会话后台运行。人工控制边界归[协作规则](../../capabilities/subagents.md#界面与证据)，多窗口与后台生命周期仍是[独立延期专题](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/DEFERRED.md#多窗口与切换对话时的-subagent-生命周期调研deferred)。
 
 ## 验证与安装
 

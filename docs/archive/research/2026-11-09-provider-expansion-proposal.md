@@ -6,7 +6,7 @@
 
 需要区分三个维度：服务商/订阅接入、客户端SDK库、线上协议。用户没有感知协议选择，可以来自客户端预设，也可以来自网关翻译，不能据此判断线上没有Chat。
 
-CBA当前`ServiceBackend`覆盖Custom、OpenAI、DeepSeek、MiMo API/Token Plan及SIWC；`ModelProtocol`只有Chat Completions/Responses。历史命名中的SDK接入由工程自己的HTTP/SSE适配发送，`genai`目前在该路径用于模型名和思考后缀辅助，并不表示每个厂商由其官方Rust客户端发送。现行责任见[模型接入架构](../../architecture/model-access.md)、[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)。扩展建议按官方服务预设理解，不预先承诺引入一批官方库或新编排框架。
+CBA当前`ServiceBackend`覆盖Custom、OpenAI、DeepSeek、MiMo API/Token Plan及SIWC；`ModelProtocol`只有Chat Completions/Responses。历史命名中的SDK接入由工程自己的HTTP/SSE适配发送，`genai`目前在该路径用于模型名和思考后缀辅助，并不表示每个厂商由其官方Rust客户端发送。现行责任见[模型接入架构](../../architecture/model-access.md)、[模型服务规则](../../../capabilities/model-services.md#行为规则)。扩展建议按官方服务预设理解，不预先承诺引入一批官方库或新编排框架。
 
 原2026-11-04 Deferred方案是放宽固定SDK协议校验、沿用profile显式协议、默认不变，估计生产改动150–250行。该估计只属于原窄范围，不能套用到本次新增多厂商、Go会话元数据及原生Messages/Gemini协议。旧模型目录清理属于独立核对，不凭旧文档直接删除当前模型。旧范围、厂商限制及目录备注完整保存在[68e8ac4的Deferred基线](https://github.com/xczl-785/AgentLab/blob/68e8ac4/CodebaseAgent/docs/DEFERRED.md#sdk-双协议支持调研完成未启动)；它只用于追溯，不作为当日厂商能力保证。
 
