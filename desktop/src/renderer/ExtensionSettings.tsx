@@ -42,7 +42,7 @@ import {
   DisclosureContent,
   cn,
 } from "./ui";
-import type { GoogleClientInput } from "../shared";
+import type { GithubLoginProgress, GoogleClientInput } from "../shared";
 import {
   isPluginInstalled,
   compareGithubUpdate,
@@ -70,6 +70,21 @@ const tabs = [
 export type ExtensionTab = (typeof tabs)[number]["id"];
 type Plugin = PluginSettings["items"][number];
 type DetailAction = PluginAction | "probe_gh";
+type AuthorizationPhase = "requesting" | GithubLoginProgress["phase"];
+const githubLoginCopy = {
+  requesting: {
+    title: "正在向 GitHub 申请设备码…",
+    detail: "取得设备码后，Clew 会弹窗提示。",
+  },
+  confirming: {
+    title: "请在弹窗中确认打开 GitHub",
+    detail: "记下弹窗中的设备码，前往 GitHub 完成授权。",
+  },
+  browser: {
+    title: "正在等待浏览器授权…",
+    detail: "请在浏览器中输入设备码并确认授权。",
+  },
+} as const;
 
 const authLabels = {
   optionalKey: "API Key 可选",
@@ -262,7 +277,7 @@ function PluginDetails({
   authorize,
   cancelAuthorization,
   disconnectAuthorization,
-  authorizing,
+  authorizationPhase,
   outcome,
   initialUninstall,
   back,
@@ -279,7 +294,7 @@ function PluginDetails({
   authorize: (client?: GoogleClientInput) => void;
   cancelAuthorization: () => void;
   disconnectAuthorization: () => void;
-  authorizing: boolean;
+  authorizationPhase?: AuthorizationPhase;
   outcome?: InlineResult;
   initialUninstall: boolean;
   back: () => void;
@@ -316,8 +331,13 @@ function PluginDetails({
 
   const canStartOAuth =
     plugin.authorization === "signedOut" || plugin.authorization === "expired";
+  const authorizing = authorizationPhase !== undefined;
+  const githubProgress =
+    github && authorizationPhase
+      ? githubLoginCopy[authorizationPhase]
+      : undefined;
   const authTitle = authorizing
-    ? "正在等待浏览器授权…"
+    ? (githubProgress?.title ?? "正在等待浏览器授权…")
     : oauthUnavailable
       ? plugin.diagnostic === "plugin_oauth_platform_unsupported"
         ? "当前平台不支持 OAuth 登录"
@@ -647,9 +667,10 @@ function PluginDetails({
               <p className="cba-settings-row-description">
                 {!oauthUnavailable &&
                   st(
-                    connected
-                      ? "已通过 GitHub App 设备登录（Device Flow）连接，可在此断开。"
-                      : "记下弹窗中的设备码，前往 GitHub 完成授权。",
+                    githubProgress?.detail ??
+                      (connected
+                        ? "已通过 GitHub App 设备登录（Device Flow）连接，可在此断开。"
+                        : "记下弹窗中的设备码，前往 GitHub 完成授权。"),
                   )}
               </p>
             </div>
@@ -1095,7 +1116,8 @@ export function ExtensionSettings({
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
   const [checking, setChecking] = useState(false);
-  const [authorizing, setAuthorizing] = useState(false);
+  const [authorizationPhase, setAuthorizationPhase] =
+    useState<AuthorizationPhase>();
   const oauthAttempt = useRef<{ id: string; cancelled: boolean } | undefined>(
     undefined,
   );
@@ -1629,13 +1651,19 @@ export function ExtensionSettings({
     oauthAttempt.current = attempt;
     busy.current = true;
     setPending(true);
-    setAuthorizing(true);
+    setAuthorizationPhase(item.id === "github" ? "requesting" : "browser");
     setError("");
     setMessage("");
     const feedback = (phase: InlineResult["phase"], text: string) =>
       setOutcome({ pluginId: item.id, action: "authorize", phase, text });
     feedback("working", "");
+    let unsubscribe: (() => void) | undefined;
     try {
+      if (item.id === "github")
+        unsubscribe = api.onGithubLoginProgress(({ attemptId, phase }) => {
+          if (attempt.id === attemptId && !attempt.cancelled)
+            setAuthorizationPhase(phase);
+        });
       const next = await api.pluginsOAuthStart(
         undefined,
         state.version,
@@ -1703,7 +1731,7 @@ export function ExtensionSettings({
         feedback("failure", st("无法连接这个服务，请检查地址和访问设置。"));
       else if (
         problem instanceof Error &&
-        /github_device_(?:timeout|expired)/.test(problem.message)
+        /\bgithub_device_expired\b/.test(problem.message)
       )
         feedback("failure", st("设备码已过期，请重新登录 GitHub。"));
       else if (
@@ -1722,10 +1750,11 @@ export function ExtensionSettings({
           st(pluginNetworkFailure(problem) ?? "未能完成授权，请重试。"),
         );
     } finally {
+      unsubscribe?.();
       oauthAttempt.current = undefined;
       busy.current = false;
       setPending(false);
-      setAuthorizing(false);
+      setAuthorizationPhase(undefined);
     }
   }
 
@@ -2355,7 +2384,7 @@ export function ExtensionSettings({
               disconnectAuthorization={() =>
                 void change(plugin, "oauth_disconnect")
               }
-              authorizing={authorizing}
+              authorizationPhase={authorizationPhase}
               outcome={outcome?.pluginId === plugin.id ? outcome : undefined}
               initialUninstall={initialUninstall}
               check={() => change(plugin, "check")}

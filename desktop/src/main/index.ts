@@ -1223,6 +1223,8 @@ function routes() {
           });
           return accepted && valid();
         },
+        githubLoginProgress: (progress) =>
+          owner.webContents.send("cba:github-login-progress", progress),
         openAuthorization: async (id, url, checked, githubCode) => {
           if (!valid()) throw Error("oauth_cancelled");
           const accepted = await confirmAction(
@@ -1265,7 +1267,9 @@ function routes() {
           try {
             await shell.openExternal(url.href);
           } catch {
-            throw Error("oauth_unavailable");
+            throw Error(
+              githubCode ? "github_browser_unavailable" : "oauth_unavailable",
+            );
           }
         },
       };

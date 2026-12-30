@@ -514,6 +514,10 @@ export type PluginOption = {
     }
 );
 export type GoogleClientInput = { clientId: string; clientSecret: string };
+export type GithubLoginProgress = {
+  attemptId: string;
+  phase: "confirming" | "browser";
+};
 export type GoogleSetup = {
   callback: string;
   email?: string;
@@ -1225,6 +1229,9 @@ export interface DesktopAPI {
     google?: GoogleClientInput,
   ): Promise<PluginSettings>;
   pluginsOAuthCancel(attemptId: string): Promise<void>;
+  onGithubLoginProgress(
+    listener: (progress: GithubLoginProgress) => void,
+  ): () => void;
   pluginsGhStatus(
     projectId: string | undefined,
     version: string,

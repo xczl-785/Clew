@@ -65,13 +65,19 @@ export function pluginNetworkFailure(error: unknown) {
     return "DNS 未返回可校验的公网地址，未连接服务。请检查代理的 DNS 设置。";
   if (/\b(?:McpNetworkProxy|oauth_network_proxy)\b/.test(value))
     return "未能通过代理连接服务。请检查代理设置和兼容性后重试。";
-  if (/\b(?:McpTimeout|oauth_timeout|plugin_fetch_timeout)\b/.test(value))
+  if (
+    /\b(?:McpTimeout|oauth_timeout|plugin_fetch_timeout|github_device_timeout)\b/.test(
+      value,
+    )
+  )
     return "连接或请求超时。请检查网络后重试。";
   if (/\bplugin_github_login_required\b/.test(value))
     return "请先在插件设置中登录 GitHub，再重试。";
   if (/\bplugin_github_access_denied\b/.test(value))
     return "GitHub 无法访问此仓库。请核对地址、仓库权限，或重新登录。";
-  if (/\bplugin_fetch_connection\b/.test(value))
+  if (/\bgithub_browser_unavailable\b/.test(value))
+    return "无法打开 GitHub 授权页。请检查默认浏览器设置后重试。";
+  if (/\b(?:plugin_fetch_connection|github_device_unavailable)\b/.test(value))
     return "无法连接到 GitHub。请检查网络或代理后重试。";
   return undefined;
 }

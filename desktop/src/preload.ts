@@ -130,6 +130,16 @@ const api: DesktopAPI = {
   pluginsCheck: (...a) => call("pluginsCheck", ...a),
   pluginsOAuthStart: (...a) => call("pluginsOAuthStart", ...a),
   pluginsOAuthCancel: (...a) => call("pluginsOAuthCancel", ...a),
+  onGithubLoginProgress: (fn) => {
+    const listener = (
+      _: Electron.IpcRendererEvent,
+      value: Parameters<typeof fn>[0],
+    ) => fn(value);
+    ipcRenderer.on("cba:github-login-progress", listener);
+    return () => {
+      ipcRenderer.off("cba:github-login-progress", listener);
+    };
+  },
   pluginsGhStatus: (...a) => call("pluginsGhStatus", ...a),
   pluginProtectedKeyMount: (...a) => call("pluginProtectedKeyMount", ...a),
   mcpSettings: (...a) => call("mcpSettings", ...a),

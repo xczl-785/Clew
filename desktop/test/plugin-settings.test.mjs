@@ -39,8 +39,14 @@ function setup() {
     routes: createPluginSettingsHandlers({
       owner: () => currentOwner,
       cliExcludedRepos: () => registered.slice(),
-      startOAuth: (revision, server, pluginId) => {
-        calls.push({ op: "oauthStart", revision, server, pluginId });
+      startOAuth: (revision, server, pluginId, _google, githubAttemptId) => {
+        calls.push({
+          op: "oauthStart",
+          revision,
+          server,
+          pluginId,
+          ...(githubAttemptId ? { githubAttemptId } : {}),
+        });
         return f.oauth;
       },
       cancelOAuth: async (project, revision, server) => {
@@ -365,6 +371,7 @@ test("GitHub device sign-in requires the configured built-in and returns only pu
   const login = start();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(calls.at(-1).server, "clew_github");
+  assert.equal(calls.at(-1).githubAttemptId, "attempt");
   update({
     ...snapshot,
     items: [

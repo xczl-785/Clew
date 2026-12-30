@@ -535,6 +535,101 @@ try {
     "16px",
   );
   await by("settings-font-reset").click();
+  await page.evaluate(() => {
+    const login = (window.loginFixture = {});
+    Object.assign(window.clew, {
+      pluginsSettings: async () => ({
+        version: "1",
+        items: [
+          {
+            id: "github",
+            name: "GitHub",
+            description: "GitHub",
+            icon: "github",
+            version: "1.0.0",
+            installed: true,
+            enabled: true,
+            options: [],
+            authKind: "githubDevice",
+            githubDeviceLogin: true,
+            status: "enabled",
+            mcpStatus: "not_checked",
+            skillStatus: "mounted",
+            mcp: {
+              id: "clew_github",
+              transport: "streamable_http",
+              enabledTools: [],
+              endpoint: "https://api.githubcopilot.com/mcp/",
+            },
+          },
+        ],
+      }),
+      onGithubLoginProgress: (listener) => {
+        login.progress = listener;
+        return () => {
+          delete login.progress;
+        };
+      },
+      pluginsOAuthStart: (_project, _version, _plugin, attemptId) =>
+        new Promise((_, reject) => {
+          login.attemptId = attemptId;
+          login.fail = (code) => reject(Error(code));
+        }),
+      pluginsOAuthCancel: async (attemptId) => {
+        login.cancelled = attemptId;
+        login.progress({ attemptId, phase: "browser" });
+      },
+    });
+  });
+  await category("扩展与插件").click();
+  await by("plugin-catalog-github").click();
+  const device = by("github-device-section");
+  const signIn = device.getByRole("button", { name: "登录 GitHub" });
+  const request = device.getByText("正在向 GitHub 申请设备码…");
+  const progress = (phase) =>
+    page.evaluate((phase) => {
+      const { progress, attemptId } = window.loginFixture;
+      progress({ attemptId, phase });
+    }, phase);
+  await signIn.click();
+  await request.waitFor();
+  await device.getByRole("button", { name: "取消授权" }).click();
+  await page.waitForFunction(() => window.loginFixture.cancelled);
+  assert.equal(await request.isVisible(), true);
+  await page.evaluate(() => window.loginFixture.fail("oauth_cancelled"));
+  await device.getByText("已取消授权。").waitFor();
+  assert.equal(
+    await page.evaluate(() => !!window.loginFixture.progress),
+    false,
+  );
+  await signIn.click();
+  await page.evaluate(() => {
+    const { progress, cancelled } = window.loginFixture;
+    progress({ attemptId: cancelled, phase: "browser" });
+  });
+  await request.waitFor();
+  await progress("confirming");
+  await device.getByText("请在弹窗中确认打开 GitHub").waitFor();
+  await progress("browser");
+  await device.getByText("正在等待浏览器授权…").waitFor();
+  await page.evaluate(() => window.loginFixture.fail("github_device_timeout"));
+  await device.getByText(/连接或请求超时/).waitFor();
+  assert.doesNotMatch(await device.innerText(), /设备码已过期/);
+  await signIn.click();
+  await page.evaluate(() =>
+    window.loginFixture.fail("github_device_unavailable"),
+  );
+  await device.getByText(/无法连接到 GitHub/).waitFor();
+  await signIn.click();
+  await progress("confirming");
+  await page.evaluate(() =>
+    window.loginFixture.fail("github_browser_unavailable"),
+  );
+  await device.getByText(/请检查默认浏览器设置/).waitFor();
+  await signIn.click();
+  await page.evaluate(() => window.loginFixture.fail("github_device_expired"));
+  await device.getByText(/设备码已过期/).waitFor();
+  console.log("PASS GitHub device login progress, cancellation and errors");
   await by("settings-back").click();
   await settingsPage.waitFor({ state: "hidden" });
   await page.waitForFunction(

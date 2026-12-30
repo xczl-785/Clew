@@ -19,6 +19,7 @@ type Options = {
     server: string,
     pluginId: string,
     google?: GoogleClientInput,
+    githubAttemptId?: string,
   ) => Promise<unknown>;
   cancelOAuth: (
     project: undefined,
@@ -556,7 +557,8 @@ export function createPluginSettingsHandlers(deps: Options) {
           version,
           ticket.server,
           item.id,
-          ...(credentials ? [credentials] : []),
+          credentials,
+          githubLogin ? attemptId : undefined,
         );
         owned(owner);
         if (ticket.cancelled) throw Error("oauth_cancelled");

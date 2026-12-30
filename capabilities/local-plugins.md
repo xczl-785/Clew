@@ -22,8 +22,14 @@ the Manage menu stay available in either filter.
 ## GitHub device login
 
 On Windows and macOS, builds configured with a GitHub App offer device login
-for the built-in plugin. Note the short code in the native dialog and enter it
-only at [GitHub device verification](https://github.com/login/device).
+for the built-in plugin. Desktop first shows that it is requesting a code, then
+asks you to confirm in the native dialog. Note the short code and enter it only
+at [GitHub device verification](https://github.com/login/device). Desktop shows
+that it is waiting for browser authorization only after the OS accepts the
+request to open the page. This does not confirm that the page loaded.
+Only the attempt ID and phase reach the workbench. Cancelled or superseded
+attempts cannot advance the display. Connection failures, timeouts, browser
+launch failures and expired codes have separate messages.
 A completed login replaces the previous credential only if the settings revision
 still matches. Cancelling before authorization leaves the old credential intact.
 Clew keeps the token pair in protected storage and refreshes it on demand.

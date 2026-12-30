@@ -139,6 +139,16 @@ test("network diagnostic copy is categorical, safe and distinct from explicit pr
   assert.match(pluginNetworkFailure("plugin_fetch_timeout"), /超时/);
   assert.match(pluginNetworkFailure("plugin_fetch_connection"), /GitHub/);
   assert.match(
+    pluginNetworkFailure(new Error("github_device_timeout")),
+    /超时/,
+  );
+  assert.match(
+    pluginNetworkFailure("github_device_unavailable"),
+    /GitHub.*代理/,
+  );
+  assert.match(pluginNetworkFailure("github_browser_unavailable"), /浏览器/);
+  assert.equal(pluginNetworkFailure("github_device_expired"), undefined);
+  assert.match(
     pluginNetworkFailure("plugin_github_login_required"),
     /先.*登录 GitHub/,
   );

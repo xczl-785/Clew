@@ -84,6 +84,7 @@ function fixture() {
       const before = epoch;
       return {
         valid: () => epoch === before,
+        githubLoginProgress: (progress) => calls.push(["progress", progress]),
         confirm: async (intent, id) => {
           calls.push(["confirm", intent, id]);
           return consent();
@@ -502,13 +503,33 @@ test("GitHub sign-in restricts the private handoff to the fixed device page", as
     httpOrigin: "https://api.githubcopilot.com",
   };
   f.settings({ version, servers: [row] });
-  const login = f.startPluginLogin(version, row.id, "github");
+  const login = f.startPluginLogin(
+    version,
+    row.id,
+    "github",
+    undefined,
+    "attempt",
+  );
   await tick();
   await assert.rejects(
     f.launch().open("https://example.com/oauth?client_id=test"),
     /invalid_data_reply/,
   );
-  await f.launch().open({ githubUserCode: "ABCD-EFGH" });
+  const progress = () => f.calls.filter(([op]) => op === "progress");
+  assert.deepEqual(progress(), []);
+  const confirmation = deferred();
+  f.consent(() => confirmation.promise);
+  const handoff = f.launch().open({ githubUserCode: "ABCD-EFGH" });
+  await tick();
+  assert.deepEqual(progress(), [
+    ["progress", { attemptId: "attempt", phase: "confirming" }],
+  ]);
+  confirmation.resolve(true);
+  await handoff;
+  assert.deepEqual(f.calls.slice(-2), [
+    ["open-browser", "https://github.com"],
+    ["progress", { attemptId: "attempt", phase: "browser" }],
+  ]);
   assert.deepEqual(
     f.calls.find(([op]) => op === "github-device"),
     ["github-device", row.id, "https://github.com/login/device", "ABCD-EFGH"],

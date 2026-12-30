@@ -141,6 +141,26 @@ export const settingsCatalog: Record<string, [string, string]> = {
   保存凭证: ["Save credential", "儲存憑證"],
   "GitHub 远程工具": ["GitHub remote tools", "GitHub 遠端工具"],
   "登录 GitHub": ["Sign in to GitHub", "登入 GitHub"],
+  "正在向 GitHub 申请设备码…": [
+    "Requesting a device code from GitHub…",
+    "正在向 GitHub 申請裝置碼…",
+  ],
+  "取得设备码后，Clew 会弹窗提示。": [
+    "Clew will show the code in a dialog when it arrives.",
+    "取得裝置碼後，Clew 會在彈出視窗中提示。",
+  ],
+  "请在弹窗中确认打开 GitHub": [
+    "Confirm opening GitHub in the dialog",
+    "請在彈出視窗中確認開啟 GitHub",
+  ],
+  "请在浏览器中输入设备码并确认授权。": [
+    "Enter the device code in your browser and approve access.",
+    "請在瀏覽器中輸入裝置碼並確認授權。",
+  ],
+  "无法打开 GitHub 授权页。请检查默认浏览器设置后重试。": [
+    "Could not open the GitHub authorization page. Check your default browser settings and try again.",
+    "無法開啟 GitHub 授權頁。請檢查預設瀏覽器設定後重試。",
+  ],
   "记下弹窗中的设备码，前往 GitHub 完成授权。": [
     "Note the device code from the dialog and enter it on GitHub.",
     "記下彈出視窗中的裝置碼，前往 GitHub 完成授權。",

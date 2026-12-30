@@ -1,5 +1,6 @@
-import type { GoogleClientInput } from "../shared.ts";
 import type {
+  GithubLoginProgress,
+  GoogleClientInput,
   McpDestination,
   McpEdit,
   McpProbeReport,
@@ -14,6 +15,7 @@ type CheckAttempt = { projectId?: string; cancelled: boolean };
 type Intent = "check" | "enable";
 type Owner = {
   valid(): boolean;
+  githubLoginProgress(progress: GithubLoginProgress): void;
   confirm(intent: Intent, id: string): Promise<boolean>;
   openAuthorization(
     id: string,
@@ -445,6 +447,7 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
     pluginId?: string,
     expectedOwner?: string,
     google?: GoogleClientInput,
+    githubAttemptId?: string,
   ) {
     const version = revision(rawVersion),
       id = name(rawId),
@@ -509,6 +512,11 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
           if (confirming) throw Error("mcp_confirmation_in_progress");
           confirming = true;
           try {
+            if (github && githubAttemptId)
+              owner.githubLoginProgress({
+                attemptId: githubAttemptId,
+                phase: "confirming",
+              });
             await owner.openAuthorization(
               id,
               safe,
@@ -519,6 +527,11 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
             confirming = false;
           }
           current();
+          if (github && githubAttemptId && browserHandoffLive)
+            owner.githubLoginProgress({
+              attemptId: githubAttemptId,
+              phase: "browser",
+            });
         },
       );
       flight = { ticket: started };
@@ -709,9 +722,17 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
       server: string,
       pluginId: string,
       google?: GoogleClientInput,
+      githubAttemptId?: string,
     ) {
       const id = name(pluginId, 96);
-      return loginServer(version, server, id, "plugin:" + id, google);
+      return loginServer(
+        version,
+        server,
+        id,
+        "plugin:" + id,
+        google,
+        githubAttemptId,
+      );
     },
     startExternalPluginLogin(
       version: string,
