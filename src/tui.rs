@@ -4200,10 +4200,9 @@ impl TuiState {
                         || messages::ui_usage_unreported().into(),
                         |v| Text::Literal(v.to_string()),
                     ),
-                    sample.cache_write_input_tokens.map_or_else(
-                        || messages::ui_usage_unreported().into(),
-                        |v| Text::Literal(v.to_string()),
-                    ),
+                    sample
+                        .cache_write_input_tokens
+                        .map_or_else(|| "none".into(), |v| Text::Literal(v.to_string())),
                 )
                 .into(),
             );
@@ -8218,6 +8217,41 @@ mod tests {
                 assert!(text.contains("1: hit 50.0%"));
                 assert!(text.contains("billed input 100"));
             }
+        }
+    }
+
+    #[test]
+    fn usage_trend_omits_missing_cache_write_but_keeps_reported_zero_and_read_unknown() {
+        for (locale, write, unreported) in [
+            ("en", " · write ", "not reported"),
+            ("zh-Hans", " · 写 ", "未报告"),
+            ("zh-Hant", " · 寫 ", "未回報"),
+        ] {
+            let notice = usage_text(
+                locale,
+                &[
+                    (100, Some(50), None, 10),
+                    (100, None, Some(0), 10),
+                    (100, Some(50), Some(15), 10),
+                ],
+            );
+            let rows: Vec<_> = notice.lines().skip(3).take(3).collect();
+            assert_eq!(rows.len(), 3);
+            assert!(
+                !rows[0].contains(write) && !rows[0].contains(unreported),
+                "{locale}: {}",
+                rows[0]
+            );
+            assert!(
+                rows[1].contains(&format!("{write}0")) && rows[1].contains(unreported),
+                "{locale}: {}",
+                rows[1]
+            );
+            assert!(
+                rows[2].contains(&format!("{write}15")),
+                "{locale}: {}",
+                rows[2]
+            );
         }
     }
 

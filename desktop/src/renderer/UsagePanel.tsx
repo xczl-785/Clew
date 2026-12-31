@@ -67,6 +67,7 @@ const changeLabels: Record<PrefixChange, string> = {
 
 function ContextHealth({ usage }: { usage: Usage }) {
   const recent = usage.recent ?? [];
+  const hasCacheWrite = recent.some((sample) => sample.cacheWrite !== null);
   const context = usage.context;
   const total = context
     ? Object.values(context).reduce((sum, value) => sum + BigInt(value), 0n)
@@ -84,7 +85,8 @@ function ContextHealth({ usage }: { usage: Usage }) {
                 <tr>
                   <th>样本</th>
                   <th>命中</th>
-                  <th>读/写</th>
+                  <th>读</th>
+                  {hasCacheWrite && <th>写</th>}
                   <th>计费输入</th>
                   <th>前缀变化</th>
                 </tr>
@@ -103,12 +105,9 @@ function ContextHealth({ usage }: { usage: Usage }) {
                       <td>
                         {sample.cached === null
                           ? "未报告"
-                          : tokens(sample.cached)}{" "}
-                        /{" "}
-                        {sample.cacheWrite === null
-                          ? "未报告"
-                          : tokens(sample.cacheWrite)}
+                          : tokens(sample.cached)}
                       </td>
+                      {hasCacheWrite && <td>{tokens(sample.cacheWrite)}</td>}
                       <td>{tokens(sample.input)}</td>
                       <td>
                         {sample.changes == null

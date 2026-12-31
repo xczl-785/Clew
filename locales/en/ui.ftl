@@ -56,7 +56,10 @@ fork-working = Preparing the conversation fork…
 fork-created-saved = Fork { $thread_id } saved. Open it from /sessions.
 
 ui-usage-trend-title = Recent ordinary samples (oldest → newest, up to 32)
-ui-usage-trend-row = { $index }: hit { $ratio } · read { $read } · write { $write } · billed input { $input } · prefix: { $changes }
+ui-usage-trend-row = { $index }: hit { $ratio } · read { $read }{ $write ->
+    [none] { "" }
+   *[other] { " · write " }{ $write }
+} · billed input { $input } · prefix: { $changes }
 ui-usage-context-title = Latest ordinary request · client estimate (not provider tokenizer)
 ui-usage-context-row = { $category }: ≈{ $tokens } tokens ({ $share })
 ui-usage-context-unavailable = Context breakdown: not recorded

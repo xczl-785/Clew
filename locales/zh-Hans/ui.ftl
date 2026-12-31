@@ -56,7 +56,10 @@ fork-working = 正在处理会话分叉…
 fork-created-saved = 分叉已保存为 { $thread_id }；可用 /sessions 打开。
 
 ui-usage-trend-title = 最近普通样本（旧 → 新，最多32次）
-ui-usage-trend-row = { $index }：命中 { $ratio } · 读 { $read } · 写 { $write } · 计费输入 { $input } · 前缀：{ $changes }
+ui-usage-trend-row = { $index }：命中 { $ratio } · 读 { $read }{ $write ->
+    [none] { "" }
+   *[other] { " · 写 " }{ $write }
+} · 计费输入 { $input } · 前缀：{ $changes }
 ui-usage-context-title = 最近普通请求上下文 · 客户端估算（非服务端 tokenizer）
 ui-usage-context-row = { $category }: ≈{ $tokens } tokens ({ $share })
 ui-usage-context-unavailable = 上下文分项：暂无记录

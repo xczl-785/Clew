@@ -127,6 +127,10 @@ try {
   const oldest = trend.locator("tbody tr").last();
   assert.equal(await oldest.locator("td").first().textContent(), "1");
   assert.match(await oldest.innerText(), /暂无对照/);
+  assert.equal(await latest.locator("td").nth(2).textContent(), "未报告");
+  assert.equal(await latest.locator("td").nth(3).textContent(), "0");
+  assert.equal(await oldest.locator("td").nth(2).textContent(), "50");
+  assert.equal(await oldest.locator("td").nth(3).textContent(), "—");
   const context = page.getByRole("region", { name: "上下文分项估算" });
   assert.match(await context.innerText(), /10.0%/);
   assert.match(await context.innerText(), /40.0%/);
@@ -146,6 +150,23 @@ try {
     await oldest.scrollIntoViewIfNeeded();
     assert.ok(await viewport.evaluate((el) => el.scrollTop > 0));
   }
+  await page.evaluate(() => {
+    window.healthFixture.recent = window.healthFixture.recent.map((sample) => ({
+      ...sample,
+      cacheWrite: null,
+    }));
+  });
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await trend.getByRole("columnheader", { name: "读", exact: true }).waitFor();
+  assert.equal(
+    await trend.getByRole("columnheader", { name: "写", exact: true }).count(),
+    0,
+  );
+  assert.equal(await trend.locator("tbody tr").count(), 32);
+  assert.equal(
+    await trend.locator("tbody tr").last().locator("td").nth(2).textContent(),
+    "50",
+  );
   await page.evaluate(() => {
     window.healthFixture = {};
   });
