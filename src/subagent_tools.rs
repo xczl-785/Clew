@@ -221,6 +221,8 @@ mod macos_coding_tests;
 
 #[cfg(test)]
 mod coding_tests;
+#[cfg(test)]
+mod worktree_tests;
 
 #[cfg(test)]
 mod tests {

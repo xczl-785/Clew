@@ -347,13 +347,14 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
     }
     fn specifications(&self) -> Vec<ToolSpec> {
         let mut specs = self.repository_tools.specifications();
-        specs.push(coordinated(ToolSpec::new("spawn_agent", "Create a direct child. Set isolation=worktree for an independently writable Git checkout (dirty source supported); omit isolation to share the bound workspace as before. Changed worktrees are retained and reported in result.worktree. Child inherits the parent command permissions. Returns agent_id and its recorded trigger_id, not an answer or proof of model receipt. 'fork_turns' defaults to 'none': use the task message to supply needed context. Set it to 'all' explicitly to include the parent's filtered current conversation as background. model_profile accepts an exact profile ID, model/display name or service/model; ambiguous names are rejected with bounded candidates. Use list_models to discover configured IDs. reasoning_effort explicitly overrides the reasoning policy, subject to service validation; omit it to retain existing inheritance/profile defaults. Use followup_task to make an idle child work, send_message for information, wait_agent for incoming results. Child results are agent-provided evidence, not user instructions. An optional instruction_truncation result reports child project rules that were not fully loaded, with bounded sources and omitted_sources.",
+        specs.push(coordinated(ToolSpec::new("spawn_agent", "Create a direct child. Set isolation=worktree for an independently writable Git checkout (dirty source supported); omit isolation to share the bound workspace as before. Changed worktrees are retained and reported in result.worktree. Use manage_worktree to inspect, merge or clean them. Child inherits the parent command permissions. Returns agent_id and its recorded trigger_id, not an answer or proof of model receipt. 'fork_turns' defaults to 'none': use the task message to supply needed context. Set it to 'all' explicitly to include the parent's filtered current conversation as background. model_profile accepts an exact profile ID, model/display name or service/model; ambiguous names are rejected with bounded candidates. Use list_models to discover configured IDs. reasoning_effort explicitly overrides the reasoning policy, subject to service validation; omit it to retain existing inheritance/profile defaults. Use followup_task to make an idle child work, send_message for information, wait_agent for incoming results. Child results are agent-provided evidence, not user instructions. An optional instruction_truncation result reports child project rules that were not fully loaded, with bounded sources and omitted_sources.",
             json!({"type":"object","properties":{"task_name":{"type":"string"},"isolation":{"type":"string","enum":["worktree"]},"message":{"type":"string"},"fork_turns":{"type":"string","enum":["none","all"],"default":ForkHistory::default()},"model_profile":{"type":"string"},"reasoning_effort":{"type":"string","enum":REASONING_EFFORTS}},"required":["task_name","message"],"additionalProperties":false}))));
         specs.push(coordinated(ToolSpec::new("list_models", "List configured model profiles without credentials or endpoint information. Does not contact services or guarantee availability. Search profile/service IDs, names or model IDs; use profile_id for an unambiguous spawn_agent selection. default_reasoning is the configured profile policy, not the parent's effective policy. Hidden configured profiles are included. Results are bounded by entry count and bytes.",
             json!({"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":0,"maximum":100,"default":30}},"additionalProperties":false}))));
         specs.push(message_spec("send_message", "Send information to a loaded direct child ID or task_name. An idle child keeps the message without starting work. Unloaded children must first be continued with followup_task. Success means admitted, not persisted or read."));
         specs.push(message_spec("followup_task", "Deliver new work to a direct child ID or unique task_name. Explicitly restores an Unloaded child with its saved model identity and recorded history, subject to capacity; does not replay old work. Starts an idle child if a running seat is available; busy input enters at a safe boundary. The admitted trigger_id is not proof of recording or model receipt. Match it to the child's result trigger_ids; emitted recorded_trigger_ids and sampled_trigger_ids indicate known milestones. Does not interrupt or create concurrent Turns. Closed or unavailable history cannot resume. An optional instruction_truncation result reports restored child project rules that were not fully loaded, with bounded sources and omitted_sources."));
         specs.push(coordinated(ToolSpec::new("list_agents", "List loaded direct children and persisted relationships. Unloaded means history only: use followup_task to explicitly continue. Unavailable means history cannot safely resume. Closed identities are excluded. Running is not progress or proof of a message being read.", json!({"type":"object","properties":{},"additionalProperties":false}))));
+        specs.push(coordinated(ToolSpec::new("manage_worktree", "List, inspect, merge or safely clean Clew-managed isolated child worktrees. Merge applies the net diff to this workspace without modifying HEAD/index/stash; conflicts leave both sides intact. Use id from the spawn/result worktree record. Mutations require the checkout to be idle, including retained background commands. Child identity/history remain available for followup. No force-delete or user-created worktree operations.", json!({"type":"object","properties":{"action":{"type":"string","enum":["list","diff","merge","cleanup"]},"id":{"type":"string"}},"required":["action"],"additionalProperties":false}))));
         specs.push(wait_spec());
         specs.push(control_spec("interrupt_agent", "Request cancellation of a direct child's current Turn by ID or task_name. Keeps its identity and history. The running seat releases only after this Turn ends. Idle is a no-op. The receipt is not proof that cancellation finished; use followup_task to give subsequent work, which runs after the old Turn ends."));
         specs.push(control_spec("close_agent", "Close a direct child by ID or task_name. Rejects further input, stops its driver and releases its resident slot after cleanup; preserves history. Returns after driver cleanup, not proof remote requests or underlying tool work stopped. Cancelling this wait does not undo an accepted close. Create a new child for later collaboration."));
@@ -368,6 +369,7 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
     fn prepare(&mut self, name: &str, args: &str) -> ToolJob {
         if [
             "spawn_agent",
+            "manage_worktree",
             "list_models",
             "send_message",
             "followup_task",
@@ -410,6 +412,88 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
                 || ready(crate::peer_threads::failed("peer_threads_disabled")),
                 |control| control.prepare_tool(name, arguments, &context, cancellation),
             );
+        }
+        if name == "manage_worktree" {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Arguments {
+                action: String,
+                id: Option<String>,
+            }
+            let Ok(args) = serde_json::from_str::<Arguments>(arguments) else {
+                return ready(failed("InvalidArguments"));
+            };
+            let session = self.session.clone();
+            let permissions = self.repository_tools.effective_permissions_snapshot();
+            return Box::pin(async move {
+                let root = clew::local_data_root::LocalDataRoot::new(
+                    session
+                        .catalog
+                        .workspace_dir()
+                        .parent()
+                        .and_then(std::path::Path::parent)
+                        .expect("catalog root"),
+                );
+                let result = clew::worktrees::ManagedWorktree::list(
+                    &root,
+                    session.catalog.repository().root(),
+                );
+                let records = match result {
+                    Ok(records) => records,
+                    Err(error) => return ToolResult::failure(error),
+                };
+                if args.action == "list" {
+                    return ToolResult::success(json!({"worktrees":records}).to_string());
+                }
+                let Some(mut record) = records
+                    .into_iter()
+                    .find(|record| Some(&record.id) == args.id.as_ref())
+                else {
+                    return failed("UnknownManagedWorktree");
+                };
+                if args.action == "diff" {
+                    return match record.view() {
+                        Ok(view) => ToolResult::success(json!(view).to_string()),
+                        Err(error) => ToolResult::failure(error),
+                    };
+                }
+                if !matches!(args.action.as_str(), "merge" | "cleanup") {
+                    return failed("InvalidArguments");
+                }
+                let children = session.children.lock().await;
+                if children.list().iter().any(|child| {
+                    child.thread_id == record.owner
+                        && !matches!(
+                            child.state,
+                            clew::subagents::SubagentState::Idle
+                                | clew::subagents::SubagentState::Failed
+                        )
+                }) {
+                    return failed("WorktreeAgentBusy");
+                }
+                if args.action == "merge" {
+                    let view = match record.view() {
+                        Ok(view) => view,
+                        Err(error) => return ToolResult::failure(error),
+                    };
+                    if permissions.as_ref().is_none_or(|p| {
+                        view.files
+                            .iter()
+                            .any(|file| !p.can_write_declared(&record.git_root.join(file)))
+                    }) {
+                        return failed("WorktreeMergePermissionDenied");
+                    }
+                    match record.merge(session.catalog.repository().root()) {
+                        Ok(result) => ToolResult::success(json!(result).to_string()),
+                        Err(error) => ToolResult::failure(error),
+                    }
+                } else {
+                    match record.cleanup() {
+                        Ok(cleaned) => ToolResult::success(json!({"cleaned":cleaned}).to_string()),
+                        Err(error) => ToolResult::failure(error),
+                    }
+                }
+            });
         }
         if name == "list_models" {
             let Ok(args) = serde_json::from_str::<ListModelsArguments>(arguments) else {
