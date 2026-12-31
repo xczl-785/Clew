@@ -12,12 +12,12 @@
 
 ## 本轮工程交付与待验边界
 
-- [TUI 大历史布局](guides/tui-performance.md)：移除重复行缓存，Mac release 三轮对照的整套基准峰值 RSS 中位下降约 329 MiB（25.7%），10,000 回合宽度重排下降约 7.4%；追加本已约 0.2ms，未将旧基准的 138ms 当本轮收益。全量网格、复制、选择与锚点等价回归已验，Windows、真实终端传输/鼠标/系统剪贴板及 LC 观感未验。
-- [上下文用量观测](guides/context-usage.md)：TUI/Desktop 显示最近 32 个已接纳普通请求的缓存趋势、前缀变化与四类客户端估算，旧记录缺项显示未知，缺缓存写入时不重复显示未报告。Mac 组件实跑已验；真实供应商缓存行为、估算准确度及 Windows 待验，不改变准入或累计账目。
-- [轻量编码 Eval](guides/coding-eval.md)：独立 `clew eval` 默认离线四题、baseline diff、错误续跑及合成 `--live --profile` 传输在 macOS arm64 已验；真实付费模型及 Windows 修复后原生 helper 待复跑；缺helper明确分类，测试可用MXC_TEST_HELPER。离线脚本与合成供应商不代表模型自主质量验收。
-- [架构热点复测](research/2026-12-31-architecture-hotspots.md)：双端基线已实测（Windows为LC提供），A03普通耐久提交单在途隔离、A02增量校验后原位append已在Mac回归；相邻实盘256项下Stop/Ping由约1.08秒降至约1.4/1.3ms，终态约1.10→1.07秒，首轮波动见实测记录；A02最大样本分配161.8MB→50KB。A08按LC确认不新增队列上限/丢弃。Windows修复后终审待LC复跑，A04/A09不单独大拆。
+- [TUI 大历史布局](guides/tui-performance.md)：移除重复行缓存，Mac release 三轮对照的整套基准峰值 RSS 中位下降约 329 MiB（25.7%），10,000 回合宽度重排下降约 7.4%；追加本已约 0.2ms，未将旧基准的 138ms 当本轮收益。全量网格、复制、选择与锚点等价回归已验；LC 已确认第一批 Windows 终审通过。真实终端传输/鼠标/系统剪贴板及 LC 观感不由无界面测试替代。
+- [上下文用量观测](guides/context-usage.md)：TUI/Desktop 显示最近 32 个已接纳普通请求的缓存趋势、前缀变化与四类客户端估算，旧记录缺项显示未知，缺缓存写入时不重复显示未报告。Mac 组件实跑已验；LC 供给 Windows usage lib 36/36、bin 12/12 及 Desktop typecheck/护栏终审通过。真实供应商缓存行为与估算准确度仍待验，不改变准入或累计账目。
+- [轻量编码 Eval](guides/coding-eval.md)：独立 `clew eval` 默认离线四题、baseline diff、错误续跑及合成 `--live --profile` 传输在 macOS arm64 已验；LC 已供给 Windows 构建真实 mxc-helper 后 13/13 终审结果；真实付费模型未验。缺 helper 明确分类，测试可用 MXC_TEST_HELPER。离线脚本与合成供应商不代表模型自主质量验收。
+- [架构热点复测](research/2026-12-31-architecture-hotspots.md)：双端基线已实测（Windows为LC提供），A03普通耐久提交单在途隔离、A02增量校验后原位append已在Mac回归；相邻实盘256项下Stop/Ping由约1.08秒降至约1.4/1.3ms，终态约1.10→1.07秒，首轮波动见实测记录；A02最大样本分配161.8MB→50KB。A08按LC确认不新增队列上限/丢弃。LC 供给 Windows 修复后终审通过：A03 Stop/Ping 197.5→3.0ms，A02 大样 2.89→0.094ms、161.8MiB→49.8KiB，A08 有序排空。A04/A09 不单独大拆。
 
-- 本轮扩大 stdio 回归 25/26（另1手动探针），`context_projection_follows_real_preflight_compaction_and_usage_stays_separate` 原 `666b3f47` 重编后与候选同样发生 compaction 失败/终态不是 completed；现有夹具与实际失败原因待单独定位，不能称全套绿或确认为本轮回归。
+- LC 已在 `90cc6f67` 修复旧 stdio 压缩夹具：原助手正文合计仅 44 字节，保留原意后压缩增大触发合法 `IneffectiveReplacement`，另补齐四类估算断言；LC 提供 Windows 全套 app_server_stdio 13/13 通过。此为用户终审证据，不替代后续候选复验。
 
 ## 插件与 MCP 待实机确认
 
