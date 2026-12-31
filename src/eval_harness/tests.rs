@@ -273,7 +273,7 @@ async fn escalation_is_denied_without_blocking_the_turn() {
     assert_eq!(result.metrics.tool_successes, 0);
 }
 
-struct MeteredModel(Option<u64>);
+struct MeteredModel(u64, Option<u64>, Option<u64>);
 impl clew::Model for MeteredModel {
     async fn sample(&mut self, _: clew::ModelRequest) -> Result<ModelResponse, clew::ModelError> {
         Ok(ModelResponse::final_text("ok"))
@@ -285,10 +285,7 @@ impl clew::Model for MeteredModel {
         Ok(clew::ModelSample::new(
             ModelResponse::final_text("ok"),
             Some(clew::TokenUsage::with_cached_and_write(
-                100,
-                self.0,
-                Some(20),
-                10,
+                self.0, self.1, self.2, 10,
             )),
         ))
     }
@@ -297,32 +294,68 @@ impl clew::Model for MeteredModel {
 #[ignore = "Explicit synthetic usage regression; no real model billing"]
 async fn usage_preserves_reported_zero_and_unknown() {
     let root = tempfile::tempdir().unwrap();
-    for cached in [None, Some(0), Some(60)] {
+    let mut outcomes = Vec::new();
+    for (input, cached, write, expected) in [
+        (100, None, Some(20), None),
+        (100, Some(0), Some(20), Some(0.0)),
+        (100, Some(60), Some(20), Some(0.6)),
+        (100, Some(60), None, Some(0.6)),
+        (100, Some(60), Some(50), None),
+        (100, Some(101), None, None),
+        (0, Some(0), Some(0), None),
+        (u64::MAX, Some(u64::MAX), Some(1), None),
+    ] {
         let identity = new_case_identity();
         let agent = Agent::with_tool_executor(
-            MeteredModel(cached),
+            MeteredModel(input, cached, write),
             registry(root.path(), &identity).unwrap(),
             offline_limits(),
             identity.clone(),
         );
         let result = execute(agent, "Report", 10, &Budget::new(200), &identity).await;
         assert!(result.failure.is_none());
-        assert_eq!(result.metrics.input_tokens, Some(100));
+        assert_eq!(result.metrics.input_tokens, Some(input));
         assert_eq!(result.metrics.output_tokens, Some(10));
         assert_eq!(result.metrics.cache_read_tokens, cached);
-        assert_eq!(
-            result.metrics.cache_hit_rate,
-            cached.map(|n| n as f64 / 100.)
-        );
-        assert_eq!(result.metrics.cache_write_tokens, Some(20));
+        assert_eq!(result.metrics.cache_hit_rate, expected);
+        assert_eq!(result.metrics.cache_write_tokens, write);
         let mut report = empty_report();
         let mut case = scored("synthetic-usage", true);
         case.metrics = result.metrics;
-        report.cases.push(case);
+        report.cases.push(case.clone());
         report.refresh();
-        assert_eq!(report.summary["input_tokens"], 100);
+        assert_eq!(report.summary["input_tokens"], json!(input));
         assert_eq!(report.summary["cache_read_tokens"], json!(cached));
+        assert_eq!(report.summary["cache_hit_rate"], json!(expected));
+        if expected.is_none() {
+            assert!(report.markdown().contains("n/a"));
+        }
+        outcomes.push(case);
     }
+    let mut report = empty_report();
+    // Missing write values contribute zero for the rate, yet the count stays null.
+    report.cases = vec![
+        outcomes[2].clone(),
+        outcomes[3].clone(),
+        outcomes[6].clone(),
+    ];
+    report.refresh();
+    assert_eq!(report.summary["cache_hit_rate"], 0.6);
+    assert_eq!(report.summary["cache_write_tokens"], Value::Null);
+    // Other normal samples must not conceal an anomalous cache total.
+    report.cases.push(outcomes[4].clone());
+    report.refresh();
+    assert_eq!(report.summary["cache_hit_rate"], Value::Null);
+    let stored = serde_json::to_value(&report).unwrap();
+    assert_eq!(stored["cases"][3]["metrics"]["cache_usage_anomaly"], true);
+    assert!(
+        stored["cases"][0]["metrics"]
+            .get("cache_usage_anomaly")
+            .is_none()
+    );
+    let mut restored: Report = serde_json::from_value(stored).unwrap();
+    restored.refresh();
+    assert_eq!(restored.summary["cache_hit_rate"], Value::Null);
 }
 
 #[test]

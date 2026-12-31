@@ -42,7 +42,7 @@ python3 scripts/check-coding-eval-live.py --binary /path/to/clew --output /path/
 
 每题记录通过与失败类别、验证项、模型 Step 数、实际采样次数（含重试/压缩）、工具调用数与成功率、耗时、已接受的供应商 input/output/cache-read/cache-write token 与缓存命中率。成功率分母为已接受 Call 数；未返回 Output、工具错误、非零命令退出不算成功。因此 `command-debug` 正确复现原错误时，题目通过但工具成功率低于 100% 是正常现象。
 
-耗时为解题回合（模型等待与解题工具执行），不含独立评分器及收尾；验证器及收尾工具不混入解题指标。无供应商用量或未报告缓存值显示 `null` / `n/a`，不伪装为零；dry-run 无真实用量。缓存命中率为全部已测量样本都报告 cache-read 时的 `sum(cache-read)/sum(input)`，零输入不计算。用量仅是已接受响应的观测值，不是完整供应商账单。
+耗时为解题回合（模型等待与解题工具执行），不含独立评分器及收尾；验证器及收尾工具不混入解题指标。无供应商用量或未报告缓存值显示 `null` / `n/a`，不伪装为零；dry-run 无真实用量。缓存命中率沿用 [MS-019](../../capabilities/model-services.md#ms-019-模型用量与缓存命中观测) 的共享计费输入公式：全部已测量样本都报告 cache-read 时，`sum(cache-read)/billed_input_tokens`；缺失 cache-write 按0参与比例、写入计数仍为 `null`，已知写入照实计算。零输入不计算；任一已测量样本或聚合缓存读写超过供应商输入时比率为 `null` / `n/a`，不可用其他正常样本抵消异常。单题异常以可选 `cache_usage_anomaly: true` 记录，旧报告没有该字段仍可读；原始计数与题目得分不变。若旧基线曾含不一致的缓存计数，重新采样后再比较命中率，避免把旧计算问题当模型回归。用量仅是已接受响应的观测值，不是完整供应商账单。
 
 JSON baseline 按 case ID 对齐，输出 pass→fail、步数/工具数/耗时/token/缓存率差异，以及新增和未运行题目。不同 suite/schema 拒绝对比；不同运行模式/平台明确标注，不把 dry-run 与真实模型或异机耗时视为同口径结果。耗时本身不是确定值。Markdown 同时包含逐题结果和 diff。
 

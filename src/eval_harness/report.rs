@@ -1,4 +1,4 @@
-use clew::{TraceEvent, TraceRecord};
+use clew::{TraceEvent, TraceRecord, usage::billed_input_tokens};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -19,6 +19,9 @@ pub(super) struct Metrics {
     pub cache_read_tokens: Option<u64>,
     pub cache_write_tokens: Option<u64>,
     pub cache_hit_rate: Option<f64>,
+    // Keep an anomaly visible across aggregation even when a valid case offsets its counts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cache_usage_anomaly: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct CaseReport {
@@ -74,16 +77,33 @@ impl Report {
         };
         let input = total(|m| m.input_tokens);
         let cached = total(|m| m.cache_read_tokens);
+        let cache_write = total(|m| m.cache_write_tokens);
+        let known_write = self
+            .cases
+            .iter()
+            .filter_map(|c| c.metrics.cache_write_tokens)
+            .fold(0u64, u64::saturating_add);
+        let cache_hit_rate = if self
+            .cases
+            .iter()
+            .any(|case| case.metrics.cache_usage_anomaly)
+        {
+            None
+        } else {
+            cached
+                .zip(input)
+                .and_then(|(read, input)| cache_hit_ratio(input, read, known_write))
+        };
         self.summary = json!({"completed_cases":self.cases.len(), "passed":passed,
             "pass_rate":ratio(passed as u64,self.cases.len() as u64),
             "tool_calls":calls,"tool_successes":success,"tool_success_rate":ratio(success as u64,calls as u64),
             "steps":self.cases.iter().map(|c|c.metrics.steps).sum::<usize>(),
             "model_samples":self.cases.iter().map(|c|c.metrics.model_samples).sum::<usize>(),
             "input_tokens":input,"output_tokens":total(|m|m.output_tokens),
-            "cache_read_tokens":cached,"cache_write_tokens":total(|m|m.cache_write_tokens),
-            "cache_hit_rate":cached.zip(input).and_then(|(read,input)|ratio(read,input)),
+            "cache_read_tokens":cached,"cache_write_tokens":cache_write,
+            "cache_hit_rate":cache_hit_rate,
             "elapsed_ms":self.cases.iter().map(|c|c.metrics.elapsed_ms).sum::<u64>(),
-            "usage_note":"Accepted provider usage only; null means unreported. Dry-run has no real token billing. Verification/cleanup tools are not solver metrics."});
+            "usage_note":"Accepted provider usage only; null means unreported, zero-input ratio, or inconsistent cache counts. Dry-run has no real token billing. Verification/cleanup tools are not solver metrics."});
     }
     pub fn compare(&self, baseline: &Self) -> Result<Value, &'static str> {
         if baseline.schema_version != self.schema_version || baseline.suite != self.suite {
@@ -117,7 +137,7 @@ impl Report {
     }
     pub fn markdown(&self) -> String {
         let mut text = format!(
-            "# Clew coding eval\n\nSuite: {} · Mode: {} · Platform: {}\n\nPassed {}/{} cases. Provider usage missing = `n/a`, not zero. Dry-run measures the harness, not model quality.\n\n| Case | Result | Steps | Tools successful/attempted | Elapsed ms | Input / output tokens | Cache hit |\n|---|---|---:|---:|---:|---|---|\n",
+            "# Clew coding eval\n\nSuite: {} · Mode: {} · Platform: {}\n\nPassed {}/{} cases. Provider usage missing or inconsistent cache counts = `n/a`, not zero. Dry-run measures the harness, not model quality.\n\n| Case | Result | Steps | Tools successful/attempted | Elapsed ms | Input / output tokens | Cache hit |\n|---|---|---:|---:|---:|---|---|\n",
             self.suite,
             self.mode,
             self.platform,
@@ -171,6 +191,15 @@ fn delta(a: Option<u64>, b: Option<u64>) -> Option<i128> {
 fn ratio(a: u64, b: u64) -> Option<f64> {
     (b > 0).then(|| a as f64 / b as f64)
 }
+fn cache_counts_inconsistent(input: u64, read: u64, write: u64) -> bool {
+    read > input || write > input.saturating_sub(read)
+}
+fn cache_hit_ratio(input: u64, read: u64, write: u64) -> Option<f64> {
+    if cache_counts_inconsistent(input, read, write) {
+        return None;
+    }
+    ratio(read, billed_input_tokens(input, Some(read), Some(write)))
+}
 pub(super) fn successful_output(content: &str, is_error: bool) -> bool {
     !is_error
         && serde_json::from_str::<Value>(content)
@@ -197,6 +226,11 @@ pub(super) fn metrics(trace: &[TraceRecord], elapsed_ms: u64, samples: usize) ->
                 ..
             } => {
                 m.usage_samples += 1;
+                m.cache_usage_anomaly |= cache_counts_inconsistent(
+                    *input_tokens,
+                    cached_input_tokens.unwrap_or(0),
+                    cache_write_input_tokens.unwrap_or(0),
+                );
                 input = input.saturating_add(*input_tokens);
                 output = output.saturating_add(*output_tokens);
                 if let Some(n) = cached_input_tokens {
@@ -216,7 +250,10 @@ pub(super) fn metrics(trace: &[TraceRecord], elapsed_ms: u64, samples: usize) ->
         m.output_tokens = Some(output);
         if reported_read == m.usage_samples {
             m.cache_read_tokens = Some(read);
-            m.cache_hit_rate = ratio(read, input);
+            m.cache_usage_anomaly |= cache_counts_inconsistent(input, read, write);
+            if !m.cache_usage_anomaly {
+                m.cache_hit_rate = cache_hit_ratio(input, read, write);
+            }
         }
         if reported_write == m.usage_samples {
             m.cache_write_tokens = Some(write);
