@@ -4981,6 +4981,7 @@ mod tests {
             catalog: clew::ConversationCatalog::with_data_root(&root, binding).unwrap(),
             current_path: None,
             model_management: None,
+            policy_store: None,
         };
         let mut state = state();
         state.repository_root = repo.display().to_string();
