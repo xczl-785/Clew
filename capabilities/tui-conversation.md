@@ -366,3 +366,5 @@ TUI投影最近一次`ContextTokensMeasured`：输入框上方状态行右侧显
 空闲会话输入 `/rewind`，或空输入在 500ms 内双击 Esc，打开回合列表。上下选择、Tab 在仅代码/代码加轮前分叉/仅对话三种模式切换；Enter 首次读取受影响文件与 diff，再次 Enter 显式确认；PgUp/PgDn 滚动，Backspace 重选，Esc 取消。有外部冲突须额外按 o 选择覆盖，不默认为覆盖。完成代码恢复可重新打开列表选择保护快照撤回；分叉成功切到新会话。保留正常输入 Esc 清理草稿和运行中 Stop 的原边界。
 
 持久、覆盖与边界见[编辑能力](coding-edits.md#持久-turn-rewind)和[持久契约](../docs/contracts/PERSISTENCE_CONTRACT.md#turn-rewind-与轮前精确分叉)。实际平台体验与测试状态见 STATUS。
+
+代码加对话分叉的保护快照属于原会话；需撤回该代码恢复时，回到原会话打开 Rewind 选择保护快照，新分叉不会复制原会话快照库。

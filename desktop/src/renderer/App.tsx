@@ -4752,7 +4752,7 @@ export function App() {
           done={(threadId) => {
             const source = rewindSource;
             setRewindSource(undefined);
-            setCatalogNotice(tr("恢复已完成；原会话记录保留。"));
+            setCatalogNotice(`${tr("恢复已完成；原会话记录保留。代码恢复的保护快照在原会话，需撤回时请打开原会话的撤销入口：")} ${source.threadId}`);
             refreshProject(source.projectId, true);
             const project = projects.find((p) => p.id === source.projectId);
             if (threadId && project)
