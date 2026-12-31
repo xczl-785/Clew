@@ -261,6 +261,25 @@ impl EffectivePermissions {
         }
         .can_write(path)
     }
+    /// Move the inherited workspace grant and its relative exceptions, not the
+    /// parent's writable checkout, into an explicitly requested managed checkout.
+    pub fn for_isolated_worktree(&self, workspace: &Path) -> Result<Self, PermissionError> {
+        let workspace =
+            std::fs::canonicalize(workspace).map_err(|_| PermissionError::InvalidWorkspace)?;
+        let relocate = |path: &PathBuf| {
+            path.strip_prefix(&self.workspace)
+                .map(|tail| workspace.join(tail))
+                .unwrap_or_else(|_| path.clone())
+        };
+        let mut result = self.clone();
+        result.readwrite = self.readwrite.iter().map(relocate).collect();
+        result.readonly = self.readonly.iter().map(relocate).collect();
+        result.denied = self.denied.iter().map(relocate).collect();
+        result.readonly.push(self.workspace.clone());
+        result.workspace = workspace;
+        Ok(result)
+    }
+
     pub fn unrestricted(workspace: PathBuf) -> Self {
         Self {
             workspace,

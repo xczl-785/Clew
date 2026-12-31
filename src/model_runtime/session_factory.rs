@@ -1,6 +1,21 @@
 use super::*;
 
 impl SessionFactory {
+    pub(crate) fn for_worktree(
+        mut self,
+        worktree: &clew::worktrees::ManagedWorktree,
+    ) -> Result<Self, SessionPreparationError> {
+        self.repository = RepositoryBinding::new(&worktree.path)
+            .map_err(|e| format!("worktree binding: {e:?}"))?;
+        self.inherited_permissions = self
+            .inherited_permissions
+            .as_ref()
+            .map(|permissions| permissions.for_isolated_worktree(&worktree.path))
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        Ok(self)
+    }
+
     pub(crate) fn bind_model_source(&self, model: ResolvedModel) -> ResolvedModel {
         match &self.skill_environment {
             Some(environment) => model.with_config_source(&environment.config_path),
@@ -447,7 +462,8 @@ impl SessionFactory {
         origin: clew::subagent_context::SubagentOrigin,
     ) -> Result<PreparedSession, SessionPreparationError> {
         let id = identity.thread_id().as_str();
-        if catalog.repository().root() != self.repository.root()
+        if (catalog.repository().root() != self.repository.root()
+            && !clew::worktrees::binding_belongs_to(&self.repository, catalog.repository(), id))
             || id == origin.parent_thread_id()
             || !id
                 .bytes()
@@ -501,7 +517,34 @@ impl SessionFactory {
         snapshot: &ModelSnapshot,
     ) -> Result<PreparedSession, SessionPreparationError> {
         use clew::subagent_catalog::{SubagentCatalog, SubagentRecordState};
-        if catalog.repository() != &self.repository {
+        let prepared_factory;
+        if catalog.repository() == &self.repository {
+            let path = catalog
+                .workspace_dir()
+                .join("subagents")
+                .join(format!("{}.jsonl", identity.thread_id().as_str()));
+            let header = JsonlThreadStore::inspect_header(&path)
+                .map_err(|e| format!("child history: {e:?}"))?;
+            if header.repository != self.repository {
+                let mut worktree =
+                    clew::worktrees::ManagedWorktree::for_path(header.repository.root())?
+                        .ok_or_else(|| "managed child worktree missing".to_owned())?;
+                if !clew::worktrees::binding_belongs_to(
+                    &header.repository,
+                    catalog.repository(),
+                    identity.thread_id().as_str(),
+                ) {
+                    return Err("child worktree ownership mismatch".to_owned().into());
+                }
+                worktree.ensure_checkout()?;
+                prepared_factory = self.clone().for_worktree(&worktree)?;
+                return prepared_factory.reopen_subagent(catalog, parent, identity, snapshot);
+            }
+        } else if !clew::worktrees::binding_belongs_to(
+            &self.repository,
+            catalog.repository(),
+            identity.thread_id().as_str(),
+        ) {
             return Err("subagent catalog repository mismatch".to_owned().into());
         }
         let children = SubagentCatalog::new(catalog);

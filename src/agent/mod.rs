@@ -960,6 +960,26 @@ where
         self.tool_executor.idle_child_unload_check()
     }
 
+    /// Only child terminal publication calls this. Ordinary shared children do
+    /// not snapshot or allocate a worktree.
+    pub(crate) fn finish_worktree(&self) -> Option<serde_json::Value> {
+        let root = self.tool_executor.repository_binding()?.root();
+        let mut worktree = crate::worktrees::ManagedWorktree::for_path(root).ok()??;
+        let safe_to_clean = self.idle_child_unload_check().is_none_or(|check| check());
+        Some(
+            match if safe_to_clean {
+                worktree.finish()
+            } else {
+                worktree.view()
+            } {
+                Ok(view) => {
+                    serde_json::json!({"id":view.worktree.id,"path":view.worktree.path,"branch":view.worktree.branch,"state":view.worktree.state,"files":view.files,"summary":view.summary})
+                }
+                Err(error) => serde_json::json!({"path":root,"preserved":true,"error":error}),
+            },
+        )
+    }
+
     pub fn owns_root_thread(&self) -> bool {
         self.thread_store
             .as_ref()
@@ -1363,6 +1383,28 @@ where
         mcp_images: &mut McpTurnImages,
         user_images: &mut UserTurnImages,
     ) -> Result<tasks::TaskOutput, TurnError> {
+        let _worktree_lease = if let Some(root) = self
+            .tool_executor
+            .repository_binding()
+            .map(|binding| binding.root())
+        {
+            match crate::worktrees::ManagedWorktree::for_path(root) {
+                Ok(Some(mut worktree)) => {
+                    let lease = worktree
+                        .execution_lease(self.idle_child_unload_check())
+                        .map_err(|_| {
+                            TurnError::ThreadStore(ThreadStoreError::ThreadAlreadyActive)
+                        })?;
+                    worktree.ensure_checkout().map_err(|_| {
+                        TurnError::ThreadStore(ThreadStoreError::ThreadAlreadyActive)
+                    })?;
+                    Some(lease)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         let (turn_id, cancellation, active, steerable) =
             (task.turn_id, task.cancellation, task.active, task.steerable);
         let peer_dispatch_id = task.peer_dispatch_id;

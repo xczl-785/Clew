@@ -761,6 +761,9 @@ async fn drive_child<M, T, C>(
                 result
             }
         };
+        if let Some(worktree) = agent.finish_worktree() {
+            content["worktree"] = worktree;
+        }
         if !recorded_ids.is_empty() {
             content["recorded_trigger_ids"] = serde_json::json!(recorded_ids);
         }

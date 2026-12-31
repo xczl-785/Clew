@@ -94,6 +94,29 @@ impl RepositoryBinding {
         Ok(Self { root })
     }
 
+    /// History remains readable after an owned no-change checkout is reclaimed.
+    /// This never creates files or grants execution access to a missing directory.
+    pub fn for_history(root: impl AsRef<Path>) -> Result<Self, RepositoryError> {
+        let root = root.as_ref();
+        match Self::new(root) {
+            Ok(binding) => Ok(binding),
+            Err(error) => {
+                if !root.exists()
+                    && crate::worktrees::ManagedWorktree::for_path(root)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|record| matches!(record.state.as_str(), "cleaned" | "merged"))
+                {
+                    Ok(Self {
+                        root: root.to_owned(),
+                    })
+                } else {
+                    Err(error)
+                }
+            }
+        }
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }

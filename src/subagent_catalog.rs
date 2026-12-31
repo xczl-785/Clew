@@ -86,7 +86,12 @@ impl SubagentCatalog {
         let origin = inspection.subagent_origin().ok_or("not a child thread")?;
         if inspection.thread_id() != id
             || origin.parent_thread_id() != parent
-            || inspection.repository() != self.catalog.repository()
+            || (inspection.repository() != self.catalog.repository()
+                && !crate::worktrees::binding_belongs_to(
+                    inspection.repository(),
+                    self.catalog.repository(),
+                    id,
+                ))
         {
             return Err("child identity, parent or repository mismatch".into());
         }
@@ -104,7 +109,12 @@ impl SubagentCatalog {
             .ok_or("not a child thread")?;
         if header.thread_id != id
             || origin.parent_thread_id() != parent
-            || &header.repository != self.catalog.repository()
+            || (&header.repository != self.catalog.repository()
+                && !crate::worktrees::binding_belongs_to(
+                    &header.repository,
+                    self.catalog.repository(),
+                    id,
+                ))
         {
             return Err("child identity, parent or repository mismatch".into());
         }

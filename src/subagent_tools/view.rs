@@ -355,7 +355,12 @@ fn validate_snapshot(
         .as_ref()
         .ok_or("not a child thread")?;
     if history.thread_id != record.thread_id
-        || &history.repository != repository
+        || (&history.repository != repository
+            && !clew::worktrees::binding_belongs_to(
+                &history.repository,
+                repository,
+                &record.thread_id,
+            ))
         || origin.parent_thread_id() != parent
         || origin.name() != record.name
     {

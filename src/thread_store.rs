@@ -1515,8 +1515,8 @@ fn validate_thread_header(
     {
         return Err(ThreadStoreError::InvalidRecord);
     }
-    let repository =
-        RepositoryBinding::new(repository_root).map_err(ThreadStoreError::RepositoryUnavailable)?;
+    let repository = RepositoryBinding::for_history(repository_root)
+        .map_err(ThreadStoreError::RepositoryUnavailable)?;
     if repository.root() != repository_root {
         return Err(ThreadStoreError::RepositoryMismatch);
     }

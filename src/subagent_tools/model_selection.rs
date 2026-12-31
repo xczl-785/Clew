@@ -7,6 +7,7 @@ use serde_json::json;
 #[serde(deny_unknown_fields)]
 pub(super) struct SpawnArguments {
     pub(super) task_name: String,
+    pub(super) isolation: Option<String>,
     pub(super) message: String,
     #[serde(default)]
     pub(super) fork_turns: ForkHistory,
