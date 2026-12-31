@@ -38,3 +38,8 @@ Pre 阻断成为该 Call 的 `not_started` 失败输出，模型可选其他方�
 
 验证：`cargo test --locked -p clew --lib hooks::tests` 与 `cargo test --locked -p clew --test lifecycle_hooks`。隔离本机子进程与脚本模型不代表真实供应商、Windows 原生或用户主观体验。
 
+## 用户管理
+
+TUI 输入 `/hooks` 查看三层来源、状态、完整配置与当前 SHA256；审阅后显式输入 `/hooks trust project <hash>` 或 `/hooks trust local <hash>`。`/hooks revoke project` 撤销，`/hooks disable global` 禁用来源，`/hooks enable global` 重新启用。状态更改用配置锁与原子替换保存到 `~/.clew/hooks-state.json`，不改项目源码。
+
+Desktop 设置页 → Hooks 提供同一后端的预览、哈希确认、撤销与开关。切换工作区时重建该页面，旧异步读取不会换绑新的项目。过期哈希确认返回 version_conflict，必须重看内容，不能信任未展示的新内容。全局仅需开关，不存在无效的“撤销用户本人全局信任”动作。

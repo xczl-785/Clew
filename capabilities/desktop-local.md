@@ -291,3 +291,6 @@ macOS 开发入口与本机目录包、真实 TUI/Rust、合成模型和原生�
 ### 工作区记忆
 
 设置 → 工作区记忆调用同一 Rust `project_memory` 所有者，提供搜索、浏览、编辑/删除、自动记忆开关和 AGENTS.md 提升预览。提升必须经主进程用户确认；普通私有记忆保存不弹审批。项目切换用 project ID 键控组件，旧异步读取不能覆盖新项目草稿。实际入口与限制见[工作记忆指南](../docs/guides/project-memory.md)。
+## Lifecycle Hooks settings
+
+设置页 → Hooks 复用共享 UI 原语，预览三层配置和内容哈希，显式确认信任、撤销、启停；按工作区身份重挂载避免迟到读取换绑。宿主 `desktop-data hooks` 使用同一 `HookManager`，不提供模型可调用的信任工具。详见 [Hooks 指南](../docs/guides/lifecycle-hooks.md)。

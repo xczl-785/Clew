@@ -1,3 +1,4 @@
+mod hooks;
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -369,7 +370,9 @@ struct SlashCommand {
 }
 impl SlashCommand {
     fn accepts(&self, input: &str) -> bool {
-        self.name == input || self.aliases.contains(&input)
+        self.name == input
+            || self.aliases.contains(&input)
+            || (self.name == "/hooks" && input.starts_with("/hooks "))
     }
     fn matches_prefix(&self, input: &str) -> bool {
         self.name.starts_with(input) || self.aliases.iter().any(|alias| alias.starts_with(input))
@@ -395,6 +398,9 @@ impl SlashCommand {
         }
     }
     fn description_localized(&self, input: &str, locale: &LocaleSnapshot) -> String {
+        if self.name == "/hooks" {
+            return "Review, trust, enable or disable lifecycle Hooks".into();
+        }
         if (self.aliases.contains(&input) || !self.name.starts_with(input))
             && let Some(alias) = self.aliases.iter().find(|alias| alias.starts_with(input))
         {
@@ -412,6 +418,10 @@ impl SlashCommand {
     }
 }
 const SLASH_COMMANDS: &[SlashCommand] = &[
+    SlashCommand {
+        name: "/hooks",
+        aliases: &[],
+    },
     SlashCommand {
         name: "/agents",
         aliases: &[],
@@ -732,7 +742,8 @@ where
         };
         let action = settings_action(action, &mut state, language.as_ref(), managed);
         match action {
-            UiAction::ChangeLanguage(_)
+            UiAction::Hooks(_)
+            | UiAction::ChangeLanguage(_)
             | UiAction::ReloadLanguage
             | UiAction::ChangeGlobalPermission(_) => {
                 unreachable!("local settings action handled")
@@ -1108,6 +1119,10 @@ fn settings_action(
     language: Option<&SharedLanguage>,
     managed: Option<&ManagedTuiContext>,
 ) -> UiAction {
+    if let UiAction::Hooks(command) = action {
+        hooks::manage(state, &command, managed);
+        return UiAction::Continue;
+    }
     if let UiAction::ChangeGlobalPermission(mode) = action {
         let result = managed
             .and_then(|context| context.model_management.as_ref())
@@ -1346,7 +1361,8 @@ async fn run_blank_loop(
         let action = state.handle_event(event);
         let action = settings_action(action, &mut state, language.as_ref(), Some(managed));
         match action {
-            UiAction::ChangeLanguage(_)
+            UiAction::Hooks(_)
+            | UiAction::ChangeLanguage(_)
             | UiAction::ReloadLanguage
             | UiAction::ChangeGlobalPermission(_) => {
                 unreachable!("local settings action handled")
@@ -1783,6 +1799,7 @@ enum UiAction {
     Skills(String),
     OpenMcpCatalog,
     OpenMemory,
+    Hooks(String),
     ChangeLanguage(String),
     ReloadLanguage,
     ChangeGlobalPermission(clew::approvals::ApprovalMode),
@@ -2098,6 +2115,7 @@ struct TuiState {
     paste_burst: PasteBurst,
     pending_notices: Vec<display_messages::PendingMessage>,
     local_operations: display_messages::LocalOperations,
+    hook_notice_entry: Option<usize>,
     skills: Option<clew::skills::SkillsSession>,
     skill_refresh: skills_interaction::SkillsRefreshUi,
     // Identity snapshot between clearing the composer and admitting its submission.
@@ -2538,6 +2556,7 @@ impl TuiState {
             paste_burst: PasteBurst::default(),
             pending_notices: Vec::new(),
             local_operations: display_messages::LocalOperations::default(),
+            hook_notice_entry: None,
             skills: None,
             skill_refresh: skills_interaction::SkillsRefreshUi::default(),
             submitted_skill_choices: Vec::new(),
@@ -2660,6 +2679,7 @@ impl TuiState {
             || matches!(
                 name,
                 "/models"
+                    | "/hooks"
                     | "/settings"
                     | "/language"
                     | "/usage"
@@ -2693,6 +2713,7 @@ impl TuiState {
             && !matches!(
                 name,
                 "/settings"
+                    | "/hooks"
                     | "/language"
                     | "/usage"
                     | "/memory"
@@ -2754,6 +2775,7 @@ impl TuiState {
                 } else {
                     fork_picker::Request::Latest
                 }),
+                "/hooks" => UiAction::Hooks(question.clone()),
                 "/mcp" => UiAction::OpenMcpCatalog,
                 "/memory" => UiAction::OpenMemory,
                 "/edit" => UiAction::OpenEdit,
@@ -3883,7 +3905,16 @@ impl TuiState {
     fn observe(&mut self, observation: RunObservation) {
         match observation {
             RunObservation::HookNotice { notice } => {
-                self.notify_local(LocalNotice::Notice(format!("Hook {}: {}",notice.event,notice.message).into()));
+                let text: Text = format!("Hook {}: {}", notice.event, notice.message).into();
+                if let Some(id) = self.hook_notice_entry.take() {
+                    self.conversation
+                        .messages
+                        .retain(|message| message.id != id);
+                }
+                self.hook_notice_entry = Some(
+                    self.conversation
+                        .push_product(MessagePresentation::LocalNotice, text),
+                );
             }
             RunObservation::CommandActivity { activity } => {
                 if activity.thread_id == self.thread_id && activity.session_id == self.session_id {
@@ -4887,6 +4918,55 @@ mod tests {
     }
     fn state() -> TuiState {
         TuiState::new(metadata())
+    }
+    #[test]
+    fn hooks_local_management_and_single_status_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(repo.join(".clew")).unwrap();
+        std::fs::write(repo.join(".clew/hooks.json"), r#"{"hooks":{}}"#).unwrap();
+        let root = clew::local_data_root::LocalDataRoot::new(dir.path().join("data"));
+        let binding = clew::RepositoryBinding::new(&repo).unwrap();
+        let managed = ManagedTuiContext {
+            collaboration: None,
+            catalog: clew::ConversationCatalog::with_data_root(&root, binding).unwrap(),
+            current_path: None,
+            model_management: None,
+        };
+        let mut state = state();
+        state.repository_root = repo.display().to_string();
+        super::hooks::manage(&mut state, "/hooks", Some(&managed));
+        assert!(rendered_conversation(&state).contains("REVIEW REQUIRED"));
+        let manager = clew::hooks::HookManager::new(root, repo);
+        let hash = manager.sources()[1].hash.clone();
+        super::hooks::manage(
+            &mut state,
+            &format!("/hooks trust project {hash}"),
+            Some(&managed),
+        );
+        assert!(manager.sources()[1].trusted);
+        super::hooks::manage(&mut state, "/hooks revoke project", Some(&managed));
+        assert!(!manager.sources()[1].trusted);
+        state.input = "/hooks disable global".to_owned().into();
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            UiAction::Hooks(_)
+        ));
+        let count = state.conversation.messages.len();
+        state.observe(clew::RunObservation::HookNotice {
+            notice: clew::hooks::HookNotice {
+                event: "Stop".into(),
+                message: "triggered".into(),
+            },
+        });
+        state.observe(clew::RunObservation::HookNotice {
+            notice: clew::hooks::HookNotice {
+                event: "Stop".into(),
+                message: "failed after turn".into(),
+            },
+        });
+        assert_eq!(state.conversation.messages.len(), count + 1);
+        assert!(rendered_conversation(&state).contains("failed after turn"));
     }
 
     fn modal_view() -> crate::model_management::View {
@@ -8694,6 +8774,7 @@ mod tests {
                 .map(|command| command.name)
                 .collect::<Vec<_>>(),
             vec![
+                "/hooks",
                 "/agents",
                 "/sessions",
                 "/fork",

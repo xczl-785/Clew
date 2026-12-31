@@ -1069,6 +1069,7 @@ export interface DesktopAPI {
     projectId: string,
     request: MemoryRequest,
   ): Promise<MemoryResult>;
+  hooks(projectId:string, change?:HookAction): Promise<HookSource[]>;
   globalRules(): Promise<GlobalRuleFile>;
   saveGlobalRules(version: string, content: string): Promise<GlobalRuleFile>;
   setLanguage(preference: string, version: string): Promise<LanguageState>;
@@ -1592,3 +1593,5 @@ export type MemoryResult = Partial<MemoryView> & {
   nextOffset?: number | null;
   matches?: { name: string; line: number; text: string }[];
 };
+export type HookSource = {layer:string; path:string; hash:string; content:string; exists:boolean; trusted:boolean; enabled:boolean; problem?:string|null};
+export type HookAction = {action:"trust";layer:string;hash:string}|{action:"revoke";layer:string}|{action:"enable";layer:string;enabled:boolean};

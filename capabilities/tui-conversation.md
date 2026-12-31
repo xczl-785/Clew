@@ -345,3 +345,6 @@ TUI投影最近一次`ContextTokensMeasured`：输入框上方状态行右侧显
 ### 工作记忆管理
 
 `/memory` 打开当前绑定工作区的本机记忆视图，支持索引/主题浏览、文字编辑、删除、自动记忆开关，以及预览后显式提升到项目 AGENTS.md。不会因为打开管理视图执行模型或 Shell。键位、预算、跨端热生效和边界见[工作记忆指南](../docs/guides/project-memory.md)。
+## Lifecycle Hooks management
+
+`/hooks` 显示来源、配置内容、状态与哈希。`trust <layer> <hash>`、`revoke <layer>`、`enable|disable <layer>` 只接受用户本地命令，不经模型派发；变化在已有会话立即生效。运行通知为本地投影，不伪装用户或助手历史。详见 [Hooks 管理](../docs/guides/lifecycle-hooks.md#用户管理)。

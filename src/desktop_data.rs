@@ -188,6 +188,10 @@ enum Query {
         repo: PathBuf,
         request: clew::project_memory::MemoryRequest,
     },
+    Hooks {
+        repo: PathBuf,
+        change: Option<clew::hooks::HookAction>,
+    },
     GlobalRules,
     SaveGlobalRules {
         version: String,
@@ -1193,6 +1197,14 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
         Query::Settings { repo } => settings(root, Some(&repo), None),
         Query::ProjectMemory { repo, request } => {
             clew::project_memory::MemoryStore::new(root, &repo)?.execute(request, false)
+        }
+        Query::Hooks { repo, change } => {
+            let repository = binding(&repo)?;
+            let manager = clew::hooks::HookManager::new(root.clone(), repository.root());
+            Ok(json!(match change {
+                Some(action) => manager.change(action)?,
+                None => manager.sources(),
+            }))
         }
         Query::GlobalRules => Ok(json!(clew::project_instructions::editor::read(root)?)),
         Query::SaveGlobalRules {
