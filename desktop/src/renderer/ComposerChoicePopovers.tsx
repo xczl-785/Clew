@@ -29,12 +29,20 @@ const copy =
 
 type Profile = Settings["profiles"][number];
 const PERMISSIONS = [
-  { id: "ask", title: "需要时询问", detail: "需要审批时询问你。" },
-  { id: "auto", title: "自动审核", detail: "将审批请求交给自动审核。" },
+  {
+    id: "ask",
+    title: "需要时询问",
+    detail: "普通命令受限免审，需要审批时询问你。",
+  },
+  {
+    id: "auto",
+    title: "自动审核",
+    detail: "审批请求由模型审核，显式 prompt 仍需人工确认。",
+  },
   {
     id: "full_access",
     title: "完全访问",
-    detail: "无需逐次确认；禁用的操作仍受限制。",
+    detail: "关闭命令沙箱；显式 forbidden、prompt 仍拒绝。",
   },
 ] as const;
 export const knownPermission = (value: string): value is PermissionMode =>

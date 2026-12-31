@@ -333,18 +333,20 @@ export const catalog: Record<string, [string, string]> = {
       "Sets the approval level for new conversations. Existing conversations can be changed below the input box.",
       "決定新建對話中 Agent 執行讀寫與命令時的審批層級；既有對話可在輸入框下方單獨調整。",
     ],
-  "编辑文件、执行命令或访问工作区外内容前先征求确认，最稳妥。": [
-    "Ask before editing files, running commands, or accessing paths outside the workspace.",
-    "編輯檔案、執行命令或存取工作區外內容前先徵求確認，最穩妥。",
+  "工作区内常规读写直接执行，普通命令在沙箱内免审运行；需要审批时由你确认。": [
+    "Routine workspace reads and edits run directly, and ordinary commands run in the sandbox without approval. When approval is needed, you decide.",
+    "工作區內常規讀寫直接執行，普通命令在沙箱內免審執行；需要審批時由你確認。",
   ],
-  "常规开发操作自动放行，高风险或越界操作仍会询问确认。": [
-    "Allow routine development actions automatically; still ask for high-risk or out-of-workspace actions.",
-    "常規開發操作自動放行，高風險或越界操作仍會詢問確認。",
-  ],
-  "跳过常规审批直接执行，适合受信任的本地环境（切换前需二次确认）。": [
-    "Skip routine approvals in trusted local workspaces (requires confirmation before enabling).",
-    "略過常規審批直接執行，適合受信任的本機環境（切換前需二次確認）。",
-  ],
+  "与询问模式使用相同的资源范围；需要审批时由模型审核，显式 prompt 规则仍需人工确认。":
+    [
+      "Uses the same resource limits as Ask. A model reviews approval requests; explicit prompt rules still require human confirmation.",
+      "與詢問模式使用相同的資源範圍；需要審批時由模型審核，顯式 prompt 規則仍需人工確認。",
+    ],
+  "关闭命令沙箱并允许联网；显式 forbidden、prompt 规则仍拒绝命令，受控文件工具范围不变（启用前需确认）。":
+    [
+      "Disables command sandboxing and allows network access. Explicit forbidden and prompt rules still block commands; controlled file tools retain their scope. Confirmation required.",
+      "關閉命令沙箱並允許連網；顯式 forbidden、prompt 規則仍拒絕命令，受控檔案工具範圍不變（啟用前需確認）。",
+    ],
   "打开一个项目文件夹后，即可查看并调整默认权限。": [
     "Open a project folder to view and change default permissions.",
     "開啟一個專案資料夾後，即可檢視並調整預設權限。",

@@ -1182,14 +1182,26 @@ function routes() {
     );
   };
   const confirmFullAccess = async (owner: BrowserWindow | null) => {
+    if (!owner) throw Error("confirmation_cancelled");
+    const locale = (activeLanguage ?? (await language())).locale;
+    const copy = (zh: string, en: string, hant: string) =>
+      locale === "en" ? en : locale === "zh-Hant" ? hant : zh;
     if (
-      !owner ||
       !(await confirmAction(owner, {
         warning: true,
-        action: "启用完全访问",
-        message: "启用完全访问？",
-        detail:
-          "工具可以在无需逐次审批的情况下执行操作。此选择也适用于本次运行中之后新建的会话。",
+        locale,
+        action: copy("启用完全访问", "Enable full access", "啟用完全存取"),
+        cancel: copy("取消", "Cancel", "取消"),
+        message: copy(
+          "启用完全访问？",
+          "Enable full access?",
+          "啟用完全存取？",
+        ),
+        detail: copy(
+          "关闭命令沙箱并允许联网。显式 forbidden、prompt 仍拒绝命令。此选择也用于本次运行之后新建的会话。",
+          "Disables command sandboxing and permits network access. Explicit forbidden and prompt rules still block commands. Also applies to new conversations in this run.",
+          "關閉命令沙箱並允許連網。顯式 forbidden、prompt 仍拒絕命令。此選擇也用於本次執行之後新建的對話。",
+        ),
       }))
     )
       throw Error("confirmation_cancelled");
@@ -2134,14 +2146,35 @@ function routes() {
       const ranks = ["ask", "auto", "full_access"];
       if (ranks.indexOf(mode) > ranks.indexOf(current.permission)) {
         if (!win) throw Error("confirmation_cancelled");
+        const locale = (activeLanguage ?? (await language())).locale;
+        const copy = (zh: string, en: string, hant: string) =>
+          locale === "en" ? en : locale === "zh-Hant" ? hant : zh;
         const accepted = await confirmAction(win, {
           warning: true,
-          action: "更改默认权限",
-          message: "放宽新会话的默认权限？",
+          locale,
+          action: copy(
+            "更改默认权限",
+            "Change default permissions",
+            "變更預設權限",
+          ),
+          cancel: copy("取消", "Cancel", "取消"),
+          message: copy(
+            "放宽新会话的默认权限？",
+            "Relax default permissions for new conversations?",
+            "放寬新對話的預設權限？",
+          ),
           detail:
             mode === "full_access"
-              ? "完全访问允许后续会话在无额外确认时操作。不会更改已打开的会话。"
-              : "后续会话将使用自动审批策略。不会更改已打开的会话。",
+              ? copy(
+                  "关闭命令沙箱并允许联网。显式 forbidden、prompt 仍拒绝命令。不会更改已打开的会话。",
+                  "Disables command sandboxing and permits network access. Explicit forbidden and prompt rules still block commands. Open conversations are unchanged.",
+                  "關閉命令沙箱並允許連網。顯式 forbidden、prompt 仍拒絕命令。不會變更已開啟的對話。",
+                )
+              : copy(
+                  "后续会话的审批请求将由模型审核；显式 prompt 仍需人工确认。不会更改已打开的会话。",
+                  "A model will review approval requests in new conversations; explicit prompt rules still require human confirmation. Open conversations are unchanged.",
+                  "後續對話的審批請求將由模型審核；顯式 prompt 仍需人工確認。不會變更已開啟的對話。",
+                ),
         });
         if (!accepted) throw Error("confirmation_cancelled");
       }

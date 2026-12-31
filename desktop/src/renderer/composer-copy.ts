@@ -302,17 +302,17 @@ const copy: Record<string, readonly [string, string]> = {
   ],
   "正在读取权限…": ["Loading permissions…", "正在讀取權限…"],
   需要时询问: ["Ask when needed", "需要時詢問"],
-  "需要审批时询问你。": [
-    "Ask you when approval is needed.",
-    "需要審批時詢問你。",
+  "普通命令受限免审，需要审批时询问你。": [
+    "Ordinary commands run in the sandbox without approval; ask when needed.",
+    "普通命令受限免審，需要審批時詢問你。",
   ],
-  "将审批请求交给自动审核。": [
-    "Route approval requests to automatic review.",
-    "將審批請求交給自動審核。",
+  "审批请求由模型审核，显式 prompt 仍需人工确认。": [
+    "A model reviews approval requests; explicit prompt rules still require human confirmation.",
+    "審批請求由模型審核，顯式 prompt 仍需人工確認。",
   ],
-  "无需逐次确认；禁用的操作仍受限制。": [
-    "Do not ask every time; disabled actions are still restricted.",
-    "無須逐次確認；停用的操作仍受限制。",
+  "关闭命令沙箱；显式 forbidden、prompt 仍拒绝。": [
+    "Disables command sandboxing; explicit forbidden and prompt rules still block commands.",
+    "關閉命令沙箱；顯式 forbidden、prompt 仍拒絕。",
   ],
   缺少所需的环境凭据: [
     "Required environment credentials are missing",

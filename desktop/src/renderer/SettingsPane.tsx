@@ -113,18 +113,20 @@ const permissions: {
   {
     mode: "ask",
     label: "每次需要时询问",
-    description: "编辑文件、执行命令或访问工作区外内容前先征求确认，最稳妥。",
+    description:
+      "工作区内常规读写直接执行，普通命令在沙箱内免审运行；需要审批时由你确认。",
   },
   {
     mode: "auto",
     label: "自动审核",
-    description: "常规开发操作自动放行，高风险或越界操作仍会询问确认。",
+    description:
+      "与询问模式使用相同的资源范围；需要审批时由模型审核，显式 prompt 规则仍需人工确认。",
   },
   {
     mode: "full_access",
     label: "完全访问",
     description:
-      "跳过常规审批直接执行，适合受信任的本地环境（切换前需二次确认）。",
+      "关闭命令沙箱并允许联网；显式 forbidden、prompt 规则仍拒绝命令，受控文件工具范围不变（启用前需确认）。",
   },
 ];
 

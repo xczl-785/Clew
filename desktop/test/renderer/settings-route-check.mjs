@@ -435,6 +435,24 @@ try {
   await scope.getByText(/决定新建会话/).waitFor();
   const mode = (value) => by("settings-permission-" + value);
   assert.equal(await mode("ask").getAttribute("aria-checked"), "true");
+  await mode("ask")
+    .getByText(
+      "工作区内常规读写直接执行，普通命令在沙箱内免审运行；需要审批时由你确认。",
+      { exact: true },
+    )
+    .waitFor();
+  await mode("auto")
+    .getByText(
+      "与询问模式使用相同的资源范围；需要审批时由模型审核，显式 prompt 规则仍需人工确认。",
+      { exact: true },
+    )
+    .waitFor();
+  await mode("full_access")
+    .getByText(
+      "关闭命令沙箱并允许联网；显式 forbidden、prompt 规则仍拒绝命令，受控文件工具范围不变（启用前需确认）。",
+      { exact: true },
+    )
+    .waitFor();
   await mode("auto").click();
   await mode("auto").and(page.locator('[aria-checked="true"]')).waitFor();
   await mode("full_access").click();
