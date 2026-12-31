@@ -25,6 +25,67 @@ fn answer(turn: usize) -> String {
     )
 }
 
+pub(super) fn restored_metadata(turns: usize) -> TuiMetadata {
+    let mut conversation = Vec::with_capacity(turns * 3);
+    for turn in 0..turns {
+        let session_id = format!("session-{}", turn / 1000);
+        if turn % 1000 == 0 {
+            conversation.push(RestoredConversationEntry::SessionBoundary(
+                session_id.clone(),
+            ));
+        }
+        conversation.push(RestoredConversationEntry::TurnStarted {
+            task_kind: clew::TaskKind::Regular,
+            session_id: session_id.clone(),
+            turn_id: turn as u64 + 1,
+        });
+        conversation.push(RestoredConversationEntry::UserMessage(format!(
+            "研究问题 {turn}"
+        )));
+        if turn % 10 == 0 {
+            conversation.push(RestoredConversationEntry::AssistantProcessMessage {
+                session_id: session_id.clone(),
+                turn_id: turn as u64 + 1,
+                message_id: format!("process-{turn}"),
+                content: "检查调用关系和失败分支".into(),
+            });
+            conversation.push(RestoredConversationEntry::ToolCall(clew::ThreadToolCall {
+                sequence: turn as u64 * 10 + 1,
+                session_id,
+                turn_id: turn as u64 + 1,
+                step_id: Some(1),
+                call_id: turn as u64 + 1,
+                tool_name: "read_file".into(),
+                arguments: r#"{"path":"src/main.rs"}"#.into(),
+                output: Some("fn example() -> usize { 42 }".into()),
+                is_error: false,
+                outcome_unknown: false,
+                approval: None,
+            }));
+        }
+        conversation.push(RestoredConversationEntry::AssistantMessage {
+            content: answer(turn),
+            delivered: true,
+        });
+        conversation.push(RestoredConversationEntry::TurnCompleted {
+            elapsed_ms: Some(1200),
+        });
+        if (turn + 1) % 1000 == 0 {
+            conversation.push(RestoredConversationEntry::CompactionBoundary {
+                sequence: Some(turn as u64 * 10 + 9),
+            });
+        }
+    }
+    let mut metadata = super::tests::metadata();
+    metadata.restored_session = Some(RestoredSessionView {
+        usage: Default::default(),
+        history_entries: turns * 2,
+        conversation,
+        context: None,
+    });
+    metadata
+}
+
 #[test]
 #[ignore = "offline performance measurement; run with --release --ignored --exact --nocapture"]
 fn large_history_tui_benchmark() {
@@ -33,64 +94,8 @@ fn large_history_tui_benchmark() {
         serde_json::json!({"benchmark":"large_history_tui", "profile":if cfg!(debug_assertions){"debug"}else{"release"},
         "os":std::env::consts::OS,"arch":std::env::consts::ARCH,"viewport":"120x40", "backend":"ratatui TestBackend; excludes terminal I/O and provider latency"})
     );
-    for turns in [500, 5_000, 10_000] {
-        let mut conversation = Vec::with_capacity(turns * 3);
-        for turn in 0..turns {
-            let session_id = format!("session-{}", turn / 1000);
-            if turn % 1000 == 0 {
-                conversation.push(RestoredConversationEntry::SessionBoundary(
-                    session_id.clone(),
-                ));
-            }
-            conversation.push(RestoredConversationEntry::TurnStarted {
-                task_kind: clew::TaskKind::Regular,
-                session_id: session_id.clone(),
-                turn_id: turn as u64 + 1,
-            });
-            conversation.push(RestoredConversationEntry::UserMessage(format!(
-                "研究问题 {turn}"
-            )));
-            if turn % 10 == 0 {
-                conversation.push(RestoredConversationEntry::AssistantProcessMessage {
-                    session_id: session_id.clone(),
-                    turn_id: turn as u64 + 1,
-                    message_id: format!("process-{turn}"),
-                    content: "检查调用关系和失败分支".into(),
-                });
-                conversation.push(RestoredConversationEntry::ToolCall(clew::ThreadToolCall {
-                    sequence: turn as u64 * 10 + 1,
-                    session_id,
-                    turn_id: turn as u64 + 1,
-                    step_id: Some(1),
-                    call_id: turn as u64 + 1,
-                    tool_name: "read_file".into(),
-                    arguments: r#"{"path":"src/main.rs"}"#.into(),
-                    output: Some("fn example() -> usize { 42 }".into()),
-                    is_error: false,
-                    outcome_unknown: false,
-                    approval: None,
-                }));
-            }
-            conversation.push(RestoredConversationEntry::AssistantMessage {
-                content: answer(turn),
-                delivered: true,
-            });
-            conversation.push(RestoredConversationEntry::TurnCompleted {
-                elapsed_ms: Some(1200),
-            });
-            if (turn + 1) % 1000 == 0 {
-                conversation.push(RestoredConversationEntry::CompactionBoundary {
-                    sequence: Some(turn as u64 * 10 + 9),
-                });
-            }
-        }
-        let mut metadata = super::tests::metadata();
-        metadata.restored_session = Some(RestoredSessionView {
-            usage: Default::default(),
-            history_entries: turns * 2,
-            conversation,
-            context: None,
-        });
+    for turns in [10, 200, 500, 5_000, 10_000] {
+        let metadata = restored_metadata(turns);
         let started = Instant::now();
         let mut state = TuiState::new(metadata);
         report(turns, "restored_view_projection", vec![elapsed_ms(started)]);
@@ -279,5 +284,78 @@ fn text_animation_tui_benchmark() {
                 static_samples,
             );
         }
+    }
+}
+
+#[test]
+#[ignore = "offline exhaustive large-history layout equivalence; run release explicitly"]
+fn large_history_layout_equivalence() {
+    use super::layout_cache_tests::assert_full_reflow_equivalent as equivalent;
+    for turns in [10, 200, 500, 5_000, 10_000] {
+        let mut state = TuiState::new(restored_metadata(turns));
+        equivalent(&mut state, 120);
+        state.conversation_scroll.jump_to_start();
+        equivalent(&mut state, 120);
+        state
+            .conversation_scroll
+            .scroll_down(state.conversation_layout.lines.len() / 2);
+        equivalent(&mut state, 120);
+        let anchor = state.conversation_layout.anchor;
+        state
+            .conversation
+            .push("You\nappended after full history".into());
+        equivalent(&mut state, 120);
+        assert_eq!(state.conversation_layout.anchor, anchor);
+        let tail = state.conversation.push_message(
+            MessagePresentation::Agent,
+            "Agent",
+            "",
+            DeliveryState::Preview,
+        );
+        for repeat in [1, 5, 30] {
+            state.conversation.replace_body(
+                tail,
+                &"中文 e\u{301} 👩‍💻 **stream** ".repeat(repeat),
+                DeliveryState::Preview,
+            );
+            equivalent(&mut state, 120);
+            assert_eq!(state.conversation_layout.anchor, anchor);
+        }
+        for width in [80, 160, 120] {
+            equivalent(&mut state, width);
+            assert_eq!(state.conversation_layout.anchor, anchor);
+        }
+        let group = state
+            .conversation
+            .messages
+            .iter()
+            .find(|m| m.activity.is_some())
+            .unwrap()
+            .id;
+        for expanded in [true, false] {
+            for node in &mut state.conversation.group_mut(group).unwrap().nodes {
+                if let activity::ActivityNode::Tool(tool) = &mut node.content {
+                    tool.expanded = expanded;
+                }
+            }
+            equivalent(&mut state, 120);
+        }
+        state.conversation_scroll.jump_to_end();
+        equivalent(&mut state, 120);
+        assert!(
+            state
+                .conversation_layout
+                .copy_document
+                .text
+                .contains("研究问题 0")
+        );
+        assert!(
+            state
+                .conversation_layout
+                .copy_document
+                .text
+                .contains(&format!("ENDMARKER{}", turns - 1))
+        );
+        println!("full layout/copy/anchor equivalence: {turns} turns");
     }
 }

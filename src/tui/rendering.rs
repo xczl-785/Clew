@@ -1232,7 +1232,15 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
             .checked_sub(1)
             .map_or(0, |index| cache.messages[index].end_row);
         let mut previous = cache.messages.split_off(unchanged_prefix).into_iter();
-        cache.lines.truncate(from_row);
+        // Rows have one owner. Keep the prefix in place and move reusable suffix
+        // rows instead of retaining a second deep copy in every message cache.
+        let mut previous_lines = if from_row == 0 {
+            std::mem::take(&mut cache.lines)
+        } else {
+            cache.lines.split_off(from_row)
+        }
+        .into_iter();
+        let mut previous_end = from_row;
         let mut separator = cache
             .lines
             .last()
@@ -1240,10 +1248,21 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
         for message in conversation.messages.iter().skip(unchanged_prefix) {
             let lines = previous
                 .next()
-                .filter(|cached| {
-                    !width_changed && cached.id == message.id && cached.revision == message.revision
+                .and_then(|cached| {
+                    let leading = cached.start_row - previous_end;
+                    let count = cached.end_row - previous_end;
+                    previous_end = cached.end_row;
+                    let rows = previous_lines.by_ref().take(count);
+                    if !width_changed
+                        && cached.id == message.id
+                        && cached.revision == message.revision
+                    {
+                        Some(rows.skip(leading).collect::<Vec<_>>())
+                    } else {
+                        rows.for_each(drop);
+                        None
+                    }
                 })
-                .map(|cached| cached.lines)
                 .unwrap_or_else(|| match conversation.group_for_message(message) {
                     Some(group) => {
                         let active = message.activity.is_some() && message.activity == active_group;
@@ -1265,12 +1284,13 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
                     cache.lines.push(previous);
                 }
                 separator = Some(separator_after(last.position));
-                cache.lines.extend(lines.iter().cloned());
             }
+            let start_row = cache.lines.len();
+            cache.lines.extend(lines);
             cache.messages.push(CachedMessageLayout {
                 id: message.id,
                 revision: message.revision,
-                lines,
+                start_row,
                 end_row: cache.lines.len(),
             });
         }

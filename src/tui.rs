@@ -1946,7 +1946,8 @@ struct ConversationLayoutCache {
 struct CachedMessageLayout {
     id: usize,
     revision: u64,
-    lines: Vec<ConversationLine>,
+    /// Start of this message body, excluding its preceding separator.
+    start_row: usize,
     /// Exclusive flattened row boundary; invisible entries keep the previous boundary.
     end_row: usize,
 }

@@ -995,3 +995,59 @@ fn cancelled_image_steers_never_strip_or_overflow_attachments() {
         }
     }
 }
+
+#[test]
+#[ignore = "offline cross-screen full-history copy regression; run release explicitly"]
+fn large_history_cross_screen_selection_copies_entire_history() {
+    for turns in [500, 5_000, 10_000] {
+        let mut state = TuiState::new(super::super::performance_tests::restored_metadata(turns));
+        render(&mut state, 120);
+        state.conversation_scroll.jump_to_start();
+        render(&mut state, 120);
+        let doc = &state.conversation_layout.copy_document;
+        // Use the actual top viewport: source-anchor resolution may start at a
+        // recovery notice's body rather than its decorative role heading.
+        let first = doc
+            .rows
+            .iter()
+            .enumerate()
+            .skip(state.conversation_scroll.offset)
+            .find_map(|(index, row)| (!row.is_empty()).then_some(index))
+            .unwrap();
+        let last = doc.rows.iter().rposition(|row| !row.is_empty()).unwrap();
+        let expected =
+            doc.text[doc.rows[first][0].1.start..doc.rows[last].last().unwrap().1.end].to_owned();
+        let area = state.regions.conversation_content();
+        let x = area.x + doc.rows[first][0].0;
+        let y = area.y + (first - state.conversation_scroll.offset) as u16;
+        mouse(&mut state, MouseEventKind::Down(MouseButton::Left), x, y);
+        assert!(state.selection_snapshot.is_some());
+        state.conversation_scroll.jump_to_end();
+        render(&mut state, 120);
+        let area = state.regions.conversation_content();
+        let row = area.y + (last - state.conversation_scroll.offset) as u16;
+        mouse(
+            &mut state,
+            MouseEventKind::Drag(MouseButton::Left),
+            area.right() - 1,
+            row,
+        );
+        mouse(
+            &mut state,
+            MouseEventKind::Up(MouseButton::Left),
+            area.right() - 1,
+            row,
+        );
+        assert!(state.has_copy_selection());
+        // Selection is a source-byte range, not a viewport or row-count limit.
+        for width in [80, 160, 120] {
+            render(&mut state, width);
+            state.selection.request = None;
+            key(&mut state, KeyCode::Char('c'), KeyModifiers::CONTROL);
+            assert_eq!(request_text(&state), expected);
+        }
+        assert!(expected.contains("研究问题 0"));
+        assert!(expected.contains(&format!("ENDMARKER{}", turns - 1)));
+        println!("cross-screen full copy + resize: {turns} turns");
+    }
+}

@@ -8,13 +8,19 @@ fn draw_at(state: &mut TuiState, width: u16) -> ratatui::buffer::Buffer {
     terminal.backend().buffer().clone()
 }
 
-fn assert_full_reflow_equivalent(state: &mut TuiState, width: u16) {
+pub(super) fn assert_full_reflow_equivalent(state: &mut TuiState, width: u16) {
     let buffer = draw_at(state, width);
     let lines = state.conversation_layout.lines.clone();
     let text = state.conversation_layout.copy_document.text.clone();
     let rows = state.conversation_layout.copy_document.rows.clone();
     let bounds = state.conversation_layout.copy_document.bounds.clone();
     let animation = state.conversation_layout.animation_rows.clone();
+    let messages = state
+        .conversation_layout
+        .messages
+        .iter()
+        .map(|m| (m.id, m.revision, m.start_row, m.end_row))
+        .collect::<Vec<_>>();
     let anchor = state.conversation_layout.anchor;
     let offset = state.conversation_scroll.offset;
     let unread = state.conversation_unread;
@@ -24,6 +30,15 @@ fn assert_full_reflow_equivalent(state: &mut TuiState, width: u16) {
     assert_eq!(state.conversation_layout.copy_document.rows, rows);
     assert_eq!(state.conversation_layout.copy_document.bounds, bounds);
     assert_eq!(state.conversation_layout.animation_rows, animation);
+    assert_eq!(
+        state
+            .conversation_layout
+            .messages
+            .iter()
+            .map(|m| (m.id, m.revision, m.start_row, m.end_row))
+            .collect::<Vec<_>>(),
+        messages
+    );
     assert_eq!(state.conversation_layout.anchor, anchor);
     assert_eq!(state.conversation_scroll.offset, offset);
     assert_eq!(state.conversation_unread, unread);
@@ -36,6 +51,10 @@ fn assert_full_reflow_equivalent(state: &mut TuiState, width: u16) {
         assert_eq!(actual.copy.cells, expected.copy.cells);
         assert_eq!(actual.copy.joined, expected.copy.joined);
         assert_eq!(actual.copy.present, expected.copy.present);
+        assert_eq!(
+            actual.copy.table.as_ref().map(|t| (&t.row, &t.columns)),
+            expected.copy.table.as_ref().map(|t| (&t.row, &t.columns)),
+        );
         assert_eq!(actual.decoration.inset, expected.decoration.inset);
         assert_eq!(actual.decoration.marker, expected.decoration.marker);
         assert_eq!(actual.decoration.background, expected.decoration.background);
@@ -51,7 +70,9 @@ fn appending_and_streaming_keep_unchanged_prefix_layout_allocations() {
         .conversation
         .push("Agent\nunchanged 中文 e\u{301} 👩‍💻".into());
     draw_at(&mut state, 80);
-    let prefix = state.conversation_layout.messages[0].lines[0].text.as_ptr();
+    let prefix = state.conversation_layout.lines[state.conversation_layout.messages[0].start_row]
+        .text
+        .as_ptr();
     let flattened_prefix = state.conversation_layout.lines[0].text.as_ptr();
     let copy_row = state
         .conversation_layout
@@ -69,7 +90,9 @@ fn appending_and_streaming_keep_unchanged_prefix_layout_allocations() {
     );
     draw_at(&mut state, 80);
     assert_eq!(
-        state.conversation_layout.messages[0].lines[0].text.as_ptr(),
+        state.conversation_layout.lines[state.conversation_layout.messages[0].start_row]
+            .text
+            .as_ptr(),
         prefix
     );
     assert_eq!(
@@ -85,7 +108,9 @@ fn appending_and_streaming_keep_unchanged_prefix_layout_allocations() {
         .replace_body(id, "first\n\nmore 中文", DeliveryState::Preview);
     draw_at(&mut state, 80);
     assert_eq!(
-        state.conversation_layout.messages[0].lines[0].text.as_ptr(),
+        state.conversation_layout.lines[state.conversation_layout.messages[0].start_row]
+            .text
+            .as_ptr(),
         prefix
     );
     assert_eq!(
@@ -280,4 +305,42 @@ fn middle_revision_and_insertions_keep_full_projection_equivalent() {
         }
         assert_full_reflow_equivalent(&mut state, 40);
     }
+}
+
+#[test]
+fn middle_update_moves_unchanged_suffix_rows_without_deep_copy() {
+    let mut state = TuiState::new(super::tests::metadata());
+    let first = state.conversation.push_message(
+        MessagePresentation::Agent,
+        "Agent",
+        "first",
+        DeliveryState::Delivered,
+    );
+    state
+        .conversation
+        .push("Agent\nunchanged suffix 中文".into());
+    draw_at(&mut state, 80);
+    let tail = state
+        .conversation_layout
+        .lines
+        .last()
+        .unwrap()
+        .text
+        .as_ptr();
+    state
+        .conversation
+        .replace_body(first, "first\n\nextra row", DeliveryState::Delivered);
+    draw_at(&mut state, 80);
+    assert_eq!(
+        state
+            .conversation_layout
+            .lines
+            .last()
+            .unwrap()
+            .text
+            .as_ptr(),
+        tail,
+        "unchanged suffix must retain its text allocation rather than clone a second layout"
+    );
+    assert_full_reflow_equivalent(&mut state, 80);
 }
