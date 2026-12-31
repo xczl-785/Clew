@@ -98,6 +98,7 @@ struct Inner {
     active: AtomicUsize,
     background: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     notices: Mutex<VecDeque<HookNotice>>,
+    observer: Mutex<Option<Arc<dyn Fn(HookNotice) + Send + Sync>>>,
 }
 impl Drop for Inner {
     fn drop(&mut self) {
@@ -121,8 +122,12 @@ impl HookManager {
                 active: AtomicUsize::new(0),
                 background: Mutex::new(Vec::new()),
                 notices: Mutex::new(VecDeque::new()),
+                observer: Mutex::new(None),
             }),
         }
+    }
+    pub fn with_notice_observer(&self, observer: Arc<dyn Fn(HookNotice) + Send + Sync>) {
+        *self.inner.observer.lock().unwrap() = Some(observer);
     }
     pub fn drain_notices(&self) -> Vec<HookNotice> {
         self.inner.notices.lock().unwrap().drain(..).collect()
@@ -132,6 +137,10 @@ impl HookManager {
             event: event.name().into(),
             message: bounded(&message.into(), OUTPUT_LIMIT),
         };
+        if let Some(observer) = self.inner.observer.lock().unwrap().clone() {
+            observer(notice);
+            return;
+        }
         let mut notices = self.inner.notices.lock().unwrap();
         if notices.len() == 64 {
             notices.pop_front();
@@ -314,9 +323,16 @@ fn scrub_text(text: &str) -> String {
             result = result.replace(value, "[redacted]");
         }
     }
+    // Strip HTTP schemes first: otherwise an Authorization matcher could consume
+    // only "Bearer" and accidentally leave its credential behind.
+    static AUTH_SCHEME: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    result = AUTH_SCHEME
+        .get_or_init(|| regex::Regex::new(r#"(?i)\b(?:bearer|basic)\s+[^\s"']+"#).unwrap())
+        .replace_all(&result, "[redacted]")
+        .into_owned();
     // Common credential syntax inside otherwise unstructured command/output text.
     static SECRET: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let regex = SECRET.get_or_init(|| regex::Regex::new(r#"(?i)(bearer\s+|(?:api[_-]?key|token|password|secret|authorization)\s*[=:]\s*["']?)[^\s"']+|\bsk-[A-Za-z0-9_-]{12,}"#).unwrap());
+    let regex = SECRET.get_or_init(|| regex::Regex::new(r#"(?i)(bearer\s+|(?:api[_-]?key|token|password|secret|authorization)\s*(?:[=:]\s*|\s+)["']?)[^\s"']+|\bsk-[A-Za-z0-9_-]{12,}"#).unwrap());
     regex.replace_all(&result, "[redacted]").into_owned()
 }
 fn sanitize(value: Value) -> Value {

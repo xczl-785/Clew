@@ -399,7 +399,12 @@ impl SlashCommand {
     }
     fn description_localized(&self, input: &str, locale: &LocaleSnapshot) -> String {
         if self.name == "/hooks" {
-            return "Review, trust, enable or disable lifecycle Hooks".into();
+            return match locale.id() {
+                "en" => "Review, trust, enable or disable lifecycle Hooks",
+                "zh-Hant" => "查看、信任及啟停生命週期 Hooks",
+                _ => "查看、信任和启停生命周期 Hooks",
+            }
+            .into();
         }
         if (self.aliases.contains(&input) || !self.name.starts_with(input))
             && let Some(alias) = self.aliases.iter().find(|alias| alias.starts_with(input))

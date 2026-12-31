@@ -300,6 +300,16 @@ pub(crate) struct SessionPort<M, T, C> {
 impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
     pub(crate) fn new(agent: Agent<M, T, C>) -> Self {
         let (observer, observations) = content_channel::observation_channel();
+        if let Some(hooks) = agent.hook_manager() {
+            let sink = observer.hook_sink();
+            hooks.with_notice_observer(sink.clone());
+            if let Some(message) = hooks.pending_notice() {
+                sink(clew::hooks::HookNotice {
+                    event: "Trust".into(),
+                    message,
+                });
+            }
+        }
         Self {
             _approval_scope: ApprovalSessionGuard(agent.approval_session()),
             agent: agent.with_run_observer(observer),

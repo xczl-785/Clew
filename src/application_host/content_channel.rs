@@ -44,6 +44,14 @@ pub fn observation_channel() -> (ChannelObserver, ObservationReceiver) {
         },
     )
 }
+impl ChannelObserver {
+    pub(super) fn hook_sink(&self) -> Arc<dyn Fn(clew::hooks::HookNotice) + Send + Sync> {
+        let facts = self.facts.clone();
+        Arc::new(move |notice| {
+            let _ = facts.unbounded_send(RunObservation::HookNotice { notice });
+        })
+    }
+}
 impl RunObserver for ChannelObserver {
     fn observe(&mut self, event: &RunObservation) -> Result<(), ObservationDeliveryError> {
         let mut state = self.mailbox.state.lock().unwrap();

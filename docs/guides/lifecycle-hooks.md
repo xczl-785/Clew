@@ -43,3 +43,9 @@ Pre 阻断成为该 Call 的 `not_started` 失败输出，模型可选其他方�
 TUI 输入 `/hooks` 查看三层来源、状态、完整配置与当前 SHA256；审阅后显式输入 `/hooks trust project <hash>` 或 `/hooks trust local <hash>`。`/hooks revoke project` 撤销，`/hooks disable global` 禁用来源，`/hooks enable global` 重新启用。状态更改用配置锁与原子替换保存到 `~/.clew/hooks-state.json`，不改项目源码。
 
 Desktop 设置页 → Hooks 提供同一后端的预览、哈希确认、撤销与开关。切换工作区时重建该页面，旧异步读取不会换绑新的项目。过期哈希确认返回 version_conflict，必须重看内容，不能信任未展示的新内容。全局仅需开关，不存在无效的“撤销用户本人全局信任”动作。
+
+## 运行可见性与验收入口
+
+触发、明确阻断和普通故障经 `RunObservation::HookNotice` 到双端同一观察通道；后台任务完成直接投递，不等待下一次用户提问。TUI 与 Desktop 只更新一个当前 Hook 提示，不按每次触发堆积通知墙。纯引擎消费者可读取最多 64 条待消费诊断。
+
+生产回归 `cargo test --locked -p clew --test hooks_stdio` 使用真实 Clew app-server/SessionFactory、隔离 HOME、真实脚本和仅回环模型服务，覆盖 Stop 两次续修、主轮结束后异步错误可见、desktop-data 哈希信任/撤销/内容变化在同一会话即时生效。`desktop/test/e2e/hooks-ui-check.mjs` 使用真实组件/生产 CSS 与模拟桥，覆盖信任/撤销/开关/旧哈希/跨工作区迟到响应/英文；不把该模拟桥称为 Electron 原生 IPC 验收。

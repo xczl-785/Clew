@@ -161,6 +161,12 @@ fn decisions_only_tighten_and_credentials_are_scrubbed() {
     assert!(!value.to_string().contains("not-real"));
     assert!(!value.to_string().contains("secret321"));
     assert!(!value.to_string().contains("another-fake"));
+    let text = scrub_text(
+        "curl -H 'Authorization: Bearer do-not-leak' --api-key another-secret --password hunter2",
+    );
+    for secret in ["do-not-leak", "another-secret", "hunter2"] {
+        assert!(!text.contains(secret), "{text}");
+    }
 }
 #[cfg(unix)]
 #[tokio::test]
@@ -194,3 +200,137 @@ fn default_timeout_and_stop_budget_are_real_development_sized() {
     assert_eq!(manager.stop_limit(), 5);
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn background_completion_notifies_without_another_turn() {
+    let (_dir, manager) = fixture();
+    write(
+        &manager,
+        "global",
+        json!({"hooks":{"Stop":[{"hooks":[{"command":"sleep 0.05; echo background-failure >&2; exit 7","async":true}]}]}}),
+    );
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    manager.with_notice_observer(Arc::new(move |notice| {
+        let _ = sender.send(notice);
+    }));
+    let started = std::time::Instant::now();
+    assert_eq!(
+        manager
+            .run(HookEvent::Stop, None, json!({}), &TurnCancellation::new())
+            .await
+            .decision,
+        HookDecision::Continue
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            if receiver
+                .recv()
+                .await
+                .unwrap()
+                .message
+                .contains("background-failure")
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+}
+#[cfg(unix)]
+#[tokio::test]
+async fn async_limit_and_cancellation_reclaim_descendants() {
+    let (dir, manager) = fixture();
+    write(
+        &manager,
+        "global",
+        json!({"asyncLimit":1,"hooks":{"Stop":[{"hooks":[{"command":"sleep 30 & echo $! > child.pid; wait","async":true}]}]}}),
+    );
+    let cancel = TurnCancellation::new();
+    manager.run(HookEvent::Stop, None, json!({}), &cancel).await;
+    manager.run(HookEvent::Stop, None, json!({}), &cancel).await;
+    assert!(
+        manager
+            .drain_notices()
+            .iter()
+            .any(|n| n.message.contains("capacity"))
+    );
+    let path = dir.path().join("repo/child.pid");
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while !path.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let pid = fs::read_to_string(path)
+        .unwrap()
+        .trim()
+        .parse::<i32>()
+        .unwrap();
+    cancel.cancel();
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while manager.inner.active.load(Ordering::SeqCst) != 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // The descendant cannot finish its 30-second job after the owning turn stops.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_ne!(unsafe { libc::kill(pid, 0) }, 0);
+}
+#[cfg(unix)]
+#[tokio::test]
+async fn timeout_does_not_stall_on_inherited_output_pipes() {
+    let (_dir, manager) = fixture();
+    write(
+        &manager,
+        "global",
+        json!({"hooks":{"Stop":[{"hooks":[{"command":"sleep 30 & wait","timeout":1}]}]}}),
+    );
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(4),
+        manager.run(HookEvent::Stop, None, json!({}), &TurnCancellation::new()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.decision, HookDecision::Continue);
+    assert!(result.diagnostics.iter().any(|s| s.contains("timed out")));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn dropping_last_session_owner_stops_background_tree() {
+    let (dir, manager) = fixture();
+    write(
+        &manager,
+        "global",
+        json!({"hooks":{"Stop":[{"hooks":[{"command":"sleep 30 & echo $! > drop-child.pid; wait","async":true}]}]}}),
+    );
+    manager
+        .run(HookEvent::Stop, None, json!({}), &TurnCancellation::new())
+        .await;
+    let path = dir.path().join("repo/drop-child.pid");
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while !path.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let pid = fs::read_to_string(path)
+        .unwrap()
+        .trim()
+        .parse::<i32>()
+        .unwrap();
+    drop(manager);
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
