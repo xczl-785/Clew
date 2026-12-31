@@ -555,6 +555,38 @@ use clew::approvals::{ApprovalBroker, ApprovalError, ApprovalMode, ApprovalReque
 #[derive(Clone)]
 pub(crate) struct ApprovalPort(ApprovalBroker);
 impl ApprovalPort {
+    pub(crate) fn policy_snapshot(&self) -> Option<clew::execpolicy::PolicySnapshot> {
+        self.0.policy_snapshot()
+    }
+    pub(crate) fn read_policy_file(
+        &self,
+        name: &str,
+    ) -> Result<clew::execpolicy::PolicyFile, String> {
+        self.0.read_policy_file(name)
+    }
+    pub(crate) fn save_policy_file(
+        &self,
+        name: &str,
+        revision: &str,
+        content: &str,
+    ) -> Result<(), String> {
+        self.0.save_policy_file(name, revision, content)
+    }
+    pub(crate) fn set_rule_enabled(&self, id: &str, enabled: bool) -> Result<(), String> {
+        self.0.set_rule_enabled(id, enabled)
+    }
+    pub(crate) fn remove_rule(&self, id: &str) -> Result<(), String> {
+        self.0.remove_rule(id)
+    }
+    pub(crate) fn respond_persistent(
+        &self,
+        request: &ApprovalRequest,
+    ) -> Result<(), ApprovalError> {
+        if !self.0.pending().iter().any(|current| current == request) {
+            return Err(ApprovalError::UnknownRequest);
+        }
+        self.0.respond_persistent(request.request_id)
+    }
     pub(crate) fn pending(&self) -> Vec<ApprovalRequest> {
         self.0.pending()
     }

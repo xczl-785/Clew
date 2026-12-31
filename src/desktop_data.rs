@@ -193,6 +193,22 @@ enum Query {
         change: Option<clew::hooks::HookAction>,
     },
     GlobalRules,
+    PolicySnapshot,
+    ReadPolicyFile {
+        name: String,
+    },
+    SavePolicyFile {
+        name: String,
+        revision: String,
+        content: String,
+    },
+    SetPolicyRule {
+        id: String,
+        enabled: bool,
+    },
+    RemovePolicyRule {
+        id: String,
+    },
     SaveGlobalRules {
         version: String,
         #[serde(rename = "contentBase64")]
@@ -1205,6 +1221,40 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                 Some(action) => manager.change(action)?,
                 None => manager.sources(),
             }))
+        }
+
+        Query::PolicySnapshot => Ok(json!(
+            clew::execpolicy::PolicyStore::new(root.path().join("rules")).snapshot()
+        )),
+        Query::ReadPolicyFile { name } => {
+            let store = clew::execpolicy::PolicyStore::new(root.path().join("rules"));
+            Ok(match store.read_file(&name) {
+                Ok(file) => json!({"file":file}),
+                Err(problem) => json!({"problem":problem}),
+            })
+        }
+        Query::SavePolicyFile {
+            name,
+            revision,
+            content,
+        } => {
+            let store = clew::execpolicy::PolicyStore::new(root.path().join("rules"));
+            Ok(match store.save_file(&name, &revision, &content) {
+                Ok(()) => json!({"snapshot":store.snapshot()}),
+                Err(problem) => json!({"problem":problem}),
+            })
+        }
+        Query::SetPolicyRule { id, enabled } => {
+            let store = clew::execpolicy::PolicyStore::new(root.path().join("rules"));
+            store
+                .set_enabled(&id, enabled)
+                .map_err(|_| "policy_save_failed")?;
+            Ok(json!(store.snapshot()))
+        }
+        Query::RemovePolicyRule { id } => {
+            let store = clew::execpolicy::PolicyStore::new(root.path().join("rules"));
+            store.remove(&id).map_err(|_| "policy_save_failed")?;
+            Ok(json!(store.snapshot()))
         }
         Query::GlobalRules => Ok(json!(clew::project_instructions::editor::read(root)?)),
         Query::SaveGlobalRules {
@@ -3230,6 +3280,105 @@ mod archived_title_tests {
                 "after":{"updatedAt":4,"id":"unknown","includeEqual":true,"repo":"other"}
             }))
             .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod policy_management_tests {
+    use super::*;
+    #[tokio::test]
+    async fn desktop_policy_management_works_without_a_repository_or_live_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = LocalDataRoot::new(directory.path());
+        let store = clew::execpolicy::PolicyStore::new(root.path().join("rules"));
+        store.save_prefix(&["npm".into(), "test".into()]).unwrap();
+        let value = execute(&root, Query::PolicySnapshot).await.unwrap();
+        let id = value["rules"][0]["id"].as_str().unwrap().to_owned();
+        let disabled = execute(
+            &root,
+            Query::SetPolicyRule {
+                id: id.clone(),
+                enabled: false,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(disabled["rules"][0]["enabled"], false);
+        let enabled = execute(
+            &root,
+            Query::SetPolicyRule {
+                id: id.clone(),
+                enabled: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(enabled["rules"][0]["enabled"], true);
+        let removed = execute(&root, Query::RemovePolicyRule { id })
+            .await
+            .unwrap();
+        assert_eq!(removed["rules"], json!([]));
+    }
+    #[tokio::test]
+    async fn desktop_policy_source_editor_validates_and_reloads_arbitrary_prefixes() {
+        use clew::execpolicy::Decision;
+        let directory = tempfile::tempdir().unwrap();
+        let root = LocalDataRoot::new(directory.path());
+        let store = clew::execpolicy::PolicyStore::new(root.path().join("rules"));
+        let name = "manual.rules".to_owned();
+        let open = || Query::ReadPolicyFile { name: name.clone() };
+        let first = execute(&root, open()).await.unwrap();
+        let revision = first["file"]["revision"].as_str().unwrap();
+        let save = |revision: &str, content: &str| Query::SavePolicyFile {
+            name: name.clone(),
+            revision: revision.to_owned(),
+            content: content.to_owned(),
+        };
+        let argv = ["rm".to_owned(), "fixture".to_owned()];
+        let allow = "prefix_rule(pattern=['rm'],decision='allow')";
+        let prompt = "prefix_rule(pattern=['rm'],decision='prompt')";
+        let forbid = "prefix_rule(pattern=['rm'],decision='forbidden')";
+        assert_eq!(
+            execute(&root, save(revision, allow)).await.unwrap()["snapshot"]["rules"][0]["decision"],
+            "allow"
+        );
+        assert_eq!(
+            store.snapshot().evaluate(&argv, Decision::Prompt).decision,
+            Decision::Allow
+        );
+        let current = execute(&root, open()).await.unwrap();
+        let current_rev = current["file"]["revision"].as_str().unwrap();
+        assert_eq!(current["file"]["content"], allow);
+        assert!(
+            execute(&root, save(current_rev, "prefix_rule(!"))
+                .await
+                .unwrap()["problem"]
+                .is_string()
+        );
+        assert!(execute(&root, save(revision, prompt)).await.unwrap()["problem"].is_string());
+        assert_eq!(store.read_file(&name).unwrap().content, allow);
+        assert_eq!(
+            execute(&root, save(current_rev, prompt)).await.unwrap()["snapshot"]["rules"][0]["decision"],
+            "prompt"
+        );
+        assert_eq!(
+            store.snapshot().evaluate(&argv, Decision::Allow).decision,
+            Decision::Prompt
+        );
+        let current = execute(&root, open()).await.unwrap();
+        assert_eq!(
+            execute(
+                &root,
+                save(current["file"]["revision"].as_str().unwrap(), forbid)
+            )
+            .await
+            .unwrap()["snapshot"]["rules"][0]["decision"],
+            "forbidden"
+        );
+        assert_eq!(
+            store.snapshot().evaluate(&argv, Decision::Allow).decision,
+            Decision::Forbidden
         );
     }
 }

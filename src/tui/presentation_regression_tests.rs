@@ -77,6 +77,7 @@ fn configuration_poll_requests_redraw_only_on_a_change() {
     let snapshot = store.load().unwrap();
     let repository = clew::RepositoryBinding::new(root.join("repository")).unwrap();
     let managed = ManagedTuiContext {
+        policy_store: None,
         collaboration: None,
         catalog: ConversationCatalog::at(root.join("data"), repository).unwrap(),
         current_path: None,

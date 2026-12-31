@@ -76,6 +76,7 @@ mod edit_input;
 mod elapsed;
 mod patch_details;
 mod permission_approval;
+mod policy_panel;
 mod text_animation;
 use activity::{ActivityGroup, ActivityNode, GroupOutcome, RunActivity, RunPhase, ToolStatus};
 mod fork_picker;
@@ -248,6 +249,7 @@ pub enum TuiOutcome {
 }
 
 pub struct ManagedTuiContext {
+    pub(crate) policy_store: Option<clew::execpolicy::PolicyStore>,
     pub(crate) collaboration: Option<CollaborationView>,
     pub catalog: ConversationCatalog,
     pub current_path: Option<PathBuf>,
@@ -394,6 +396,7 @@ impl SlashCommand {
             "/compact" => messages::ui_command_compact(),
             "/agents" => messages::agents_command(),
             "/permissions" => messages::permission_mode_command(),
+            "/policy" => messages::policy_command(),
             _ => unreachable!("registered command"),
         }
     }
@@ -477,6 +480,10 @@ const SLASH_COMMANDS: &[SlashCommand] = &[
     },
     SlashCommand {
         name: "/usage",
+        aliases: &[],
+    },
+    SlashCommand {
+        name: "/policy",
         aliases: &[],
     },
     SlashCommand {
@@ -608,6 +615,7 @@ where
     state.turn_model = titles.turn_model.clone();
     state.user_images_supported = Some(session.supports_user_images());
     state.bind_permissions(session.approvals());
+    state.policy_store = managed.and_then(|context| context.policy_store.clone());
     state.skills = session.skills_session();
     state.bind_skill_refresh(session.tool_execution_runtime());
     initialize_language(&mut state, language.as_ref());
@@ -1201,6 +1209,8 @@ fn draw_with_permissions(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         .filter(|panel| panel.is_open())
     {
         panel.draw(frame, &state.locale);
+    } else if let Some(panel) = &mut state.policy_panel {
+        panel.draw(frame, &state.locale);
     } else if let Some(panel) = &mut state.permission_modes {
         panel.draw(frame, &state.locale);
     }
@@ -1485,6 +1495,8 @@ fn blank_state(
     state.approval_broker = None;
     state.permission_approval = None;
     state.permission_modes = None;
+    state.policy_panel = None;
+    state.policy_store = managed.policy_store.clone();
     state.managed_commands = true;
     state.management_available = managed.model_management.is_some();
     refresh_configuration(&mut state, Some(managed), false);
@@ -2097,6 +2109,8 @@ struct TuiState {
     approval_broker: Option<ApprovalPort>,
     permission_approval: Option<permission_approval::PermissionApprovalPanel>,
     permission_modes: Option<permission_approval::PermissionModePanel>,
+    policy_panel: Option<policy_panel::Panel>,
+    policy_store: Option<clew::execpolicy::PolicyStore>,
     permission_defaults: Option<PermissionDefaults>,
     global_permission_default: Option<clew::approvals::ApprovalMode>,
     permission_initial_override: Option<clew::approvals::ApprovalMode>,
@@ -2214,7 +2228,8 @@ impl TuiState {
     }
 
     fn permissions_modal_open(&self) -> bool {
-        self.permission_modes.is_some()
+        self.policy_panel.is_some()
+            || self.permission_modes.is_some()
             || self
                 .permission_approval
                 .as_ref()
@@ -2292,6 +2307,12 @@ impl TuiState {
             .as_mut()
             .is_some_and(|panel| panel.handle_key(key))
         {
+            return true;
+        }
+        if let Some(panel) = &mut self.policy_panel {
+            if panel.handle_key(key) {
+                self.policy_panel = None;
+            }
             return true;
         }
         let Some(panel) = &mut self.permission_modes else {
@@ -2538,6 +2559,8 @@ impl TuiState {
             approval_broker: None,
             permission_approval: None,
             permission_modes: None,
+            policy_panel: None,
+            policy_store: None,
             permission_defaults: None,
             global_permission_default: None,
             permission_initial_override: None,
@@ -2690,6 +2713,7 @@ impl TuiState {
                     | "/usage"
                     | "/memory"
                     | "/permissions"
+                    | "/policy"
                     | "/compact"
                     | "/agents"
                     | "/mcp"
@@ -2723,6 +2747,7 @@ impl TuiState {
                     | "/usage"
                     | "/memory"
                     | "/permissions"
+                    | "/policy"
                     | "/agents"
                     | "/fork"
                     | "/edit"
@@ -2735,6 +2760,14 @@ impl TuiState {
             UiAction::Skills(question)
         } else {
             match name {
+                "/policy" => {
+                    self.policy_panel = Some(policy_panel::Panel::new(
+                        self.approval_broker.clone(),
+                        self.policy_store.clone(),
+                    ));
+                    self.reset_selection_for_view();
+                    UiAction::Continue
+                }
                 "/permissions" => {
                     if let Some(broker) = &self.approval_broker {
                         self.permission_modes =
@@ -3254,6 +3287,17 @@ impl TuiState {
         self.sync_permissions();
         if self.permissions_modal_open() {
             return match event {
+                Event::Paste(text)
+                    if !self
+                        .permission_approval
+                        .as_ref()
+                        .is_some_and(|panel| panel.is_open()) =>
+                {
+                    if let Some(panel) = &mut self.policy_panel {
+                        panel.paste(&text);
+                    }
+                    UiAction::Continue
+                }
                 Event::Key(key) => self.handle_key(key),
                 Event::Mouse(mouse) => {
                     if let Some(panel) = &mut self.permission_approval {
@@ -8792,6 +8836,7 @@ mod tests {
                 "/skills",
                 "/mcp",
                 "/usage",
+                "/policy",
                 "/permissions",
                 "/compact"
             ]
@@ -8918,6 +8963,7 @@ mod tests {
         let path = store.path().to_owned();
         std::fs::create_dir(path.with_extension("title.json")).unwrap();
         let managed = ManagedTuiContext {
+            policy_store: None,
             catalog,
             current_path: Some(path.clone()),
             model_management: None,

@@ -438,6 +438,17 @@ impl InputEditor {
         self.insert_clean(&clean);
     }
 
+    // Plain source editing, unlike composer insertion, keeps tabs literal.
+    pub(super) fn insert_source(&mut self, source: &str) {
+        let clean = source
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .chars()
+            .filter(|ch| *ch == '\n' || *ch == '\t' || !ch.is_control())
+            .collect::<String>();
+        self.insert_clean(&clean);
+    }
+
     fn insert_clean(&mut self, clean: &str) {
         self.delete_selection();
         self.cursor_byte = self.snap_atomic_boundary(self.cursor_byte);

@@ -496,6 +496,7 @@ mod tests {
         let catalog = ConversationCatalog::at(root.path().join("data"), repository).unwrap();
         let store = catalog.create("source").unwrap();
         let context = ManagedTuiContext {
+            policy_store: None,
             current_path: Some(store.path().to_owned()),
             catalog,
             model_management: None,

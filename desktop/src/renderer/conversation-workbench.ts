@@ -46,6 +46,18 @@ export const missingModelSetup = (value: string) =>
   );
 export const apiError = (e: unknown) => {
   const s = errText(e);
+  if (/\bpolicy_default_rules_invalid\b/.test(s))
+    return translate(
+      "default.rules 语法或编码有误，规则未保存、操作未获准。请打开权限设置查看文件位置及解析错误，修复后重试。",
+      "default.rules has invalid syntax or encoding. Nothing was saved or approved. Open permission settings for the file location and parse error, repair it, and retry.",
+      "default.rules 語法或編碼有誤，規則未儲存、操作未獲准。請開啟權限設定查看檔案位置與解析錯誤，修復後重試。",
+    );
+  if (/\bpolicy_save_failed\b/.test(s))
+    return translate(
+      "规则未保存，操作尚未获准。请在权限设置中刷新规则，并检查规则目录的写入权限或等待其他保存结束后重试。",
+      "The rule was not saved and this action is not approved. Refresh command rules in settings, check write access or wait for another save to finish, and retry.",
+      "規則未儲存，操作尚未獲准。請在權限設定中重新整理規則，並檢查規則目錄的寫入權限或等待其他儲存結束後重試。",
+    );
   if (
     /model_images_unsupported|user_images_unsupported|user_image_model_unsupported|image_capability/.test(
       s,

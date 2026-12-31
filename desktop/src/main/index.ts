@@ -2194,6 +2194,20 @@ function routes() {
     },
     hooks: (k, change) =>
       query(bin, { op: "hooks", repo: project(k).path, change }),
+
+    policySnapshot: () => query(bin, { op: "policySnapshot" }),
+    readPolicyFile: (name) => query(bin, { op: "readPolicyFile", name: text(name, 1024) }),
+    savePolicyFile: (name, revision, content) => {
+      if (typeof content !== "string" || typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision))
+        throw Error("invalid_policy_action");
+      return query(bin, { op: "savePolicyFile", name: text(name, 1024), revision, content });
+    },
+    setPolicyRule: (id, enabled) => {
+      if (typeof enabled !== "boolean") throw Error("invalid_policy_action");
+      return query(bin, { op: "setPolicyRule", id: text(id, 512), enabled });
+    },
+    removePolicyRule: (id) =>
+      query(bin, { op: "removePolicyRule", id: text(id, 512) }),
     globalRules: () => query(bin, { op: "globalRules" }),
     saveGlobalRules: (version: unknown, content: unknown) => {
       if (
@@ -2629,7 +2643,7 @@ function routes() {
       await owner.ask({ method: "interrupt", turn });
     },
     approve: async (id, r, d: Decision) => {
-      if (!["once", "deny", "abort"].includes(d))
+      if (!["once", "session", "persistent", "deny", "abort"].includes(d))
         throw Error("invalid_decision");
       const p = peer(id);
       const request = integer(r);

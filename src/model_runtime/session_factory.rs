@@ -256,6 +256,11 @@ impl SessionFactory {
         let broker = self.inherited_approval_broker.clone().unwrap_or_else(|| {
             let broker = clew::approvals::ApprovalBroker::new(mode, 32);
             broker.bind_mode_store(mode_store);
+            if let Some(environment) = &self.skill_environment {
+                broker.bind_policy_store(clew::execpolicy::PolicyStore::new(
+                    environment.application.path().join("rules"),
+                ));
+            }
             broker.set_reviewer(Some(std::sync::Arc::new(
                 clew::approvals::model_reviewer::ModelReviewer::new(
                     config.clone(),

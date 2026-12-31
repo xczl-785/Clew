@@ -1,4 +1,5 @@
 import { tr, useI18n } from "./i18n";
+import { CommandPolicySettings } from "./CommandPolicySettings";
 import { settingsText as st } from "./settings-locales";
 import { LanguageSettings } from "./LanguageSettings";
 import {
@@ -934,6 +935,7 @@ export function SettingsPane({
                     </span>
                   </div>
                 ) : null}
+                <CommandPolicySettings />
                 {permissionError ? (
                   <div className="cba-settings-error" role="alert">
                     <p>{permissionError}</p>

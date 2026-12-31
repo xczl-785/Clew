@@ -48,3 +48,15 @@ permission-mode-auto-unavailable = 自動審查無法使用，請先設定可用
 permission-mode-initial-title = 新對話權限
 permission-mode-initial = 初始權限：{ $mode }
 permission-mode-save-failed = 權限未切換，無法儲存對話權限：{ $reason }
+
+approval-allow-persistent = 持久允許此前綴
+policy-prefix = 持久前綴：{ $prefix }。後續不同參數也會匹配，不擴大沙箱權限。
+policy-save-failed = 規則未儲存；請檢查規則目錄後重試。未授予持久權限。 { $reason }
+policy-title = 已儲存的命令規則
+policy-command = 檢視、編輯、停用或撤銷命令規則
+policy-empty = 尚無顯式規則。按 N 開啟或新建 .rules 檔案，或使用持久命令審批。
+policy-help = ↑/↓ 選擇 · PgUp/PgDn 捲動 · E 編輯原文 · N 開啟/新建檔案 · 空格啟用/停用 · D 撤銷 · R 重新整理 · Esc 關閉
+policy-confirm = 撤銷所選規則？Enter 確認，其他鍵取消。
+policy-editor-name = .rules 檔案名稱 · Enter 開啟/新建 · Esc 取消
+policy-editor-source = 完整 Starlark 原文：allow / prompt / forbidden · Ctrl+S 儲存（後續命令生效）· Ctrl+R 檢視磁碟最新版 · Ctrl+A 全選 · Esc 捨棄草稿
+policy-editor-review = 磁碟最新版 · ↑/↓ 或 PgUp/PgDn 捲動 · Enter 保留草稿並使用新版基準 · Esc 返回（不改基準）

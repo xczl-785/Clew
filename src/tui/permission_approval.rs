@@ -95,6 +95,20 @@ impl PermissionApprovalPanel {
         self.sync();
     }
 
+    fn respond_choice(&mut self) {
+        if self.selected == 4 {
+            let Some(request) = self.request() else {
+                return;
+            };
+            if let Err(error) = self.broker.respond_persistent(request) {
+                self.error = Some(messages::policy_save_failed(format!("{error:?}")));
+            }
+            self.sync();
+        } else {
+            self.respond(selection_decision(self.selected));
+        }
+    }
+
     /// True means the modal consumed the key; none of its text enters the composer.
     pub(super) fn handle_key(&mut self, key: KeyEvent) -> bool {
         self.sync();
@@ -102,6 +116,11 @@ impl PermissionApprovalPanel {
             return false;
         };
         let forced_ask = request.forced_ask;
+        let choice_max = if request.action.persistent_prefix().is_some() {
+            4
+        } else {
+            3
+        };
         if key.kind != KeyEventKind::Press {
             return true;
         }
@@ -147,13 +166,13 @@ impl PermissionApprovalPanel {
                 }
             }
             KeyCode::Down if !self.details => {
-                self.selected = (self.selected + 1).min(3);
+                self.selected = (self.selected + 1).min(choice_max);
                 if forced_ask && self.selected == 1 {
                     self.selected = 2;
                 }
             }
             KeyCode::Enter if !forced_ask || self.selected != 1 => {
-                self.respond(selection_decision(self.selected));
+                self.respond_choice();
             }
             _ => {}
         }
@@ -188,7 +207,7 @@ impl PermissionApprovalPanel {
                 }) {
                     if *index != 1 || self.request().is_some_and(|request| !request.forced_ask) {
                         self.selected = *index;
-                        self.respond(selection_decision(self.selected));
+                        self.respond_choice();
                     }
                 }
             }
@@ -211,6 +230,11 @@ impl PermissionApprovalPanel {
             )));
         }
         let action = &request.action;
+        if let Some(prefix) = action.persistent_prefix() {
+            sections.push(locale.format(&messages::policy_prefix(
+                serde_json::to_string(prefix).unwrap_or_default(),
+            )));
+        }
         if self.details {
             sections.push(
                 [
@@ -310,7 +334,11 @@ impl PermissionApprovalPanel {
         );
         let toggle = wrap_conversation(&locale.format(&messages::approval_details_toggle()), width);
         let more = wrap_conversation(&locale.format(&messages::approval_summary_more()), width);
-        let choices = (0..4)
+        let choices = (0..if request.action.persistent_prefix().is_some() {
+            5
+        } else {
+            4
+        })
             .map(|index| {
                 if index == 1 && request.forced_ask {
                     return Vec::new();
@@ -498,7 +526,7 @@ fn compact_body_width(screen: Rect) -> u16 {
     width.saturating_sub(if width > 30 { 6 } else { 2 })
 }
 
-fn display_text(text: &str) -> String {
+pub(super) fn display_text(text: &str) -> String {
     text.chars()
         .map(|ch| {
             if ch == '\n' || ch == '\t' || !ch.is_control() {
@@ -552,6 +580,7 @@ fn choice_label(index: usize) -> Message {
         0 => messages::approval_allow_once(),
         1 => messages::approval_allow_session(),
         2 => messages::approval_deny(),
+        4 => messages::approval_allow_persistent(),
         _ => messages::approval_abort(),
     }
 }
@@ -919,8 +948,9 @@ mod tests {
             let binding = clew::RepositoryBinding::new(root.join("repo")).unwrap();
             let catalog = clew::ConversationCatalog::at(root.join("data"), binding).unwrap();
             Self {
-                root,
+                root: root.clone(),
                 managed: super::super::ManagedTuiContext {
+                    policy_store: Some(clew::execpolicy::PolicyStore::new(root.join("data/rules"))),
                     collaboration: None,
                     catalog,
                     current_path: None,
@@ -946,6 +976,36 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.root);
         }
+    }
+
+    #[test]
+    fn blank_policy_view_uses_injected_application_root_without_a_session() {
+        let fixture = BlankFixture::new();
+        fixture
+            .managed
+            .policy_store
+            .as_ref()
+            .unwrap()
+            .save_prefix(&["git".into(), "status".into()])
+            .unwrap();
+        let mut state = fixture.state();
+        assert!(state.approval_broker.is_none());
+        state.input = "/policy".to_owned().into();
+        state.handle_key(key(KeyCode::Enter));
+        assert!(state.policy_panel.is_some());
+        state.handle_key(key(KeyCode::Char(' ')));
+        assert!(
+            !fixture
+                .managed
+                .policy_store
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .rules[0]
+                .enabled
+        );
+        state.handle_key(key(KeyCode::Esc));
+        assert!(state.policy_panel.is_none());
     }
 
     #[test]

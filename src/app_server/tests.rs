@@ -932,3 +932,389 @@ async fn start_images_checks_fresh_turn_capability_not_connection_snapshot() {
 
 #[path = "image_steering_tests.rs"]
 mod image_steering_tests;
+
+#[tokio::test]
+async fn policy_management_wire_is_live_and_failed_persistent_answer_preserves_pending() {
+    let root = tempfile::tempdir().unwrap();
+    let store = clew::execpolicy::PolicyStore::new(root.path().join("rules"));
+    store.save_prefix(&["git".into(), "status".into()]).unwrap();
+    let (transport, mut client) = Peer::pair();
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+    broker.bind_policy_store(store.clone());
+    let starts = Arc::new(AtomicUsize::new(0));
+    let port = SessionPort::new(approval_agent(&broker, starts.clone(), false));
+    let host = tokio::spawn(server::serve(transport, Some(port), || async {
+        Err("unexpected")
+    }));
+    client
+        .ask(Command::Hello { version: VERSION })
+        .await
+        .unwrap();
+    let snapshot = client.ask(Command::PolicySnapshot).await.unwrap();
+    let id = snapshot["rules"][0]["id"].as_str().unwrap().to_owned();
+    client
+        .ask(Command::SetPolicyRule {
+            id: id.clone(),
+            enabled: false,
+        })
+        .await
+        .unwrap();
+    assert!(!store.snapshot().rules[0].enabled);
+    client
+        .ask(Command::SetPolicyRule {
+            id: id.clone(),
+            enabled: true,
+        })
+        .await
+        .unwrap();
+    assert!(store.snapshot().rules[0].enabled);
+    client
+        .ask(Command::Start {
+            desktop_user: false,
+            skills: vec![],
+            input_id: "policy".into(),
+            text: "fixture".into(),
+        })
+        .await
+        .unwrap();
+    let pending = loop {
+        if let Frame::Approval { request } = client.next().await {
+            break request;
+        }
+    };
+    // This fixture is not a host-validated command prefix. A forged human wire decision
+    // cannot manufacture one, and the still-live request can be answered normally.
+    let request_id = pending["request_id"].as_u64().unwrap();
+    assert!(
+        client
+            .ask(Command::Approval {
+                request_id,
+                decision: wire::HumanDecision::Persistent
+            })
+            .await
+            .is_err()
+    );
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+    assert_eq!(broker.pending().len(), 1);
+    // Management also works while a turn is waiting, without destroying the turn.
+    assert_eq!(
+        client.ask(Command::PolicySnapshot).await.unwrap()["rules"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    client
+        .ask(Command::Approval {
+            request_id,
+            decision: wire::HumanDecision::Session,
+        })
+        .await
+        .unwrap();
+    loop {
+        if let Frame::Event { event, .. } = client.next().await {
+            if event["type"] == "turn_result" {
+                break;
+            }
+        }
+    }
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    client.ask(Command::RemovePolicyRule { id }).await.unwrap();
+    assert!(store.snapshot().rules.is_empty());
+    client.ask(Command::Close).await.unwrap();
+    time(host).await.unwrap().unwrap();
+}
+
+/// Production ToolRegistry admission and broker, with a side-effect-free execution sink.
+/// No tested shell text is sent to an OS process.
+struct PolicyCommandSink {
+    registry: clew::ToolRegistry,
+    starts: Arc<AtomicUsize>,
+}
+impl ToolExecutor for PolicyCommandSink {
+    fn approval_session(&self) -> Option<&ApprovalSession> {
+        self.registry.approval_session()
+    }
+    fn prepare_authorization(
+        &mut self,
+        name: &str,
+        args: &str,
+        context: &ToolCallContext<'_>,
+        cancellation: TurnCancellation,
+    ) -> Option<ToolAuthorizationFuture> {
+        self.registry
+            .prepare_authorization(name, args, context, cancellation)
+    }
+    fn prepare(&mut self, name: &str, _: &str) -> ToolJob {
+        assert_eq!(name, "run_command");
+        let starts = self.starts.clone();
+        Box::new(move |_| {
+            starts.fetch_add(1, Ordering::SeqCst);
+            ToolResult::success("isolated command sink")
+        })
+    }
+}
+
+#[tokio::test]
+async fn production_policy_stdio_persistent_prefix_hot_reload_and_compound_forbidden() {
+    let root = tempfile::tempdir().unwrap();
+    let repository_path = root.path().join("repo");
+    std::fs::create_dir(&repository_path).unwrap();
+    let store = clew::execpolicy::PolicyStore::new(root.path().join("rules"));
+    std::fs::create_dir(store.path()).unwrap();
+    std::fs::write(store.path().join("fixture.rules"), "prefix_rule(pattern=[\"git\",\"status\"], decision=\"prompt\")\nprefix_rule(pattern=[\"git\",\"reset\",\"--hard\"], decision=\"forbidden\")\n").unwrap();
+    let prompt = store
+        .snapshot()
+        .rules
+        .iter()
+        .find(|rule| rule.decision == clew::execpolicy::Decision::Prompt)
+        .unwrap()
+        .id
+        .clone();
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+    broker.bind_policy_store(store.clone());
+    let starts = Arc::new(AtomicUsize::new(0));
+    let repository = clew::RepositoryBinding::new(&repository_path).unwrap();
+    let permissions = clew::permissions::PermissionSettings::default()
+        .resolve(repository.root(), &[])
+        .unwrap();
+    let registry = clew::ToolRegistry::new(repository)
+        .with_permissions(permissions)
+        .unwrap()
+        .with_approvals(broker.session("thread", "session"));
+    let call = |command: &str| {
+        ModelResponse::tool_call(ToolCallIntent::new(
+            ProviderCallId::new("policy-call"),
+            "run_command",
+            json!({"command":command}).to_string(),
+        ))
+    };
+    let model = ModelFixture(
+        [
+            call("git status --short"),
+            ModelResponse::final_text("first"),
+            call("git status -sb"),
+            ModelResponse::final_text("second"),
+            call("git status --short; git reset --hard"),
+            ModelResponse::final_text("third"),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    let agent = Agent::with_tool_executor(
+        model,
+        PolicyCommandSink {
+            registry,
+            starts: starts.clone(),
+        },
+        AgentLimits::new(3, 2_000_000).unwrap(),
+        SessionIdentity::new("thread", "session").unwrap(),
+    );
+    let (transport, mut client) = Peer::pair();
+    let host = tokio::spawn(server::serve(
+        transport,
+        Some(SessionPort::new(agent)),
+        || async { Err("unexpected") },
+    ));
+    client
+        .ask(Command::Hello { version: VERSION })
+        .await
+        .unwrap();
+    for turn in 0..3 {
+        client
+            .ask(Command::Start {
+                desktop_user: false,
+                skills: vec![],
+                input_id: format!("policy-{turn}"),
+                text: "fixture".into(),
+            })
+            .await
+            .unwrap();
+        let mut approvals = 0;
+        let mut forbidden = false;
+        loop {
+            match time(client.next()).await {
+                Frame::Approval { request } => {
+                    assert_eq!(turn, 0, "later command must not ask");
+                    approvals += 1;
+                    assert_eq!(request["persistent_prefix"], json!(["git", "status"]));
+                    client
+                        .ask(Command::Approval {
+                            request_id: request["request_id"].as_u64().unwrap(),
+                            decision: wire::HumanDecision::Persistent,
+                        })
+                        .await
+                        .unwrap();
+                }
+                Frame::Event { event, .. } => {
+                    if event.to_string().contains("forbidden")
+                        || event.to_string().contains("Forbidden")
+                    {
+                        forbidden = true;
+                    }
+                    if event["type"] == "turn_result" {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(approvals, usize::from(turn == 0));
+        assert_eq!(starts.load(Ordering::SeqCst), (turn + 1).min(2));
+        if turn == 0 {
+            assert!(
+                std::fs::read_to_string(store.path().join("default.rules"))
+                    .unwrap()
+                    .contains("status")
+            );
+            // A newly saved allow does NOT override the user's prompt rule.
+            assert_eq!(
+                store
+                    .snapshot()
+                    .evaluate(
+                        &["git".into(), "status".into(), "-sb".into()],
+                        clew::execpolicy::Decision::Allow
+                    )
+                    .decision,
+                clew::execpolicy::Decision::Prompt
+            );
+            client
+                .ask(Command::RemovePolicyRule { id: prompt.clone() })
+                .await
+                .unwrap();
+        }
+        if turn == 2 {
+            assert!(forbidden);
+        }
+    }
+    let reopened = clew::execpolicy::PolicyStore::new(store.path());
+    assert_eq!(
+        reopened
+            .snapshot()
+            .evaluate(
+                &["git".into(), "status".into(), "-sb".into()],
+                clew::execpolicy::Decision::Prompt
+            )
+            .decision,
+        clew::execpolicy::Decision::Allow
+    );
+    client.ask(Command::Close).await.unwrap();
+    time(host).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn production_policy_all_modes_allow_cleanup_and_forbid_compound() {
+    for mode in [
+        ApprovalMode::Ask,
+        ApprovalMode::Auto,
+        ApprovalMode::FullAccess,
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        let store = clew::execpolicy::PolicyStore::new(root.path().join("rules"));
+        std::fs::create_dir(store.path()).unwrap();
+        std::fs::write(store.path().join("default.rules"),"prefix_rule(pattern=['rm','-rf','target'])\nprefix_rule(pattern=['git','reset','--hard'],decision='forbidden')").unwrap();
+        let broker = ApprovalBroker::new(mode, 8);
+        broker.bind_policy_store(store);
+        let binding = clew::RepositoryBinding::new(&repo).unwrap();
+        let permissions = clew::permissions::PermissionSettings::default()
+            .resolve(binding.root(), &[])
+            .unwrap();
+        let registry = clew::ToolRegistry::new(binding)
+            .with_permissions(permissions)
+            .unwrap()
+            .with_approvals(broker.session("thread", "session"));
+        let starts = Arc::new(AtomicUsize::new(0));
+        let calls = [
+            "rm -rf target",
+            "bash -lc 'rm -rf target'",
+            "git status; git reset --hard",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, c)| {
+            ToolCallIntent::new(
+                ProviderCallId::new(format!("all-modes-{i}")),
+                "run_command",
+                json!({"command":c}).to_string(),
+            )
+        });
+        let model = ModelFixture(
+            [
+                ModelResponse::tool_calls(calls).unwrap(),
+                ModelResponse::final_text("done"),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        let mut agent = Agent::with_tool_executor(
+            model,
+            PolicyCommandSink {
+                registry,
+                starts: starts.clone(),
+            },
+            AgentLimits::new(3, 2_000_000).unwrap(),
+            SessionIdentity::new("thread", "session").unwrap(),
+        );
+        time(agent.run_turn("fixture")).await.unwrap();
+        assert_eq!(starts.load(Ordering::SeqCst), 2, "{mode:?}");
+        assert!(broker.pending().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn policy_source_editor_stdio_arbitrary_rule_and_stale_revision() {
+    use clew::execpolicy::Decision as RuleDecision;
+    let root = tempfile::tempdir().unwrap();
+    let store = clew::execpolicy::PolicyStore::new(root.path().join("rules"));
+    let (transport, mut client) = Peer::pair();
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+    broker.bind_policy_store(store.clone());
+    let starts = Arc::new(AtomicUsize::new(0));
+    let port = SessionPort::new(approval_agent(&broker, starts.clone(), false));
+    let host = tokio::spawn(server::serve(transport, Some(port), || async {
+        Err("unexpected")
+    }));
+    client
+        .ask(Command::Hello { version: VERSION })
+        .await
+        .unwrap();
+    let name = "manual.rules".to_owned();
+    let open = || Command::ReadPolicyFile { name: name.clone() };
+    let save = |revision: &str, content: &str| Command::SavePolicyFile {
+        name: name.clone(),
+        revision: revision.into(),
+        content: content.into(),
+    };
+    let first = client.ask(open()).await.unwrap();
+    let rev = first["file"]["revision"].as_str().unwrap();
+    let allow = "prefix_rule(pattern=['rm'],decision='allow')";
+    let deny = "prefix_rule(pattern=['rm'],decision='forbidden')";
+    let argv = ["rm".into(), "fixture".into()];
+    let result = client.ask(save(rev, allow)).await.unwrap();
+    assert_eq!(result["snapshot"]["rules"][0]["decision"], "allow");
+    assert_eq!(
+        store
+            .snapshot()
+            .evaluate(&argv, RuleDecision::Prompt)
+            .decision,
+        RuleDecision::Allow
+    );
+    assert!(client.ask(save(rev, deny)).await.unwrap()["problem"].is_string());
+    let current = client.ask(open()).await.unwrap();
+    let rev = current["file"]["revision"].as_str().unwrap();
+    assert!(client.ask(save(rev, "prefix_rule(!")).await.unwrap()["problem"].is_string());
+    assert_eq!(store.read_file(&name).unwrap().content, allow);
+    client.ask(save(rev, deny)).await.unwrap();
+    assert_eq!(
+        store
+            .snapshot()
+            .evaluate(&argv, RuleDecision::Allow)
+            .decision,
+        RuleDecision::Forbidden
+    );
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+    client.ask(Command::Close).await.unwrap();
+    time(host).await.unwrap().unwrap();
+}

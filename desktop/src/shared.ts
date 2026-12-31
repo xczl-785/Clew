@@ -429,6 +429,8 @@ export type Ask = {
   arguments: unknown;
   reason?: string | null;
   command_policy_reason?: string | null;
+  persistent_prefix?: string[] | null;
+  forced_ask?: boolean;
   scope?: unknown;
   additional_permissions?: unknown;
 };
@@ -446,7 +448,24 @@ export type Session = {
   restored?: { history_entries: number; conversation: Body[] } | null;
   workingModel?: WorkingModel;
 };
-export type Decision = "once" | "deny" | "abort";
+export type Decision = "once" | "session" | "persistent" | "deny" | "abort";
+export type PolicyRule = {
+  id: string;
+  source: string;
+  pattern: string[][];
+  decision: "allow" | "prompt" | "forbidden";
+  justification?: string | null;
+  enabled: boolean;
+};
+export type PolicySnapshot = {
+  revision: string;
+  rules: PolicyRule[];
+  files: string[];
+  diagnostics: string[];
+};
+export type PolicyFile = { name: string; revision: string; content: string };
+export type PolicyFileReply = { file: PolicyFile } | { problem: string };
+export type PolicySaveReply = { snapshot: PolicySnapshot } | { problem: string };
 export type PermissionMode = "ask" | "auto" | "full_access";
 export type PermissionState = {
   mode: PermissionMode;
@@ -1070,6 +1089,12 @@ export interface DesktopAPI {
     request: MemoryRequest,
   ): Promise<MemoryResult>;
   hooks(projectId: string, change?: HookAction): Promise<HookSource[]>;
+
+  policySnapshot(): Promise<PolicySnapshot>;
+  readPolicyFile(name: string): Promise<PolicyFileReply>;
+  savePolicyFile(name: string, revision: string, content: string): Promise<PolicySaveReply>;
+  setPolicyRule(id: string, enabled: boolean): Promise<PolicySnapshot>;
+  removePolicyRule(id: string): Promise<PolicySnapshot>;
   globalRules(): Promise<GlobalRuleFile>;
   saveGlobalRules(version: string, content: string): Promise<GlobalRuleFile>;
   setLanguage(preference: string, version: string): Promise<LanguageState>;

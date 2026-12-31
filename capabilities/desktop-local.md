@@ -294,3 +294,13 @@ macOS 开发入口与本机目录包、真实 TUI/Rust、合成模型和原生�
 ## Lifecycle Hooks settings
 
 设置页 → Hooks 复用共享 UI 原语，预览三层配置和内容哈希，显式确认信任、撤销、启停；按工作区身份重挂载避免迟到读取换绑。宿主 `desktop-data hooks` 使用同一 `HookManager`，不提供模型可调用的信任工具。详见 [Hooks 指南](../docs/guides/lifecycle-hooks.md)。
+
+## 命令规则与持久审批
+
+设置 → 权限与安全 → 已保存的命令规则提供来源、参数前缀、理由、决策与启用状态，可刷新、启用/禁用与显式确认撤销，无需先开启会话。来源是用户规则目录，不读取仓库文档来推导授权。撤销保留源文件，以管理记录屏蔽规则；后续命令实时重新求值。
+
+命令审批卡保留允许一次/拒绝/结束本轮，普通审批可选本会话允许；宿主明确要求逐次人工审批时不展示会话复用。仅宿主提供的有效前缀显示「持久允许此前缀」，旁边显示确切前缀和复用范围。保存失败保留审批卡；规则允许不扩大资源沙箱，也不能覆盖显式prompt/forbidden。所有管理与审批动作走本机宿主接口，模型输出不能自行选择。
+
+隔离实际组件回归入口：`desktop/test/e2e/command-policy-ui-check.mjs`，需要显式设置临时目录与浏览器；使用假宿主处理器，无账号/模型/日常数据写入。原生控制面回归为`production_policy_stdio_persistent_prefix_hot_reload_and_compound_forbidden`（生产准入+合成Model+假执行端）；不能把浏览器组件验证当作Windows或完整Electron验收。
+
+The command-rule settings also list all user `.rules` files (including empty, invalid and fully revoked sources). Open a listed source or type a new `.rules` basename; edit the full Starlark source, with arbitrary valid prefixes and all three decisions. Save is a separate human action: invalid or concurrently changed input does not replace the file or discard the in-memory draft. Reload shows the latest source for explicit review before the user may keep the draft against that revision; successful save refreshes the rule list and subsequent command admission reads the new state. Existing desktop-data 64 KiB request framing still bounds saved serialized text; a rejected oversized request retains the draft and gives an error. Direct source editing is not restricted to host-generated approval candidates.

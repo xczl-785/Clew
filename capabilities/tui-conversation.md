@@ -348,3 +348,11 @@ TUI投影最近一次`ContextTokensMeasured`：输入框上方状态行右侧显
 ## Lifecycle Hooks management
 
 `/hooks` 显示来源、配置内容、状态与哈希。`trust <layer> <hash>`、`revoke <layer>`、`enable|disable <layer>` 只接受用户本地命令，不经模型派发；变化在已有会话立即生效。运行通知为本地投影，不伪装用户或助手历史。详见 [Hooks 管理](../docs/guides/lifecycle-hooks.md#用户管理)。
+
+## 显式命令规则管理
+
+`/policy` 打开当前用户的已保存命令规则，显示参数 token 前缀（含候选列表）、决策、来源、理由与启用状态。↑/↓选择，空格启用/禁用，D后Enter确认撤销，PgUp/PgDn查看完整长内容，R刷新。管理写回后后续命令立即重新求值；撤销是管理记录屏蔽原规则，不删改用户的Starlark源文件。解析异常仅作为定位提示显示。
+
+命令审批只在宿主提供可持久化候选时增加「持久允许此前缀」，摘要展示确切token数组及后续不同参数会复用的含义。此选择原子保存成功后才批准当前动作；失败保留待审状态，不宣称成功。普通允许规则仅免命令审批，不扩大文件/网络沙箱资源，显式prompt/forbidden仍优先。管理视图、审批界面和其按键不向模型提供授权入口。
+
+`/policy` also lists every editable `.rules` source, including invalid/empty sources: E opens the selected rule's source or file; N opens/creates a named source. Edit full Starlark with ordinary multiline keys/paste, Ctrl+A select all and Ctrl+S explicit save. On parse or revision failure the source editor retains the draft. Ctrl+R shows the latest saved source (scrollable), Enter accepts its revision without clearing the draft, Esc returns unchanged. Esc in the editor discards the draft; no edit or paste changes the live policy until successful explicit save. Authored prefixes are not restricted by the host's stricter approval-candidate filter.

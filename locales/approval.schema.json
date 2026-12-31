@@ -48,5 +48,16 @@
   "permission-mode-auto-unavailable": { "args": {}, "context": "Auto review mode disabled because reviewer is unavailable", "max_columns": null },
   "permission-mode-initial-title": { "args": {}, "context": "Permissions chosen before a conversation Session exists", "max_columns": null },
   "permission-mode-initial": { "args": { "mode": "text" }, "context": "Explicit initial choice for the conversation about to be created", "max_columns": null },
-  "permission-mode-save-failed": { "args": { "reason": "text" }, "context": "Conversation permission persistence failed; current mode remains unchanged", "max_columns": null }
+  "permission-mode-save-failed": { "args": { "reason": "text" }, "context": "Conversation permission persistence failed; current mode remains unchanged", "max_columns": null },
+  "approval-allow-persistent": {"args": {}, "context": "Command policy management and persistent approval", "max_columns": null},
+  "policy-prefix": {"args": {"prefix": "text"}, "context": "Command policy management and persistent approval", "max_columns": null},
+  "policy-save-failed": {"args": {"reason":"text"}, "context": "Command policy management and persistent approval", "max_columns": null},
+  "policy-title": {"args": {}, "context": "Command policy management and persistent approval", "max_columns": null},
+  "policy-command": {"args": {}, "context": "Command policy management and persistent approval", "max_columns": null},
+  "policy-empty": {"args": {}, "context": "Command policy management and persistent approval", "max_columns": null},
+  "policy-help": {"args": {}, "context": "Command policy management and persistent approval", "max_columns": null},
+  "policy-confirm": {"args": {}, "context": "Command policy management and persistent approval", "max_columns": null},
+  "policy-editor-name": {"args": {}, "context": "Human command rule source editor controls", "max_columns": null},
+  "policy-editor-source": {"args": {}, "context": "Human command rule source editor controls", "max_columns": null},
+  "policy-editor-review": {"args": {}, "context": "Human command rule source editor controls", "max_columns": null}
 }

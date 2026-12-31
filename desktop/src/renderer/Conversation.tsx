@@ -788,7 +788,7 @@ export function Conversation({
   const answer = async (id: number, d: Decision) => {
     if (!v?.sid || approving.includes(id)) return;
     const target = v.sid;
-    if (d !== "once") pauseQueue(target);
+    if (d === "deny" || d === "abort") pauseQueue(target);
     setApproving((a) => [...a, id]);
     try {
       await api.approve(target, id, d);

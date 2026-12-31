@@ -1214,6 +1214,17 @@ where
                 };
                 transport.response(request.id, result)?;
             }
+            Command::PolicySnapshot
+            | Command::ReadPolicyFile { .. }
+            | Command::SavePolicyFile { .. }
+            | Command::SetPolicyRule { .. }
+            | Command::RemovePolicyRule { .. } => {
+                let approval = port.as_ref().and_then(SessionPort::approvals);
+                transport.response(
+                    request.id,
+                    manage_policy(approval.as_ref(), request.command),
+                )?;
+            }
             Command::Approval {
                 request_id,
                 decision,
@@ -1715,6 +1726,8 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                     Command::SetSkillPolicy { id, enabled } => set_skill_policy(skills_session.as_ref(), &id, enabled),
                     Command::SetPermissionMode { mode, version } =>
                         set_permission_mode(approval.as_ref(), approvals, mode, version),
+                    command @ (Command::PolicySnapshot | Command::ReadPolicyFile { .. } | Command::SavePolicyFile { .. } | Command::SetPolicyRule { .. } | Command::RemovePolicyRule { .. }) =>
+                        manage_policy(approval.as_ref(), command),
                     Command::Approval {request_id,decision} =>
                         answer(approval.as_ref(), approvals, request_id, decision),
                     Command::DesktopDisplayReply {request_id, outcome} =>
@@ -1850,6 +1863,40 @@ pub(super) fn permission_view((mode, version, auto_available): (ApprovalMode, u6
     json!({"mode":mode,"version":version,"autoAvailable":auto_available})
 }
 
+fn manage_policy(approval: Option<&ApprovalPort>, command: Command) -> Result<Value, &'static str> {
+    let approval = approval.ok_or("policy_unavailable")?;
+    match command {
+        Command::SetPolicyRule { id, enabled } => approval
+            .set_rule_enabled(&id, enabled)
+            .map_err(|_| "policy_save_failed")?,
+        Command::RemovePolicyRule { id } => approval
+            .remove_rule(&id)
+            .map_err(|_| "policy_save_failed")?,
+        Command::ReadPolicyFile { name } => {
+            return Ok(match approval.read_policy_file(&name) {
+                Ok(file) => json!({"file":file}),
+                Err(problem) => json!({"problem":problem}),
+            });
+        }
+        Command::SavePolicyFile {
+            name,
+            revision,
+            content,
+        } => {
+            if let Err(problem) = approval.save_policy_file(&name, &revision, &content) {
+                return Ok(json!({"problem":problem}));
+            }
+            return Ok(json!({"snapshot":approval.policy_snapshot()}));
+        }
+        Command::PolicySnapshot => {}
+        _ => return Err("invalid_policy_action"),
+    }
+    approval
+        .policy_snapshot()
+        .map(|snapshot| json!(snapshot))
+        .ok_or("policy_unavailable")
+}
+
 fn permission_state(approval: Option<&ApprovalPort>) -> Result<Value, &'static str> {
     approval
         .map(|approval| permission_view(approval.mode_status()))
@@ -1973,7 +2020,8 @@ fn publish_approvals(
             "session_id":request.identity.session_id,"turn":request.identity.turn,"step":request.identity.step,
             "call":request.identity.call_id,"tool":action.tool_name(),"arguments": action.arguments(),
             "reason":action.reason(),"command_policy_reason":action.command_policy_reason(),
-            "additional_permissions":action.additional_permissions(),"scope":scope});
+            "additional_permissions":action.additional_permissions(),"scope":scope,
+            "persistent_prefix":action.persistent_prefix(),"forced_ask":request.forced_ask});
         let (written, received) = oneshot::channel();
         let failure = if view.to_string().len() > 512 * 1024 {
             Some("approval_details_too_large")
@@ -2032,16 +2080,38 @@ fn answer(
             Err(_) => return Err("approval_not_delivered"),
         }
     }
-    let request = sent.remove(&id).expect("checked above");
-    let decision = match decision {
-        HumanDecision::Once => Decision::Approved,
-        HumanDecision::Deny => Decision::Denied,
-        HumanDecision::Abort => Decision::Abort,
-    };
-    approval
-        .ok_or("approval_unavailable")?
-        .respond(&request.request, decision)
-        .map_err(|_| "stale_approval")?;
+    let request = &sent.get(&id).expect("checked above").request;
+    let approval = approval.ok_or("approval_unavailable")?;
+    match decision {
+        HumanDecision::Persistent => {
+            approval
+                .respond_persistent(request)
+                .map_err(|error| match error {
+                    clew::approvals::ApprovalError::RuleWriteFailed { message }
+                        if message.contains("default.rules") =>
+                    {
+                        "policy_default_rules_invalid"
+                    }
+                    _ => "policy_save_failed",
+                })?
+        }
+        HumanDecision::Session if request.forced_ask => {
+            return Err("session_approval_not_available");
+        }
+        decision => {
+            let decision = match decision {
+                HumanDecision::Once => Decision::Approved,
+                HumanDecision::Session => Decision::ApprovedForSession,
+                HumanDecision::Deny => Decision::Denied,
+                HumanDecision::Abort => Decision::Abort,
+                HumanDecision::Persistent => unreachable!(),
+            };
+            approval
+                .respond(request, decision)
+                .map_err(|_| "stale_approval")?;
+        }
+    }
+    sent.remove(&id);
     Ok(json!({"accepted":true}))
 }
 

@@ -64,3 +64,22 @@
 收到批准与接纳启动是两回事。动作尚未通过最终Starting门禁时发生切档，旧授权不能再启动；已经接纳Starting的动作按原快照继续准备／执行，不能仅凭新标签推定它已换权限。运行中的进程仍按原命令身份接受观察和停止。
 
 在对话工作组中展开工具详情，可同时查看原参数、实际结果和“审批记录（不代表当前授权）”。记录中的来源、版本、决定、`start_admitted`及审查理由是事实证据；`start_admitted=true`只表示已接纳启动，不表示命令成功或资源已回收。恢复具备有效权限元数据的已有Thread可以展示保存的记录，但不会重放动作、重建待审批队列或恢复批准缓存。
+
+## 保存与管理命令前缀
+
+在有宿主候选的命令审批中，TUI/Desktop可选择“持久允许此前缀”。界面显示实际保存的参数前缀；只审批本次或本会话不会自动创建规则。普通allow只免命令审批，仍受文件和网络沙箱约束；已有prompt/forbidden始终优先。Full/Never遇显式prompt拒绝、不弹窗。
+
+用户规则保存在 `~/.clew/rules/*.rules`，持久审批写入 `default.rules`。例如：
+
+```python
+prefix_rule(pattern=["git", ["status", "diff"]], decision="allow")
+prefix_rule(pattern=["git", "reset", "--hard"], decision="forbidden", justification="保留工作区修改")
+```
+
+仅检查不执行：`clew policy check --rules ~/.clew/rules/default.rules -- git status --short`。
+
+TUI使用 `/policy`，Desktop在设置的权限页查看规则、来源及解析诊断，禁用/启用或确认撤销。更改立即影响后续命令，无需重启；已启动的进程不被回滚。禁用可恢复；撤销在管理状态中屏蔽规则而不破坏手写Starlark原文。写入或锁冲突失败时原审批保留，修复后可重试。
+
+当前默认普通无危险命令仍沿既有免审fallback，不因添加规则平台开始逐条弹窗。更完整的来源、优先级和启动复验语义见[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md#显式命令规则)。
+
+管理页的“编辑规则文件”也可手工新建或修改任意 `.rules` 文件。TUI用 `n` 新建/打开文件、`e` 编辑选中规则来源；编辑态 `Ctrl+S` 保存，`Esc` 取消当前编辑并返回列表。Desktop可从来源文件按钮打开，或填写新文件名。这里保留完整 Starlark 原文，用户可主动写入任意合法前缀及 allow/prompt/forbidden；不受审批弹窗候选过滤限制。语法、match/not_match 校验失败或文件被其他实例修改时，旧文件与当前草稿都保留，查看错误或审阅最新版后再保存。

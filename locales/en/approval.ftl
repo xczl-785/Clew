@@ -48,3 +48,15 @@ permission-mode-auto-unavailable = Automatic review is unavailable. Configure a 
 permission-mode-initial-title = New conversation permissions
 permission-mode-initial = Initial permissions: { $mode }
 permission-mode-save-failed = Permission unchanged; could not save conversation permissions: { $reason }
+
+approval-allow-persistent = Always allow this prefix
+policy-prefix = Persistent prefix: { $prefix }. Future arguments also match; sandbox permissions do not expand.
+policy-save-failed = Rule was not saved; review the rules directory and try again. No persistent permission was granted. { $reason }
+policy-title = Saved command rules
+policy-command = View, edit, disable or revoke command rules
+policy-empty = No explicit rules. Open or create a .rules file with N, or use persistent command approval.
+policy-help = ↑/↓ choose · PgUp/PgDn scroll · E edit source · N open/create file · Space enable/disable · D revoke · R refresh · Esc close
+policy-confirm = Revoke selected rule? Enter confirms; any other key cancels.
+policy-editor-name = Filename (.rules) · Enter open/create · Esc cancel
+policy-editor-source = Full Starlark source: allow / prompt / forbidden · Ctrl+S save for subsequent commands · Ctrl+R review latest saved text · Ctrl+A select all · Esc discard draft
+policy-editor-review = Latest saved source · ↑/↓ or PgUp/PgDn scroll · Enter keep draft against this revision · Esc return without changing revision

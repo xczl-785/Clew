@@ -80,6 +80,12 @@ const api: DesktopAPI = {
   language: () => call("language"),
   projectMemory: (key, request) => call("projectMemory", key, request),
   hooks: (...a) => call("hooks", ...a),
+
+  policySnapshot: () => call("policySnapshot"),
+  readPolicyFile: (name) => call("readPolicyFile", name),
+  savePolicyFile: (name, revision, content) => call("savePolicyFile", name, revision, content),
+  setPolicyRule: (id, enabled) => call("setPolicyRule", id, enabled),
+  removePolicyRule: (id) => call("removePolicyRule", id),
   globalRules: () => call("globalRules"),
   saveGlobalRules: (version, content) =>
     call("saveGlobalRules", version, content),

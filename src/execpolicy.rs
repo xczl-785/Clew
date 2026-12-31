@@ -420,7 +420,7 @@ pub struct CommandSegment {
     pub analysis_limit: bool,
 }
 /// Traverse the shell CST, including substitutions and control-flow bodies.
-/// Unknown/dynamic expressions retain fallback; they never receive an allow proof.
+/// Only statically known prefix tokens authorize; dynamic tails do not widen the prefix.
 pub fn segments(command: &str, windows: bool) -> Vec<CommandSegment> {
     segments_at(command, windows, 0, false)
 }
@@ -1077,10 +1077,13 @@ mod tests {
             assert_eq!(snapshot.rules.len(), 50);
             times.push(now.elapsed().as_micros());
         }
+        let first = times[0];
+        let mut warm = times[1..].to_vec();
+        warm.sort();
         times.sort();
         eprintln!(
-            "50-rule snapshot parse: p50={}us p95={}us max={}us",
-            times[50], times[95], times[99]
+            "50-rule snapshot parse: first={}us p50={}us p95={}us max={}us; warm_p50={}us warm_p95={}us warm_max={}us",
+            first, times[50], times[95], times[99], warm[49], warm[94], warm[98]
         );
     }
     #[test]

@@ -175,6 +175,22 @@ pub enum Command {
     Interrupt {
         turn: u64,
     },
+    PolicySnapshot,
+    ReadPolicyFile {
+        name: String,
+    },
+    SavePolicyFile {
+        name: String,
+        revision: String,
+        content: String,
+    },
+    SetPolicyRule {
+        id: String,
+        enabled: bool,
+    },
+    RemovePolicyRule {
+        id: String,
+    },
     Approval {
         request_id: u64,
         decision: HumanDecision,
@@ -260,6 +276,8 @@ pub struct SkillReference {
 #[serde(rename_all = "snake_case")]
 pub enum HumanDecision {
     Once,
+    Session,
+    Persistent,
     Deny,
     Abort,
 }

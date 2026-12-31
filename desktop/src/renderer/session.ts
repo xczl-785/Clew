@@ -52,6 +52,8 @@ export type Approval = {
   scope: unknown;
   extra: unknown;
   policy: unknown;
+  persistent_prefix?: string[] | null;
+  forced_ask?: boolean;
 };
 type ContextOwner = { thread: string; session: string; turn: number };
 export type ContextMeasurement = {
@@ -500,6 +502,14 @@ export function fromWire(s: Live, input: unknown): Live {
           scope: q.scope,
           extra: q.additional_permissions,
           policy: q.command_policy_reason,
+          persistent_prefix:
+            Array.isArray(q.persistent_prefix) &&
+            q.persistent_prefix.every(
+              (token): token is string => typeof token === "string",
+            )
+              ? q.persistent_prefix
+              : undefined,
+          forced_ask: q.forced_ask === true,
         },
       ],
     };

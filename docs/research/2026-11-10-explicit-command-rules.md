@@ -1,5 +1,7 @@
 # 显式命令规则与持久前缀授权：Codex 对照与 CBA 裁剪
 
+> 历史调研（2026-11-10）。2026-12-31 第二批已据本调研实施用户级显式规则、持久前缀与管理入口；当前行为见[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md#显式命令规则)，实现来源见[固定核心](../../crates/execpolicy/SOURCES.md)。下文“未实现/待决定”描述调研当时，不代表当前状态。
+
 本文记录显式命令规则的行为模型、固定源码证据和 CBA 未移植部分，供后续选择范围时使用；不是已批准的实施方案。延期理由与重新启动条件唯一维护在 [Deferred 专题入口](../DEFERRED.md#权限命令与编辑候选)，当前活动与门禁仍看 [STATUS](../STATUS.md)。现行行为以[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)为准。
 
 ## 调查来源与证据边界

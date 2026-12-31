@@ -633,7 +633,7 @@ export function Ask({
   disabled,
 }: {
   a: Approval;
-  answer: (d: "once" | "deny" | "abort") => void;
+  answer: (d: "once" | "session" | "persistent" | "deny" | "abort") => void;
   disabled: boolean;
 }) {
   const tx = useExecutionText();
@@ -653,6 +653,30 @@ export function Ask({
           >
             {tx("允许一次")}
           </Button>
+          {!a.forced_ask && (
+            <Button
+              type="button"
+              disabled={disabled}
+              data-testid="approve-session"
+              onClick={() => answer("session")}
+            >
+              {t("本会话允许", "Allow for session", "本對話允許")}
+            </Button>
+          )}
+          {a.persistent_prefix?.length ? (
+            <Button
+              type="button"
+              disabled={disabled}
+              data-testid="approve-persistent"
+              onClick={() => answer("persistent")}
+            >
+              {t(
+                "持久允许此前缀",
+                "Always allow this prefix",
+                "持久允許此前綴",
+              )}
+            </Button>
+          ) : null}
           <Button
             type="button"
             disabled={disabled}
@@ -677,6 +701,17 @@ export function Ask({
         {tx("工具：")}
         <code dir="ltr">{a.tool}</code>
       </p>
+      {a.persistent_prefix?.length ? (
+        <p className="text-xs text-muted" data-testid="persistent-prefix">
+          {t("持久授权前缀：", "Persistent prefix: ", "持久授權前綴：")}
+          <code>{JSON.stringify(a.persistent_prefix)}</code>
+          {t(
+            "。后续不同参数也会免命令审批，不扩大沙箱权限。",
+            ". Future arguments also skip command approval; sandbox permissions do not expand.",
+            "。後續不同參數也會免命令審批，不擴大沙箱權限。",
+          )}
+        </p>
+      ) : null}
       {context.rights.length > 0 && (
         <ul
           className="approval-rights my-1 flex list-none flex-wrap gap-x-2 gap-y-1 p-0 [&>li]:rounded-md [&>li]:bg-warn-tint [&>li]:px-1.5 [&>li]:py-0.5 [&>li]:text-xs"

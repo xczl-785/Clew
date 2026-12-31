@@ -535,6 +535,9 @@ async fn run_managed_tui(
             );
             let model_profiles = managed_model_items(&app.management.lock().unwrap());
             let mut context = tui::ManagedTuiContext {
+                policy_store: Some(clew::execpolicy::PolicyStore::new(
+                    app.application_root.path().join("rules"),
+                )),
                 catalog: app.catalog.clone(),
                 current_path: app.runtime.thread_path.clone(),
                 model_management: Some(app.management.clone()),
