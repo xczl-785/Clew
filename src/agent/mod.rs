@@ -3883,13 +3883,17 @@ mod tests {
             SequenceModel(VecDeque::new()),
             AgentLimits::new(1, 1024 * 1024).unwrap(),
             SessionIdentity::new("test-thread", "abandoned-write").unwrap(),
-        ).with_thread_store(store).unwrap();
+        )
+        .with_thread_store(store)
+        .unwrap();
         let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         {
             let write = agent.write_thread_store(move |_| {
                 entered_tx.send(()).unwrap();
-                release_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                release_rx
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap();
                 Ok(())
             });
             tokio::pin!(write);
@@ -3899,8 +3903,14 @@ mod tests {
             }
             // Simulate loss of the owning future, not normal Stop cancellation.
         }
-        assert_eq!(agent.run_turn("new turn").await, Err(TurnError::SessionUnavailableAfterPersistenceFailure));
-        assert!(matches!(JsonlThreadStore::open(&path), Err(ThreadStoreError::ThreadAlreadyActive)));
+        assert_eq!(
+            agent.run_turn("new turn").await,
+            Err(TurnError::SessionUnavailableAfterPersistenceFailure)
+        );
+        assert!(matches!(
+            JsonlThreadStore::open(&path),
+            Err(ThreadStoreError::ThreadAlreadyActive)
+        ));
         release_tx.send(()).unwrap();
         drop(agent);
         // Tokio owns the in-flight closure until it returns; reopening is only
@@ -3908,12 +3918,17 @@ mod tests {
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
                 match JsonlThreadStore::open(&path) {
-                    Ok(store) => { drop(store); break; }
+                    Ok(store) => {
+                        drop(store);
+                        break;
+                    }
                     Err(ThreadStoreError::ThreadAlreadyActive) => tokio::task::yield_now().await,
                     Err(error) => panic!("unexpected recovery error: {error:?}"),
                 }
             }
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
