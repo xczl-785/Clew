@@ -451,3 +451,59 @@ async fn command_debug_rejects_unrelated_exits_but_accepts_quiet_checks() {
     ];
     assert!(run_case(&case, &options, None).await.passed);
 }
+
+#[cfg(any(windows, target_os = "macos"))]
+#[tokio::test]
+async fn missing_restricted_helper_is_reported_without_shell_fallback() {
+    let root = tempfile::tempdir().unwrap();
+    let identity = new_case_identity();
+    let permissions = clew::permissions::PermissionSettings::default()
+        .resolve(root.path(), &[])
+        .unwrap();
+    let tools = registry(root.path(), &identity)
+        .unwrap()
+        .with_command_execution(
+            permissions,
+            clew::restricted_execution::ExecutionAdapter::from_helper(
+                root.path().join("missing-helper.exe"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let budget = Budget::new(2);
+    let agent = Agent::with_tool_executor(
+        EvalModel::replay(
+            vec![
+                cases::command_call("echo must-not-run", 10),
+                ModelResponse::final_text("Done"),
+            ],
+            budget.clone(),
+        ),
+        tools,
+        offline_limits(),
+        identity.clone(),
+    );
+    let execution = execute(agent, "Run check", 30, &budget, &identity).await;
+    assert_eq!(
+        execution.failure.as_deref(),
+        Some("command_helper_unavailable")
+    );
+    assert_eq!(execution.metrics.tool_successes, 0);
+    assert!(execution.facts.command_exits.is_empty());
+    assert!(execution.cleanup_confirmed);
+    let mut report = empty_report();
+    let mut case = scored("missing-helper", false);
+    case.failure = execution.failure;
+    report.cases.push(case);
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["cases"][0]["failure"], "command_helper_unavailable");
+    assert!(!json.to_string().contains(root.path().to_str().unwrap()));
+}
+
+#[test]
+fn ordinary_command_failure_is_not_missing_helper() {
+    let mut facts = observe::Facts::default();
+    facts.command_output(&json!({"exit_code":1,"stderr":"missing helper"}));
+    facts.command_output(&json!({"error":{"code":"RestrictedExecutionStartFailed"}}));
+    assert!(!facts.command_helper_unavailable);
+}

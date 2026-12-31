@@ -15,6 +15,7 @@ pub(super) struct Facts {
     pub tool_names: BTreeSet<String>,
     pub process_ids: BTreeSet<String>,
     pub command_exits: Vec<i64>,
+    pub command_helper_unavailable: bool,
     pub count_checks: Vec<bool>,
     pending_count_checks: BTreeMap<String, Vec<bool>>,
     pub reads: BTreeSet<(String, u64, u64)>,
@@ -22,6 +23,8 @@ pub(super) struct Facts {
 }
 impl Facts {
     pub(super) fn command_output(&mut self, value: &Value) {
+        self.command_helper_unavailable |=
+            value["error"]["code"] == "RestrictedExecutionHelperUnavailable";
         let markers = ["stdout", "stderr"]
             .into_iter()
             .flat_map(|stream| value[stream].as_str().unwrap_or("").lines())

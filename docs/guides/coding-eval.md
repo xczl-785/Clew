@@ -25,6 +25,22 @@ python3 scripts/check-coding-eval-live.py --binary /path/to/clew --output /path/
 
 可执行验证器需要 `rustc` 在 PATH 中，无需下载 crate。macOS 使用既有 Seatbelt 后端；Windows 使用既有 MXC helper，因此 Windows 宜通过打包入口得到含 helper 的开发构建，而不是假定裸 Cargo binary 自带 helper。其他平台未提供受限命令后端时，代码定位仍可执行，需命令验证的题目如实失败，不退回普通 shell。
 
+### Windows 原生离线回归
+
+裸 Cargo 测试程序不会自动带上打包目录的 helper。先单独构建已有 MXC helper，再为**测试进程**指定绝对路径（PowerShell，在仓库根目录运行；需要既有 Windows Rust/MSVC 构建环境）：
+
+```powershell
+$nativeTarget = ((rustc -vV | Select-String '^host: ').ToString() -replace '^host: ', '').Trim()
+cargo build --locked --package restricted-execution-mxc --no-default-features --features helper-backend --bin mxc-helper --release --target $nativeTarget --target-dir target/eval-mxc
+if ($LASTEXITCODE -ne 0) { throw 'MXC helper build failed' }
+$env:MXC_TEST_HELPER = (Resolve-Path "target/eval-mxc/$nativeTarget/release/mxc-helper.exe").Path
+cargo test --release --locked --bin clew eval_harness::tests -- --include-ignored --nocapture --test-threads=1
+```
+
+helper 的构建与 Clew 测试分开调用/缓存，避免将 `helper-backend` feature 合并到宿主构建。也可将 `MXC_TEST_HELPER` 指向同版本已打包开发构建里的 `mxc/0.1.0/mxc-helper.exe`。该覆盖只在 Windows 的测试构建中启用；正常 `clew eval` 仍仅从安装布局读取 helper，不读取此变量、不搜 PATH、不降级普通 shell。没有设置变量时测试仍使用安装布局。
+
+若真实命令启动返回 `RestrictedExecutionHelperUnavailable`，Eval 会在控制台说明受限命令 helper 不可用，并在没有更早失败原因的报告中记录 `command_helper_unavailable`，不再把它误写成普通 `verification_failed`。普通非零退出、权限拒绝和其他启动错误不会被归入此类别；只读定位题也不会仅因缺 helper 被预先阻断。此分类来自宿主错误码，不保存命令输出或机器路径。
+
 ## 固定题目与评分
 
 | ID | 工作 | 确定性验证 |

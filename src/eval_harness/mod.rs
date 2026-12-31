@@ -249,8 +249,7 @@ fn registry(root: &Path, identity: &SessionIdentity) -> Result<ToolRegistry, &'s
     let tools = tools
         .with_command_execution(
             permissions,
-            clew::restricted_execution::ExecutionAdapter::installed()
-                .map_err(|_| "command_backend_unavailable")?,
+            command_adapter().map_err(|_| "command_backend_unavailable")?,
         )
         .map_err(|_| "command_backend_unavailable")?;
     let broker = clew::approvals::ApprovalBroker::new(clew::approvals::ApprovalMode::Ask, 32);
@@ -258,6 +257,16 @@ fn registry(root: &Path, identity: &SessionIdentity) -> Result<ToolRegistry, &'s
         identity.thread_id().as_str(),
         identity.session_id().as_str(),
     )))
+}
+// Test binaries live in Cargo's deps directory, not the packaged helper layout.
+// Only tests may select an explicitly built helper; production keeps installed().
+#[cfg(any(windows, target_os = "macos"))]
+fn command_adapter() -> std::io::Result<clew::restricted_execution::ExecutionAdapter> {
+    #[cfg(all(test, windows))]
+    if let Some(helper) = std::env::var_os("MXC_TEST_HELPER") {
+        return clew::restricted_execution::ExecutionAdapter::from_helper(PathBuf::from(helper));
+    }
+    clew::restricted_execution::ExecutionAdapter::installed()
 }
 fn new_case_identity() -> SessionIdentity {
     SessionIdentity::new(
@@ -334,6 +343,12 @@ async fn execute<M: Model + Send, C: Compactor>(
     let runtime = agent.tool_execution_runtime();
     let (_, tools, _) = agent.into_parts();
     let facts = observations.0.lock().unwrap().clone();
+    if facts.command_helper_unavailable {
+        eprintln!(
+            "Eval: restricted command helper unavailable; command execution did not start. Windows requires the packaged mxc/0.1.0/mxc-helper.exe (Cargo tests may set MXC_TEST_HELPER)."
+        );
+        failure.get_or_insert_with(|| "command_helper_unavailable".into());
+    }
     let mut metrics = report::metrics(&trace, elapsed, budget.samples.load(Ordering::Relaxed));
     metrics.tool_calls = facts.calls;
     metrics.tool_outputs = facts.outputs;
