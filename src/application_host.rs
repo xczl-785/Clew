@@ -528,6 +528,9 @@ impl RunningStatus {
     pub(crate) fn is_cancelled(&self) -> bool {
         self.0.is_cancelled()
     }
+    pub(crate) fn was_hook_aborted(&self) -> bool {
+        self.0.was_hook_aborted()
+    }
 }
 
 pub(crate) struct SteerPort(TurnInputHandle);

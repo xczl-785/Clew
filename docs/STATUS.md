@@ -19,6 +19,14 @@
 
 - LC 已在 `90cc6f67` 修复旧 stdio 压缩夹具：原助手正文合计仅 44 字节，保留原意后压缩增大触发合法 `IneffectiveReplacement`，另补齐四类估算断言；LC 提供 Windows 全套 app_server_stdio 13/13 通过。此为用户终审证据，不替代后续候选复验。
 
+## 显式规则、Hooks 与项目记忆
+
+- 显式用户命令规则沿用 Codex execpolicy 的 Starlark 语义、逐片段最严决策和持久前缀审批，双端提供管理入口。Ask / Auto 普通非危险命令保持原有免审默认；显式 allow 只替代危险 fallback，不覆盖 prompt / forbidden 或扩大资源沙箱。操作与限制见[审批指南](guides/permission-approval.md)。
+- [生命周期 Hooks](guides/lifecycle-hooks.md)覆盖四类核心事件、三层配置、项目内容哈希信任、额外人工确认与有界后台反馈。用户全局配置默认可信；不把 Hook 放行当作工具执行授权。无配置不启动子进程。
+- [项目工作记忆](guides/project-memory.md)接入生产上下文和受控工具，TUI `/memory` 与 Desktop 可浏览、编辑、搜索、删除与关闭；索引在下一任务轮刷新，跨绑定工作区隔离。提升到 AGENTS.md 必须完整预览并经用户确认，普通私有记忆无需模态审批。
+
+三项已完成 macOS 隔离候选的生产入口验证：实际 Electron/Rust 规则管理、持久前缀审批（不同尾参数的同类命令免审）、Hooks 信任及内容变更失效、项目记忆保存与原生确认提升均通过；应用侧使用合成模型及隔离数据，未调用真实付费模型或替换日常安装。新增相关 stdio、生命周期及回归套件串行 66 项通过，原有 Desktop 数据测试 5 项失败在同条件基线复现。Windows 原生命令、Hook 进程回收、跨平台文件提交与真实供应商体验尚待验证。
+
 ## 插件与 MCP 待实机确认
 
 Windows 和 macOS 分别记录以下体验。反馈注明平台、客户端、版本及实际结果，诊断只保留脱敏错误码。

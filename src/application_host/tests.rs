@@ -353,7 +353,17 @@ async fn dropping_active_port_clears_escape_route_without_faking_cancellation() 
     assert!(!status.is_cancelled());
     drop(port);
 
-    let store = JsonlThreadStore::open(path.0.join("history.jsonl")).unwrap();
+    // Dropping a future cannot cancel an already-running durable write. Wait
+    // for the existing single writer to release the journal before reopening.
+    let journal = path.0.join("history.jsonl");
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while clew::is_thread_occupied(&journal) {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("abandoned turn writer released journal");
+    let store = JsonlThreadStore::open(journal).unwrap();
     let resumed = Agent::new(
         FixtureModel(Some("resumed")),
         AgentLimits::new(1, 1024 * 1024).unwrap(),

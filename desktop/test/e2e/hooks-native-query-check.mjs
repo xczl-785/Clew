@@ -20,24 +20,34 @@ try {
   const config = path.join(repo, ".clew", "hooks.json");
   await writeFile(config, '{"hooks":{}}');
   const { outputFiles } = await build({
-    entryPoints: [fileURLToPath(new URL("../../src/main/transport.ts", import.meta.url))],
+    entryPoints: [
+      fileURLToPath(new URL("../../src/main/transport.ts", import.meta.url)),
+    ],
     bundle: true,
     platform: "node",
     format: "esm",
     write: false,
   });
   const { query } = await import(
-    "data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64")
+    "data:text/javascript;base64," +
+      Buffer.from(outputFiles[0].contents).toString("base64")
   );
   async function sources(change) {
     const reply = await query(bin, { op: "hooks", repo, change });
     assert.ok(Array.isArray(reply.sources));
-    assert.deepEqual(reply.sources.map((source) => source.layer), ["global", "project", "local"]);
+    assert.deepEqual(
+      reply.sources.map((source) => source.layer),
+      ["global", "project", "local"],
+    );
     return reply.sources;
   }
   let view = await sources();
   assert.equal(view[1].trusted, false);
-  view = await sources({ action: "trust", layer: "project", hash: view[1].hash });
+  view = await sources({
+    action: "trust",
+    layer: "project",
+    hash: view[1].hash,
+  });
   assert.equal(view[1].trusted, true);
   await writeFile(config, '{"hooks":{}}\n');
   view = await sources();
@@ -46,13 +56,19 @@ try {
     sources({ action: "trust", layer: "project", hash: "stale" }),
     { message: "version_conflict" },
   );
-  view = await sources({ action: "trust", layer: "project", hash: view[1].hash });
+  view = await sources({
+    action: "trust",
+    layer: "project",
+    hash: view[1].hash,
+  });
   assert.equal(view[1].trusted, true);
   view = await sources({ action: "revoke", layer: "project" });
   assert.equal(view[1].trusted, false);
   view = await sources({ action: "enable", layer: "project", enabled: false });
   assert.equal(view[1].enabled, false);
-  console.log("native Hook desktop-data query: trust, hash change, revoke, disable passed");
+  console.log(
+    "native Hook desktop-data query: trust, hash change, revoke, disable passed",
+  );
 } finally {
   await rm(dir, { recursive: true, force: true });
 }

@@ -427,10 +427,6 @@ impl SlashCommand {
 }
 const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand {
-        name: "/hooks",
-        aliases: &[],
-    },
-    SlashCommand {
         name: "/agents",
         aliases: &[],
     },
@@ -484,6 +480,10 @@ const SLASH_COMMANDS: &[SlashCommand] = &[
     },
     SlashCommand {
         name: "/policy",
+        aliases: &[],
+    },
+    SlashCommand {
+        name: "/hooks",
         aliases: &[],
     },
     SlashCommand {
@@ -8829,7 +8829,6 @@ mod tests {
                 .map(|command| command.name)
                 .collect::<Vec<_>>(),
             vec![
-                "/hooks",
                 "/agents",
                 "/sessions",
                 "/fork",
@@ -8841,8 +8840,10 @@ mod tests {
                 "/language",
                 "/skills",
                 "/mcp",
+                "/memory",
                 "/usage",
                 "/policy",
+                "/hooks",
                 "/permissions",
                 "/compact"
             ]
