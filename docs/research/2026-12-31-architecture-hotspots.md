@@ -13,8 +13,8 @@ cargo test --release --locked --test architecture_hotspots a02_output_commit_all
 cargo test --release --locked --bin clew application_host::content_channel::performance_tests::a08_paused_observer_benchmark -- --ignored --exact --nocapture
 ```
 
-- **A03**：真实 Agent、JSONL `sync_data`、256 个串行候选结果；独立 OS 线程在第一项工具开始后发取消。统计信号至核心终态延迟，并冷开验证取消关闭与所有调用结果。核心探针不冒称 UI/stdio 的 Stop ACK；补充 stdio 探针由独立客户端观察本夹具JSONL首条Output写入后立即发 `Interrupt`（同时断言尚未写完256项），不以可能被主循环积压延迟的 `ToolStarted` 接收时间代替真实写入期，分别统计发送至接纳、至终态和同时 `Ping` 的耗时，使用真实 JSONL 同步与256项只读工具，仍不包括 UI 渲染时延。250 多项未开始结果的逐项耐久收口时间也在口径内，不能从总时延中扣除。
-- **A02**：64/512/2,048 旧回合，128 KiB/1 MiB/4 MiB 旧工具结果，目标批 4/4/16 项。只在真实 `ToolStarted` 至 `OutputRecorded` 间计时和统计分配，串行无持久化，排除模型采样及磁盘。统计请求分配字节/次数，不是 RSS 或峰值存活内存；全局计数分配器仅在此独立测试可执行文件中存在，不进入产品。
+- **A03**：真实 Agent、JSONL `sync_data`、256 个串行候选结果；独立 OS 线程在第一项工具开始后发取消。统计信号至核心终态延迟，并冷开验证取消关闭与所有调用结果。核心探针不冒称 UI/stdio 的 Stop ACK；补充 stdio 探针由独立客户端观察本夹具JSONL首条Output写入后立即发 `Interrupt`（同时断言尚未写完256项），不以可能被主循环积压延迟的 `ToolStarted` 接收时间代替真实写入期，分别统计发送至接纳、至终态和同时 `Ping` 的耗时，使用真实 JSONL 同步与256项只读工具，仍不包括 UI 渲染时延。剩余数百项的执行和逐项耐久收口时间均可能在口径内，不能从总时延中扣除。
+- **A02**：64/512/2,048 个普通旧回合，加一条128 KiB/1 MiB/4 MiB的历史大工具结果，目标批 4/4/16 项。只在真实 `ToolStarted` 至 `OutputRecorded` 间计时和统计分配，串行无持久化，排除模型采样及磁盘。仅统计采样线程请求分配字节/次数，不是所有线程分配、RSS 或峰值存活内存；全局计数分配器仅在此独立测试可执行文件中存在，不进入产品。
 - **A08**：真实观察 channel 暂停消费250ms，1,000/10,000条4KiB文本的可靠事实按序恢复；期间每次更新预览，最终仅一个最新快照。队列长度为真实缓冲量，文本字节为载荷下界而非进程内存。种子事件来自真实Agent，其后为合成压力回放，不冒称端到端Transport实测。外层Transport及消费者断连后持久结果仍需既有回归配合。
 
 这些是手动性能探针，默认测试忽略；不设易受机器波动影响的时间门槛，不修改提交顺序、超时、队列上限或持久化格式。
@@ -38,4 +38,4 @@ cargo test --release --locked --bin clew application_host::content_channel::perf
 
 首轮stdio探针在**收到**ToolStarted后才触发Stop，得出约0.04–0.09ms接纳，但观察本身会被阻塞主循环延迟，收到时整批可能已写完；此组数据已判无效，不作为性能结论。最终探针在模型返回前先确认已启动回合，再由独立客户端只读监测隔离JSONL，并同时发送Interrupt/Ping与消费终态，避免将通知延迟藏到计时之外。
 
-Windows上线后按同一顺序复测，再决定A03/A02/A08的最小优化；当前不能宣布该母项解决，也不能据Mac通过断言Windows正常。
+Windows上线后按同一顺序复测，并补充多工具历史的压力形态，再决定A03/A02/A08的最小优化；当前不能宣布该母项解决，也不能据Mac通过断言Windows正常。
