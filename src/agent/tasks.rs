@@ -542,15 +542,17 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
             agent.thread_store.is_some() && agent.model.capabilities().tool_images,
         );
         loop {
-            let answer = agent
-                .run_turn_steps(
-                    &mut context,
-                    &mut step_sequence,
-                    &mut initial_input_range,
-                    &mut mcp_images,
-                    &mut user_images,
-                )
-                .await?;
+            // The complete Step loop owns substantial async state, including
+            // tool workers and lifecycle Hooks. Keep it off nested child Turn
+            // stack frames without changing scheduling, cancellation or ownership.
+            let answer = Box::pin(agent.run_turn_steps(
+                &mut context,
+                &mut step_sequence,
+                &mut initial_input_range,
+                &mut mcp_images,
+                &mut user_images,
+            ))
+            .await?;
             if !steerable {
                 return Ok(answer);
             }
