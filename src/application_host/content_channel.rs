@@ -170,3 +170,113 @@ impl Stream for ObservationReceiver {
         facts
     }
 }
+
+#[cfg(test)]
+mod performance_tests {
+    use super::*;
+    use clew::{
+        Agent, AgentLimits, Model, ModelError, ModelRequest, ModelResponse, ProviderCallId,
+        ScriptedTool, SessionIdentity, ToolCallIntent, ToolResult,
+    };
+    use futures::{FutureExt, StreamExt};
+    use std::collections::VecDeque;
+
+    struct Replay(VecDeque<ModelResponse>);
+    impl Model for Replay {
+        async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
+            Ok(self.0.pop_front().unwrap())
+        }
+    }
+    struct Capture(Arc<Mutex<Vec<RunObservation>>>);
+    impl RunObserver for Capture {
+        fn observe(&mut self, e: &RunObservation) -> Result<(), ObservationDeliveryError> {
+            self.0.lock().unwrap().push(e.clone());
+            Ok(())
+        }
+    }
+    #[tokio::test]
+    #[ignore = "offline release target-platform paused-consumer queue measurement"]
+    async fn a08_paused_observer_benchmark() {
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let mut agent = Agent::with_tool_executor(
+            Replay(VecDeque::from([
+                ModelResponse::tool_call(ToolCallIntent::new(
+                    ProviderCallId::new("p"),
+                    "fixture",
+                    "{}",
+                )),
+                ModelResponse::final_text("done"),
+            ])),
+            ScriptedTool::respond_with(ToolResult::success("output")),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("queue", "seed").unwrap(),
+        )
+        .with_run_observer(Capture(captured.clone()));
+        agent
+            .run_turn("seed actual observation types")
+            .await
+            .unwrap();
+        let events = captured.lock().unwrap();
+        let template = events
+            .iter()
+            .find(|e| matches!(e, RunObservation::ToolOutput { .. }))
+            .unwrap()
+            .clone();
+        let scope = events
+            .iter()
+            .find_map(|e| match e {
+                RunObservation::ContentStarted(s) => Some(s.clone()),
+                _ => None,
+            })
+            .unwrap();
+        for count in [1000, 10_000] {
+            let (mut sender, mut receiver) = observation_channel();
+            sender
+                .observe(&RunObservation::ContentStarted(scope.clone()))
+                .unwrap();
+            assert!(receiver.next().await.is_some());
+            let mut payload_bytes = 0usize;
+            for index in 0..count {
+                let mut event = template.clone();
+                if let RunObservation::ToolOutput { content, .. } = &mut event {
+                    *content = format!("{index:08}:{}", "x".repeat(4096));
+                    payload_bytes += content.len();
+                }
+                sender.observe(&event).unwrap();
+                // Thousands of previews still occupy one replaceable slot.
+                sender
+                    .observe(&RunObservation::ContentSnapshot {
+                        scope: scope.clone(),
+                        text: format!("latest-{index}"),
+                    })
+                    .unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let queued = receiver.facts.size_hint().0;
+            assert_eq!(queued, count);
+            assert!(receiver.mailbox.state.lock().unwrap().latest.is_some());
+            for index in 0..count {
+                let Some(RunObservation::ToolOutput { content, .. }) = receiver.next().await else {
+                    panic!("ordered reliable fact")
+                };
+                assert!(content.starts_with(&format!("{index:08}:")));
+            }
+            assert!(
+                matches!(receiver.next().await,Some(RunObservation::ContentSnapshot{text,..}) if text==format!("latest-{}",count-1))
+            );
+            assert!(receiver.next().now_or_never().is_none());
+            drop(receiver);
+            assert!(
+                sender.observe(&template).is_err(),
+                "disconnected receiver is explicit observation failure"
+            );
+            println!(
+                "{}",
+                serde_json::json!({"probe":"A08","os":std::env::consts::OS,"arch":std::env::consts::ARCH,
+                "reliable_queue_highwater":queued,"queued_text_bytes_lower_bound":payload_bytes,
+                "replaceable_preview_slots":1,"pause_ms":250,"drained_in_order":count,
+                "measurement":"real in-process observation channel; synthetic repeated tool facts, not end-to-end transport or RSS"})
+            );
+        }
+    }
+}

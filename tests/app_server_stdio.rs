@@ -3598,3 +3598,189 @@ async fn stdio_replays_model_failure_pairs_without_provider_payload() {
         bounded(client.close()).await.unwrap();
     }
 }
+
+/// Manual target-platform probe: real app-server, fake loopback provider,
+/// workspace-only reads, durable outputs, and the same Interrupt route as UI.
+#[tokio::test]
+#[ignore = "release target-platform Stop ACK/terminal measurement; no timing gate"]
+async fn a03_stdio_durable_stop_latency_benchmark() {
+    use std::time::Instant;
+    fn written_outputs(root: &std::path::Path) -> usize {
+        fs::read_dir(root)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| {
+                let path = entry.path();
+                if path.is_dir() {
+                    written_outputs(&path)
+                } else if path.extension().is_some_and(|e| e == "jsonl") {
+                    fs::read_to_string(path)
+                        .unwrap_or_default()
+                        .lines()
+                        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                        .filter(|record| record["event"] == "function_call_output")
+                        .count()
+                } else {
+                    0
+                }
+            })
+            .sum()
+    }
+    for trial in 0..5 {
+        let fixture = Fixture::new();
+        fs::write(fixture.0.join("repo/payload.txt"), "x".repeat(4096)).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        fs::write(fixture.0.join("config.json"), json!({"models":{
+            "default_profile":"fixture","services":{"fixture":{"base_url":format!("http://{address}/v1"),"auth":{"type":"none"}}},
+            "profiles":{"fixture":{"service":"fixture","model":"fixture","protocol":"chat_completions",
+            "context_window_tokens":131072,"max_output_tokens":8192,"output_reserve_tokens":8192,
+            "compact_threshold_tokens":110000,"connect_timeout_seconds":2,"read_timeout_seconds":60,"request_deadline_seconds":90}}
+        }}).to_string()).unwrap();
+        let (release_response, hold_response) = oneshot::channel();
+        let provider = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let (read, mut write) = socket.into_split();
+            let mut read = BufReader::new(read);
+            let mut line = String::new();
+            read.read_line(&mut line).await.unwrap();
+            assert!(line.starts_with("POST /v1/chat/completions "));
+            let mut length = None;
+            loop {
+                line.clear();
+                assert_ne!(read.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':') {
+                    assert!(!name.eq_ignore_ascii_case("authorization"));
+                    if name.eq_ignore_ascii_case("content-length") {
+                        length = Some(value.trim().parse::<usize>().unwrap());
+                    }
+                }
+            }
+            let mut body = vec![0; length.unwrap()];
+            read.read_exact(&mut body).await.unwrap();
+            hold_response.await.unwrap();
+            let calls: Vec<_> = (0..256).map(|index| json!({"index":index,"id":format!("disk-{index}"),"type":"function",
+                "function":{"name":"read_file","arguments":json!({"path":"payload.txt","start_line":1,"end_line":1}).to_string()}})).collect();
+            let chunk = json!({"id":"disk-stop","object":"chat.completion.chunk","created":1,"model":"fixture",
+                "choices":[{"index":0,"delta":{"role":"assistant","tool_calls":calls},"finish_reason":"tool_calls"}]});
+            let body = format!("data: {chunk}\n\ndata: [DONE]\n\n");
+            write.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+            // A very fast machine may finish the whole batch before Interrupt.
+            // Keep the next sample pending rather than provoke an unrelated retry.
+            if let Ok(Ok((socket, _))) = timeout(Duration::from_secs(60), listener.accept()).await {
+                let (mut read, _write) = socket.into_split();
+                let mut bytes = [0; 4096];
+                while let Ok(n) = read.read(&mut bytes).await {
+                    if n == 0 {
+                        break;
+                    }
+                }
+            }
+        });
+        let mut client = Client::spawn(fixture.process(), 4096).unwrap();
+        bounded(client.request(Command::Hello { version: VERSION }))
+            .await
+            .unwrap();
+        bounded(client.request(Command::Start {
+            desktop_user: false,
+            skills: vec![],
+            input_id: format!("disk-{trial}"),
+            text: "Read the isolated fixture.".into(),
+        }))
+        .await
+        .unwrap();
+        let turn = timeout(Duration::from_secs(60), async {
+            while let Some(Frame::Event { event, .. }) = client.next_event().await {
+                if event["type"] == "turn_started" {
+                    return event["turn"].as_u64().unwrap();
+                }
+                assert_ne!(
+                    event["type"], "turn_result",
+                    "must start a turn before Stop: {event}"
+                );
+            }
+            panic!("missing turn_started")
+        })
+        .await
+        .unwrap();
+        release_response.send(()).unwrap();
+        // Receiving ToolStarted is not a valid timing trigger: if synchronous
+        // commits starve the host loop, all facts may arrive only AFTER the batch.
+        // Inspect only this private fixture journal from the separate client
+        // process, and issue Stop while the batch is visibly still being written.
+        let outputs_at_stop = timeout(Duration::from_secs(60), async {
+            loop {
+                let count = written_outputs(&fixture.0.join("home/.clew/threads"));
+                if count > 0 {
+                    break count;
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(
+            outputs_at_stop < 256,
+            "probe missed the active write interval; not a valid latency sample"
+        );
+        let sent = Instant::now();
+        let control = client.handle();
+        let (ack_us, ping_us, (outcome, outputs, terminal_us)) = tokio::join!(
+            async {
+                let ack = timeout(
+                    Duration::from_secs(60),
+                    control.request(Command::Interrupt { turn }),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                assert_eq!(ack["accepted"], true, "{ack}");
+                sent.elapsed().as_micros()
+            },
+            async {
+                timeout(Duration::from_secs(60), control.request(Command::Ping))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                sent.elapsed().as_micros()
+            },
+            async {
+                timeout(Duration::from_secs(60), async {
+                    let mut outputs = 0;
+                    while let Some(Frame::Event { event, .. }) = client.next_event().await {
+                        if event["type"] == "output_recorded" {
+                            outputs += 1;
+                        }
+                        if event["type"] == "turn_result" {
+                            return (
+                                event["outcome"].clone(),
+                                outputs,
+                                sent.elapsed().as_micros(),
+                            );
+                        }
+                    }
+                    panic!("missing turn_result")
+                })
+                .await
+                .unwrap()
+            },
+        );
+        assert_eq!(outcome, "cancelled");
+        assert_eq!(outputs, 256, "all calls have durable explicit results");
+        bounded(client.request(Command::Close)).await.unwrap();
+        bounded(client.close()).await.unwrap();
+        provider.abort();
+        let _ = provider.await;
+        println!(
+            "{}",
+            json!({"probe":"A03-stdio","trial":trial,"os":std::env::consts::OS,
+            "arch":std::env::consts::ARCH,"stop_to_accepted_us":ack_us,"stop_to_terminal_us":terminal_us,
+            "ping_during_stop_us":ping_us,"outputs":outputs,"written_outputs_at_stop":outputs_at_stop,"measurement":"actual app-server stdio + JSONL sync + read_file; stop triggered by first private journal output, not delayed observation; synthetic loopback model; no UI render"})
+        );
+    }
+}
