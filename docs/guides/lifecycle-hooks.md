@@ -1,0 +1,40 @@
+# Lifecycle Hooks
+
+Clew 支持本机确定性 `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop` 命令 Hooks。未配置时不启动子进程、不弹窗。Hooks 不生成任何命令权限，工具始终经过原有审批、Forbidden 与沙箱检查。
+
+## 配置
+
+按顺序读取 `~/.clew/hooks.json`、当前绑定项目的 `.clew/hooks.json`、`.clew/hooks.local.json`。后两者的内容哈希未经用户明确确认不会执行；内容一改旧信任立即失效。全局文件由用户本人管理，默认可信，无每次启动重复确认。
+
+```json
+{
+  "stopHookMaxRetries": 5,
+  "asyncLimit": 8,
+  "hooks": {
+    "PreToolUse": [{"matcher": "^run_command$", "hooks": [{"type": "command", "command": "python3 scripts/check-command.py", "timeout": 600}]}],
+    "PostToolUse": [{"matcher": "^apply_patch$", "hooks": [{"command": "cargo fmt"}]}],
+    "Stop": [{"hooks": [{"command": "cargo check", "async": true}]}]
+  }
+}
+```
+
+`matcher` 是工具名正则，空串匹配全部；Prompt/Stop 的匹配文本为空。命令在绑定项目目录执行，Unix 使用 `/bin/sh -c`，Windows 使用非交互 PowerShell。默认 timeout 600 秒，按命令覆盖。`.clew/hooks.local.json` 是本机配置约定；请在仓库 `.gitignore` 或本机 `.git/info/exclude` 排除它，Clew 不擅自改仓库忽略文件。
+
+## stdin / stdout / 退出码
+
+stdin 是 JSON，含 `hook_event_name`、`cwd`、`tool_name` 与事件数据。Prompt 有 `prompt`；Pre 有 `tool_input`；Post 有 `tool_input/tool_response/is_error`；Stop 有 `last_assistant_message/stop_hook_active`。仅传入有界摘要，不传供应商配置或凭据对象，凭据字段、已知敏感环境变量值与常见文本凭据格式会脱敏；脚本仍以用户权限运行，不是隔离安全容器。
+
+退出 0 继续，退出 2 明确阻断。普通启动失败、非 2 错误、超时和不合法 JSON 仅诊断，不销毁主回合。stderr 最多反馈 16 KiB。stdout 可返回 `{"decision":"deny|ask","reason":"…","additionalContext":"…"}`，或 Claude 风格 `hookSpecificOutput.permissionDecision/permissionDecisionReason/additionalContext`。`allow`、修改参数、改权限或旁路沙箱等字段均不授予权限。
+
+Pre 阻断成为该 Call 的 `not_started` 失败输出，模型可选其他方案；Post 不能撤销已发生的工具动作，反馈交给下一次采样。Stop 明确阻断将候选回答保留在历史并继续模型修正，默认允许 5 次，配置最低 2 次，达到上限明确结束为未通过，而非伪称验收成功。Prompt 阻断保留已接纳用户输入，不发起模型采样。ask 是单独人工确认，确认回执不能作为工具授权；之后仍走原授权与最终启动门禁。
+
+## 异步与边界
+
+`async:true` 不阻塞主回合，结果不能回头否决已发生动作。默认每会话最多同时 8 个，可用 `asyncLimit` 调整（最低 1）；满额跳过本次触发并提示。取消停止所属轮的后台任务，关闭会话停止该会话任务；Unix 回收进程组，Windows 绑定 KILL_ON_JOB_CLOSE Job Object。主动脱离进程组的脚本不在 Unix 回收保证内；Windows Job 在启动后立即绑定，启动至绑定的竞态窗口及原生环境仍需 Windows 验证。
+
+配置文件最多 1 MiB，stdin 总摘要预算 64 KiB，stdout/stderr 各保留 16 KiB但持续排空；模型只保留本轮最近 16 条事件反馈，每条最多 16 KiB。项目哈希覆盖配置内容而非引用脚本及其依赖，与本机用户信任脚本的权限模型一致。无配置不创建状态文件；坏配置/坏 matcher 隔离，不阻断其他有效来源或正常会话。
+
+参考：[Claude Code Hooks](https://code.claude.com/docs/en/hooks)、[Codex Hooks](https://learn.chatgpt.com/docs/hooks)。本实现限定上述四类确定性本机命令事件，不包含 HTTP/Prompt/模型型 Hook 或额外生命周期事件。
+
+验证：`cargo test --locked -p clew --lib hooks::tests` 与 `cargo test --locked -p clew --test lifecycle_hooks`。隔离本机子进程与脚本模型不代表真实供应商、Windows 原生或用户主观体验。
+

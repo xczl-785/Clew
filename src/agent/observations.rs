@@ -195,6 +195,9 @@ pub struct ProcessContent {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunObservation {
+    HookNotice {
+        notice: crate::hooks::HookNotice,
+    },
     CommandActivity {
         activity: crate::command_activity::CommandActivity,
     },

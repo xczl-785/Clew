@@ -748,6 +748,14 @@ impl SessionFactory {
             .expect("model timing configured")
             .with_thread_store(store)
             .map_err(|error| format!("session restoration failed: {error:?}"))?;
+        let agent = if let Some(environment) = &self.skill_environment {
+            agent.with_hooks(clew::hooks::HookManager::new(
+                environment.application.clone(),
+                self.repository.root(),
+            ))
+        } else {
+            agent
+        };
         let (agent, turn_model) = self.bind_turn_model(agent, snapshot);
         Ok(PreparedSession {
             agent,

@@ -2097,6 +2097,9 @@ fn event_data(
 ) -> Projection {
     use Projection::{Preview, Required};
     match event {
+        RunObservation::HookNotice { notice } => {
+            Required(json!({"type":"hook_notice", "event":notice.event, "message":notice.message}))
+        }
         RunObservation::CommandActivity { activity } => {
             Required(super::activity::command_activity(&activity))
         }

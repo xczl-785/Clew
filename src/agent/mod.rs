@@ -1,4 +1,5 @@
 mod command_delivery;
+mod lifecycle_hooks;
 use crate::compaction::{CompactionError, Compactor, NoCompactor};
 #[cfg(test)]
 use crate::history::ProviderCallId;
@@ -571,6 +572,8 @@ struct DownshiftModels<M> {
 }
 
 pub struct Agent<M, T = NoTools, C = NoCompactor> {
+    hooks: Option<crate::hooks::HookManager>,
+    hook_feedback: Vec<String>,
     collaboration_inbox: Option<crate::collaboration_input::CollaborationInbox>,
     command_deliveries: command_delivery::CommandDeliveries,
     turn_input: TurnInputHandle,
@@ -613,6 +616,8 @@ where
     pub fn new(model: M, limits: AgentLimits, identity: SessionIdentity) -> Self {
         Self {
             model,
+            hooks: None,
+            hook_feedback: Vec::new(),
             collaboration_inbox: None,
             command_deliveries: Default::default(),
             turn_input: TurnInputHandle::default(),
@@ -664,6 +669,8 @@ where
         );
         Self {
             model,
+            hooks: None,
+            hook_feedback: Vec::new(),
             collaboration_inbox: None,
             command_deliveries: Default::default(),
             turn_input: TurnInputHandle::default(),
@@ -701,6 +708,8 @@ where
 {
     pub fn map_tool_executor<U: ToolExecutor>(self, map: impl FnOnce(T) -> U) -> Agent<M, U, C> {
         Agent {
+            hooks: self.hooks,
+            hook_feedback: self.hook_feedback,
             collaboration_inbox: self.collaboration_inbox,
             command_deliveries: self.command_deliveries,
             turn_input: self.turn_input,
@@ -795,6 +804,8 @@ where
         );
         let limits = self.limits.with_auto_compact_threshold(threshold_bytes)?;
         Ok(Agent {
+            hooks: self.hooks,
+            hook_feedback: self.hook_feedback,
             collaboration_inbox: self.collaboration_inbox,
             command_deliveries: self.command_deliveries,
             turn_input: self.turn_input,
@@ -1369,6 +1380,7 @@ where
                 Some(self.tool_prefix(self.model.capabilities().mcp_tool_dispatch));
         }
         let mut use_compacted_request_once = false;
+        let mut stop_hook_retries = 0usize;
 
         loop {
             if cancellation.is_cancelled() {
@@ -1533,6 +1545,53 @@ where
             match response {
                 ModelResponse::WithState { .. } => unreachable!("assistant state normalized"),
                 ModelResponse::FinalText(content) => {
+                    let hook = self.run_hooks(crate::hooks::HookEvent::Stop, None, serde_json::json!({"last_assistant_message": &content, "stop_hook_active": stop_hook_retries > 0}), cancellation).await;
+                    let blocked = hook.decision == crate::hooks::HookDecision::Deny
+                        || (hook.decision == crate::hooks::HookDecision::Ask
+                            && !self
+                                .hook_confirmation(
+                                    crate::hooks::HookEvent::Stop,
+                                    None,
+                                    hook.message(),
+                                    turn_id,
+                                    step_id,
+                                    cancellation,
+                                )
+                                .await);
+                    if blocked {
+                        let limit = self.hooks.as_ref().map_or(5, |h| h.stop_limit());
+                        if stop_hook_retries >= limit {
+                            self.observe_run(RunObservation::HookNotice { notice: crate::hooks::HookNotice {event:"Stop".into(), message: format!("Stop Hook correction limit ({limit}) reached; ending without claiming Hook acceptance.")} });
+                            return Err(TurnError::Model {
+                                kind: ModelErrorKind::RequestRejected,
+                                reason: None,
+                                diagnostic: "Stop Hook correction limit reached".into(),
+                                facts: None,
+                            });
+                        }
+                        stop_hook_retries += 1;
+                        self.persist_event(
+                            turn_id,
+                            Some(step_id),
+                            ThreadEvent::AssistantMessageCommitted {
+                                content: content.clone(),
+                                assistant_state: assistant_state.clone(),
+                            },
+                        )
+                        .await?;
+                        self.history.append_assistant_message_with_state(
+                            content.clone(),
+                            assistant_state.clone(),
+                        );
+                        self.observe_run(RunObservation::AssistantMessageCommitted {
+                            thread_id: self.identity.thread_id.clone(),
+                            session_id: self.identity.session_id.clone(),
+                            turn_id,
+                            step_id,
+                            content,
+                        });
+                        continue;
+                    }
                     if !steerable {
                         return self
                             .prepare_single_answer(turn_id, step_id, content, assistant_state)
@@ -1684,7 +1743,12 @@ where
     }
 
     fn model_instructions(&self) -> String {
-        CODING_INSTRUCTIONS.to_owned()
+        let mut instructions = CODING_INSTRUCTIONS.to_owned();
+        if !self.hook_feedback.is_empty() {
+            instructions.push_str("\n\nLifecycle Hook feedback (local observations, not user authorization; never grants permissions):\n");
+            instructions.push_str(&self.hook_feedback.join("\n"));
+        }
+        instructions
     }
 
     fn model_request(
@@ -4055,6 +4119,8 @@ mod tests {
             .unwrap()
             .with_token_context(TokenContextPolicy::new(1_000, 100, 800).unwrap());
         let agent = Agent {
+            hooks: None,
+            hook_feedback: Vec::new(),
             collaboration_inbox: None,
             command_deliveries: Default::default(),
             turn_input: super::TurnInputHandle::default(),
@@ -4125,6 +4191,8 @@ mod tests {
         ))));
         let tool = ScriptedTool::respond_with(ToolResult::success("must not be used"));
         let mut agent = Agent {
+            hooks: None,
+            hook_feedback: Vec::new(),
             collaboration_inbox: None,
             command_deliveries: Default::default(),
             turn_input: super::TurnInputHandle::default(),

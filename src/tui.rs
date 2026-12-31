@@ -3882,6 +3882,9 @@ impl TuiState {
     }
     fn observe(&mut self, observation: RunObservation) {
         match observation {
+            RunObservation::HookNotice { notice } => {
+                self.notify_local(LocalNotice::Notice(format!("Hook {}: {}",notice.event,notice.message).into()));
+            }
             RunObservation::CommandActivity { activity } => {
                 if activity.thread_id == self.thread_id && activity.session_id == self.session_id {
                     self.conversation.observe_command_activity(activity);

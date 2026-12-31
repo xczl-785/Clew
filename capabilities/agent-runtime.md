@@ -243,3 +243,9 @@ Windows 内部受限进程接入通过 `MxcExecutionAdapter` 和资源拥有型 
 ### 独立编码效果回归入口
 
 `clew eval` 默认通过确定性桩模型驱动真实 Agent、ToolRegistry 与离线验证器；显式 `--live --profile` 复用既有模型配置、生产模型与自动压缩路径，不另建供应商调用循环。每题隔离、失败继续，逐题 JSON/Markdown 指标及 baseline diff 由[轻量 Eval 指南](../docs/guides/coding-eval.md)维护；预算只影响该独立入口，不改变 AR-004。验证入口：`eval_harness::tests`；完整离线链显式 ignored，真实模型质量与平台未验边界不得由桩模型通过推定。
+
+### AR-017: Deterministic lifecycle Hooks
+
+生产会话通过 `SessionFactory` 绑定 `HookManager`；四事件、三来源、用户全局默认可信、项目内容哈希信任与热生效见 [Hooks 指南](../docs/guides/lifecycle-hooks.md)。PreToolUse 仅能收紧，阻断产出 not_started，正常 Call/Output 因果不变；Stop 可驱动有界多轮模型续修。异步钩子有界且不控制主流程。普通 Hook 故障不变成会话故障。
+
+Evidence: `src/hooks/`、`src/agent/lifecycle_hooks.rs`、`tests/lifecycle_hooks.rs`。

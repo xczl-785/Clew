@@ -141,6 +141,46 @@ where
                     break;
                 }
                 let call = &calls[next];
+                let hook = self.run_hooks(crate::hooks::HookEvent::PreToolUse, Some(call.tool_name()), serde_json::json!({"tool_input":serde_json::from_str::<serde_json::Value>(call.arguments()).unwrap_or_else(|_| serde_json::json!(call.arguments()))}), cancellation).await;
+                let hook_blocked = hook.decision == crate::hooks::HookDecision::Deny
+                    || (hook.decision == crate::hooks::HookDecision::Ask
+                        && !self
+                            .hook_confirmation(
+                                crate::hooks::HookEvent::PreToolUse,
+                                Some(call),
+                                hook.message(),
+                                turn_id,
+                                step_id,
+                                cancellation,
+                            )
+                            .await);
+                if hook_blocked {
+                    let result = ToolResult::failure(format!(
+                        "Hook blocked tool before execution: {}",
+                        hook.message()
+                    ))
+                    .not_started();
+                    self.record_trace(
+                        turn_id,
+                        Some(step_id),
+                        TraceEvent::ToolRejected { call_id: call.id() },
+                    );
+                    self.observe_batch_output(turn_id, step_id, call.id(), &result);
+                    states[next] = CallState::Finished(result);
+                    if limit == Some(1) {
+                        self.commit_batch_slot(
+                            turn_id,
+                            step_id,
+                            call,
+                            &mut states[next],
+                            cancellation,
+                            mcp_images,
+                        )
+                        .await?;
+                    }
+                    next += 1;
+                    continue;
+                }
                 let approval_snapshot = self
                     .tool_executor
                     .approval_session()
@@ -425,6 +465,11 @@ where
                 unreachable!("batch must be closed before commit")
             }
         };
+        if !cancellation.is_cancelled()
+            && result.failed_execution != Some(crate::history::FailedExecution::NotStarted)
+        {
+            let _ = self.run_hooks(crate::hooks::HookEvent::PostToolUse, Some(call.tool_name()), serde_json::json!({"tool_input":serde_json::from_str::<serde_json::Value>(call.arguments()).unwrap_or_else(|_| serde_json::json!(call.arguments())),"tool_response":result.content(),"is_error":result.is_error()}), cancellation).await;
+        }
         let output = if result.is_error() {
             let mut output = FunctionCallOutput::failure(call.id(), result.content());
             output.failed_execution = result.failed_execution;

@@ -103,3 +103,5 @@ pub use tools::{
     ToolExecutionRuntime, ToolExecutionSnapshot, ToolExecutor, ToolFuture, ToolInvocation, ToolJob,
     ToolRegistry, ToolResult, ToolResultPublisher, ToolSpec,
 };
+
+pub mod hooks;

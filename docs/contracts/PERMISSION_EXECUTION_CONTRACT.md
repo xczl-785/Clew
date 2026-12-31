@@ -67,3 +67,9 @@ macOS使用固定来源Codex提取的Seatbelt后端，不依赖MXC。宿主对Ma
 - 宿主生成与命令绑定的持久前缀候选，只有人工持久审批入口能原子保存；模型 reviewer 的 Decision 不能写规则。写失败不批准、不关闭待审。写入采用与配置相同的 OS 文件锁、临时文件同步与原子替换；用户源文件不能被管理页重排。
 - 管理状态按规则来源与语义指纹存于 rules/management.json，禁用可恢复，撤销不修改用户 Starlark 源程序；重新明确授权同一前缀可重新启用。管理状态损坏时暂停 allow 规则并提示修复，prompt/forbidden仍可用，不阻止会话启动。
 - 用户明确持久放行的前缀后续可携带其他参数，接受这一可撤销授权的残余风险；候选拒绝裸危险/解释器、代码文本解释入口，支持 git status/diff、cargo test/check、npm test/run、pytest 及具体解释器脚本/模块。离线 `clew policy check --rules PATH -- PROGRAM ARG...` 仅输出决策、命中、理由与解析信息，绝不启动被检查程序。
+
+## 生命周期 Hook 权限边界
+
+全局 `~/.clew/hooks.json` 是用户本人配置，默认可信；项目两层 Hook 仅在用户明确确认其当前内容 SHA-256 后启用。Hook 状态由宿主本机管理入口写入受保护应用目录，不从模型/聊天/仓库文档产生信任。内容变更或撤销在现有会话下一次事件立即生效。用户信任的是配置内容，引用脚本本体与依赖仍属于用户接受的本机执行风险。
+
+Hook 的 exit 0 或 stdout allow 不是授权。deny 阻断；ask 是额外人工确认，即使 Full 也不静默忽略。人工确认之后，原调用仍须独立通过已有命令与资源准入、Forbidden 和最终启动门禁，确认本身不可作为工具 Authorization。Post 不撤销已发生动作；async 决策不控制主回合。参见 [Hooks 行为与限制](../guides/lifecycle-hooks.md)。

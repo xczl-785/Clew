@@ -367,6 +367,27 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
             steerable,
             ..
         } = context;
+        agent.hook_feedback.clear();
+        let hook_prompt = match &self {
+            Self::Question(question) => Some(question.clone()),
+            Self::Submitted {
+                input,
+                subagent_source: None,
+                ..
+            } => Some(input.content().to_owned()),
+            Self::Edited(prepared) => Some(prepared.input.content().to_owned()),
+            _ => None,
+        };
+        if let Some(manager) = &agent.hooks
+            && let Some(message) = manager.pending_notice()
+        {
+            agent.observe_run(RunObservation::HookNotice {
+                notice: crate::hooks::HookNotice {
+                    event: "Trust".into(),
+                    message,
+                },
+            });
+        }
         let mut initial_prefix_len = (!matches!(
             self,
             Self::Collaboration
@@ -501,6 +522,36 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
                 });
             }
             Self::Collaboration | Self::CommandCompletion => {}
+        }
+        if let Some(prompt) = hook_prompt {
+            let outcome = agent
+                .run_hooks(
+                    crate::hooks::HookEvent::UserPromptSubmit,
+                    None,
+                    serde_json::json!({"prompt":prompt}),
+                    cancellation,
+                )
+                .await;
+            let blocked = outcome.decision == crate::hooks::HookDecision::Deny
+                || (outcome.decision == crate::hooks::HookDecision::Ask
+                    && !agent
+                        .hook_confirmation(
+                            crate::hooks::HookEvent::UserPromptSubmit,
+                            None,
+                            outcome.message(),
+                            turn_id,
+                            StepId(1),
+                            cancellation,
+                        )
+                        .await);
+            if blocked {
+                return Err(TurnError::Model {
+                    kind: ModelErrorKind::RequestRejected,
+                    reason: None,
+                    diagnostic: format!("UserPromptSubmit Hook blocked: {}", outcome.message()),
+                    facts: None,
+                });
+            }
         }
         let mut initial_input_range =
             initial_prefix_len.map(|start| start..agent.history.entries().len());

@@ -22,6 +22,7 @@ google-cloud-auth = { path = "third_party/google-cloud-auth" }
 regex = "1"
 clew-execpolicy = { path = "crates/execpolicy" }
 ipnet = "2"
+regex = "1"
 base64 = "0.22"
 coding-patch = { path = "crates/coding-patch" }
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
@@ -85,7 +86,7 @@ security-framework-sys = "2.17"
 dunce = "1.0.5"
 restricted-execution-mxc = { path = "crates/restricted-execution-mxc", default-features = false }
 windows-registry = "0.6.1"
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security_Credentials", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_Console", "Win32_Globalization", "Win32_System_SystemInformation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security_Credentials", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_JobObjects", "Win32_System_Console", "Win32_Globalization", "Win32_System_SystemInformation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 arboard = { version = "3.7", default-features = false, features = ["image-data"] }
