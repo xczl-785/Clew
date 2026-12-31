@@ -1135,6 +1135,24 @@ where
                 });
                 transport.response(request.id, result)?;
             }
+            Command::Rewind { request: action } => {
+                let result = if let Some(catalog) = transport.fork_catalog.clone() {
+                    let live = port.as_ref().and_then(SessionPort::thread_read_handle);
+                    let source = live
+                        .as_ref()
+                        .map(|handle| handle.thread_id().to_owned())
+                        .unwrap_or_default();
+                    tokio::task::spawn_blocking(move || {
+                        clew::rewind::service::handle(&catalog, &source, live.as_ref(), action)
+                    })
+                    .await
+                    .map_err(|_| "rewind_storage_unavailable")
+                    .and_then(|r| r.map_err(|e| clew::rewind::service::error_code(&e)))
+                } else {
+                    Err("rewind_source_unavailable")
+                };
+                transport.response(request.id, result)?;
+            }
             Command::ForkPoints => transport.start_fork(
                 request.id,
                 port.as_ref().and_then(SessionPort::thread_read_handle),
@@ -1630,6 +1648,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                     Command::PeerWorkspaceApprovalRegistered { request_id, revision } => fork_handle.as_ref()
                         .ok_or("peer_source_unavailable")
                         .and_then(|source| transport.peer_control()?.workspace_registered(source.thread_id(), &request_id, revision)),
+                    Command::Rewind { .. } => Err("rewind_source_busy"),
                     Command::ForkPoints => {
                         transport.start_fork(request.id, fork_handle.clone(), ForkRequest::Points)?;
                         continue;

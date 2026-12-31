@@ -1511,7 +1511,7 @@ fn validate_thread_header(
         && (subagent_origin.is_some()
             || origin.thread_id == first.thread_id
             || !crate::conversation_catalog::valid_thread_id(&origin.thread_id)
-            || origin.cutoff < 2)
+            || origin.cutoff < 1)
     {
         return Err(ThreadStoreError::InvalidRecord);
     }

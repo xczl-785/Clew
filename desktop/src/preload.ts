@@ -110,6 +110,7 @@ const api: DesktopAPI = {
   editInputDraft: (...a) => call("editInputDraft", ...a),
   editInputReceipt: (...a) => call("editInputReceipt", ...a),
   editInputCommit: (...a) => call("editInputCommit", ...a),
+  rewind: (...a) => call("rewind", ...a),
   forkChoices: (...a) => call("forkChoices", ...a),
   forkThread: (...a) => call("forkThread", ...a),
   renameThread: (...a) => call("renameThread", ...a),

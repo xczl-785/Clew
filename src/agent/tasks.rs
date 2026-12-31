@@ -770,7 +770,12 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                 })
                 .await
                 {
-                    Ok(Ok(checkpoint)) => Some(checkpoint),
+                    Ok(Ok(checkpoint)) => {
+                        if let Some(notice) = &checkpoint.notice {
+                            self.hook_feedback.push(notice.clone());
+                        }
+                        Some(checkpoint)
+                    }
                     _ => {
                         self.observe_run(RunObservation::HookNotice { notice: crate::hooks::HookNotice { event: "Rewind".into(), message: "Workspace checkpoint unavailable; this Turn cannot be rewound. Editing remains available.".into() }});
                         None

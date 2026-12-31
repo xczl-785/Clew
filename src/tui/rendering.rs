@@ -141,6 +141,9 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         } else if state.skill_management_open {
             draw_skill_management(frame, state);
         }
+        if let Some(panel) = &mut state.rewind_panel {
+            panel.draw(frame, &state.locale);
+        }
         if let Some(popup) = &mut state.fork_picker {
             popup.draw(frame, &state.locale);
         }
@@ -180,6 +183,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         && state.models.is_none()
         && state.sessions.is_none()
         && state.fork_picker.is_none()
+        && state.rewind_panel.is_none()
         && state.app_settings.is_none()
     {
         sections = layout(2);
@@ -217,6 +221,8 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         management.draw_localized(frame, &state.locale);
     } else if state.models.is_some() {
         draw_models(frame, state);
+    } else if let Some(panel) = &mut state.rewind_panel {
+        panel.draw(frame, &state.locale);
     } else if let Some(popup) = &mut state.fork_picker {
         popup.draw(frame, &state.locale);
     } else if state.sessions.is_some() {
@@ -1758,6 +1764,7 @@ fn draw_input(
         && state.management.is_none()
         && state.sessions.is_none()
         && state.fork_picker.is_none()
+        && state.rewind_panel.is_none()
         && state.models.is_none()
         && area.width >= 7
         && area.height >= 3

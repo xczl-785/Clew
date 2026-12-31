@@ -166,6 +166,22 @@ fn git_attributes_do_not_normalize_checkpoint_bytes() {
     restore(&s, &s.list().unwrap()[0].id);
     assert_eq!(fs::read(r.join("crlf.txt")).unwrap(), b"exact\r\nbytes\r\n");
 }
+#[test]
+fn manual_changes_between_turns_remain_conflicts_even_after_later_agent_edit() {
+    let (_t, r, s) = fixture(false);
+    fs::write(r.join("a"), "zero").unwrap();
+    let t = begin(&s, 1);
+    edit(&s, 1, "a", "one");
+    t.finish().unwrap();
+    drop(t);
+    fs::write(r.join("a"), "manual between").unwrap();
+    let t = begin(&s, 2);
+    edit(&s, 2, "a", "two");
+    t.finish().unwrap();
+    drop(t);
+    let id = s.list().unwrap()[1].id.clone();
+    assert_eq!(s.preview(&id).unwrap().conflicts, vec!["a"]);
+}
 
 #[test]
 fn git_subdirectory_binding_captures_only_bound_paths() {
@@ -213,4 +229,40 @@ fn unified_diff_is_net_hunks_not_duplicate_full_files() {
     assert!(diff.contains("+changed (current)"));
     assert!(!diff.contains("line 1\n"));
     t.finish().unwrap();
+}
+#[test]
+fn interrupted_plain_turn_keeps_durable_preimages_and_requires_confirmation() {
+    let (_t, r, s) = fixture(false);
+    fs::write(r.join("a"), "before").unwrap();
+    let t = begin(&s, 1);
+    edit(&s, 1, "a", "interrupted");
+    drop(t);
+    let reopened = RewindStore::new(&s.dir.with_extension("jsonl"), &r);
+    let points = reopened.list().unwrap();
+    assert!(points[0].incomplete);
+    let p = reopened.preview(&points[0].id).unwrap();
+    assert_eq!(p.conflicts, vec!["a"]);
+    assert!(reopened.restore(&p.id, &p.token, false).is_err());
+    reopened.restore(&p.id, &p.token, true).unwrap();
+    assert_eq!(fs::read_to_string(r.join("a")).unwrap(), "before");
+}
+#[test]
+fn historical_git_restore_uses_selected_full_baseline_and_flags_later_external_additions() {
+    let (_t, r, s) = fixture(true);
+    fs::write(r.join("a"), "a0").unwrap();
+    let t = begin(&s, 1);
+    fs::write(r.join("a"), "a1").unwrap();
+    t.finish().unwrap();
+    drop(t);
+    fs::write(r.join("b"), "manual added between turns").unwrap();
+    let t = begin(&s, 2);
+    fs::write(r.join("b"), "agent changed later").unwrap();
+    t.finish().unwrap();
+    drop(t);
+    let points = s.list().unwrap();
+    let p = s.preview(&points[1].id).unwrap();
+    assert!(p.conflicts.contains(&"b".into()));
+    s.restore(&p.id, &p.token, true).unwrap();
+    assert!(!r.join("b").exists());
+    assert_eq!(fs::read_to_string(r.join("a")).unwrap(), "a0");
 }

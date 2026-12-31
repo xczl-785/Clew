@@ -97,6 +97,11 @@ enum Query {
         #[serde(rename = "inputId")]
         input_id: String,
     },
+    Rewind {
+        repo: PathBuf,
+        id: String,
+        request: clew::rewind::service::RewindCommand,
+    },
     ForkPoints {
         repo: PathBuf,
         id: String,
@@ -1003,6 +1008,13 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                 }
                 Err(error) => Err(error.code()),
             }
+        }
+        Query::Rewind { repo, id, request } => {
+            let catalog = ConversationCatalog::open_existing(root, binding(&repo)?)
+                .map_err(error)?
+                .ok_or("thread_not_found")?;
+            clew::rewind::service::handle(&catalog, &id, None, request)
+                .map_err(|e| clew::rewind::service::error_code(&e))
         }
         Query::ForkPoints { repo, id } => {
             let catalog = ConversationCatalog::open_existing(root, binding(&repo)?)

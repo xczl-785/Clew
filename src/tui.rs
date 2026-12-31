@@ -89,6 +89,7 @@ mod model_management;
 mod model_selector;
 mod pending_inputs;
 mod provider_configuration;
+mod rewind_picker;
 mod session_picker;
 mod settings_panel;
 mod siwc_configuration;
@@ -411,6 +412,9 @@ impl SlashCommand {
             }
             .into();
         }
+        if self.name == "/rewind" {
+            return "选择回合，预览并恢复代码或对话".into();
+        }
         if self.name == "/hooks" {
             return match locale.id() {
                 "en" => "Review, trust, enable or disable lifecycle Hooks",
@@ -436,6 +440,10 @@ impl SlashCommand {
     }
 }
 const SLASH_COMMANDS: &[SlashCommand] = &[
+    SlashCommand {
+        name: "/rewind",
+        aliases: &[],
+    },
     SlashCommand {
         name: "/agents",
         aliases: &[],
@@ -783,6 +791,7 @@ where
                 redraw = true;
             }
             UiAction::OpenMemory => state.open_memory(managed),
+            UiAction::OpenRewind => rewind_picker::open(&mut state, managed, fork_read.as_ref()),
             UiAction::OpenMcpCatalog => state.open_mcp_catalog(
                 managed,
                 Some(session.mcp_published_tools()),
@@ -1413,6 +1422,7 @@ async fn run_blank_loop(
                 state.service_skill_refresh();
             }
             UiAction::OpenMemory => state.open_memory(Some(managed)),
+            UiAction::OpenRewind => rewind_picker::open(&mut state, Some(managed), None),
             UiAction::OpenMcpCatalog => state.open_mcp_catalog(Some(managed), None, None),
             UiAction::NewConversation => {
                 state.cancel_skill_refresh();
@@ -1850,6 +1860,7 @@ enum UiAction {
     Compact,
     OpenSessions,
     Fork(fork_picker::Request),
+    OpenRewind,
     OpenEdit,
     ConfirmEdit,
     StartEdit(clew::EditRequest),
@@ -2133,6 +2144,8 @@ struct TuiState {
     mcp_panel: Option<mcp_panel::Panel>,
     verification_panel: Option<verification::Panel>,
     memory_panel: Option<memory_panel::Panel>,
+    rewind_panel: Option<rewind_picker::Panel>,
+    rewind_escape: Option<Instant>,
     approval_broker: Option<ApprovalPort>,
     permission_approval: Option<permission_approval::PermissionApprovalPanel>,
     permission_modes: Option<permission_approval::PermissionModePanel>,
@@ -2390,7 +2403,9 @@ impl TuiState {
         self.sync_permissions();
         !self.permissions_modal_open()
             && self.mcp_panel.is_none()
-            && (self.memory_panel.is_none() && self.verification_panel.is_none())
+            && self.memory_panel.is_none()
+            && self.rewind_panel.is_none()
+            && self.verification_panel.is_none()
             && self.app_settings.is_none()
             && !self.paste_burst.is_active()
             && self.management.is_none()
@@ -2427,7 +2442,9 @@ impl TuiState {
             || self.fork_picker.is_some()
             || self.app_settings.is_some()
             || self.mcp_panel.is_some()
-            || (self.memory_panel.is_some() || self.verification_panel.is_some())
+            || self.memory_panel.is_some()
+            || self.rewind_panel.is_some()
+            || self.verification_panel.is_some()
             || self.skill_management_open
             || content.width == 0
             || content.height == 0
@@ -2584,6 +2601,8 @@ impl TuiState {
             mcp_panel: None,
             verification_panel: None,
             memory_panel: None,
+            rewind_panel: None,
+            rewind_escape: None,
             approval_broker: None,
             permission_approval: None,
             permission_modes: None,
@@ -2741,6 +2760,7 @@ impl TuiState {
                     | "/language"
                     | "/usage"
                     | "/memory"
+                    | "/rewind"
                     | "/permissions"
                     | "/policy"
                     | "/compact"
@@ -2776,6 +2796,7 @@ impl TuiState {
                     | "/language"
                     | "/usage"
                     | "/memory"
+                    | "/rewind"
                     | "/permissions"
                     | "/policy"
                     | "/agents"
@@ -2847,6 +2868,7 @@ impl TuiState {
                 "/hooks" => UiAction::Hooks(question.clone()),
                 "/mcp" => UiAction::OpenMcpCatalog,
                 "/memory" => UiAction::OpenMemory,
+                "/rewind" => UiAction::OpenRewind,
                 "/edit" => UiAction::OpenEdit,
                 "/usage" => {
                     let notice = self.usage_notice();
@@ -2993,6 +3015,20 @@ impl TuiState {
     fn handle_key_at(&mut self, key: KeyEvent, now: Instant) -> UiAction {
         if key.kind != KeyEventKind::Press {
             return UiAction::Continue;
+        }
+        if !is_exit_key(key)
+            && let Some(panel) = &mut self.rewind_panel
+        {
+            return match panel.key(key) {
+                Some(action) => action,
+                None => {
+                    self.rewind_panel = None;
+                    UiAction::Continue
+                }
+            };
+        }
+        if key.code != KeyCode::Esc {
+            self.rewind_escape = None;
         }
         if !is_exit_key(key) && self.handle_permission_key(key) {
             return UiAction::Continue;
@@ -3275,6 +3311,14 @@ impl TuiState {
                 }
                 KeyCode::Esc if self.running => UiAction::Continue,
                 KeyCode::Esc => {
+                    if self.input.text.is_empty() {
+                        if self.rewind_escape.take().is_some_and(|at| {
+                            now.saturating_duration_since(at) <= Duration::from_millis(500)
+                        }) {
+                            return UiAction::OpenRewind;
+                        }
+                        self.rewind_escape = Some(now);
+                    }
                     if !self.slash_suggestions().is_empty() && !self.slash_completion_hidden {
                         self.slash_completion_hidden = true;
                     } else {
@@ -3347,7 +3391,7 @@ impl TuiState {
                 _ => UiAction::Continue,
             };
         }
-        if self.verification_panel.is_some() {
+        if self.verification_panel.is_some() || self.rewind_panel.is_some() {
             return match event {
                 Event::Key(key) => self.handle_key(key),
                 _ => UiAction::Continue,
@@ -5013,6 +5057,46 @@ mod tests {
     fn state() -> TuiState {
         TuiState::new(metadata())
     }
+    #[test]
+    fn rewind_command_and_empty_double_escape_never_submit_model_input() {
+        let mut s = state();
+        s.managed_commands = true;
+        s.input = "/rewind".to_owned().into();
+        assert!(matches!(
+            s.handle_local_command(),
+            Some(UiAction::OpenRewind)
+        ));
+        s.input.clear();
+        let now = std::time::Instant::now();
+        assert!(matches!(
+            s.handle_key_at(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), now),
+            UiAction::Continue
+        ));
+        assert!(matches!(
+            s.handle_key_at(
+                KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+                now + Duration::from_millis(100)
+            ),
+            UiAction::OpenRewind
+        ));
+        s.input = "unsent draft".to_owned().into();
+        assert!(matches!(
+            s.handle_key_at(
+                KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+                now + Duration::from_millis(200)
+            ),
+            UiAction::Continue
+        ));
+        s.running = true;
+        assert!(matches!(
+            s.handle_key_at(
+                KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+                now + Duration::from_millis(250)
+            ),
+            UiAction::Continue
+        ));
+    }
+
     #[test]
     fn hooks_local_management_and_single_status_slot() {
         let dir = tempfile::tempdir().unwrap();

@@ -2052,6 +2052,23 @@ function routes() {
         throw error;
       }
     },
+    rewind: async (k, id, request) => {
+      const p = project(k),
+        tid = threadId(id);
+      const owner = [...sessions.values()].find(
+        (peer) =>
+          sessionProjects.get(peer) === p.id &&
+          sessionThreads.get(peer) === tid,
+      );
+      const result = owner
+        ? await owner.askFork({ method: "rewind", request }, 300000)
+        : await query(
+            bin,
+            { op: "rewind", repo: p.path, id: tid, request },
+            { timeoutMs: 300000 },
+          );
+      return result as import("../shared").RewindResult;
+    },
     forkChoices: async (k, id) => {
       const p = project(k),
         tid = threadId(id);

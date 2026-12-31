@@ -3,6 +3,7 @@ import { Button, IconButton, Textarea, cn } from "./ui";
 import {
   Pencil,
   GitBranch,
+  RotateCcw,
   Search,
   Folder,
   ArrowUp,
@@ -132,6 +133,7 @@ export function Conversation({
   openForkSource,
   forkSourceTitle,
   forkAt,
+  rewindAt,
   editPending,
   checkPendingEdit,
   submitSentEdit,
@@ -218,6 +220,7 @@ export function Conversation({
   openForkSource?: () => void;
   forkSourceTitle?: string;
   forkAt?: (cutoff: number) => void;
+  rewindAt?: (cutoff: number) => void;
   editPending?: PendingSentEdit;
   checkPendingEdit?: () => Promise<string>;
   submitSentEdit?: (
@@ -654,16 +657,29 @@ export function Conversation({
                   <Pencil size={14} aria-hidden="true" />
                 </IconButton>
               ) : forkCutoff !== undefined && forkAt && !lockedHistory ? (
-                <IconButton
-                  type="button"
-                  size="sm"
-                  className="copy-text message-icon size-[26px] rounded-[4px] text-muted hover:text-primary"
-                  aria-label={forkLabel}
-                  title={forkLabel}
-                  onClick={() => forkAt(forkCutoff)}
-                >
-                  <GitBranch size={14} aria-hidden="true" />
-                </IconButton>
+                <>
+                  <IconButton
+                    type="button"
+                    size="sm"
+                    className="copy-text message-icon size-[26px] rounded-[4px] text-muted hover:text-primary"
+                    aria-label={forkLabel}
+                    title={forkLabel}
+                    onClick={() => forkAt(forkCutoff)}
+                  >
+                    <GitBranch size={14} aria-hidden="true" />
+                  </IconButton>
+                  {rewindAt && (
+                    <IconButton
+                      type="button"
+                      size="sm"
+                      aria-label={tr("撤销此回合")}
+                      title={tr("撤销此回合")}
+                      onClick={() => rewindAt(forkCutoff)}
+                    >
+                      <RotateCcw size={14} />
+                    </IconButton>
+                  )}
+                </>
               ) : undefined
             }
           />

@@ -360,3 +360,9 @@ TUI投影最近一次`ContextTokensMeasured`：输入框上方状态行右侧显
 ### 交付验证 `/verify`
 
 `/verify` 查看配置、内容信任与近期证据；`/verify on|off` 切换当前会话，`/verify review on|off` 切换独立只读审查。`/verify trust project <SHA-256>` 明确确认当前项目内容，`/verify revoke project` 撤回；`/verify adopt <序号>` 保存显示过的建议检查命令。默认不执行未确认的项目配置，采纳命令不会隐式扩大权限。运行、通过、打回、超限通过现有宿主通知展示。
+
+## Turn Rewind
+
+空闲会话输入 `/rewind`，或空输入在 500ms 内双击 Esc，打开回合列表。上下选择、Tab 在仅代码/代码加轮前分叉/仅对话三种模式切换；Enter 首次读取受影响文件与 diff，再次 Enter 显式确认；PgUp/PgDn 滚动，Backspace 重选，Esc 取消。有外部冲突须额外按 o 选择覆盖，不默认为覆盖。完成代码恢复可重新打开列表选择保护快照撤回；分叉成功切到新会话。保留正常输入 Esc 清理草稿和运行中 Stop 的原边界。
+
+持久、覆盖与边界见[编辑能力](coding-edits.md#持久-turn-rewind)和[持久契约](../docs/contracts/PERSISTENCE_CONTRACT.md#turn-rewind-与轮前精确分叉)。实际平台体验与测试状态见 STATUS。

@@ -237,6 +237,98 @@ fn list_points(records: &[ThreadRecord]) -> Vec<ForkPoint> {
     points
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct RewindBoundary {
+    pub session: String,
+    pub turn: u64,
+    pub cutoff: u64,
+    pub label: String,
+}
+impl ConversationCatalog {
+    pub fn rewind_boundaries(
+        &self,
+        source_id: &str,
+        live: Option<&ThreadReadHandle>,
+    ) -> Result<(Vec<RewindBoundary>, Option<Arc<File>>), ConversationForkError> {
+        let path = root_path(self, source_id)?;
+        let source = capture_source(self, &path, source_id, live)?;
+        if source.active || source.partial_tail || source.held_elsewhere {
+            return Err(ConversationForkError::Busy);
+        }
+        let result = list_points(&source.records)
+            .iter()
+            .filter_map(|point| {
+                let record = source
+                    .records
+                    .iter()
+                    .find(|r| r.sequence == point.sequence)?;
+                Some(RewindBoundary {
+                    session: record.session_id.clone()?,
+                    turn: record.turn_id?,
+                    cutoff: point.sequence,
+                    label: point.label.clone(),
+                })
+            })
+            .collect();
+        Ok((result, source._source_lock))
+    }
+    pub fn fork_before_turn(
+        &self,
+        source_id: &str,
+        target_id: &str,
+        session: &str,
+        turn: u64,
+        live: Option<&ThreadReadHandle>,
+    ) -> Result<ConversationFork, ConversationForkError> {
+        let source_path = root_path(self, source_id)?;
+        if source_id == target_id || !target_id.starts_with("fork-") {
+            return Err(ConversationForkError::InvalidSource);
+        }
+        let target = root_path(self, target_id)?;
+        let source = capture_source(self, &source_path, source_id, live)?;
+        if source.active || source.partial_tail || source.held_elsewhere {
+            return Err(ConversationForkError::Busy);
+        }
+        let at = source
+            .records
+            .iter()
+            .position(|r| {
+                r.session_id.as_deref() == Some(session)
+                    && r.turn_id == Some(turn)
+                    && matches!(r.event, ThreadEvent::TurnStarted { .. })
+            })
+            .ok_or(ConversationForkError::InvalidCutoff)?;
+        if at == 0 {
+            return Err(ConversationForkError::InvalidCutoff);
+        }
+        let prefix = &source.records[..at];
+        let cutoff = prefix.last().unwrap().sequence;
+        if let Some(result) = existing_result(self, &target, source_id, target_id, Some(cutoff))? {
+            return Ok(result);
+        }
+        let _lock = acquire_thread_lock(&target).map_err(|_| ConversationForkError::InProgress)?;
+        let origin = ForkOrigin {
+            thread_id: source_id.into(),
+            cutoff,
+            requested_cutoff: Some(cutoff),
+        };
+        let records = portable_records(prefix, target_id, origin)?;
+        restore_history(&records[1..], None)
+            .map_err(|_| ConversationForkError::SourceUnavailable)?;
+        write_fork(
+            self,
+            &source_path,
+            &target,
+            &records,
+            "↶ Rewound conversation",
+        )?;
+        Ok(ConversationFork {
+            thread_id: target_id.into(),
+            cutoff,
+        })
+    }
+}
+
 impl ConversationCatalog {
     pub fn fork_points(
         &self,
@@ -949,6 +1041,144 @@ mod tests {
         assert_eq!(catalog.delete_archived(&original).unwrap(), None);
         assert!(!original_sidecar.exists());
         assert!(target.is_file());
+    }
+
+    #[test]
+    fn rewind_fork_before_first_and_later_turn_preserves_original() {
+        let (_root, catalog, mut source) = fixture();
+        start(&mut source, 1, "first");
+        finish(&mut source, 1, "answer");
+        start(&mut source, 2, "second");
+        finish(&mut source, 2, "answer2");
+        let bytes = fs::read(source.path()).unwrap();
+        let live = source.read_handle();
+        let first = catalog
+            .fork_before_turn("source", "fork-rewind-first", "source-s", 1, Some(&live))
+            .unwrap();
+        let empty = JsonlThreadStore::open(
+            catalog
+                .workspace_dir()
+                .join(format!("{}.jsonl", first.thread_id)),
+        )
+        .unwrap();
+        assert!(empty.restored_history().entries().is_empty());
+        let second = catalog
+            .fork_before_turn("source", "fork-rewind-second", "source-s", 2, Some(&live))
+            .unwrap();
+        let previous = JsonlThreadStore::open(
+            catalog
+                .workspace_dir()
+                .join(format!("{}.jsonl", second.thread_id)),
+        )
+        .unwrap();
+        assert_eq!(previous.restored_history().entries().len(), 2);
+        assert_eq!(fs::read(source.path()).unwrap(), bytes);
+        assert_eq!(
+            catalog
+                .rewind_boundaries("source", Some(&live))
+                .unwrap()
+                .0
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn rewind_service_three_modes_and_source_busy() {
+        use crate::rewind::{
+            TurnCheckpoint,
+            service::{RewindCommand, RewindMode, handle},
+        };
+        let (_root, catalog, mut source) = fixture();
+        let root = catalog.repository().root();
+        fs::write(root.join("a"), "before").unwrap();
+        start(&mut source, 1, "edit file");
+        let checkpoint =
+            TurnCheckpoint::begin(source.path(), root, "source", "source-s", 1).unwrap();
+        crate::rewind::before_edit("source", "source-s", 1, &root.join("a")).unwrap();
+        fs::write(root.join("a"), "after").unwrap();
+        assert!(
+            handle(
+                &catalog,
+                "source",
+                Some(&source.read_handle()),
+                RewindCommand::List
+            )
+            .is_err()
+        );
+        checkpoint.finish().unwrap();
+        drop(checkpoint);
+        finish(&mut source, 1, "done");
+        let live = source.read_handle();
+        let list = handle(&catalog, "source", Some(&live), RewindCommand::List).unwrap();
+        let id = list["points"][0]["id"].as_str().unwrap().to_owned();
+        let preview = handle(
+            &catalog,
+            "source",
+            Some(&live),
+            RewindCommand::Preview {
+                id: id.clone(),
+                diff_offset: 0,
+            },
+        )
+        .unwrap();
+        let token = preview["token"].as_str().unwrap().to_owned();
+        let conversation = handle(
+            &catalog,
+            "source",
+            Some(&live),
+            RewindCommand::Confirm {
+                id: id.clone(),
+                token: token.clone(),
+                mode: RewindMode::Conversation,
+                overwrite: false,
+                target_id: "fork-conversation-only".into(),
+            },
+        )
+        .unwrap();
+        assert!(conversation["fork"].is_object());
+        assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "after");
+        let result = handle(
+            &catalog,
+            "source",
+            Some(&live),
+            RewindCommand::Confirm {
+                id: id.clone(),
+                token: token.clone(),
+                mode: RewindMode::CodeAndConversation,
+                overwrite: false,
+                target_id: "fork-both".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "before");
+        assert!(result["fork"].is_object());
+        let undo = result["undoId"].as_str().unwrap();
+        let preview = handle(
+            &catalog,
+            "source",
+            Some(&live),
+            RewindCommand::Preview {
+                id: undo.into(),
+                diff_offset: 0,
+            },
+        )
+        .unwrap();
+        let code = handle(
+            &catalog,
+            "source",
+            Some(&live),
+            RewindCommand::Confirm {
+                id: undo.into(),
+                token: preview["token"].as_str().unwrap().into(),
+                mode: RewindMode::Code,
+                overwrite: false,
+                target_id: "unused".into(),
+            },
+        )
+        .unwrap();
+        assert!(code["fork"].is_null());
+        assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "after");
     }
 
     #[test]

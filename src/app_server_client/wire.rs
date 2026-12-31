@@ -109,6 +109,9 @@ pub enum Command {
         before: Option<usize>,
     },
     McpPublishedTools,
+    Rewind {
+        request: crate::rewind::service::RewindCommand,
+    },
     ForkPoints,
     ForkConversation {
         target_id: String,

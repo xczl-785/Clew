@@ -67,6 +67,43 @@ export type PeerTarget = {
   repo: string;
   dispatchId?: string;
 };
+export type RewindPoint = {
+  recovery?: boolean;
+  id: string;
+  label: string;
+  files?: number;
+  cutoff?: number;
+  protection: boolean;
+};
+export type RewindPreview = {
+  nextDiffOffset?: number | null;
+  id: string;
+  files: { path: string; kind: string }[];
+  diff: string;
+  conflicts: string[];
+  token: string;
+  coverage: string;
+};
+export type RewindRequest =
+  | { op: "list" }
+  | { op: "preview"; id: string; diff_offset?: number }
+  | { op: "set_retention"; turns: number }
+  | {
+      op: "confirm";
+      id: string;
+      token: string;
+      mode: "code" | "code_and_conversation" | "conversation";
+      overwrite: boolean;
+      target_id: string;
+    };
+export type RewindResult = {
+  points?: RewindPoint[];
+  retention?: number;
+  coverage?: string;
+  restored?: boolean;
+  undoId?: string;
+  fork?: ForkResult;
+} & Partial<RewindPreview>;
 export type Entry = {
   id: string;
   kind:
@@ -1437,6 +1474,11 @@ export interface DesktopAPI {
     request: EditInputCommit,
     browserScope: string,
   ): Promise<{ receipt?: EditInputReceipt }>;
+  rewind(
+    projectId: string,
+    threadId: string,
+    request: RewindRequest,
+  ): Promise<RewindResult>;
   forkChoices(projectId: string, threadId: string): Promise<ForkChoices>;
   forkThread(
     projectId: string,

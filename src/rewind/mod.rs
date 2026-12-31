@@ -1,5 +1,6 @@
 //! Persistent, local-only Turn checkpoints. Git uses a private index and object
 //! database; plain folders journal only files touched by the editing tool.
+pub mod service;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -27,6 +28,8 @@ struct Checkpoint {
     touched: BTreeSet<PathBuf>,
     #[serde(default)]
     protection: bool,
+    #[serde(default)]
+    incomplete: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Manifest {
@@ -34,6 +37,8 @@ struct Manifest {
     git: bool,
     retain: usize,
     points: Vec<Checkpoint>,
+    #[serde(default)]
+    last_restore: Option<String>,
 }
 #[derive(Clone, Debug)]
 pub struct RewindStore {
@@ -48,6 +53,7 @@ pub struct RewindPoint {
     pub turn: u64,
     pub files: usize,
     pub protection: bool,
+    pub incomplete: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,23 +70,6 @@ pub struct RewindPreview {
     pub conflicts: Vec<String>,
     pub token: String,
     pub coverage: String,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-pub enum RewindRequest {
-    List,
-    Preview {
-        id: String,
-    },
-    Restore {
-        id: String,
-        token: String,
-        #[serde(default)]
-        overwrite: bool,
-    },
-    SetRetention {
-        turns: usize,
-    },
 }
 #[derive(Clone)]
 struct Active {
@@ -136,6 +125,7 @@ impl RewindStore {
                 git: self.is_git(),
                 retain: 100,
                 points: vec![],
+                last_restore: None,
             }),
             Err(e) => Err(e),
         }
@@ -454,7 +444,40 @@ impl RewindStore {
         }
         Ok(())
     }
+    fn recover_pending(&self) -> io::Result<()> {
+        if active()
+            .lock()
+            .unwrap()
+            .values()
+            .any(|a| a.lock().unwrap().store.dir == self.dir)
+        {
+            return Ok(());
+        }
+        let bytes = match fs::read(self.dir.join("pending.json")) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let mut point: Checkpoint = serde_json::from_slice(&bytes)?;
+        let mut m = self.load()?;
+        if !m.points.iter().any(|p| p.id == point.id) {
+            point.after = if m.git {
+                self.capture_git()?
+            } else {
+                self.capture_paths(point.touched.iter().cloned())?
+            };
+            point.incomplete = true;
+            if !changed_paths(&point.before, &point.after).is_empty() {
+                m.points.push(point);
+                prune(&mut m);
+                self.save(&m)?;
+            }
+        }
+        fs::remove_file(self.dir.join("pending.json"))?;
+        Ok(())
+    }
     pub fn list(&self) -> io::Result<Vec<RewindPoint>> {
+        self.recover_pending()?;
         Ok(self
             .load()?
             .points
@@ -466,6 +489,7 @@ impl RewindStore {
                 turn: p.turn,
                 files: changed_paths(&p.before, &p.after).len(),
                 protection: p.protection,
+                incomplete: p.incomplete,
             })
             .collect())
     }
@@ -490,14 +514,35 @@ impl RewindStore {
         let mut target = Images::new();
         let mut expected = Images::new();
         let mut paths = BTreeSet::new();
+        let mut gaps = BTreeSet::new();
         // Rewind a historical point includes later tool changes, but restores
         // only changed paths. Untouched user files are never swept by reset.
         for point in &m.points[at..] {
             for path in changed_paths(&point.before, &point.after) {
-                if paths.insert(path.clone())
-                    && let Some(v) = point.before.get(&path)
+                if point.incomplete {
+                    gaps.insert(path.clone());
+                }
+                if paths.contains(&path)
+                    && !self.same(expected.get(&path), point.before.get(&path))?
                 {
-                    target.insert(path.clone(), v.clone());
+                    gaps.insert(path.clone());
+                }
+                if paths.insert(path.clone()) {
+                    let full_baseline = m.git && !selected.protection;
+                    let baseline = if full_baseline {
+                        selected.before.get(&path)
+                    } else {
+                        point.before.get(&path)
+                    };
+                    if full_baseline
+                        && point.id != selected.id
+                        && !self.same(selected.after.get(&path), point.before.get(&path))?
+                    {
+                        gaps.insert(path.clone());
+                    }
+                    if let Some(v) = baseline {
+                        target.insert(path.clone(), v.clone());
+                    }
                 }
                 if let Some(v) = point.after.get(&path) {
                     expected.insert(path.clone(), v.clone());
@@ -509,7 +554,7 @@ impl RewindStore {
         let current = self.capture_paths(paths.iter().cloned())?;
         let mut conflicts = vec![];
         for path in &paths {
-            if !self.same(current.get(path), expected.get(path))? {
+            if gaps.contains(path) || !self.same(current.get(path), expected.get(path))? {
                 conflicts.push(path.display().to_string());
             }
         }
@@ -612,7 +657,23 @@ impl RewindStore {
                 "rewind_external_conflicts: confirm overwrite or cancel",
             ));
         }
-        let paths: BTreeSet<_> = target.keys().chain(current.keys()).cloned().collect();
+        let mut paths = BTreeSet::new();
+        for path in target.keys().chain(current.keys()) {
+            if !self.same(target.get(path), current.get(path))? {
+                paths.insert(path.clone());
+            }
+        }
+        if paths.is_empty() {
+            return Ok(id.to_owned());
+        }
+        let target: Images = target
+            .into_iter()
+            .filter(|(p, _)| paths.contains(p))
+            .collect();
+        let current: Images = current
+            .into_iter()
+            .filter(|(p, _)| paths.contains(p))
+            .collect();
         for path in &paths {
             self.check_path(path)?;
         }
@@ -638,7 +699,12 @@ impl RewindStore {
             after: target.clone(),
             touched: paths.clone(),
             protection: true,
+            incomplete: false,
         };
+        m.last_restore = Some(format!(
+            "User explicitly restored workspace code to before Turn {} (session {}). Conversation history was retained; historical tool outputs may describe code that is no longer present. Re-read current files before continuing.",
+            selected.turn, selected.session
+        ));
         m.points.push(protection);
         self.save(&m)?;
         let result = (|| {
@@ -756,6 +822,7 @@ fn key(thread: &str, session: &str, turn: u64) -> (String, String, u64) {
 }
 /// Held for the entire task; removal on drop prevents late edits joining a new Turn.
 pub struct TurnCheckpoint {
+    pub notice: Option<String>,
     key: (String, String, u64),
 }
 impl TurnCheckpoint {
@@ -767,6 +834,7 @@ impl TurnCheckpoint {
         turn: u64,
     ) -> io::Result<Self> {
         let store = RewindStore::new(path, root);
+        store.recover_pending()?;
         let m = store.load()?;
         let before = if m.git {
             store.capture_git()?
@@ -781,6 +849,7 @@ impl TurnCheckpoint {
             after: Images::new(),
             touched: BTreeSet::new(),
             protection: false,
+            incomplete: false,
         };
         fs::create_dir_all(&store.dir)?;
         atomic(
@@ -792,7 +861,10 @@ impl TurnCheckpoint {
             .lock()
             .unwrap()
             .insert(k.clone(), Arc::new(Mutex::new(Active { store, point })));
-        Ok(Self { key: k })
+        Ok(Self {
+            key: k,
+            notice: m.last_restore,
+        })
     }
     pub fn finish(&self) -> io::Result<()> {
         let handle = active().lock().unwrap().get(&self.key).cloned();
@@ -860,9 +932,9 @@ pub fn current_diff(thread: &str, session: &str, turn: u64) -> io::Result<Rewind
     } else {
         a.store.capture_paths(a.point.touched.iter().cloned())?
     };
-    let mut preview =
-        a.store
-            .preview_images(&a.point.id, &current, &a.point.before, vec![], git)?;
+    let preview = a
+        .store
+        .preview_images(&a.point.id, &current, &a.point.before, vec![], git)?;
     Ok(preview)
 }
 

@@ -2,6 +2,7 @@ import { workbenchLayout } from "./workbench-layout";
 import { Button, IconButton, cn } from "./ui";
 import { windowsPathSpelling } from "../path-spelling";
 import { canClaimPeerThread } from "./peer-thread-admission.ts";
+import { RewindDialog } from "./RewindDialog";
 import { ForkDialog } from "./ConversationFork";
 import { editNotCommittedMessage, editUnknownMessage } from "./EditSentMessage";
 import { positiveSequence } from "../edit-input-facts";
@@ -180,6 +181,11 @@ const cssTheme = (theme: ShellUI["theme"]) => {
   else delete document.documentElement.dataset.theme;
 };
 export function App() {
+  const [rewindSource, setRewindSource] = useState<{
+    projectId: string;
+    threadId: string;
+    cutoff?: number;
+  }>();
   const imageDrafts = useImageDraftOwner(api, imageError);
   const [, annotationRevision] = useState(0);
   const [annotationDrafts] = useState(
@@ -3951,6 +3957,16 @@ export function App() {
                 })
             : undefined
         }
+        rewindAt={
+          visibleView && p && visibleThreadId
+            ? (cutoff) =>
+                setRewindSource({
+                  projectId: p.id,
+                  threadId: visibleThreadId,
+                  cutoff,
+                })
+            : undefined
+        }
         forkAt={
           visibleView && p
             ? (cutoff) => {
@@ -4726,6 +4742,22 @@ export function App() {
               }}
             />
           }
+        />
+      )}
+      {rewindSource && (
+        <RewindDialog
+          api={api}
+          {...rewindSource}
+          close={() => setRewindSource(undefined)}
+          done={(threadId) => {
+            const source = rewindSource;
+            setRewindSource(undefined);
+            setCatalogNotice(tr("恢复已完成；原会话记录保留。"));
+            refreshProject(source.projectId, true);
+            const project = projects.find((p) => p.id === source.projectId);
+            if (threadId && project)
+              void openHistorical(project, threadId, tr("分叉会话"));
+          }}
         />
       )}
       {dlg === "fork" && forkSource && (
