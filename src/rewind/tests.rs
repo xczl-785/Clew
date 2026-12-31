@@ -166,3 +166,51 @@ fn git_attributes_do_not_normalize_checkpoint_bytes() {
     restore(&s, &s.list().unwrap()[0].id);
     assert_eq!(fs::read(r.join("crlf.txt")).unwrap(), b"exact\r\nbytes\r\n");
 }
+
+#[test]
+fn git_subdirectory_binding_captures_only_bound_paths() {
+    let (temp, repo, _) = fixture(true);
+    let root = repo.join("pkg");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("a"), "before").unwrap();
+    fs::write(repo.join("outside"), "user").unwrap();
+    let store = RewindStore::new(&temp.path().join("state/nested.jsonl"), &root);
+    let t = begin(&store, 1);
+    fs::write(root.join("a"), "after").unwrap();
+    fs::write(root.join("b"), "shell").unwrap();
+    fs::write(repo.join("outside"), "external").unwrap();
+    let live = current_diff(&store.dir.display().to_string(), "session", 1).unwrap();
+    assert_eq!(live.files.len(), 2);
+    assert!(live.files.iter().all(|f| f.path == "a" || f.path == "b"));
+    t.finish().unwrap();
+    drop(t);
+    restore(&store, &store.list().unwrap()[0].id);
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "before");
+    assert!(!root.join("b").exists());
+    assert_eq!(
+        fs::read_to_string(repo.join("outside")).unwrap(),
+        "external"
+    );
+}
+
+#[test]
+fn unified_diff_is_net_hunks_not_duplicate_full_files() {
+    let (_t, r, s) = fixture(false);
+    let before = (0..5000).map(|i| format!("line {i}\n")).collect::<String>();
+    fs::write(r.join("large.txt"), &before).unwrap();
+    let t = begin(&s, 1);
+    edit(
+        &s,
+        1,
+        "large.txt",
+        &before.replace("line 2500\n", "changed (current)\n"),
+    );
+    let diff = current_diff(&s.dir.display().to_string(), "session", 1)
+        .unwrap()
+        .diff;
+    assert!(diff.len() < 1000);
+    assert!(diff.contains("@@"));
+    assert!(diff.contains("+changed (current)"));
+    assert!(!diff.contains("line 1\n"));
+    t.finish().unwrap();
+}

@@ -217,6 +217,19 @@ impl RewindStore {
             .args(["rev-parse", "--show-object-format"])
             .output()?;
         let sha256 = format.stdout.starts_with(b"sha256");
+        let prefix_output = Command::new("git")
+            .arg("-C")
+            .arg(&self.root)
+            .args(["rev-parse", "--show-prefix"])
+            .output()?;
+        if !prefix_output.status.success() {
+            return Err(error("rewind_git_prefix"));
+        }
+        let prefix = prefix_output
+            .stdout
+            .strip_suffix(b"\n")
+            .unwrap_or(&prefix_output.stdout);
+        let prefix = prefix.strip_suffix(b"\r").unwrap_or(prefix);
         let mut entries = Vec::new();
         let paths: BTreeSet<_> = listing
             .stdout
@@ -277,6 +290,7 @@ impl RewindStore {
                 atomic(&object_path, &compressed.finish()?)?;
             }
             entries.extend_from_slice(format!("{mode:o} {oid}\t").as_bytes());
+            entries.extend_from_slice(prefix);
             entries.extend_from_slice(path.as_os_str().as_encoded_bytes());
             entries.push(0);
         }
@@ -287,7 +301,11 @@ impl RewindStore {
         )?;
         let tree = self.git(&["write-tree"], None, Some(&index))?;
         let tree = String::from_utf8_lossy(&tree);
-        let listing = self.git(&["ls-tree", "-rz", tree.trim()], None, Some(&index))?;
+        let listing = self.git(
+            &["ls-tree", "-rz", "--full-tree", tree.trim()],
+            None,
+            Some(&index),
+        )?;
         let mut result = Images::new();
         for entry in listing.split(|b| *b == 0).filter(|e| !e.is_empty()) {
             let tab = entry
@@ -300,7 +318,10 @@ impl RewindStore {
                 return Err(error("rewind_bad_tree"));
             } // gitlinks are identities, never recursively restored
             result.insert(
-                path_from_bytes(&entry[tab + 1..]),
+                path_from_bytes(&entry[tab + 1..])
+                    .strip_prefix(path_from_bytes(prefix))
+                    .map_err(|_| error("rewind_git_tree_outside_binding"))?
+                    .to_owned(),
                 Image {
                     mode: u32::from_str_radix(parts[0], 8).map_err(|_| error("rewind_bad_mode"))?,
                     blob: format!("git:{}", parts[2]),
@@ -538,24 +559,39 @@ impl RewindStore {
                 .map(|i| self.bytes(i))
                 .transpose()?
                 .unwrap_or_default();
+            let old_name = if current.contains_key(path) {
+                format!("a/{}", path.display())
+            } else {
+                "/dev/null".into()
+            };
+            let new_name = if target.contains_key(path) {
+                format!("b/{}", path.display())
+            } else {
+                "/dev/null".into()
+            };
             preview.diff.push_str(&format!(
-                "--- {} (current)\n+++ {} (restore)\n",
+                "diff --git a/{} b/{}\n",
                 path.display(),
                 path.display()
             ));
-            if let (Ok(old), Ok(new)) = (std::str::from_utf8(&old), std::str::from_utf8(&new)) {
-                for line in old.lines() {
-                    preview.diff.push('-');
-                    preview.diff.push_str(line);
-                    preview.diff.push('\n');
+            let old_mode = current.get(path).map(|i| i.mode).unwrap_or(0);
+            let new_mode = target.get(path).map(|i| i.mode).unwrap_or(0);
+            if old_mode != new_mode {
+                preview.diff.push_str(&format!(
+                    "old mode {old_mode:06o}\nnew mode {new_mode:06o}\n"
+                ));
+            }
+            match (std::str::from_utf8(&old), std::str::from_utf8(&new)) {
+                (Ok(old), Ok(new)) if !old.contains('\0') && !new.contains('\0') => {
+                    preview.diff.push_str(
+                        &similar::TextDiff::from_lines(old, new)
+                            .unified_diff()
+                            .context_radius(3)
+                            .header(&old_name, &new_name)
+                            .to_string(),
+                    );
                 }
-                for line in new.lines() {
-                    preview.diff.push('+');
-                    preview.diff.push_str(line);
-                    preview.diff.push('\n');
-                }
-            } else {
-                preview.diff.push_str("Binary content differs\n");
+                _ => preview.diff.push_str("Binary content differs\n"),
             }
         }
         preview.token = hash(&serde_json::to_vec(&(id, target, current))?);
@@ -827,10 +863,6 @@ pub fn current_diff(thread: &str, session: &str, turn: u64) -> io::Result<Rewind
     let mut preview =
         a.store
             .preview_images(&a.point.id, &current, &a.point.before, vec![], git)?;
-    preview.diff = preview
-        .diff
-        .replace("(current)", "(before)")
-        .replace("(restore)", "(after)");
     Ok(preview)
 }
 
