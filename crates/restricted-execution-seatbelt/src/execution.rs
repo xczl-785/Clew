@@ -5,7 +5,7 @@
 
 use crate::{policy, protocol::ExecutionFact, request::ExecutionRequest};
 use std::collections::VecDeque;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -64,6 +64,7 @@ pub struct IncrementalOutput {
 
 #[derive(Default)]
 struct OutputCapture {
+    log: Option<std::fs::File>,
     head: CapturedOutput,
     pending: VecDeque<u8>,
     produced: u64,
@@ -72,6 +73,11 @@ struct OutputCapture {
 
 impl OutputCapture {
     fn append(&mut self, bytes: &[u8], head_limit: usize) {
+        if let Some(log) = &mut self.log {
+            if log.write_all(bytes).is_err() {
+                self.head.read_failed = true;
+            }
+        }
         let keep = bytes
             .len()
             .min(head_limit.saturating_sub(self.head.bytes.len()));
@@ -165,6 +171,14 @@ impl Execution {
         request: &ExecutionRequest,
         output_limit: usize,
     ) -> Result<Self, StartError> {
+        Self::start_unrestricted_logged(request, output_limit, None, None)
+    }
+    pub fn start_unrestricted_logged(
+        request: &ExecutionRequest,
+        output_limit: usize,
+        stdout_log: Option<std::fs::File>,
+        stderr_log: Option<std::fs::File>,
+    ) -> Result<Self, StartError> {
         use crate::request::{Environment, NetworkMode};
         request.validate().map_err(|_| StartError::InvalidRequest)?;
         if request.network != NetworkMode::Allow
@@ -188,6 +202,8 @@ impl Execution {
                 environment: environment.clone(),
             },
             output_limit,
+            stdout_log,
+            stderr_log,
         )
     }
 
@@ -196,19 +212,36 @@ impl Execution {
         request: &ExecutionRequest,
         output_limit: usize,
     ) -> Result<Self, StartError> {
+        Self::start_logged(helper, request, output_limit, None, None)
+    }
+    pub fn start_logged(
+        helper: &Path,
+        request: &ExecutionRequest,
+        output_limit: usize,
+        stdout_log: Option<std::fs::File>,
+        stderr_log: Option<std::fs::File>,
+    ) -> Result<Self, StartError> {
         let prepared = prepare_restricted(helper, request)?;
-        Self::start_prepared(prepared, output_limit)
+        Self::start_prepared(prepared, output_limit, stdout_log, stderr_log)
     }
 
     fn start_prepared(
         prepared: policy::PreparedCommand,
         output_limit: usize,
+        stdout_log: Option<std::fs::File>,
+        stderr_log: Option<std::fs::File>,
     ) -> Result<Self, StartError> {
         let (process, stdout_pipe, stderr_pipe) =
             process::Process::spawn(&prepared.argv, &prepared.cwd, &prepared.environment)
                 .map_err(|_| StartError::NotStarted)?;
-        let stdout = Arc::new(Mutex::new(OutputCapture::default()));
-        let stderr = Arc::new(Mutex::new(OutputCapture::default()));
+        let stdout = Arc::new(Mutex::new(OutputCapture {
+            log: stdout_log,
+            ..Default::default()
+        }));
+        let stderr = Arc::new(Mutex::new(OutputCapture {
+            log: stderr_log,
+            ..Default::default()
+        }));
         let abandon_readers = Arc::new(AtomicBool::new(false));
         let mut execution = Self {
             process,
@@ -405,12 +438,25 @@ impl StdioExecution {
     }
 }
 
+struct FlushLog(Arc<Mutex<OutputCapture>>);
+impl Drop for FlushLog {
+    fn drop(&mut self) {
+        let mut out = self.0.lock().unwrap();
+        if let Some(log) = out.log.take() {
+            if log.sync_all().is_err() {
+                out.head.read_failed = true;
+            }
+        }
+    }
+}
+
 fn drain(
     mut reader: std::fs::File,
     limit: usize,
     output: Arc<Mutex<OutputCapture>>,
     stop: Arc<AtomicBool>,
 ) {
+    let _flush = FlushLog(output.clone());
     let mut buffer = [0; 8192];
     while !stop.load(Ordering::Acquire) {
         match reader.read(&mut buffer) {

@@ -1,5 +1,6 @@
 mod command_delivery;
 mod lifecycle_hooks;
+mod verification;
 use crate::compaction::{CompactionError, Compactor, NoCompactor};
 #[cfg(test)]
 use crate::history::ProviderCallId;
@@ -594,6 +595,7 @@ struct DownshiftModels<M> {
 
 pub struct Agent<M, T = NoTools, C = NoCompactor> {
     hooks: Option<crate::hooks::HookManager>,
+    verification: Option<crate::verification::Verification>,
     hook_feedback: Vec<String>,
     collaboration_inbox: Option<crate::collaboration_input::CollaborationInbox>,
     command_deliveries: command_delivery::CommandDeliveries,
@@ -638,6 +640,7 @@ where
         Self {
             model,
             hooks: None,
+            verification: None,
             hook_feedback: Vec::new(),
             collaboration_inbox: None,
             command_deliveries: Default::default(),
@@ -691,6 +694,7 @@ where
         Self {
             model,
             hooks: None,
+            verification: None,
             hook_feedback: Vec::new(),
             collaboration_inbox: None,
             command_deliveries: Default::default(),
@@ -730,6 +734,7 @@ where
     pub fn map_tool_executor<U: ToolExecutor>(self, map: impl FnOnce(T) -> U) -> Agent<M, U, C> {
         Agent {
             hooks: self.hooks,
+            verification: self.verification,
             hook_feedback: self.hook_feedback,
             collaboration_inbox: self.collaboration_inbox,
             command_deliveries: self.command_deliveries,
@@ -826,6 +831,7 @@ where
         let limits = self.limits.with_auto_compact_threshold(threshold_bytes)?;
         Ok(Agent {
             hooks: self.hooks,
+            verification: self.verification,
             hook_feedback: self.hook_feedback,
             collaboration_inbox: self.collaboration_inbox,
             command_deliveries: self.command_deliveries,
@@ -1165,7 +1171,7 @@ where
         self.turn_input.clone()
     }
 
-    pub(crate) fn session_identity(&self) -> &SessionIdentity {
+    pub fn session_identity(&self) -> &SessionIdentity {
         &self.identity
     }
 
@@ -1402,6 +1408,7 @@ where
         }
         let mut use_compacted_request_once = false;
         let mut stop_hook_retries = 0usize;
+        let mut verification_state = verification::GateTurn::new(self.history.entries());
 
         loop {
             if cancellation.is_cancelled() {
@@ -1574,7 +1581,19 @@ where
             };
             match response {
                 ModelResponse::WithState { .. } => unreachable!("assistant state normalized"),
-                ModelResponse::FinalText(content) => {
+                ModelResponse::FinalText(mut content) => {
+                    if self
+                        .verify_candidate(
+                            turn_id,
+                            step_id,
+                            cancellation,
+                            &mut verification_state,
+                            &mut content,
+                        )
+                        .await?
+                    {
+                        continue;
+                    }
                     let hook = self.run_hooks(crate::hooks::HookEvent::Stop, None, serde_json::json!({"last_assistant_message": &content, "stop_hook_active": stop_hook_retries > 0}), cancellation).await;
                     let blocked = hook.decision == crate::hooks::HookDecision::Deny
                         || (hook.decision == crate::hooks::HookDecision::Ask
@@ -1719,6 +1738,22 @@ where
                         &self.history.entries()[first_output..],
                     );
                     executed?;
+                    for call in &calls {
+                        if self.tool_executor.may_modify_workspace(call.tool_name())
+                            && self.history.entries()[first_output..].iter().any(
+                                |entry| match entry {
+                                    HistoryEntry::FunctionCallOutput(output) => {
+                                        output.call_id() == call.id()
+                                            && output.failed_execution
+                                                != Some(crate::history::FailedExecution::NotStarted)
+                                    }
+                                    _ => false,
+                                },
+                            )
+                        {
+                            verification_state.potential_write = true;
+                        }
+                    }
                     if self.thread_store.is_some() {
                         task.receipt.last_persisted_tool_step = Some(step_id);
                     }
@@ -4161,6 +4196,7 @@ mod tests {
             .with_token_context(TokenContextPolicy::new(1_000, 100, 800).unwrap());
         let agent = Agent {
             hooks: None,
+            verification: None,
             hook_feedback: Vec::new(),
             collaboration_inbox: None,
             command_deliveries: Default::default(),
@@ -4233,6 +4269,7 @@ mod tests {
         let tool = ScriptedTool::respond_with(ToolResult::success("must not be used"));
         let mut agent = Agent {
             hooks: None,
+            verification: None,
             hook_feedback: Vec::new(),
             collaboration_inbox: None,
             command_deliveries: Default::default(),

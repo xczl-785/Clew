@@ -159,6 +159,17 @@ pub(super) fn wait(
     })
 }
 impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
+    fn may_modify_workspace(&self, name: &str) -> bool {
+        self.repository_tools.may_modify_workspace(name)
+    }
+
+    fn set_verification_output(
+        &mut self,
+        files: Option<(std::path::PathBuf, std::path::PathBuf)>,
+    ) -> bool {
+        self.repository_tools.set_verification_output(files)
+    }
+
     fn prepare_initial_tool_catalog(
         &self,
         cancellation: TurnCancellation,
@@ -769,6 +780,17 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
     }
 }
 impl ToolExecutor for ChildTools {
+    fn may_modify_workspace(&self, name: &str) -> bool {
+        self.repository_tools.may_modify_workspace(name)
+    }
+
+    fn set_verification_output(
+        &mut self,
+        files: Option<(std::path::PathBuf, std::path::PathBuf)>,
+    ) -> bool {
+        self.repository_tools.set_verification_output(files)
+    }
+
     fn prepare_initial_tool_catalog(
         &self,
         cancellation: TurnCancellation,

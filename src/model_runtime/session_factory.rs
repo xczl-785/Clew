@@ -97,7 +97,27 @@ impl SessionFactory {
                 )
             },
         );
-        (agent, state)
+        let review_state = state.clone();
+        let verification = clew::verification::Verification::new(
+            environment.application.clone(),
+            self.repository.root(),
+            agent.session_identity().thread_id().as_str(),
+        );
+        let verification = if let Some(permissions) = agent.effective_permissions_snapshot() {
+            verification.with_reviewer(std::sync::Arc::new(
+                clew::verification::ProductionDiffReviewer {
+                    config: std::sync::Arc::new(move || {
+                        review_state.snapshot.lock().unwrap().config.clone()
+                    }),
+                    binding: self.repository.clone(),
+                    permissions,
+                    runtime: self.tool_runtime.clone(),
+                },
+            ))
+        } else {
+            verification
+        };
+        (agent.with_verification(verification), state)
     }
     pub fn new(
         repository: RepositoryBinding,

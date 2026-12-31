@@ -303,6 +303,19 @@ impl ToolCallContext<'_> {
 }
 
 pub trait ToolExecutor {
+    /// Conservative host effect classification, independent of model wording.
+    fn may_modify_workspace(&self, _tool_name: &str) -> bool {
+        true
+    }
+
+    /// Host-only output evidence; never accepted from model tool arguments.
+    fn set_verification_output(
+        &mut self,
+        _files: Option<(std::path::PathBuf, std::path::PathBuf)>,
+    ) -> bool {
+        false
+    }
+
     /// Optional cancellable host setup before the first model request of a
     /// regular turn. It does not add a model-visible call or history record.
     fn prepare_tool_catalog(
@@ -1189,6 +1202,31 @@ impl ToolRegistry {
 }
 
 impl ToolExecutor for ToolRegistry {
+    fn may_modify_workspace(&self, name: &str) -> bool {
+        !repository_tool_specs().iter().any(|s| s.name() == name)
+            && !matches!(
+                name,
+                "web_search"
+                    | "web_fetch"
+                    | "read_mcp_resource"
+                    | "read_mcp_output"
+                    | "list_skills"
+                    | "read_skill"
+            )
+    }
+
+    fn set_verification_output(
+        &mut self,
+        files: Option<(std::path::PathBuf, std::path::PathBuf)>,
+    ) -> bool {
+        #[cfg(any(windows, target_os = "macos"))]
+        if let Some(command) = &mut self.command_execution {
+            command.set_output_files(files);
+            return true;
+        }
+        false
+    }
+
     fn prepare_initial_tool_catalog(
         &self,
         cancellation: TurnCancellation,

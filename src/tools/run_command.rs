@@ -93,6 +93,10 @@ fn owner(context: Option<&ToolCallContext<'_>>) -> String {
 }
 
 impl CommandExecution {
+    pub(super) fn set_output_files(&mut self, files: Option<(PathBuf, PathBuf)>) {
+        self.adapter = self.adapter.clone().with_output_files(files);
+    }
+
     pub(super) fn with_permissions(&self, permissions: EffectivePermissions) -> Self {
         let adapter = if permissions.is_unrestricted() {
             self.adapter.clone().with_unrestricted()

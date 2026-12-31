@@ -39,6 +39,7 @@ impl Default for ExecutionOptions {
 pub struct ExecutionAdapter {
     helper: PathBuf,
     unrestricted: bool,
+    output_files: Option<(PathBuf, PathBuf)>,
 }
 
 impl ExecutionAdapter {
@@ -67,6 +68,7 @@ impl ExecutionAdapter {
         Ok(Self {
             helper,
             unrestricted: false,
+            output_files: None,
         })
     }
 
@@ -76,6 +78,7 @@ impl ExecutionAdapter {
         Self {
             helper: PathBuf::new(),
             unrestricted: true,
+            output_files: None,
         }
     }
 
@@ -84,11 +87,35 @@ impl ExecutionAdapter {
         self
     }
 
+    pub(crate) fn with_output_files(mut self, files: Option<(PathBuf, PathBuf)>) -> Self {
+        self.output_files = files;
+        self
+    }
+
     fn start(&self, request: &ExecutionRequest) -> Result<Execution, StartError> {
+        let (stdout, stderr) = match &self.output_files {
+            Some((out, err)) => (
+                Some(
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(out)
+                        .map_err(|_| StartError::NotStarted)?,
+                ),
+                Some(
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(err)
+                        .map_err(|_| StartError::NotStarted)?,
+                ),
+            ),
+            None => (None, None),
+        };
         if self.unrestricted {
-            Execution::start_unrestricted(request, STREAM_BYTES)
+            Execution::start_unrestricted_logged(request, STREAM_BYTES, stdout, stderr)
         } else {
-            Execution::start(&self.helper, request, STREAM_BYTES)
+            Execution::start_logged(&self.helper, request, STREAM_BYTES, stdout, stderr)
         }
     }
 

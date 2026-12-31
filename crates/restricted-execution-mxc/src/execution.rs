@@ -72,6 +72,7 @@ pub struct IncrementalOutput {
 
 #[derive(Default)]
 struct OutputCapture {
+    log: Option<std::fs::File>,
     head: CapturedOutput,
     pending: VecDeque<u8>,
     produced: u64,
@@ -80,6 +81,11 @@ struct OutputCapture {
 
 impl OutputCapture {
     fn append(&mut self, bytes: &[u8], head_limit: usize) {
+        if let Some(log) = &mut self.log {
+            if log.write_all(bytes).is_err() {
+                self.head.read_failed = true;
+            }
+        }
         let keep = bytes
             .len()
             .min(head_limit.saturating_sub(self.head.bytes.len()));
@@ -160,7 +166,20 @@ pub struct Execution {
     reclaimed: bool,
 }
 
+struct FlushLog(Arc<Mutex<OutputCapture>>);
+impl Drop for FlushLog {
+    fn drop(&mut self) {
+        let mut out = self.0.lock().unwrap();
+        if let Some(log) = out.log.take() {
+            if log.sync_all().is_err() {
+                out.head.read_failed = true;
+            }
+        }
+    }
+}
+
 fn drain(mut reader: impl Read, limit: usize, output: Arc<Mutex<OutputCapture>>) {
+    let _flush = FlushLog(output.clone());
     let mut buffer = [0; 8192];
     loop {
         match reader.read(&mut buffer) {
@@ -184,6 +203,14 @@ impl Execution {
         request: &ExecutionRequest,
         output_limit: usize,
     ) -> Result<Self, StartError> {
+        Self::start_unrestricted_logged(request, output_limit, None, None)
+    }
+    pub fn start_unrestricted_logged(
+        request: &ExecutionRequest,
+        output_limit: usize,
+        stdout_log: Option<std::fs::File>,
+        stderr_log: Option<std::fs::File>,
+    ) -> Result<Self, StartError> {
         use crate::request::{Environment, NetworkMode};
         request.validate().map_err(|_| StartError::InvalidRequest)?;
         if !Path::new(&request.argv[0]).is_absolute()
@@ -204,8 +231,14 @@ impl Execution {
             launcher::SpawnError::NotCreated(_) => StartError::NotStarted,
             launcher::SpawnError::Unconfirmed(_) => StartError::Unconfirmed,
         })?;
-        let stdout = Arc::new(Mutex::new(OutputCapture::default()));
-        let stderr = Arc::new(Mutex::new(OutputCapture::default()));
+        let stdout = Arc::new(Mutex::new(OutputCapture {
+            log: stdout_log,
+            ..Default::default()
+        }));
+        let stderr = Arc::new(Mutex::new(OutputCapture {
+            log: stderr_log,
+            ..Default::default()
+        }));
         let (_sender, control) = mpsc::channel();
         let mut execution = Self {
             job: workload.job,
@@ -240,6 +273,15 @@ impl Execution {
         request: &ExecutionRequest,
         output_limit: usize,
     ) -> Result<Self, StartError> {
+        Self::start_logged(helper, request, output_limit, None, None)
+    }
+    pub fn start_logged(
+        helper: &Path,
+        request: &ExecutionRequest,
+        output_limit: usize,
+        stdout_log: Option<std::fs::File>,
+        stderr_log: Option<std::fs::File>,
+    ) -> Result<Self, StartError> {
         request.validate().map_err(|_| StartError::InvalidRequest)?;
         let bytes = serde_json::to_vec(request).map_err(|_| StartError::InvalidRequest)?;
         if bytes.len() > MAX_REQUEST_BYTES {
@@ -252,8 +294,14 @@ impl Execution {
             launcher::SpawnError::NotCreated(_) => StartError::NotStarted,
             launcher::SpawnError::Unconfirmed(_) => StartError::Unconfirmed,
         })?;
-        let stdout = Arc::new(Mutex::new(OutputCapture::default()));
-        let stderr = Arc::new(Mutex::new(OutputCapture::default()));
+        let stdout = Arc::new(Mutex::new(OutputCapture {
+            log: stdout_log,
+            ..Default::default()
+        }));
+        let stderr = Arc::new(Mutex::new(OutputCapture {
+            log: stderr_log,
+            ..Default::default()
+        }));
         let (tx, control) = mpsc::channel();
         let out = stdout.clone();
         let err = stderr.clone();
