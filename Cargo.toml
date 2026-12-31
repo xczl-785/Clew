@@ -6,7 +6,7 @@ license = "Apache-2.0"
 publish = false
 
 [workspace]
-members = ["crates/responses-protocol", "crates/restricted-execution-mxc", "crates/coding-patch", "crates/restricted-execution-seatbelt"]
+members = ["crates/execpolicy", "crates/execpolicy-absolute-path", "crates/responses-protocol", "crates/restricted-execution-mxc", "crates/coding-patch", "crates/restricted-execution-seatbelt"]
 default-members = ["."]
 exclude = ["third_party/google-cloud-auth"]
 resolver = "3"
@@ -19,6 +19,8 @@ crossterm = { git = "https://github.com/eitsupi/crossterm", rev = "94ed7154e35d2
 google-cloud-auth = { path = "third_party/google-cloud-auth" }
 
 [dependencies]
+regex = "1"
+clew-execpolicy = { path = "crates/execpolicy" }
 ipnet = "2"
 base64 = "0.22"
 coding-patch = { path = "crates/coding-patch" }

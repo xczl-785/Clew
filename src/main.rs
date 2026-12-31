@@ -164,8 +164,45 @@ impl From<String> for ApplicationFailure {
 const DESKTOP_STARTUP_STATUS_ENV: &str = "CLEW_DESKTOP_STARTUP_STATUS";
 const DESKTOP_RESUME_WRITER_ACTIVE: u8 = 45;
 
+fn policy_cli(arguments: &[String]) -> ExitCode {
+    let Some(separator) = arguments.iter().position(|a| a == "--") else {
+        eprintln!("Usage: clew policy check --rules PATH [--rules PATH] -- COMMAND [ARG...]");
+        return ExitCode::from(2);
+    };
+    if arguments.first().map(String::as_str) != Some("check") || separator + 1 >= arguments.len() {
+        eprintln!("policy check requires a command after --");
+        return ExitCode::from(2);
+    }
+    let mut paths = Vec::new();
+    let mut i = 1;
+    while i < separator {
+        if arguments[i] != "--rules" || i + 1 >= separator {
+            eprintln!("expected --rules PATH");
+            return ExitCode::from(2);
+        }
+        paths.push(PathBuf::from(&arguments[i + 1]));
+        i += 2;
+    }
+    if paths.is_empty() {
+        eprintln!("at least one --rules path is required");
+        return ExitCode::from(2);
+    }
+    let store =
+        clew::execpolicy::PolicyStore::new(paths[0].parent().unwrap_or(std::path::Path::new(".")));
+    let snapshot = store.load_paths(&paths, Vec::new());
+    let evaluation = snapshot.evaluate(
+        &arguments[separator + 1..],
+        clew::execpolicy::Decision::Prompt,
+    );
+    println!("{}", serde_json::to_string_pretty(&json!({"decision":evaluation.decision,"matched_rules":evaluation.matched_rules,"diagnostics":snapshot.diagnostics,"executed":false})).unwrap());
+    ExitCode::SUCCESS
+}
+
 async fn application_main() -> ExitCode {
     let mut raw_arguments = env::args().skip(1).collect::<Vec<_>>();
+    if raw_arguments.first().is_some_and(|arg| arg == "policy") {
+        return policy_cli(&raw_arguments[1..]);
+    }
     if raw_arguments.first().is_some_and(|arg| arg == "eval") {
         return eval_harness::run(&raw_arguments[1..]).await;
     }

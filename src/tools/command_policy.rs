@@ -36,7 +36,7 @@ impl CommandRestriction {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum CommandPlatform {
+pub(crate) enum CommandPlatform {
     Posix,
     PowerShell,
 }
@@ -249,7 +249,7 @@ fn has_url(value: &str) -> bool {
 
 /// Preserve quoted arguments as single words. CST traversal, not this word reader,
 /// locates executable commands nested in expressions, pipelines and control flow.
-fn words(source: &str, platform: CommandPlatform) -> Vec<String> {
+pub(crate) fn words(source: &str, platform: CommandPlatform) -> Vec<String> {
     let mut chars = source.chars().peekable();
     let mut result = Vec::new();
     let mut word = String::new();

@@ -36,7 +36,7 @@ macOS使用固定来源Codex提取的Seatbelt后端，不依赖MXC。宿主对Ma
 
 - ask为人工决定，auto为独立模型决定，full_access采用Disabled资源配置与Never普通审批。Full Access取消文件系统沙箱限制并允许网络，命令策略禁令仍适用，不赋予宿主OS用户本来没有的权限，不扩大仓库读取和patch工具的路径、对象／文本操作边界。命令仍受监督，不因切档承诺撤销已接纳启动或已产生的副作用。
 - 命令准入有Allow、NeedsApproval和Forbidden，并附有界政策原因。交付与验证状态见[STATUS](../STATUS.md)。Ask／Auto对无扩权、未识别危险的普通命令直接在原沙箱运行，不逐条人工／模型审批；已识别危险命令分别交人工／独立reviewer。Full Access对已识别危险返回Forbidden，不弹审批、不启动；任何Forbidden都先于Full快捷路径及批准缓存，不能被用户批准或reviewer覆盖。普通Allow只免命令审批，不免资源审批或沙箱。原五条字面免审已由普通fallback承接，不保留双引擎。
-- 命令分析按实际PowerShell／POSIX shell识别有限危险规则及可识别的复合、管道、条件与包装片段，取更严格结果，仍执行原始完整脚本。未知程序和无法完整解析的脚本不一律转审批；保留完整调用与可支持的危险启发式，无已知危险或扩权要求则按当前资源边界执行。opaque不是安全证明，不承诺识别任意动态、编码或解释器内部程序。可识别wrapper递归超过8层时保守需审批／Full拒绝，回执原因明确为“analysis nesting limit”，不伪造已确认破坏性操作；这不同于普通未知程序／opaque fallback，也不提供完整解释器保证。不提供持久DSL／prefix规则、显式allow覆盖危险或凭allow绕沙箱。
+- 命令分析按实际PowerShell／POSIX shell识别有限危险规则及可识别的复合、管道、条件与包装片段，取更严格结果，仍执行原始完整脚本。未知程序和无法完整解析的脚本不一律转审批；保留完整调用与可支持的危险启发式，无已知危险或扩权要求则按当前资源边界执行。opaque不是安全证明，不承诺识别任意动态、编码或解释器内部程序。可识别wrapper递归超过8层时保守需审批／Full拒绝，回执原因明确为“analysis nesting limit”，不伪造已确认破坏性操作；这不同于普通未知程序／opaque fallback，也不提供完整解释器保证。显式用户命令规则可覆盖未命中规则时的危险fallback，规则与普通allow都不自动解除资源沙箱。详见下节。
 - 命令退出非零、普通错误或沙箱拒绝均返回真实失败，不自动重试、自动扩权或解除沙箱；模型可以另提显式资源申请Call，仍按原审批和最终启动门禁执行。
 - `apply_patch`的受限基线可写目标正常执行，缺少写权限时保守申请具体 hunk 源／目标写权；启动前和实际访问仍复验，不自动授予整个父目录。显式 cwd 只选定调用目标，在既有审批中校验其真实目录与具体权限清单；用户或宿主拒绝时不执行，也不重试绑定工作区。显式路径deny不能由单次受限grant移除；需保留路径deny的命令只按明确额外写根／网络构造受限请求，无法表达则拒绝。内置网页联网审批及缓存读取见[网页规则](../../capabilities/web-retrieval.md#权限执行与失败)，不改变命令网络基线。
 - 请求绑定Thread／Session／Turn／Step／Call、完整原参数、模式／策略版本。收到决定不代表启动；取得Worker许可后最终版本核验与一次性授权消费定义Starting，和切档串行化。先切档则旧授权不能启动，先提交Starting则沿旧快照继续，停止走stop／取消。等待决定不持目标Worker的Exclusive；同批次后续冲突动作不能越过。
@@ -57,3 +57,13 @@ macOS使用固定来源Codex提取的Seatbelt后端，不依赖MXC。宿主对Ma
 - 无PTY、跨应用持久后台会话、追加输入、持久授权规则或跨重启审批恢复。stdin和PTY沿后续方案安排，不因续接或通用审批宣称支持。
 
 固定版本依据与原方案差异见历史提案，复测方法见[操作清单](../guides/permission-command-checklist.md)，已结束实践的证据与边界见[收口回顾](../archive/2026-11-02-permission-practice-closure.md)。
+
+## 显式命令规则
+
+- 用户规则仅由宿主装配的 `~/.clew/rules/*.rules` 加载；当前不自动加载项目规则。聊天、仓库说明、模型输出及普通审批结果都不生成规则。解析/匹配复用[固定 Codex execpolicy 核心](../../crates/execpolicy/SOURCES.md)，支持完整 Starlark `prefix_rule`、参数候选列表、`justification`、加载期 `match/not_match` 与 `host_executable`。
+- 可识别 shell 片段分别求值，最终严格 `forbidden > prompt > allow`。显式 allow 只替代该片段的危险fallback，不覆盖其他规则/片段的 prompt 或 forbidden。forbidden 在 Ask/Auto/Full 下均先于缓存和审批拒绝；显式 prompt 必须人工确认，Full/Never 拒绝。未命中规则保持现有三档 fallback。
+- 普通 allow 仅改变命令审批，不赋予额外写路径、网络或无沙箱权限。本实现不提供规则声明的沙箱旁路。显式 denied-read 不由规则解除。未知/动态脚本不构造显式 allow 证明，保留既有危险fallback；不是对任意解释器/编码程序的完整分析保证。
+- 坏规则文件整文件隔离，定位来源与解析错误，其余文件和会话可继续。规则目录缺失是正常空策略。每次准入重新读取，最终启动复验版本指纹；外部修改、禁用或撤销使旧启动授权过期，会话无需重启。会话缓存也绑定该指纹。
+- 宿主生成与命令绑定的持久前缀候选，只有人工持久审批入口能原子保存；模型 reviewer 的 Decision 不能写规则。写失败不批准、不关闭待审。写入采用与配置相同的 OS 文件锁、临时文件同步与原子替换；用户源文件不能被管理页重排。
+- 管理状态按规则来源与语义指纹存于 rules/management.json，禁用可恢复，撤销不修改用户 Starlark 源程序；重新明确授权同一前缀可重新启用。管理状态损坏时暂停 allow 规则并提示修复，prompt/forbidden仍可用，不阻止会话启动。
+- 用户明确持久放行的前缀后续可携带其他参数，接受这一可撤销授权的残余风险；候选拒绝裸危险/解释器、代码文本解释入口，支持 git status/diff、cargo test/check、npm test/run、pytest 及具体解释器脚本/模块。离线 `clew policy check --rules PATH -- PROGRAM ARG...` 仅输出决策、命中、理由与解析信息，绝不启动被检查程序。

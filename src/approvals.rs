@@ -66,6 +66,8 @@ pub enum AdmissionDecision {
     /// Host-owned policy requiring human approval for this exact invocation.
     /// Unlike an ordinary review, this never uses an automated or cached grant.
     ForceAsk,
+    /// Human confirmation which does not itself grant tool or resource authority.
+    HumanConfirmation,
     Forbidden {
         reason: String,
     },
@@ -124,6 +126,8 @@ pub struct Action {
     command_policy_reason: Option<String>,
     command_restriction: Option<CommandRestriction>,
     permission_scope: Option<PermissionRequestScope>,
+    persistent_prefix: Option<Vec<String>>,
+    policy_revision: Option<String>,
 }
 
 impl Action {
@@ -145,6 +149,8 @@ impl Action {
             command_policy_reason: None,
             command_restriction: None,
             permission_scope: None,
+            persistent_prefix: None,
+            policy_revision: None,
         }
     }
 
@@ -174,6 +180,19 @@ impl Action {
 
     pub(crate) fn with_command_restriction(mut self, restriction: CommandRestriction) -> Self {
         self.command_restriction = Some(restriction);
+        self
+    }
+
+    pub fn persistent_prefix(&self) -> Option<&[String]> {
+        self.persistent_prefix.as_deref()
+    }
+    pub(crate) fn with_explicit_policy(
+        mut self,
+        revision: String,
+        prefix: Option<Vec<String>>,
+    ) -> Self {
+        self.policy_revision = Some(revision);
+        self.persistent_prefix = prefix;
         self
     }
 
@@ -255,6 +274,8 @@ struct Shared {
 struct State {
     mode: ApprovalMode,
     mode_store: Option<crate::ThreadPermissionStore>,
+    policy_store: Option<crate::execpolicy::PolicyStore>,
+    persistent_revisions: BTreeMap<u64, String>,
     version: u64,
     pending_limit: usize,
     next_request: u64,
@@ -321,13 +342,10 @@ struct PendingGuard {
 impl Drop for PendingGuard {
     fn drop(&mut self) {
         self.review_cancellation.cancel();
-        self.broker
-            .shared
-            .state
-            .lock()
-            .unwrap()
-            .pending
-            .remove(&self.request_id);
+        let mut state = self.broker.shared.state.lock().unwrap();
+        state.pending.remove(&self.request_id);
+        state.persistent_revisions.remove(&self.request_id);
+        drop(state);
         self.broker.shared.changed.notify_waiters();
     }
 }
@@ -339,6 +357,8 @@ impl ApprovalBroker {
                 state: Mutex::new(State {
                     mode,
                     mode_store: None,
+                    policy_store: None,
+                    persistent_revisions: BTreeMap::new(),
                     version: 0,
                     pending_limit,
                     next_request: 0,
@@ -350,6 +370,86 @@ impl ApprovalBroker {
                 changed: Notify::new(),
             }),
         }
+    }
+
+    pub fn bind_policy_store(&self, store: crate::execpolicy::PolicyStore) {
+        let mut state = self.shared.state.lock().unwrap();
+        state.policy_store = Some(store);
+        Self::update_state_policy(&mut state, None, None);
+    }
+    pub fn policy_snapshot(&self) -> Option<crate::execpolicy::PolicySnapshot> {
+        self.shared
+            .state
+            .lock()
+            .unwrap()
+            .policy_store
+            .as_ref()
+            .map(|s| s.snapshot())
+    }
+    pub fn set_rule_enabled(&self, id: &str, enabled: bool) -> Result<(), String> {
+        let mut state = self.shared.state.lock().unwrap();
+        state
+            .policy_store
+            .as_ref()
+            .ok_or("rule store is unavailable")?
+            .set_enabled(id, enabled)?;
+        Self::update_state_policy(&mut state, None, None);
+        drop(state);
+        self.shared.changed.notify_waiters();
+        Ok(())
+    }
+    pub fn remove_rule(&self, id: &str) -> Result<(), String> {
+        let mut state = self.shared.state.lock().unwrap();
+        state
+            .policy_store
+            .as_ref()
+            .ok_or("rule store is unavailable")?
+            .remove(id)?;
+        Self::update_state_policy(&mut state, None, None);
+        drop(state);
+        self.shared.changed.notify_waiters();
+        Ok(())
+    }
+    /// This host UI endpoint is intentionally not an ApprovalReviewer decision.
+    pub fn respond_persistent(&self, request_id: u64) -> Result<(), ApprovalError> {
+        let mut state = self.shared.state.lock().unwrap();
+        let pending = state
+            .pending
+            .get(&request_id)
+            .ok_or(ApprovalError::UnknownRequest)?;
+        if pending.cancellation.is_cancelled() {
+            return Err(ApprovalError::Cancelled);
+        }
+        if pending.request.mode != ApprovalMode::Ask {
+            return Err(ApprovalError::WrongReviewer);
+        }
+        let action = &pending.request.action;
+        let prefix = action.persistent_prefix().ok_or(ApprovalError::Denied)?;
+        let command = action
+            .arguments()
+            .get("command")
+            .and_then(Value::as_str)
+            .ok_or(ApprovalError::Denied)?;
+        if crate::execpolicy::suggested_prefix(command, cfg!(windows)).as_deref() != Some(prefix) {
+            return Err(ApprovalError::Denied);
+        }
+        let store = state.policy_store.as_ref().ok_or(ApprovalError::Denied)?;
+        if Some(store.snapshot().revision.as_str()) != action.policy_revision.as_deref() {
+            return Err(ApprovalError::Stale);
+        }
+        store
+            .save_prefix(prefix)
+            .map_err(|_| ApprovalError::Denied)?;
+        let revision = store.snapshot().revision;
+        state.persistent_revisions.insert(request_id, revision);
+        let pending = state.pending.remove(&request_id).unwrap();
+        pending
+            .response
+            .send(Ok(Decision::Approved))
+            .map_err(|_| ApprovalError::UnknownRequest)?;
+        drop(state);
+        self.shared.changed.notify_waiters();
+        Ok(())
     }
 
     pub fn mode_snapshot(&self) -> (ApprovalMode, u64) {
@@ -458,6 +558,7 @@ impl ApprovalBroker {
             state.reviewer = reviewer;
         }
         state.version += 1;
+        state.persistent_revisions.clear();
         for session in state.sessions.values_mut() {
             session.cache.clear();
         }
@@ -676,7 +777,10 @@ impl ApprovalSession {
     ) -> Result<Authorization, ApprovalError> {
         let admission = admission.into();
         let needs_approval = !matches!(admission, AdmissionDecision::Allow);
-        let forced_ask = matches!(admission, AdmissionDecision::ForceAsk);
+        let forced_ask = matches!(
+            admission,
+            AdmissionDecision::ForceAsk | AdmissionDecision::HumanConfirmation
+        );
         if identity.thread_id != self.inner.thread_id
             || identity.session_id != self.inner.session_id
         {
@@ -693,6 +797,7 @@ impl ApprovalSession {
             "additional_permissions": action.additional_permissions,
             "mcp_binding": action.mcp_binding,
             "target_directory": action.target_directory,
+            "policy_revision": action.policy_revision,
         });
         key_data.sort_all_objects();
         let encoded = serde_json::to_vec(&key_data).expect("JSON action is serializable");
@@ -723,7 +828,9 @@ impl ApprovalSession {
             }
             let forbidden = match &admission {
                 AdmissionDecision::Forbidden { reason } => Some(reason.as_str()),
-                _ if forced_ask && actual_mode == ApprovalMode::FullAccess => {
+                _ if matches!(admission, AdmissionDecision::ForceAsk)
+                    && actual_mode == ApprovalMode::FullAccess =>
+                {
                     Some("This action requires explicit human approval; Full Access is not allowed")
                 }
                 _ => None,
@@ -791,6 +898,7 @@ impl ApprovalSession {
             ApprovalSource::User
         };
         let mut review_receipt = None;
+        let mut saved_revision = None;
         let decision = if let Some(decision) = immediate {
             decision
         } else {
@@ -839,6 +947,13 @@ impl ApprovalSession {
             } else {
                 decision
             };
+            saved_revision = broker
+                .shared
+                .state
+                .lock()
+                .unwrap()
+                .persistent_revisions
+                .remove(&request.request_id);
             drop(guard);
             match decision {
                 Ok(decision) => decision,
@@ -868,6 +983,10 @@ impl ApprovalSession {
             return Err(ApprovalError::Cancelled);
         }
         let state = broker.shared.state.lock().unwrap();
+        let mut action = action;
+        if let Some(revision) = saved_revision {
+            action.policy_revision = Some(revision);
+        }
         if state.version != request.version {
             return Err(ApprovalError::Stale);
         }
@@ -932,6 +1051,17 @@ impl Authorization {
         }
         if state.version != self.version {
             return Err(ApprovalError::Stale);
+        }
+        if let Some(revision) = &self.action.policy_revision {
+            if state
+                .policy_store
+                .as_ref()
+                .map(|s| s.snapshot().revision)
+                .as_ref()
+                != Some(revision)
+            {
+                return Err(ApprovalError::Stale);
+            }
         }
         let session = state
             .sessions

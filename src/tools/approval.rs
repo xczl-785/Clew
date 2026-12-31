@@ -742,7 +742,7 @@ impl ToolRegistry {
             } else {
                 CommandRisk::Ordinary
             };
-            let admission = match risk {
+            let mut admission = match risk {
                 CommandRisk::Dangerous(restriction) if mode == ApprovalMode::FullAccess => {
                     AdmissionDecision::Forbidden {
                         reason: format!(
@@ -753,6 +753,62 @@ impl ToolRegistry {
                 }
                 CommandRisk::Dangerous(_) => AdmissionDecision::NeedsApproval,
                 CommandRisk::Ordinary => AdmissionDecision::from(resources.needs_approval),
+            };
+            let explicit_policy = if name == "run_command" {
+                session.broker().policy_snapshot().map(|snapshot| {
+                    let command = request
+                        .clean
+                        .get("command")
+                        .and_then(Value::as_str)
+                        .unwrap();
+                    let platform = if cfg!(windows) {
+                        CommandPlatform::PowerShell
+                    } else {
+                        CommandPlatform::Posix
+                    };
+                    let check =
+                        crate::execpolicy::check_shell(&snapshot, command, cfg!(windows), |part| {
+                            match command_policy::assess(part, platform) {
+                                CommandRisk::Dangerous(_) if mode == ApprovalMode::FullAccess => {
+                                    crate::execpolicy::Decision::Forbidden
+                                }
+                                CommandRisk::Dangerous(_) => crate::execpolicy::Decision::Prompt,
+                                CommandRisk::Ordinary => crate::execpolicy::Decision::Allow,
+                            }
+                        });
+                    admission = match check.decision {
+                        crate::execpolicy::Decision::Forbidden => AdmissionDecision::Forbidden {
+                            reason: format!(
+                                "Command rule forbids execution: {:?}",
+                                check.matched_rules
+                            ),
+                        },
+                        crate::execpolicy::Decision::Prompt => {
+                            if check.matched_rules.iter().any(|r| {
+                                matches!(
+                                    r,
+                                    clew_execpolicy::RuleMatch::PrefixRuleMatch {
+                                        decision: crate::execpolicy::Decision::Prompt,
+                                        ..
+                                    }
+                                )
+                            }) {
+                                AdmissionDecision::ForceAsk
+                            } else {
+                                AdmissionDecision::NeedsApproval
+                            }
+                        }
+                        crate::execpolicy::Decision::Allow => {
+                            AdmissionDecision::from(resources.needs_approval)
+                        }
+                    };
+                    (
+                        snapshot.revision,
+                        crate::execpolicy::suggested_prefix(command, cfg!(windows)),
+                    )
+                })
+            } else {
+                None
             };
             let reason = match risk {
                 CommandRisk::Dangerous(restriction) => {
@@ -773,6 +829,9 @@ impl ToolRegistry {
                 .with_target_directory(resources.patch_cwd);
             if let CommandRisk::Dangerous(restriction) = risk {
                 action = action.with_command_restriction(restriction);
+            }
+            if let Some((revision, prefix)) = explicit_policy {
+                action = action.with_explicit_policy(revision, prefix);
             }
             Ok((action, admission))
         })();

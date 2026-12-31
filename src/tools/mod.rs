@@ -18,7 +18,7 @@ pub(crate) const READ_COMMAND_OUTPUT: &str = "read_command_output";
 pub(crate) const READ_MCP_OUTPUT: &str = "read_mcp_output";
 
 mod approval;
-mod command_policy;
+pub(crate) mod command_policy;
 pub(crate) use command_policy::CommandRestriction;
 mod editing;
 pub(crate) use editing::patch_model_receipt;
