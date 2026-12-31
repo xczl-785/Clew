@@ -3914,3 +3914,69 @@ fn google_workspace_private_login_rejects_invalid_client_without_saving_secrets(
     assert_eq!(current["version"], installed["version"]);
     c.call(json!({"op":"pluginsWrite","version":current["version"],"pluginId":"google-workspace","action":"uninstall"}),true);
 }
+
+#[test]
+fn project_memory_management_is_bound_persistent_and_explicitly_promoted() {
+    use clew::{ToolExecutor, ToolRegistry};
+    let f = Case::new();
+    let query = |repo: &std::path::Path, request: Value| json!({"op":"projectMemory","repo":repo,"request":request});
+    let write=f.call(query(&f.repo,json!({"op":"write","name":"tests.md","content":"# tests\nRun cargo test -- --test-threads=1"})),true);
+    assert!(write.to_string().contains("saved"));
+    let list = f.call(query(&f.repo, json!({"op":"list"})), true);
+    assert!(list.to_string().contains("tests.md"));
+    let other = f.call(query(&f.other, json!({"op":"list"})), true);
+    assert!(!other.to_string().contains("tests.md"));
+    assert_eq!(fs::read_dir(&f.repo).unwrap().count(), 0);
+    let mut live =
+        ToolRegistry::new(RepositoryBinding::new(&f.repo).unwrap()).with_project_memory(&f.root);
+    assert!(live.memory_context().unwrap().contains("tests.md"));
+    f.call(
+        query(&f.repo, json!({"op":"set_enabled","enabled":false})),
+        true,
+    );
+    live.refresh_project_instructions().unwrap();
+    assert!(live.memory_context().is_none());
+    f.call(
+        query(&f.repo, json!({"op":"set_enabled","enabled":true})),
+        true,
+    );
+    live.refresh_project_instructions().unwrap();
+    assert!(live.memory_context().unwrap().contains("tests.md"));
+    let preview = f.call(
+        query(&f.repo, json!({"op":"preview_promote","name":"tests.md"})),
+        true,
+    );
+    assert!(!f.repo.join("AGENTS.md").exists());
+    // Desktop-data has the same explicit confirmation token as the visible clients.
+    let data = preview.get("data").unwrap_or(&preview);
+    let version = data
+        .get("version")
+        .or_else(|| preview.get("result").and_then(|v| v.get("version")))
+        .unwrap();
+    f.call(
+        query(
+            &f.repo,
+            json!({"op":"confirm_promote","name":"tests.md","version":version}),
+        ),
+        true,
+    );
+    assert!(
+        fs::read_to_string(f.repo.join("AGENTS.md"))
+            .unwrap()
+            .contains("--test-threads=1")
+    );
+}
+
+#[test]
+fn project_memory_real_stdin_saves_large_escaped_markdown() {
+    let f = Case::new();
+    let content = "quoted \"line\"\\path\n".repeat(12000);
+    assert!(content.len() > 64 * 1024);
+    f.call(json!({"op":"projectMemory","repo":f.repo,"request":{"op":"write","name":"large.md","content":content}}),true);
+    let store = clew::project_memory::MemoryStore::new(&f.root, &f.repo).unwrap();
+    assert_eq!(
+        fs::read_to_string(store.directory().join("large.md")).unwrap(),
+        content
+    );
+    assert_eq!(fs::read_dir(&f.repo).unwrap().count(), 0);
+}

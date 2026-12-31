@@ -306,6 +306,7 @@ export const catalog: Record<string, [string, string]> = {
   通用: ["General", "一般"],
   外观: ["Appearance", "外觀"],
   桌面外观: ["Appearance", "桌面外觀"],
+  工作区记忆: ["Project memory", "工作區記憶"],
   全局指令: ["Instructions", "全域指令"],
   快捷键: ["Shortcuts", "快捷鍵"],
   快捷键一览: ["Keyboard shortcuts", "快捷鍵一覽"],

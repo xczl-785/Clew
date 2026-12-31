@@ -78,6 +78,7 @@ const api: DesktopAPI = {
   searchThreads: (...a) => call("searchThreads", ...a),
   deleteArchivedThread: (...a) => call("deleteArchivedThread", ...a),
   language: () => call("language"),
+  projectMemory: (key, request) => call("projectMemory", key, request),
   globalRules: () => call("globalRules"),
   saveGlobalRules: (version, content) =>
     call("saveGlobalRules", version, content),

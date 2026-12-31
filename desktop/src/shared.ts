@@ -1065,6 +1065,10 @@ export interface DesktopAPI {
     threadId: string,
   ): Promise<{ deleted: boolean; cleanupWarning?: boolean }>;
   language(): Promise<LanguageState>;
+  projectMemory(
+    projectId: string,
+    request: MemoryRequest,
+  ): Promise<MemoryResult>;
   globalRules(): Promise<GlobalRuleFile>;
   saveGlobalRules(version: string, content: string): Promise<GlobalRuleFile>;
   setLanguage(preference: string, version: string): Promise<LanguageState>;
@@ -1561,3 +1565,30 @@ declare global {
     clew: DesktopAPI;
   }
 }
+
+export type MemoryRequest =
+  | { op: "list" }
+  | { op: "read"; name: string; offset?: number }
+  | { op: "write"; name: string; content: string; version?: string }
+  | { op: "update"; name: string; old: string; new: string; version: string }
+  | { op: "delete"; name: string; version: string }
+  | { op: "search"; query: string; offset?: number }
+  | { op: "set_enabled"; enabled: boolean }
+  | { op: "preview_promote"; name: string }
+  | { op: "confirm_promote"; name: string; version: string };
+export type MemoryView = {
+  directory: string;
+  enabled: boolean;
+  files: { name: string; bytes: number; version: string }[];
+  notices: string[];
+  indexNeedsCleanup: boolean;
+};
+export type MemoryResult = Partial<MemoryView> & {
+  name?: string;
+  content?: string;
+  version?: string;
+  target?: string;
+  saved?: boolean;
+  nextOffset?: number | null;
+  matches?: { name: string; line: number; text: string }[];
+};

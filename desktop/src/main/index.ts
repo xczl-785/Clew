@@ -20,7 +20,7 @@ import {
   registerLocalPageScheme,
 } from "./local-page-preview.ts";
 import { agentOpenAddress } from "./browser-preview-url.ts";
-import type { DesktopAPI } from "../shared";
+import type { DesktopAPI, MemoryResult } from "../shared";
 import { applySkillPolicy } from "./skill-policy";
 import {
   app,
@@ -2148,6 +2148,50 @@ function routes() {
       return query(bin, { op: "setPermission", repo, mode, version: v });
     },
     settings: (k) => query(bin, { op: "settings", repo: project(k).path }),
+    projectMemory: async (key, request) => {
+      const repo = project(key).path;
+      if (
+        !request ||
+        typeof request !== "object" ||
+        ![
+          "list",
+          "read",
+          "write",
+          "update",
+          "delete",
+          "search",
+          "set_enabled",
+          "preview_promote",
+          "confirm_promote",
+        ].includes(request.op)
+      )
+        throw Error("memory_invalid_request");
+      if (request.op === "confirm_promote") {
+        const preview = (await query(bin, {
+          op: "projectMemory",
+          repo,
+          request: { op: "preview_promote", name: request.name },
+        })) as MemoryResult;
+        if (!win) throw Error("confirmation_cancelled");
+        if (preview.version !== request.version)
+          throw Error("memory_version_conflict");
+        const locale = (activeLanguage ?? (await language())).locale;
+        const copy = (zh: string, en: string, hant: string) =>
+          locale === "en" ? en : locale === "zh-Hant" ? hant : zh;
+        const accepted = await confirmAction(win, {
+          warning: true,
+          action: copy("写入 AGENTS.md", "Write AGENTS.md", "寫入 AGENTS.md"),
+          message: copy(
+            "将这份记忆沉淀为项目规则？",
+            "Promote this memory into project rules?",
+            "將這份記憶沉澱為專案規則？",
+          ),
+          detail: `${preview.target}\n\n${preview.content}`,
+        });
+        if (!accepted) throw Error("confirmation_cancelled");
+      }
+      return query(bin, { op: "projectMemory", repo, request });
+    },
     globalRules: () => query(bin, { op: "globalRules" }),
     saveGlobalRules: (version: unknown, content: unknown) => {
       if (

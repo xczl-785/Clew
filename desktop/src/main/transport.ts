@@ -383,7 +383,10 @@ function runQuery(
   signal?: AbortSignal,
 ): Promise<unknown> {
   const stdin = Buffer.from(JSON.stringify(request) + "\n", "utf8");
-  if (stdin.length > 65_536) {
+  const memory = request.op === "projectMemory";
+  const requestLimit = memory ? 6 * 1024 * 1024 + 65_536 : 65_536;
+  const responseLimit = memory ? 8 * 1024 * 1024 : FRAME_LIMIT;
+  if (stdin.length > requestLimit) {
     stdin.fill(0);
     return Promise.reject(Error("invalid_data_query"));
   }
@@ -414,7 +417,7 @@ function runQuery(
     timer.unref();
     child.stdout.on("data", (b: Buffer) => {
       bytes += b.length;
-      if (bytes > FRAME_LIMIT) {
+      if (bytes > responseLimit) {
         child.kill();
         settle(() => reject(Error("data_page_too_large")));
       } else parts.push(b);

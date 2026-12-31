@@ -1,0 +1,62 @@
+{
+  "memory-command": {
+    "args": {},
+    "context": "Project working memory management",
+    "max_columns": null
+  },
+  "memory-promoted": {
+    "args": {},
+    "context": "Project working memory management",
+    "max_columns": null
+  },
+  "memory-saved": {
+    "args": {},
+    "context": "Project working memory management",
+    "max_columns": null
+  },
+  "memory-deleted": {
+    "args": {},
+    "context": "Project working memory management",
+    "max_columns": null
+  },
+  "memory-preview-help": {
+    "args": {},
+    "context": "Project working memory management",
+    "max_columns": null
+  },
+  "memory-edit-help": {
+    "args": {},
+    "context": "Project working memory management",
+    "max_columns": null
+  },
+  "memory-list-help": {
+    "args": {},
+    "context": "Project working memory management",
+    "max_columns": null
+  },
+  "memory-enabled": {
+    "args": {},
+    "context": "Project working memory management",
+    "max_columns": null
+  },
+  "memory-disabled": {
+    "args": {},
+    "context": "Project working memory management",
+    "max_columns": null
+  },
+  "memory-boundary": {
+    "args": {},
+    "context": "Project working memory management",
+    "max_columns": null
+  },
+  "memory-cleanup": {
+    "args": {},
+    "context": "Project working memory management",
+    "max_columns": null
+  },
+  "memory-help": {
+    "args": {},
+    "context": "Project working memory management",
+    "max_columns": null
+  }
+}

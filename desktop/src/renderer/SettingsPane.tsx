@@ -17,6 +17,7 @@ import {
   sendKeys,
   uiFont,
 } from "../desktop-preferences";
+import { MemorySettings } from "./MemorySettings";
 import { GlobalRulesSettings } from "./GlobalRulesSettings";
 import {
   Settings,
@@ -79,6 +80,7 @@ const sections = [
   { id: "general", title: "通用", icon: "settings" },
   { id: "display", title: "外观", icon: "sun" },
   { id: "rules", title: "全局指令", icon: "rules" },
+  { id: "memory", title: "工作区记忆", icon: "rules" },
   { id: "models", title: "模型与接入", icon: "layers" },
   { id: "mcp", title: "扩展与插件", icon: "plug" },
   { id: "permissions", title: "权限与安全", icon: "lock" },
@@ -726,6 +728,12 @@ export function SettingsPane({
             </>,
           )}
           {panel("rules", section === "rules" ? <GlobalRulesSettings /> : null)}
+          {panel(
+            "memory",
+            section === "memory" ? (
+              <MemorySettings key={project?.id} project={project} />
+            ) : null,
+          )}
           {panel(
             "display",
             <>

@@ -1,0 +1,12 @@
+memory-command = 工作区记忆
+memory-promoted = 已写入项目 AGENTS.md，原规则保留
+memory-saved = 已保存；下一轮上下文生效
+memory-deleted = 已删除
+memory-preview-help = 预览完整 AGENTS.md：y 确认写入 · Esc 取消 · ↑↓翻页
+memory-edit-help = Ctrl-S 保存 · Ctrl-D 删除文件 · Ctrl-P 沉淀预览 · Esc 返回
+memory-list-help = a 切换自动记忆 · ↑↓选择 · Enter 编辑 · i 总索引 · r 刷新
+memory-enabled = 自动记忆开启
+memory-disabled = 自动记忆关闭
+memory-boundary = 只保存项目经验，不授予权限；请勿保存 API key / token / 凭据。
+memory-cleanup = 索引超出200行/25KiB，请精简索引；主题文件完整保留。
+memory-help = 编辑文本可删改单条记忆；关闭自动记忆不删除文件

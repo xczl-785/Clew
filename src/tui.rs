@@ -80,6 +80,7 @@ use activity::{ActivityGroup, ActivityNode, GroupOutcome, RunActivity, RunPhase,
 mod fork_picker;
 mod markdown;
 mod mcp_panel;
+mod memory_panel;
 mod modal;
 mod model_management;
 mod model_selector;
@@ -385,6 +386,7 @@ impl SlashCommand {
             "/language" => messages::ui_command_language(),
             "/skills" => messages::skills_command(),
             "/mcp" => messages::mcp_command(),
+            "/memory" => messages::memory_command(),
             "/usage" => messages::ui_command_usage(),
             "/compact" => messages::ui_command_compact(),
             "/agents" => messages::agents_command(),
@@ -452,6 +454,10 @@ const SLASH_COMMANDS: &[SlashCommand] = &[
     },
     SlashCommand {
         name: "/mcp",
+        aliases: &[],
+    },
+    SlashCommand {
+        name: "/memory",
         aliases: &[],
     },
     SlashCommand {
@@ -666,6 +672,7 @@ where
         }
         let queued_start = if state.permissions_modal_open()
             || state.mcp_panel.is_some()
+            || state.memory_panel.is_some()
             || state.edit_query.is_some()
         {
             None
@@ -676,6 +683,7 @@ where
             && state.edit_query.is_none()
             && !state.permissions_modal_open()
             && state.mcp_panel.is_none()
+            && state.memory_panel.is_none()
             && !state.skill_initialization_pending();
         let mut background_request = if !background_ready {
             None
@@ -700,6 +708,7 @@ where
             && state.edit_query.is_none()
             && !state.permissions_modal_open()
             && state.mcp_panel.is_none()
+            && state.memory_panel.is_none()
             && let Some(question) = initial_question.take()
         {
             UiAction::Submit(question)
@@ -734,6 +743,7 @@ where
                 state.service_skill_refresh();
                 redraw = true;
             }
+            UiAction::OpenMemory => state.open_memory(managed),
             UiAction::OpenMcpCatalog => state.open_mcp_catalog(
                 managed,
                 Some(session.mcp_published_tools()),
@@ -1346,6 +1356,7 @@ async fn run_blank_loop(
                 state.skills_command(&command, Some(managed));
                 state.service_skill_refresh();
             }
+            UiAction::OpenMemory => state.open_memory(Some(managed)),
             UiAction::OpenMcpCatalog => state.open_mcp_catalog(Some(managed), None, None),
             UiAction::NewConversation => {
                 state.cancel_skill_refresh();
@@ -1771,6 +1782,7 @@ enum UiAction {
     Background(TurnRequest),
     Skills(String),
     OpenMcpCatalog,
+    OpenMemory,
     ChangeLanguage(String),
     ReloadLanguage,
     ChangeGlobalPermission(clew::approvals::ApprovalMode),
@@ -2059,6 +2071,7 @@ struct TuiState {
     language_source: LanguageSource,
     app_settings: Option<settings_panel::SettingsPanel>,
     mcp_panel: Option<mcp_panel::Panel>,
+    memory_panel: Option<memory_panel::Panel>,
     approval_broker: Option<ApprovalPort>,
     permission_approval: Option<permission_approval::PermissionApprovalPanel>,
     permission_modes: Option<permission_approval::PermissionModePanel>,
@@ -2306,6 +2319,7 @@ impl TuiState {
         self.sync_permissions();
         !self.permissions_modal_open()
             && self.mcp_panel.is_none()
+            && self.memory_panel.is_none()
             && self.app_settings.is_none()
             && !self.paste_burst.is_active()
             && self.management.is_none()
@@ -2342,6 +2356,7 @@ impl TuiState {
             || self.fork_picker.is_some()
             || self.app_settings.is_some()
             || self.mcp_panel.is_some()
+            || self.memory_panel.is_some()
             || self.skill_management_open
             || content.width == 0
             || content.height == 0
@@ -2496,6 +2511,7 @@ impl TuiState {
             language_source: LanguageSource::Selection,
             app_settings: None,
             mcp_panel: None,
+            memory_panel: None,
             approval_broker: None,
             permission_approval: None,
             permission_modes: None,
@@ -2647,6 +2663,7 @@ impl TuiState {
                     | "/settings"
                     | "/language"
                     | "/usage"
+                    | "/memory"
                     | "/permissions"
                     | "/compact"
                     | "/agents"
@@ -2678,6 +2695,7 @@ impl TuiState {
                 "/settings"
                     | "/language"
                     | "/usage"
+                    | "/memory"
                     | "/permissions"
                     | "/agents"
                     | "/fork"
@@ -2737,6 +2755,7 @@ impl TuiState {
                     fork_picker::Request::Latest
                 }),
                 "/mcp" => UiAction::OpenMcpCatalog,
+                "/memory" => UiAction::OpenMemory,
                 "/edit" => UiAction::OpenEdit,
                 "/usage" => {
                     let notice = self.usage_notice();
@@ -2885,6 +2904,14 @@ impl TuiState {
             return UiAction::Continue;
         }
         if !is_exit_key(key) && self.handle_permission_key(key) {
+            return UiAction::Continue;
+        }
+        if !is_exit_key(key)
+            && let Some(panel) = &mut self.memory_panel
+        {
+            if panel.key(key) {
+                self.memory_panel = None;
+            }
             return UiAction::Continue;
         }
         if !is_exit_key(key)
@@ -3205,6 +3232,16 @@ impl TuiState {
                     if let Some(panel) = &mut self.permission_approval {
                         panel.handle_mouse(mouse);
                     }
+                    UiAction::Continue
+                }
+                _ => UiAction::Continue,
+            };
+        }
+        if let Some(panel) = &mut self.memory_panel {
+            return match event {
+                Event::Key(key) => self.handle_key(key),
+                Event::Paste(text) => {
+                    panel.paste(&text);
                     UiAction::Continue
                 }
                 _ => UiAction::Continue,

@@ -33,6 +33,8 @@ mod model_setup;
 
 type Reply = Result<Value, &'static str>;
 const MAX_REQUEST: u64 = 64 * 1024;
+// A 1 MiB Markdown file can expand sixfold in JSON; ordinary queries retain 64 KiB.
+const MAX_MEMORY_REQUEST: u64 = 6 * clew::project_memory::FILE_BYTES as u64 + MAX_REQUEST;
 const MAX_VISIBLE_TEXT: usize = 32 * 1024;
 const MAX_SNAPSHOT_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -181,6 +183,10 @@ enum Query {
     },
     Settings {
         repo: PathBuf,
+    },
+    ProjectMemory {
+        repo: PathBuf,
+        request: clew::project_memory::MemoryRequest,
     },
     GlobalRules,
     SaveGlobalRules {
@@ -627,20 +633,21 @@ pub(crate) async fn run(root: Option<&LocalDataRoot>) -> ExitCode {
         let mut data = Vec::new();
         io::stdin()
             .lock()
-            .take(MAX_REQUEST + 1)
+            .take(MAX_MEMORY_REQUEST + 1)
             .read_to_end(&mut data)
             .map_err(|_| "invalid_input")?;
-        if data.len() as u64 > MAX_REQUEST {
+        if data.len() as u64 > MAX_MEMORY_REQUEST {
             data.fill(0);
             return Err("input_too_large");
         }
-        let req = serde_json::from_slice(&data);
+        let length = data.len() as u64;
+        let req: Result<Query, _> = serde_json::from_slice(&data);
         data.fill(0);
-        execute(
-            root.ok_or("data_root_unavailable")?,
-            req.map_err(|_| "invalid_request")?,
-        )
-        .await
+        let req = req.map_err(|_| "invalid_request")?;
+        if length > MAX_REQUEST && !matches!(&req, Query::ProjectMemory { .. }) {
+            return Err("input_too_large");
+        }
+        execute(root.ok_or("data_root_unavailable")?, req).await
     }
     .await;
     write_reply(result)
@@ -1184,6 +1191,9 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             Some((Setting::Permission(mode), version)),
         ),
         Query::Settings { repo } => settings(root, Some(&repo), None),
+        Query::ProjectMemory { repo, request } => {
+            clew::project_memory::MemoryStore::new(root, &repo)?.execute(request, false)
+        }
         Query::GlobalRules => Ok(json!(clew::project_instructions::editor::read(root)?)),
         Query::SaveGlobalRules {
             version,

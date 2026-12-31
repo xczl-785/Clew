@@ -1,0 +1,12 @@
+memory-command = Project memory
+memory-promoted = Saved to project AGENTS.md; existing rules preserved
+memory-saved = Saved; available on the next turn
+memory-deleted = Deleted
+memory-preview-help = AGENTS.md preview: y confirm write · Esc cancel · ↑↓ scroll
+memory-edit-help = Ctrl-S save · Ctrl-D delete file · Ctrl-P preview promotion · Esc back
+memory-list-help = a toggle auto memory · ↑↓ select · Enter edit · i index · r refresh
+memory-enabled = Auto memory enabled
+memory-disabled = Auto memory disabled
+memory-boundary = Project knowledge only, never permissions. Do not store API keys, tokens or credentials.
+memory-cleanup = Index exceeds 200 lines / 25 KiB. Shorten the index; topic files remain intact.
+memory-help = Edit text to change individual notes; disabling memory keeps files

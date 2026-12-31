@@ -1,6 +1,49 @@
 // Authored settings UI only. Never translate provider data, names, paths or diagnostics.
 import { translate } from "./i18n";
 export const settingsCatalog: Record<string, [string, string]> = {
+  "记忆已在外部修改，请重新打开": [
+    "Memory changed externally. Reopen it.",
+    "記憶已在外部修改，請重新開啟",
+  ],
+  "先打开一个工作区，再管理它的记忆。": [
+    "Open a workspace to manage its memory.",
+    "先開啟工作區，再管理它的記憶。",
+  ],
+  "已保存；当前会话下一轮即生效。": [
+    "Saved; available on the next turn.",
+    "已儲存；目前會話下一輪即生效。",
+  ],
+  工作区记忆: ["Project memory", "工作區記憶"],
+  "只保存在本机独立目录，不修改代码库，也不授予工具权限。不要保存密钥或凭据。":
+    [
+      "Stored privately on this computer, outside the repository. Notes grant no tool permissions. Never save keys or credentials.",
+      "只儲存在本機獨立目錄，不修改程式碼庫，也不授予工具權限。不要儲存金鑰或憑據。",
+    ],
+  关闭自动记忆: ["Disable auto memory", "關閉自動記憶"],
+  开启自动记忆: ["Enable auto memory", "開啟自動記憶"],
+  "索引超过 200 行或 25 KiB。请精简 MEMORY.md，完整主题文件仍保留。": [
+    "Index exceeds 200 lines or 25 KiB. Shorten MEMORY.md; full topic files are retained.",
+    "索引超過 200 行或 25 KiB。請精簡 MEMORY.md，完整主題檔案仍保留。",
+  ],
+  搜索记忆: ["Search memory", "搜尋記憶"],
+  检索: ["Search", "檢索"],
+  更多结果: ["More results", "更多結果"],
+  "主题文件名（.md）": ["Topic filename (.md)", "主題檔案名稱（.md）"],
+  编辑项目记忆: ["Edit project memory", "編輯專案記憶"],
+  "记忆已删除。": ["Memory deleted.", "記憶已刪除。"],
+  删除文件: ["Delete file", "刪除檔案"],
+  "预览沉淀到 AGENTS.md": [
+    "Preview promotion to AGENTS.md",
+    "預覽沉澱到 AGENTS.md",
+  ],
+  "待写入：": ["Write preview:", "待寫入："],
+  "AGENTS.md 写入预览": ["AGENTS.md write preview", "AGENTS.md 寫入預覽"],
+  "已保留原有规则并写入项目 AGENTS.md。": [
+    "Saved to project AGENTS.md, preserving existing rules.",
+    "已保留原有規則並寫入專案 AGENTS.md。",
+  ],
+  确认这份内容: ["Confirm this content", "確認這份內容"],
+
   已复制回调地址: ["Redirect URI copied", "已複製回呼網址"],
   部分权限待授权: ["Some permissions are missing", "部分權限待授權"],
   只读: ["Read only", "唯讀"],
