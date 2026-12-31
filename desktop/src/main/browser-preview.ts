@@ -5,6 +5,7 @@ import {
   type BrowserTarget,
   type CaptureRefusal,
   type LoadingTaskTab,
+  type OriginPin,
   type TaskOpen,
 } from "./browser-control.ts";
 import {
@@ -67,14 +68,13 @@ type Guest = {
   view: WebContentsView;
   zone: PreviewZone;
   proxyReady: Promise<boolean>;
-  navigationOrigin?: string;
+  navigationOrigin?: OriginPin;
   readNavigation?: { origin: string; current?: () => boolean };
   mainDocument?: DocumentLoad;
   privateTraffic?: boolean;
   initialAgentOpen?: { origin: string; signal: AbortSignal };
-  // The initial open lease ends at load completion, not the Guest's origin
-  // boundary. Only an explicit manual navigation takes this page over.
-  agentOpenOrigin?: string;
+  // A task's origin boundary outlives initial loading, not the task itself.
+  agentOpenOrigin?: OriginPin;
   captureSource?: { task: DesktopTaskSource; origin: string };
 };
 
@@ -315,20 +315,23 @@ export class BrowserPreviews {
       // A navigation can begin before its will-navigate/request callback.
       // Preserve the exact origin of this outstanding navigation even as the
       // full document change revokes the tool lease. Never fence subresources.
+      if (guest.navigationOrigin && !guest.navigationOrigin.current())
+        guest.navigationOrigin = undefined;
       guest.navigationOrigin ??= this.control.originFor(tab.id);
-      return guest.navigationOrigin;
+      return guest.navigationOrigin?.origin;
     };
     const outsideControlOrigin = (url: string) => {
       const read = guest.readNavigation;
+      if (guest.agentOpenOrigin && !guest.agentOpenOrigin.current())
+        guest.agentOpenOrigin = undefined;
       const initial = guest.initialAgentOpen;
+      // Stop still cancels an already dispatched initial request, including its
+      // delayed redirects. A normally completed task is no longer origin-pinned.
+      if (initial?.signal.aborted) return true;
       const origin =
-        initial?.origin ??
-        read?.origin ??
-        guest.agentOpenOrigin ??
-        captureControlOrigin();
+        read?.origin ?? guest.agentOpenOrigin?.origin ?? captureControlOrigin();
       if (!origin) return false;
-      if (initial?.signal.aborted || (read?.current && !read.current()))
-        return true;
+      if (read?.current && !read.current()) return true;
       if (
         hasOrigin(url, origin) &&
         (!read || readAddress(url, guest.zone, origin)) &&
@@ -1024,7 +1027,7 @@ export class BrowserPreviews {
         return null;
       const pin = { origin: address.url.origin, signal: grant.signal };
       guest.initialAgentOpen = pin;
-      guest.agentOpenOrigin = pin.origin;
+      guest.agentOpenOrigin = grant.originPin;
       // Native capture provenance is issued only for a newly allocated,
       // isolated guest dispatched by this task. Exact URL/tab reuse does not
       // adopt the existing document or any user-owned browsing state.

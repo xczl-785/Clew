@@ -373,6 +373,56 @@ function mark(name: string) {
   mark(
     "explicit address takeover releases Agent pin; same Guest and ordinary same-zone redirects remain usable",
   );
+  // Finishing or stopping the owner task returns ordinary page navigation to
+  // the user; neither an address-bar roundtrip nor reload is required.
+  for (const ending of ["completed", "stopped"] as const) {
+    for (const observeFirst of [false, true]) {
+      p.control.reset();
+      begin();
+      const released = await agentOpen(origin + "/owner-" + ending);
+      assert(released && "id" in released);
+      await ready(released.id);
+      if (observeFirst)
+        assert.equal(
+          (await request({ action: "observe", tab: released.id })).status,
+          "observed",
+        );
+      const retained = wc(released.id).id;
+      if (ending === "stopped")
+        p.stopControl(statuses.findLast(Boolean).stopToken);
+      else
+        p.control.observe(
+          "c",
+          {
+            kind: "event",
+            seq: ++seq,
+            event: {
+              ...turn,
+              type: "turn_result",
+              task_input_id: "manual",
+              outcome: "completed",
+            },
+          },
+          async () => {},
+        );
+      const destination = other + `/after-${ending}-${observeFirst}`;
+      await wc(released.id).executeJavaScript(
+        `const link=document.createElement('a');link.href=${JSON.stringify(destination)};link.textContent='Reference';document.body.append(link);link.click();true`,
+      );
+      await until(
+        () =>
+          wc(released.id).getURL() === destination &&
+          !state(released.id).loading,
+        `${ending} releases origin pin (observed=${observeFirst})`,
+      );
+      assert.equal(state(released.id).problem, undefined);
+      assert.equal(wc(released.id).id, retained);
+      assert(hits.includes(`other:/after-${ending}-${observeFirst}`));
+    }
+  }
+  mark(
+    "task completion and Stop release initial/observed page pins for ordinary same-zone links, preserving Guest",
+  );
   p.control.reset();
   begin();
   const slow = await agentOpen(origin + "/slow");

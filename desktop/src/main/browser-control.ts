@@ -64,7 +64,10 @@ type Lease = {
   cancelPending?: () => void;
   cancelVisualDelay?: () => void;
 };
+export type OriginPin = { origin: string; current: () => boolean };
+
 export type TaskOpen = {
+  originPin: OriginPin;
   task: DesktopTaskSource;
   project: string;
   scope: string;
@@ -449,6 +452,7 @@ export class BrowserControl {
         return "browser_open_limit";
     };
     return {
+      originPin: this.originPin(binding, address.origin),
       task: binding.task,
       project: binding.task.project,
       scope: binding.task.workspaceScope,
@@ -591,9 +595,23 @@ export class BrowserControl {
     if (changed && !this.lease && !this.opening) this.notify?.(null);
   }
 
-  originFor(tab: string) {
+  private originPin(binding: Binding, origin: string): OriginPin {
+    return {
+      origin,
+      // The binding outlives an individual open/observe/navigation, but never
+      // survives task completion, Stop, disconnection, or a replacement task.
+      current: () =>
+        this.bindings.get(binding.task.connection) === binding &&
+        binding.task.active &&
+        !binding.stopped,
+    };
+  }
+
+  originFor(tab: string): OriginPin | undefined {
     const lease = this.lease;
-    return lease?.target.tab === tab ? lease.target.origin : undefined;
+    return lease?.target.tab === tab
+      ? this.originPin(lease.binding, lease.target.origin)
+      : undefined;
   }
 
   closeTab(tab: string) {

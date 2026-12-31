@@ -17,7 +17,7 @@
 | 公开页 URL 公私分区，子资源与 WSS 同样检查 | 主进程 Session `onBeforeRequest` 校验 URL；不额外解析 DNS；另保留 Chromium 权限拒绝/Permissions-Policy | 私网、回环、元数据 IP 字面地址和已知本地域名 HTTPS/WSS 失败，生产回调记录 `cancel:true`，非仅靠 CSP；本地目标 0 请求。公开 WSS 握手成功。 |
 | 代理与 DNS 路由 | Electron public partition `setProxy({mode:"system"})`，local `mode:"direct"`；实际网络由 Chromium 系统栈负责 | 生产调用记录两区模式；系统 Fake-IP 无修改，真实公开 HTTPS/CDN/WSS 通过，app DNS 调用0；localhost/127 HMR通过。 |
 | 手动页同区正常跨源、顶层跳转、重定向 | 主进程 `will-frame-navigate` / `will-redirect` + 请求回调；手动页没有全局同源锁 | 本机普通 302、不同回环端口、IANA→RFC Editor 成功；跨区跳本机未发出请求 |
-| Agent 新开网页初始 origin 钉住 | 主进程 Guest 保留 `agentOpenOrigin`；沿既有顶层导航/请求校验执行 | 首载完成→同源302→异源端口，修前1请求、修后0请求；首载完成后的同源302成功 |
+| Agent 新开网页初始 origin 钉住 | 主进程 Guest 保留绑定活跃任务身份的 `agentOpenOrigin`；沿既有顶层导航/请求校验执行 | 首载完成→同源302→异源端口，修前1请求、修后0请求；首载完成后的同源302成功 |
 | 合法 CDN、SPA、本地 HMR/后端 | origin 钉住仅针对顶层文档，不施加于合法子资源；Chromium 仍负责 CORS、CSP | 公开 jsDelivr CSS 实际加载；127.0.0.1 与 localhost 的 WS 握手成功；SPA pushState 成功 |
 | 账号、Cookie、DOM 与工作台隔离 | 每 Guest 独立非持久 Session，sandbox/contextIsolation、无 Node/无 preload；主进程 IPC 只接受当前工作台主框架 | 同 origin 的两个 Guest 与 defaultSession Cookie/localStorage 不共享；页面 `require/process/window.clew` 均 undefined；密码值不进入 Agent observe。IPC sender/frame/url 检查为源码核对，不冒充本次原生 IPC 攻击实测 |
 | HTTP 认证、弹窗、下载 | 主进程 login / setWindowOpenHandler / will-download；证书由 Chromium | HTTP认证提示拒绝，弹窗目的地0请求，下载明确拒绝；未测试真实账号登录/客户端证书 |
@@ -34,7 +34,7 @@
 | --- | --- |
 | 用户手工建立的页 | 保持原公私分区，可同区跨 origin；不因为审计永久钉住 |
 | Agent 精确复用既有页 | 保留原 Guest 与手工状态，不把“复用”当新建 Guest；操作租约仍按现行同源规则执行 |
-| Agent 真正新建并派发的 Guest | 初始 origin 留在 Guest，初载完成、尚未 observe、Stop 或任务结束均不自动解锁；只限制顶层，不限制区内合法 CDN/WS |
+| Agent 真正新建并派发的 Guest | 初始 origin 在创建它的活跃未停止任务期间保留，初载完成与尚未 observe 不解锁；任务终结或 Stop 自动释放，只限制顶层，不限制区内合法 CDN/WS |
 | 用户通过可信工具栏显式地址、刷新、后退、前进 | 按原手动接管入口清除 Agent pin，继续保留分区规则；实测显式地址接管复用同 Guest 后正常同区跨源；公开转回本机显式地址重建 partition，旧 Guest 销毁且新页 direct |
 | 关标签/移除项目/工作台释放 | 原有释放路径销毁 Guest，清理独立网页资料 |
 
@@ -54,7 +54,7 @@ Stop不是网页脚本终止器：已派发动作不回滚，已存在页面脚�
 
 以下为本项边界与直接相邻动作契约，不是新增需求。除 origin 生命周期修复及 LC 明确批准拆除强制公网直连/DNS分类外，均保留既有行为。
 
-- **新增落实**：Agent 新建 Guest 的初始 origin 持续到可信手动接管或销毁。原因是初载与下一次观察之间有真实越界请求，不是推测风险；不会影响手工公共跳转、合法 CDN/HMR、SPA、Stop 后表单/滚动。
+- **新增落实（续审纠偏）**：Agent 新建 Guest 的初始 origin 只持续到创建它的活跃任务终结、Stop、可信手动接管或销毁。首版把它延长至 Guest 生命周期，确实误伤任务结束后用户点击同区跨源链接；已按绑定身份即时判定失效，不增加监听器或后台状态机。初载与首次观察间的真实越界请求仍为零；任务结束/Stop 后正常点击无需刷新。
 - **协议/目的地过滤**：公开仅 HTTPS/WSS；本地仅 localhost、127/8、::1 的 HTTP(S)/WS(S)；拒绝字面特殊/私网 IP、非FQDN/本地域名、userinfo、控制字符/反斜杠、file/自定义协议；两区不能经页面跳转/子资源跨区。TLS不忽略错误，认证/权限/设备/屏幕捕获/下载/弹窗不开放。保留原因是现有不向不可信网页授予本机/桌面能力的契约。拆除逐请求 DNS/IP 分类和 public 强制 direct；local direct 保留，没有品牌或网段例外。
 - **URL预算和阅读资格**：通用地址≤8192字符，FQDN≤253；Agent navigate≤2048、tab标识≤256；锚点≤120且限普通标识字符；打开允许最多8个不重复展示/语言/排序/分页参数，普通字符串值≤32、数字分页值1–4位，仍拒敏感/任意查询与跳转参数；公开文档命名空间settings例外保留。refresh/capture/自动公开链接仍沿原更严格阅读资格，不从“可展示”推出“可操作”。没有收紧公开文档参数。
 - **动作/结果上限**：每轮4次真正新导航（精确复用不耗额度）；list每页32并提供next_offset，workspace query最多64并标截断；一次一动作、先observe、精确引用/同文档/同来源；Rust单请求4秒，主进程动作最多2600ms，锚点确认350ms；busy提示250/300/500ms不是自动重试。无整轮超时。动作超时只撤动作租约，不销毁页。
@@ -80,3 +80,13 @@ npm run typecheck
 本次主进程单测42/42，URL/公网WS策略回归1/1、原生预算夹具通过（4次新GET/Guest、复用不耗额度、Stop保持）、新审计夹具默认本地与默认 TUN Fake-IP 公网全部通过，含真实 WSS 握手；初审失败与条件化定位证据仍保存。桌面typecheck、`cargo fmt --all -- --check`、改动文件Prettier检查及相对文档链接检查均通过；无Rust公共类型、wire、构建配置或renderer变更。真实系统HTTP/SOCKS/PAC环境、Windows、签名安装包、真实账号与整套可见UI/实际用户按钮链路未在本项重验。
 
 成熟方案对照：沿[Electron安全指南](https://www.electronjs.org/docs/latest/tutorial/security)的sandbox、contextIsolation、权限、导航和窗口约束；[WebRequest](https://www.electronjs.org/docs/latest/api/web-request)承担请求层拦截；[webContents](https://www.electronjs.org/docs/latest/api/web-contents)区分顶层导航和页内路由。只复用现有机制，没有新增浏览器沙箱框架。
+
+
+## 续审：任务生命周期与浏览权归还
+
+- 真实 Electron 45.5.0 / Chromium 156，隔离临时 session 与双 loopback HTTP 服务；新回归在 666b3f47 复现正常完成后同区跨源页内链接被挡（等待超时），不是仅源码推断。
+- 修后正常完成与 Stop，各覆盖尚未 observe / 已 observe：四场景直接点击页内链接成功，同一 Guest 保持、目标服务器实际收到请求；不先点地址栏或刷新。
+- 初载完成到首次 observe 之间的异源 302 目标仍为 **0 请求**；Stop 初载中途、迟到 302 仍为 **0 请求**。正常同源重定向与显式手工接管继续成功。
+- 单元对照覆盖 open 操作 release 不提前释放 pin，turn_finishing、turn_result、Stop、断连释放；相同 task ID 的后续绑定不能复活旧 pin。正在导航捕获的 origin 同样带原绑定身份，避免租约退出后残留。
+- 门禁：Desktop typecheck、生产 build、UI boundaries 全过；shell 217/217、browser-control + desktop-display 43/43；原生 open-budget 通过。默认系统网络公开 HTTPS → RFC Editor、CDN 与 WSS 实测复跑通过，应用 DNS 分类调用为 0；字面私网/回环/本地域名拒绝保持。
+- 本次不改网络路由、跨区规则或权限隔离；未验证 Windows 原生、真人鼠标/输入法、真实登录及系统代理切换。真实 Electron 隐藏夹具不等于用户完整 GUI 验收。

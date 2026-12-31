@@ -357,6 +357,47 @@ test("a manual task can open an unnamed loopback preview and Stop before dispatc
   );
 });
 
+test("origin pins belong to an active binding, not an open operation or reused task ID", () => {
+  for (const ending of [
+    "turn_finishing",
+    "turn_result",
+    "stop",
+    "disconnect",
+  ]) {
+    const f = scenario();
+    f.start();
+    const grant = f.control.reserveOpen(
+      "a",
+      "manual-a",
+      { thread: "thread-a", session: "writer-a", turn: 1 },
+      new URL("https://example.com/docs"),
+    );
+    assert(!("problem" in grant));
+    grant.present("new-tab");
+    assert.equal(grant.dispatch(), true);
+    assert.equal(grant.originPin.current(), true);
+    const stopToken = f.status.findLast(Boolean).stopToken;
+    grant.release();
+    assert.equal(grant.current(), false);
+    assert.equal(
+      grant.originPin.current(),
+      true,
+      "load completion is not task completion",
+    );
+    if (ending === "stop") f.control.stop(stopToken);
+    else if (ending === "disconnect") f.control.cancelConnection("a");
+    else f.send(ending, { outcome: "completed" });
+    assert.equal(grant.originPin.current(), false, ending);
+    f.control.reset();
+    f.start();
+    assert.equal(
+      grant.originPin.current(),
+      false,
+      "same IDs do not revive old binding",
+    );
+  }
+});
+
 test("direct open arbitration admits exact reuse even after four real navigations", () => {
   const f = scenario();
   const turn = { thread: "thread-a", session: "writer-a", turn: 1 };
