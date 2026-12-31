@@ -50,3 +50,16 @@ Clew 按会话和工作目录选择规则，在每轮请求中使用已核实的
 固定编码指令保留在 `ModelRequest.instructions`；权限和能力仍来自宿主 [World State](world-state.md#行为规则)。在真正接纳的新规则位置，最终 Chat/Responses 只投影一条独立 **user** 指引或撤回提示；规则不是 system/developer，不是用户实际交谈，也不是 Host 宿主权限。普通路径的旧前置 `instruction_context` 不再存在。
 
 真实采样、Skills 预检、压缩候选和本地容量读回使用同一套规则投影。规范字节上限及 adapter 容量估算计入本次确实发送的正文；容量不足按既有行为拒绝或压缩，不以静默省略当前授权规则来放行。兼容边界及试验证据见 [请求前缀专项](../docs/archive/plans/request-prefix-integrity.md)。回环请求证明编码、顺序和权限效力，不证明远端缓存命中或模型一定遵守规则。
+
+## 跨会话工作记忆
+
+工作记忆独立于上述 AGENTS.md 规则。[记忆存储与工具](../src/project_memory/mod.rs)按规范化绑定工作区根生成 SHA-256 project key，存放于 `~/.clew/memory/<project-key>/`。Shell 的 cwd 不改变绑定；不同工作区根（包括独立 worktree）不共享记忆，不写目标仓库，也不改手写规则。
+
+- 默认开启；生产 SessionFactory 装配 `project_memory`，库调用者显式 `with_project_memory`。每个新任务轮读取 `MEMORY.md` 的前 200 行 / 25 KiB（先到者），独立 user 上下文，与 AGENTS.md 和宿主权限严格分层。正文不赋予任何工具、命令、网络或文件权限，不进入 Thread 规则正文/聊天记录。轮内冻结，下一轮重读，压缩请求保留当前记忆；关闭后的下一轮不再投影，工具立即拒绝自动读写。
+- Agent 可 list/read/write/update/delete/search，仅操作当前目录的普通 `.md` 文件，不接受 cwd、目录路径或链接。路径和符号链接越界拒绝，Markdown 单文件 1 MiB；完整内容可分段读，read 每页 32 KiB，search 100 条/页并提供继续位置，匹配行展示前 500 字符。总量不靠向量库或常驻进程。
+- 自动记忆由模型根据明确用户纠正、经验证的命令和排错经验选择工具记录，不按文本关键词强制生成事实、不额外采样。工具提示要求先检索、去重更新、不得记录密钥/token/凭据。主题写入更新索引链接；删除主题撤掉索引链接，不删除其他主题内容。
+- 写入使用共享项目锁、版本比较与原子替换。并发修改返回 version conflict，不用过期全文覆盖；外部删除目录、空索引、非法 UTF-8 杂文件不阻止会话开始。异常文件在管理入口轻量提示；索引超过预算仍保留可用前缀，并建议精简，主题文件不静默删除。
+- TUI `/memory`：方向键选文件，Enter 编辑；`i` 打开索引、`a` 切换自动记忆、`r` 刷新；编辑中 Ctrl-S 保存、Ctrl-D 删除文件、Ctrl-P 预览提升，预览里 `y` 确认写入项目根 AGENTS.md，Esc 取消。文本编辑可删改单条记忆。
+- Desktop 设置的工作区记忆入口提供列表/全文检索、编辑/删除、开关和提升预览。完整目标 AGENTS.md 先展示再经宿主确认，确认时复核目标与记忆版本，保留原规则。Agent 工具无开关或提升操作。开关/修改跨独立 desktop-data 进程，在当前会话下一轮生效；记忆工具当下检查关闭状态。
+
+默认行为、限制及复验见[工作记忆使用指南](../docs/guides/project-memory.md)。

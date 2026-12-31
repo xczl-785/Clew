@@ -236,6 +236,22 @@ impl Panel {
                 lines.push(locale.format(&messages::memory_cleanup()));
             }
             lines.extend(self.view.notices.clone());
+            self.selected = self.selected.min(self.view.files.len().saturating_sub(1));
+            let header_rows = lines
+                .iter()
+                .map(|line| {
+                    unicode_width::UnicodeWidthStr::width(line.as_str())
+                        .div_ceil(self.width.max(1))
+                        .max(1)
+                })
+                .sum::<usize>();
+            let selected_row = header_rows + self.selected;
+            let visible = inner.height.saturating_sub(4) as usize;
+            if selected_row < self.scroll as usize {
+                self.scroll = selected_row as u16;
+            } else if selected_row >= self.scroll as usize + visible {
+                self.scroll = selected_row.saturating_sub(visible.saturating_sub(1)) as u16;
+            }
             for (i, file) in self.view.files.iter().enumerate() {
                 lines.push(format!(
                     "{} {} ({} bytes)",

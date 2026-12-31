@@ -287,3 +287,7 @@ macOS 开发入口与本机目录包、真实 TUI/Rust、合成模型和原生�
 - 设置与凭据变动：[`settings-search.test.mjs`](../desktop/test/settings-search.test.mjs)、[`credential-input.test.mjs`](../desktop/test/credential-input.test.mjs) 定位匹配范围和隔离边界；[桌面自检](../desktop/README.md#工程自检)提供命令。不把定位的测试当成新运行结果。
 
 - [范围与非目标](../docs/archive/plans/cba-desktop-gui.md)、[视觉计划及逐批证据](../docs/archive/plans/cba-desktop-codex-visual-plan.md)、既有基线、构建和测试记录，不属于日常使用步骤。
+
+### 工作区记忆
+
+设置 → 工作区记忆调用同一 Rust `project_memory` 所有者，提供搜索、浏览、编辑/删除、自动记忆开关和 AGENTS.md 提升预览。提升必须经主进程用户确认；普通私有记忆保存不弹审批。项目切换用 project ID 键控组件，旧异步读取不能覆盖新项目草稿。实际入口与限制见[工作记忆指南](../docs/guides/project-memory.md)。

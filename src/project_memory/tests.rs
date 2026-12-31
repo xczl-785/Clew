@@ -312,3 +312,83 @@ fn topic_read_pagination_preserves_unicode() {
     }
     assert_eq!(actual, text);
 }
+
+#[test]
+fn manually_oversized_index_still_loads_useful_prefix_without_touching_topics() {
+    let (_tmp, store) = fixture();
+    save(&store, "details.md", "keep complete details");
+    fs::write(
+        store.directory.join("MEMORY.md"),
+        format!("IMPORTANT_COMMAND\n{}", "x".repeat(FILE_BYTES + 1)),
+    )
+    .unwrap();
+    let context = store.context();
+    assert!(context.contains("IMPORTANT_COMMAND"));
+    assert!(context.contains("Nothing was deleted"));
+    assert!(context.len() < INDEX_BYTES + 2048);
+    assert!(store.view().unwrap().index_needs_cleanup);
+    assert_eq!(
+        fs::read_to_string(store.directory.join("details.md")).unwrap(),
+        "keep complete details"
+    );
+}
+
+#[test]
+fn full_text_search_paginates_case_insensitively_without_dropping_topics() {
+    let (_tmp, store) = fixture();
+    save(&store, "lessons.md", &"Verified BUILD lesson\n".repeat(230));
+    let first = store
+        .execute(
+            MemoryRequest::Search {
+                query: "build".into(),
+                offset: 0,
+            },
+            true,
+        )
+        .unwrap();
+    assert_eq!(first["matches"].as_array().unwrap().len(), 100);
+    let second = store
+        .execute(
+            MemoryRequest::Search {
+                query: "build".into(),
+                offset: first["nextOffset"].as_u64().unwrap() as usize,
+            },
+            true,
+        )
+        .unwrap();
+    assert_eq!(second["matches"].as_array().unwrap().len(), 100);
+    let third = store
+        .execute(
+            MemoryRequest::Search {
+                query: "build".into(),
+                offset: second["nextOffset"].as_u64().unwrap() as usize,
+            },
+            true,
+        )
+        .unwrap();
+    assert_eq!(third["matches"].as_array().unwrap().len(), 31);
+    assert!(third["nextOffset"].is_null());
+}
+
+#[test]
+fn malformed_index_does_not_disguise_committed_topic_write_as_failure() {
+    let (_tmp, store) = fixture();
+    save(&store, "existing.md", "existing");
+    fs::write(store.directory.join("MEMORY.md"), [255]).unwrap();
+    let result = store
+        .execute(
+            MemoryRequest::Write {
+                name: "new.md".into(),
+                content: "new lesson".into(),
+                version: None,
+            },
+            true,
+        )
+        .unwrap();
+    assert_eq!(result["saved"], true);
+    assert_eq!(result["indexWarning"], "memory_invalid_utf8");
+    assert_eq!(
+        fs::read_to_string(store.directory.join("new.md")).unwrap(),
+        "new lesson"
+    );
+}
