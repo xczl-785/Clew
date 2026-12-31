@@ -239,3 +239,7 @@ Windows 内部受限进程接入通过 `MxcExecutionAdapter` 和资源拥有型 
 | --- | --- | --- |
 | CLI composition root | 组装 Model、ToolRegistry、上下文门禁和 SessionIdentity | `src/main.rs` — `run`, `CliArguments::parse` |
 | 本地观测 TUI | 消费 Trace 和工具详情；输入/取消经独立控制入口提交，观察者不反向控制 Turn | `src/tui.rs` — `ChannelObserver`, `run_loop`, `TuiState::observe` |
+
+### 独立编码效果回归入口
+
+`clew eval` 默认通过确定性桩模型驱动真实 Agent、ToolRegistry 与离线验证器；显式 `--live --profile` 复用既有模型配置、生产模型与自动压缩路径，不另建供应商调用循环。每题隔离、失败继续，逐题 JSON/Markdown 指标及 baseline diff 由[轻量 Eval 指南](../docs/guides/coding-eval.md)维护；预算只影响该独立入口，不改变 AR-004。验证入口：`eval_harness::tests`；完整离线链显式 ignored，真实模型质量与平台未验边界不得由桩模型通过推定。

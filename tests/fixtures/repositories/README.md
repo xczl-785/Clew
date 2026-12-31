@@ -142,3 +142,7 @@ truncated = false
 7. 最终回答出现后 Turn 结束，确定性 Model 替身不再被采样，也不执行第三次工具调用。
 
 具体内部类型名可以调整，但这些可观察顺序不能由实现自行改变。
+
+## 独立 coding eval
+
+[`eval-coding/`](eval-coding/) 保存可信的依赖零下载 Rust 验证器；固定输入、任务与离线 Call 脚本在 `src/eval_harness/cases.rs` 编译时嵌入。定位题复用 `rust-sample/`，每题都在临时副本运行。独立入口与评分边界见[轻量编码效果回归](../../../docs/guides/coding-eval.md)。该入口不会被日常测试自动触发真实模型调用。

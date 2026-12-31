@@ -28,6 +28,7 @@ mod credentials;
 mod desktop_data;
 mod desktop_extensions;
 mod desktop_image_input;
+mod eval_harness;
 mod file_completion_ui;
 
 #[cfg(test)]
@@ -165,6 +166,9 @@ const DESKTOP_RESUME_WRITER_ACTIVE: u8 = 45;
 
 async fn application_main() -> ExitCode {
     let mut raw_arguments = env::args().skip(1).collect::<Vec<_>>();
+    if raw_arguments.first().is_some_and(|arg| arg == "eval") {
+        return eval_harness::run(&raw_arguments[1..]).await;
+    }
     let data_root = LocalDataRoot::resolve().map_err(|error| error.to_string());
     if raw_arguments.as_slice() == ["desktop-data"] {
         return desktop_data::run(data_root.as_ref().ok()).await;
