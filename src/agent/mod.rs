@@ -4122,6 +4122,9 @@ mod tests {
 
     #[tokio::test]
     async fn incremental_call_output_commits_preserve_old_body_allocations() {
+        use super::{StepId, TurnId};
+        use crate::history::{FunctionCallOutput, HistoryEntry};
+
         let mut agent = Agent::with_tool_executor(
             OneResponseModel(None),
             ScriptedTool::respond_with(ToolResult::success("unused")),
