@@ -1100,6 +1100,11 @@ where
                                     titles.start(context.catalog.clone(), path.clone(), &state.thread_id, &question, answer.content());
                                 }
                             }
+                            if cancellation.was_hook_aborted() {
+                                // Explicitly aborting a Hook confirmation is not
+                                // the normal Esc-and-resubmit steer flow.
+                                state.delivery.pending_inputs.reject_unrecorded(messages::pending_stopped_unrecorded());
+                            }
                             match result {
                                 TurnCompletion::Regular(result) => state.finish_turn(result),
                                 TurnCompletion::Compact(result) => state.finish_compaction(result),

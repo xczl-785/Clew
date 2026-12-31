@@ -155,6 +155,17 @@ impl HookManager {
             .count();
         (pending > 0).then(|| format!("{pending} project Hook source(s) await trust. Review /hooks or Settings → Hooks; no untrusted Hook has run."))
     }
+    fn prepare_input(&self, event: HookEvent, tool: Option<&str>, payload: &Value) -> Value {
+        let mut input = payload.as_object().cloned().unwrap_or_default();
+        input.insert("hook_event_name".into(), json!(event.name()));
+        input.insert("cwd".into(), json!(self.inner.workspace));
+        input.insert("tool_name".into(), json!(tool));
+        let input = sanitize(Value::Object(input));
+        if serde_json::to_vec(&input).is_ok_and(|v| v.len() > 64 * 1024) {
+            return json!({"hook_event_name":event.name(),"cwd":self.inner.workspace,"tool_name":tool,"summary":"Context exceeded 64 KiB; use the local workspace to inspect details."});
+        }
+        input
+    }
     pub async fn run(
         &self,
         event: HookEvent,
@@ -163,14 +174,9 @@ impl HookManager {
         cancellation: &TurnCancellation,
     ) -> HookOutcome {
         let mut combined = HookOutcome::default();
-        let mut input = payload.as_object().cloned().unwrap_or_default();
-        input.insert("hook_event_name".into(), json!(event.name()));
-        input.insert("cwd".into(), json!(self.inner.workspace));
-        input.insert("tool_name".into(), json!(tool));
-        let mut input = sanitize(Value::Object(input));
-        if serde_json::to_vec(&input).is_ok_and(|v| v.len() > 64 * 1024) {
-            input = json!({"hook_event_name":event.name(),"cwd":self.inner.workspace,"tool_name":tool,"summary":"Context exceeded 64 KiB; use the local workspace to inspect details."});
-        }
+        // Derive the bounded, redacted context only when a valid command
+        // actually matches. Empty / unmatched configurations stay cheap.
+        let mut prepared_input = None;
         let sources = self.sources();
         let async_limit = sources
             .iter()
@@ -216,6 +222,8 @@ impl HookManager {
                         self.notice(event, "Unsupported or empty Hook command");
                         continue;
                     }
+                    let input = prepared_input
+                        .get_or_insert_with(|| self.prepare_input(event, tool, &payload));
                     self.notice(
                         event,
                         format!(
@@ -277,8 +285,7 @@ impl HookManager {
                         handles.push(handle);
                     } else {
                         let outcome =
-                            process::run(command, &self.inner.workspace, &input, cancellation)
-                                .await;
+                            process::run(command, &self.inner.workspace, input, cancellation).await;
                         for message in &outcome.diagnostics {
                             self.notice(event, message.clone());
                         }

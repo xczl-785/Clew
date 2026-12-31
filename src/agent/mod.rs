@@ -55,9 +55,15 @@ const CODING_INSTRUCTIONS: &str = include_str!("../prompts/coding.md");
 const CANCELLED_TOOL_OUTPUT: &str = r#"{"error":{"code":"CallSkippedDueToCancellation","message":"tool call was not started because the turn was cancelled"}}"#;
 const ABORTED_TOOL_OUTPUT: &str = r#"{"error":{"code":"CallAbortedResultUnconfirmed","message":"tool call was aborted; execution result is unconfirmed"}}"#;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CancellationReason {
+    Running,
+    Cancelled,
+    HookAbort,
+}
 #[derive(Debug, Clone)]
 pub struct TurnCancellation {
-    sender: watch::Sender<bool>,
+    sender: watch::Sender<CancellationReason>,
 }
 
 impl Default for TurnCancellation {
@@ -68,21 +74,36 @@ impl Default for TurnCancellation {
 
 impl TurnCancellation {
     pub fn new() -> Self {
-        let (sender, _) = watch::channel(false);
+        let (sender, _) = watch::channel(CancellationReason::Running);
         Self { sender }
     }
 
     pub fn cancel(&self) {
-        self.sender.send_replace(true);
+        self.sender.send_if_modified(|reason| {
+            if *reason != CancellationReason::Running {
+                return false;
+            }
+            *reason = CancellationReason::Cancelled;
+            true
+        });
+    }
+
+    pub(crate) fn abort_hook(&self) {
+        self.sender.send_replace(CancellationReason::HookAbort);
+    }
+
+    /// An explicit Hook confirmation abort must not trigger automatic Steer retries.
+    pub fn was_hook_aborted(&self) -> bool {
+        *self.sender.borrow() == CancellationReason::HookAbort
     }
 
     pub fn is_cancelled(&self) -> bool {
-        *self.sender.borrow()
+        *self.sender.borrow() != CancellationReason::Running
     }
 
     pub async fn cancelled(&self) {
         let mut receiver = self.sender.subscribe();
-        while !*receiver.borrow_and_update() {
+        while *receiver.borrow_and_update() == CancellationReason::Running {
             if receiver.changed().await.is_err() {
                 break;
             }
@@ -1389,12 +1410,9 @@ where
             // Initial input receives its first sampling before later supplements.
             if *step_sequence > 0 {
                 let pending = active.take_pending();
-                // Persist every admitted input before a failed method can terminate the Turn.
-                for input in &pending {
-                    let index = self.history.entries().len();
-                    self.record_turn_input(turn_id, input.clone()).await?;
-                    user_images.insert(index, input.id(), input.images().to_vec());
-                }
+                // Admission into the pending queue is not model authorization.
+                // A rejected prompt must never be projected, even on a later turn.
+                // Preserve all successfully checked inputs before skill resolution.
                 for input in &pending {
                     self.check_user_prompt_hook(
                         input.content(),
@@ -1403,6 +1421,9 @@ where
                         cancellation,
                     )
                     .await?;
+                    let index = self.history.entries().len();
+                    self.record_turn_input(turn_id, input.clone()).await?;
+                    user_images.insert(index, input.id(), input.images().to_vec());
                 }
                 if !pending.is_empty() {
                     self.refresh_authorized_skills(cancellation).await?;
@@ -2398,8 +2419,16 @@ where
         ) {
             let pending = self.turn_input.close();
             // Cancellation discards unrecorded runtime input; the client retains its
-            // own unacknowledged submissions. Other terminal paths preserve records.
-            if !matches!(event, ThreadEvent::TurnCancelled) {
+            // own unacknowledged submissions. Other terminal paths preserve records
+            // only when no UserPromptSubmit gate applies. Unchecked inputs must
+            // not silently become model history via failed-turn cleanup.
+            if !pending.is_empty()
+                && !matches!(event, ThreadEvent::TurnCancelled)
+                && !self
+                    .hooks
+                    .as_ref()
+                    .is_some_and(|hooks| hooks.has_user_prompt_hooks())
+            {
                 for input in pending {
                     self.record_turn_input(turn_id, input).await?;
                 }

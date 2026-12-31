@@ -307,14 +307,18 @@ async fn live_and_extremely_late_steering_cross_user_prompt_boundary_before_samp
         std::fs::write(dir.path().join("home/hooks.json"),json!({"hooks":{"UserPromptSubmit":[{"hooks":[{"command":"cat > current-prompt; cat current-prompt >> seen-prompts; if grep -q block-this-steer current-prompt; then echo stop-steering >&2; exit 2; fi"}]}]}}).to_string()).unwrap();
         let model = ScriptedModel::from_responses([
             ModelResponse::final_text("first"),
-            ModelResponse::final_text("must not sample"),
+            ModelResponse::final_text("next clean answer"),
         ]);
+        let binding = clew::RepositoryBinding::new(dir.path().join("repo")).unwrap();
+        let log = dir.path().join("thread.jsonl");
         let mut agent = Agent::new(
             model,
             AgentLimits::new(1, 1000000).unwrap(),
             SessionIdentity::new("t", "s").unwrap(),
         )
-        .with_hooks(hooks);
+        .with_hooks(hooks.clone())
+        .with_thread_store(clew::JsonlThreadStore::create(&log, "t", &binding).unwrap())
+        .unwrap();
         let handle = agent.turn_input_handle();
         agent = agent.with_run_observer(HookSteer {
             handle,
@@ -328,9 +332,32 @@ async fn live_and_extremely_late_steering_cross_user_prompt_boundary_before_samp
             )
             .await;
         assert!(format!("{result:?}").contains("stop-steering"));
-        assert_eq!(agent.into_model().received_requests().len(), 1);
+        assert_eq!(
+            agent
+                .run_turn("next clean question")
+                .await
+                .unwrap()
+                .content(),
+            "next clean answer"
+        );
+        let requests = agent.into_model();
+        assert_eq!(requests.received_requests().len(), 2);
+        assert!(
+            !format!("{:?}", requests.received_requests()[1].history())
+                .contains("block-this-steer")
+        );
+        assert!(
+            !std::fs::read_to_string(&log)
+                .unwrap()
+                .contains("block-this-steer")
+        );
+        let reopened = clew::JsonlThreadStore::open(&log).unwrap();
+        assert!(
+            !format!("{:?}", reopened.restored_history().entries()).contains("block-this-steer")
+        );
         let seen = std::fs::read_to_string(dir.path().join("repo/seen-prompts")).unwrap();
         assert!(seen.contains("first question") && seen.contains("block-this-steer"));
+        assert_eq!(seen.matches("block-this-steer").count(), 1);
     }
 }
 
@@ -348,8 +375,8 @@ impl clew::ToolExecutor for ConfirmationTools {
 }
 #[tokio::test]
 async fn post_ask_waits_after_all_completed_results_are_durable_and_abort_is_distinct() {
+    use clew::JsonlThreadStore;
     use clew::approvals::{ApprovalBroker, ApprovalMode, Decision};
-    use clew::thread_store::JsonlThreadStore;
     // Two-call parallel batch: both real outputs must survive a stop at the first ask.
     for decision in [Decision::Approved, Decision::Denied, Decision::Abort] {
         let (dir, hooks) = setup();
@@ -426,7 +453,9 @@ async fn pre_hook_abort_cancels_turn_instead_of_becoming_ordinary_tool_denial() 
         SessionIdentity::new("t", "s").unwrap(),
     )
     .with_hooks(hooks);
-    let run = agent.run_turn("try");
+    let cancellation = clew::TurnCancellation::new();
+    let run =
+        agent.run_turn_with_steering(clew::TurnInput::new("try", "try").unwrap(), &cancellation);
     tokio::pin!(run);
     let id=tokio::time::timeout(std::time::Duration::from_secs(3),async{tokio::select!{result=&mut run=>panic!("missing Pre confirmation {result:?}"),id=async{loop{if let Some(request)=broker.pending().first(){break request.request_id;}tokio::task::yield_now().await;}}=>id}}).await.unwrap();
     broker.respond(id, Decision::Abort).unwrap();
@@ -436,4 +465,134 @@ async fn pre_hook_abort_cancels_turn_instead_of_becoming_ordinary_tool_denial() 
             .unwrap(),
         Err(clew::TurnError::Cancelled)
     ));
+    assert!(cancellation.was_hook_aborted());
+    cancellation.cancel(); // later Escape/cancel signals must not erase explicit Abort
+    assert!(cancellation.was_hook_aborted());
+}
+
+#[tokio::test]
+async fn rejected_initial_prompt_never_enters_model_history_or_reopen_and_edit_is_not_replaced() {
+    for submitted in [false, true] {
+        let (dir, hooks) = setup();
+        std::fs::write(dir.path().join("home/hooks.json"),json!({"hooks":{"UserPromptSubmit":[{"hooks":[{"command":"cat > current-prompt; cat current-prompt >> seen-prompts; if grep -q blocked-original current-prompt; then echo outside-policy >&2; exit 2; fi"}]}]}}).to_string()).unwrap();
+        let binding = clew::RepositoryBinding::new(dir.path().join("repo")).unwrap();
+        let log = dir.path().join("thread.jsonl");
+        let model = ScriptedModel::from_responses([
+            ModelResponse::final_text("clean"),
+            ModelResponse::final_text("edited clean"),
+            ModelResponse::final_text("still clean"),
+        ]);
+        let mut agent = Agent::new(
+            model,
+            AgentLimits::new(1, 1000000).unwrap(),
+            SessionIdentity::new("t", "s").unwrap(),
+        )
+        .with_hooks(hooks.clone())
+        .with_thread_store(clew::JsonlThreadStore::create(&log, "t", &binding).unwrap())
+        .unwrap();
+        let cancellation = clew::TurnCancellation::new();
+        let result = if submitted {
+            agent
+                .run_turn_with_steering(
+                    clew::TurnInput::new("bad", "blocked-original").unwrap(),
+                    &cancellation,
+                )
+                .await
+        } else {
+            agent.run_turn("blocked-original").await
+        };
+        assert!(format!("{result:?}").contains("outside-policy"));
+        assert_eq!(
+            agent
+                .run_turn_with_steering(
+                    clew::TurnInput::new("good", "valid original").unwrap(),
+                    &cancellation
+                )
+                .await
+                .unwrap()
+                .content(),
+            "clean"
+        );
+        let read = agent.thread_read_handle().unwrap();
+        let draft = read.edit_draft(None).unwrap().unwrap();
+        let before = std::fs::read(&log).unwrap();
+        let result = agent
+            .run_edited_turn(
+                clew::EditRequest {
+                    operation_id: "edit-op".into(),
+                    input_id: "edit-new".into(),
+                    anchor: draft.anchor,
+                    text: "blocked-original-edited".into(),
+                    retained_indexes: vec![],
+                    images: vec![],
+                    skills: None,
+                },
+                &cancellation,
+            )
+            .await;
+        assert!(format!("{result:?}").contains("outside-policy"));
+        assert_eq!(
+            std::fs::read(&log).unwrap(),
+            before,
+            "blocked edit must not replace history"
+        );
+        assert!(read.edit_receipt("edit-op", "edit-new").unwrap().is_none());
+        let draft = read.edit_draft(None).unwrap().unwrap();
+        assert_eq!(
+            agent
+                .run_edited_turn(
+                    clew::EditRequest {
+                        operation_id: "edit-ok".into(),
+                        input_id: "edit-allowed".into(),
+                        anchor: draft.anchor,
+                        text: "allowed edited prompt".into(),
+                        retained_indexes: vec![],
+                        images: vec![],
+                        skills: None,
+                    },
+                    &cancellation
+                )
+                .await
+                .unwrap()
+                .content(),
+            "edited clean"
+        );
+        assert!(
+            read.edit_receipt("edit-ok", "edit-allowed")
+                .unwrap()
+                .is_some()
+        );
+
+        assert_eq!(
+            agent
+                .run_turn("following allowed prompt")
+                .await
+                .unwrap()
+                .content(),
+            "still clean"
+        );
+        let model = agent.into_model();
+        assert_eq!(model.received_requests().len(), 3);
+        for request in model.received_requests() {
+            assert!(!format!("{:?}", request.history()).contains("blocked-original"));
+            assert!(!request.instructions().contains("blocked-original"));
+        }
+        let journal = std::fs::read_to_string(&log).unwrap();
+        assert!(!journal.contains("blocked-original"));
+        let seen = std::fs::read_to_string(dir.path().join("repo/seen-prompts")).unwrap();
+        assert_eq!(seen.matches("\"prompt\":\"blocked-original\"").count(), 1);
+        assert_eq!(
+            seen.matches("\"prompt\":\"blocked-original-edited\"")
+                .count(),
+            1
+        );
+        assert_eq!(
+            seen.matches("\"prompt\":\"allowed edited prompt\"").count(),
+            1
+        );
+        let reopened = clew::JsonlThreadStore::open(&log).unwrap();
+        assert!(
+            !format!("{:?}", reopened.restored_history().entries()).contains("blocked-original")
+        );
+    }
 }

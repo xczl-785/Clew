@@ -159,6 +159,7 @@ trait SessionTask<M: Model + Send, T: ToolExecutor, C: Compactor>: Send {
         agent: &mut Agent<M, T, C>,
         turn_id: TurnId,
         sampled_model_context: Option<crate::SampledModelContext>,
+        _cancellation: &TurnCancellation,
     ) -> Result<(), TurnError> {
         agent
             .persist_event(
@@ -337,8 +338,14 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
         agent: &mut Agent<M, T, C>,
         turn_id: TurnId,
         sampled_model_context: Option<crate::SampledModelContext>,
+        cancellation: &TurnCancellation,
     ) -> Result<(), TurnError> {
         if let Self::Edited(prepared) = self {
+            // An edit replaces durable history. Admit the new prompt before
+            // doing so, preserving the original branch if the Hook rejects it.
+            agent
+                .check_user_prompt_hook(prepared.input.content(), turn_id, StepId(1), cancellation)
+                .await?;
             agent.fence_command_followups(turn_id.value().saturating_sub(1));
             agent.commit_edited_input(turn_id, prepared, sampled_model_context)
         } else {
@@ -367,7 +374,6 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
             steerable,
             ..
         } = context;
-        agent.hook_feedback.clear();
         let hook_prompt = match &self {
             Self::Question(question) => Some(question.clone()),
             Self::Submitted {
@@ -375,7 +381,6 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
                 subagent_source: None,
                 ..
             } => Some(input.content().to_owned()),
-            Self::Edited(prepared) => Some(prepared.input.content().to_owned()),
             _ => None,
         };
         if let Some(manager) = &agent.hooks
@@ -387,6 +392,11 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
                     message,
                 },
             });
+        }
+        if let Some(prompt) = hook_prompt {
+            agent
+                .check_user_prompt_hook(&prompt, turn_id, StepId(1), cancellation)
+                .await?;
         }
         let mut initial_prefix_len = (!matches!(
             self,
@@ -522,11 +532,6 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
                 });
             }
             Self::Collaboration | Self::CommandCompletion => {}
-        }
-        if let Some(prompt) = hook_prompt {
-            agent
-                .check_user_prompt_hook(&prompt, turn_id, StepId(1), cancellation)
-                .await?;
         }
         let mut initial_input_range =
             initial_prefix_len.map(|start| start..agent.history.entries().len());
@@ -743,7 +748,8 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         } else {
             None
         };
-        task.write_start(self, turn_id, sampled_model_context)
+        self.hook_feedback.clear();
+        task.write_start(self, turn_id, sampled_model_context, cancellation)
             .await?;
         receipt.started = Some(turn_id);
         self.record_trace(turn_id, None, TraceEvent::TurnStarted { task_kind });

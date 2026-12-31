@@ -77,7 +77,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         {
             Ok(_) => true,
             Err(crate::approvals::ApprovalError::Abort) => {
-                cancellation.cancel();
+                cancellation.abort_hook();
                 false
             }
             Err(_) => false,
@@ -103,6 +103,9 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
             return Err(TurnError::Cancelled);
         }
         if blocked {
+            // Close and discard unchecked late supplements. Their original
+            // client copies remain unacknowledged/recoverable, not model history.
+            self.turn_input.close();
             return Err(TurnError::Model {
                 kind: ModelErrorKind::RequestRejected,
                 reason: None,
