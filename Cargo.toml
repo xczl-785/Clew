@@ -22,7 +22,6 @@ google-cloud-auth = { path = "third_party/google-cloud-auth" }
 regex = "1"
 clew-execpolicy = { path = "crates/execpolicy" }
 ipnet = "2"
-regex = "1"
 base64 = "0.22"
 coding-patch = { path = "crates/coding-patch" }
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
