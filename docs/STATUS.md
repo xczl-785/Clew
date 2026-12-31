@@ -8,14 +8,16 @@
 
 ## 浏览器边界待确认
 
-[浏览器原生边界审计](archive/deliveries/2026-12-31-browser-boundary-audit.md)已在Mac隔离环境完成：默认现有TUN Fake-IP下公开HTTPS/CDN/WSS和本机直连开发页/HMR通过；Stop保留手工状态及Agent新Guest origin生命周期回归通过。公开分区跟随Chromium系统代理，真实系统HTTP/SOCKS代理、PAC、Windows、整套可见UI/用户日常体验仍待确认。
+[浏览器原生边界审计](archive/deliveries/2026-12-31-browser-boundary-audit.md)已在Mac隔离环境完成：默认现有TUN Fake-IP下公开HTTPS/CDN/WSS和本机直连开发页/HMR通过；Stop保留手工状态及Agent新Guest origin生命周期回归通过；任务正常结束或Stop后归还页内同区跨源跳转权限。公开分区跟随Chromium系统代理，真实系统HTTP/SOCKS代理、PAC、Windows、整套可见UI/用户日常体验仍待确认。
 
 ## 本轮工程交付与待验边界
 
 - [TUI 大历史布局](guides/tui-performance.md)：移除重复行缓存，Mac release 三轮对照的整套基准峰值 RSS 中位下降约 329 MiB（25.7%），10,000 回合宽度重排下降约 7.4%；追加本已约 0.2ms，未将旧基准的 138ms 当本轮收益。全量网格、复制、选择与锚点等价回归已验，Windows、真实终端传输/鼠标/系统剪贴板及 LC 观感未验。
-- [上下文用量观测](guides/context-usage.md)：TUI/Desktop 显示最近 32 个已接纳普通请求的缓存趋势、前缀变化与四类客户端估算，旧记录缺项显示未知。Mac 组件实跑已验；真实供应商缓存行为、估算准确度及 Windows 待验，不改变准入或累计账目。
-- [轻量编码 Eval](guides/coding-eval.md)：独立 `clew eval` 默认离线四题、baseline diff、错误续跑及合成 `--live --profile` 传输在 macOS arm64 已验；真实付费模型及 Windows 原生 helper 未验。离线脚本与合成供应商不代表模型自主质量验收。
-- [架构热点复测](research/2026-12-31-architecture-hotspots.md)：A03/A02/A08 探针已交付，Mac 高压 Stop 接纳约 1 秒的阻滞已复现；Windows 设备离线，本项未完成，未改生产持久化、队列及超时。A04/A09 不在本轮单独拆分。
+- [上下文用量观测](guides/context-usage.md)：TUI/Desktop 显示最近 32 个已接纳普通请求的缓存趋势、前缀变化与四类客户端估算，旧记录缺项显示未知，缺缓存写入时不重复显示未报告。Mac 组件实跑已验；真实供应商缓存行为、估算准确度及 Windows 待验，不改变准入或累计账目。
+- [轻量编码 Eval](guides/coding-eval.md)：独立 `clew eval` 默认离线四题、baseline diff、错误续跑及合成 `--live --profile` 传输在 macOS arm64 已验；真实付费模型及 Windows 修复后原生 helper 待复跑；缺helper明确分类，测试可用MXC_TEST_HELPER。离线脚本与合成供应商不代表模型自主质量验收。
+- [架构热点复测](research/2026-12-31-architecture-hotspots.md)：双端基线已实测（Windows为LC提供），A03普通耐久提交单在途隔离、A02增量校验后原位append已在Mac回归；相邻实盘256项下Stop/Ping由约1.08秒降至约1.4/1.3ms，终态约1.10→1.07秒，首轮波动见实测记录；A02最大样本分配161.8MB→50KB。A08按LC确认不新增队列上限/丢弃。Windows修复后终审待LC复跑，A04/A09不单独大拆。
+
+- 本轮扩大 stdio 回归 25/26（另1手动探针），`context_projection_follows_real_preflight_compaction_and_usage_stays_separate` 原 `666b3f47` 重编后与候选同样发生 compaction 失败/终态不是 completed；现有夹具与实际失败原因待单独定位，不能称全套绿或确认为本轮回归。
 
 ## 插件与 MCP 待实机确认
 

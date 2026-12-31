@@ -134,7 +134,7 @@ WorldStateCompactionCheckpoint在一条记录内保存摘要、Skills清单、�
 8. Repository Binding 失效时，恢复在创建模型和工具运行前失败，不产生新的 Turn 事实。
 9. 不同 Session 复用本地 CallId 时，持久引用和重建仍通过 Session 作用域正确配对，不发生跨 Session 冲突。
 10. 当前模型投影超过配置容量且不能安全轮前压缩时，UserMessage 与失败事实留在 Thread 全量日志中，目标 Provider 不被调用；显式写入 checkpoint 后，新 Session 的模型投影只包含 checkpoint 摘要和其后事实，checkpoint 之前的事实仍可审计。
-11. 持久 Thread 已绑定时，Call batch 与 Output 必须先成功持久化再进入进程内 History；任一 Thread 写入或同步失败后，当前 Session 不得继续接受新 Turn，必须通过重新打开 Thread 执行恢复。
+11. 持久 Thread 已绑定时，Call batch 与 Output 必须先成功持久化再进入进程内 History；普通执行记录由唯一 Agent writer 将 store 暂移交单个阻塞任务、等待耐久结果再接回；Call batch/Output 先按已有身份索引做增量校验，耐久提交后直接 append，不复制无关历史。取消不撤销已开始的耐久提交；不设写盘超时。任一 Thread 写入或同步失败后，当前 Session 不得继续接受新 Turn，必须通过重新打开 Thread 执行恢复。
 
 ## 请求用量持久化
 
