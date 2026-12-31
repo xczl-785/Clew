@@ -101,7 +101,12 @@ impl PermissionApprovalPanel {
                 return;
             };
             if let Err(error) = self.broker.respond_persistent(request) {
-                self.error = Some(messages::policy_save_failed(format!("{error:?}")));
+                self.error = Some(match error {
+                    clew::approvals::ApprovalError::Forbidden => {
+                        messages::policy_command_forbidden()
+                    }
+                    _ => messages::policy_save_failed(format!("{error:?}")),
+                });
             }
             self.sync();
         } else {

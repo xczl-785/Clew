@@ -52,6 +52,7 @@ permission-mode-save-failed = Permission unchanged; could not save conversation 
 approval-allow-persistent = Always allow this prefix
 policy-prefix = Persistent prefix: { $prefix }. Future arguments also match; sandbox permissions do not expand.
 policy-save-failed = Rule was not saved; review the rules directory and try again. No persistent permission was granted. { $reason }
+policy-command-forbidden = A current rule forbids this command. Any saved allow rule cannot override it. Review the command rules before retrying.
 policy-title = Saved command rules
 policy-command = View, edit, disable or revoke command rules
 policy-empty = No explicit rules. Open or create a .rules file with N, or use persistent command approval.

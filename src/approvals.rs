@@ -457,6 +457,14 @@ impl ApprovalBroker {
 
     /// This host UI endpoint is intentionally not an ApprovalReviewer decision.
     pub fn respond_persistent(&self, request_id: u64) -> Result<(), ApprovalError> {
+        self.respond_persistent_with_save(request_id, crate::execpolicy::PolicyStore::save_prefix)
+    }
+
+    fn respond_persistent_with_save(
+        &self,
+        request_id: u64,
+        save: impl FnOnce(&crate::execpolicy::PolicyStore, &[String]) -> Result<(), String>,
+    ) -> Result<(), ApprovalError> {
         let mut state = self.shared.state.lock().unwrap();
         let pending = state
             .pending
@@ -490,11 +498,21 @@ impl ApprovalBroker {
         {
             return Err(ApprovalError::Forbidden);
         }
-        store
-            .save_prefix(prefix)
-            .map_err(|message| ApprovalError::RuleWriteFailed { message })?;
-        let revision = store.snapshot().revision;
-        state.persistent_revisions.insert(request_id, revision);
+        save(store, prefix).map_err(|message| ApprovalError::RuleWriteFailed { message })?;
+        // Another instance may add a forbidden rule after the write lock is
+        // released. Only issue a receipt for the very snapshot we checked.
+        let snapshot = store.snapshot();
+        if crate::execpolicy::check_shell(&snapshot, command, cfg!(windows), |_, _, _| {
+            crate::execpolicy::Decision::Allow
+        })
+        .decision
+            == crate::execpolicy::Decision::Forbidden
+        {
+            return Err(ApprovalError::Forbidden);
+        }
+        state
+            .persistent_revisions
+            .insert(request_id, snapshot.revision);
         let pending = state.pending.remove(&request_id).unwrap();
         pending
             .response

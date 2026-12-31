@@ -52,6 +52,7 @@
   "approval-allow-persistent": {"args": {}, "context": "Command policy management and persistent approval", "max_columns": null},
   "policy-prefix": {"args": {"prefix": "text"}, "context": "Command policy management and persistent approval", "max_columns": null},
   "policy-save-failed": {"args": {"reason":"text"}, "context": "Command policy management and persistent approval", "max_columns": null},
+  "policy-command-forbidden": {"args": {}, "context": "Persistent approval conflicts with the current forbidden rule; a written allow cannot override it", "max_columns": null},
   "policy-title": {"args": {}, "context": "Command policy management and persistent approval", "max_columns": null},
   "policy-command": {"args": {}, "context": "Command policy management and persistent approval", "max_columns": null},
   "policy-empty": {"args": {}, "context": "Command policy management and persistent approval", "max_columns": null},

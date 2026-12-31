@@ -835,6 +835,38 @@ async fn persistent_approval_write_failure_preserves_pending_and_grants_nothing(
     assert_eq!(broker.pending().len(), 1);
     assert!(!root.path().join("default.rules").exists());
     drop(lock);
+    // Deterministically interleave a second application's successful write
+    // after the prefix is saved and before the approval reads its revision.
+    assert_eq!(
+        broker.respond_persistent_with_save(pending.request_id, |store, prefix| {
+            store.save_prefix(prefix)?;
+            let external = store.read_file("external.rules")?;
+            store.save_file(
+                "external.rules",
+                &external.revision,
+                r#"prefix_rule(pattern=["git", "status"], decision="forbidden")"#,
+            )
+        }),
+        Err(ApprovalError::Forbidden)
+    );
+    assert_eq!(broker.pending().len(), 1);
+    assert!(!task.is_finished());
+    assert!(
+        !broker
+            .shared
+            .state
+            .lock()
+            .unwrap()
+            .persistent_revisions
+            .contains_key(&pending.request_id)
+    );
+    // The requested allow was saved, but it cannot override the intervening
+    // forbidden. The user may repair the source and retry the same dialog.
+    assert_eq!(store.snapshot().rules.len(), 2);
+    let external = store.read_file("external.rules").unwrap();
+    store
+        .save_file("external.rules", &external.revision, "")
+        .unwrap();
     broker.respond_persistent(pending.request_id).unwrap();
     let mut token = task.await.unwrap().unwrap();
     token.commit_start().unwrap();

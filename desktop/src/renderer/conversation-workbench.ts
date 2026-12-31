@@ -52,6 +52,12 @@ export const apiError = (e: unknown) => {
       "default.rules has invalid syntax or encoding. Nothing was saved or approved. Open permission settings for the file location and parse error, repair it, and retry.",
       "default.rules 語法或編碼有誤，規則未儲存、操作未獲准。請開啟權限設定查看檔案位置與解析錯誤，修復後重試。",
     );
+  if (/\bpolicy_command_forbidden\b/.test(s))
+    return translate(
+      "当前规则禁止此命令。即使已保存允许规则，也不能覆盖禁令。请在权限设置中检查命令规则后重试。",
+      "A current rule forbids this command. Any saved allow rule cannot override it. Review the command rules in permission settings before retrying.",
+      "目前規則禁止此命令。即使已儲存允許規則，也不能覆蓋禁令。請在權限設定中檢查命令規則後重試。",
+    );
   if (/\bpolicy_save_failed\b/.test(s))
     return translate(
       "规则未保存，操作尚未获准。请在权限设置中刷新规则，并检查规则目录的写入权限或等待其他保存结束后重试。",

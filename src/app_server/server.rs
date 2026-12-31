@@ -2092,6 +2092,7 @@ fn answer(
                     {
                         "policy_default_rules_invalid"
                     }
+                    clew::approvals::ApprovalError::Forbidden => "policy_command_forbidden",
                     _ => "policy_save_failed",
                 })?
         }

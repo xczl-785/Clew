@@ -52,6 +52,7 @@ permission-mode-save-failed = 權限未切換，無法儲存對話權限：{ $re
 approval-allow-persistent = 持久允許此前綴
 policy-prefix = 持久前綴：{ $prefix }。後續不同參數也會匹配，不擴大沙箱權限。
 policy-save-failed = 規則未儲存；請檢查規則目錄後重試。未授予持久權限。 { $reason }
+policy-command-forbidden = 目前規則禁止此命令。即使已儲存允許規則，也不能覆蓋禁令。請檢查命令規則後重試。
 policy-title = 已儲存的命令規則
 policy-command = 檢視、編輯、停用或撤銷命令規則
 policy-empty = 尚無顯式規則。按 N 開啟或新建 .rules 檔案，或使用持久命令審批。
