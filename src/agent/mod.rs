@@ -3874,6 +3874,49 @@ mod tests {
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
+    #[tokio::test]
+    async fn abandoned_durable_write_cannot_reuse_agent_or_release_writer_early() {
+        use crate::ThreadStoreError;
+        let store = failing_thread_store(usize::MAX);
+        let path = store.path().to_owned();
+        let mut agent = Agent::new(
+            SequenceModel(VecDeque::new()),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "abandoned-write").unwrap(),
+        ).with_thread_store(store).unwrap();
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        {
+            let write = agent.write_thread_store(move |_| {
+                entered_tx.send(()).unwrap();
+                release_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                Ok(())
+            });
+            tokio::pin!(write);
+            tokio::select! {
+                result = &mut write => panic!("write finished before release: {result:?}"),
+                entered = entered_rx => entered.unwrap(),
+            }
+            // Simulate loss of the owning future, not normal Stop cancellation.
+        }
+        assert_eq!(agent.run_turn("new turn").await, Err(TurnError::SessionUnavailableAfterPersistenceFailure));
+        assert!(matches!(JsonlThreadStore::open(&path), Err(ThreadStoreError::ThreadAlreadyActive)));
+        release_tx.send(()).unwrap();
+        drop(agent);
+        // Tokio owns the in-flight closure until it returns; reopening is only
+        // allowed after the exclusive lease held by that closure has gone.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                match JsonlThreadStore::open(&path) {
+                    Ok(store) => { drop(store); break; }
+                    Err(ThreadStoreError::ThreadAlreadyActive) => tokio::task::yield_now().await,
+                    Err(error) => panic!("unexpected recovery error: {error:?}"),
+                }
+            }
+        }).await.unwrap();
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
     fn failing_thread_store(successful_appends: usize) -> JsonlThreadStore {
         static NEXT_CASE_ID: AtomicU64 = AtomicU64::new(1);
         let unique = SystemTime::now()
