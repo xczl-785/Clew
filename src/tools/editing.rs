@@ -282,6 +282,7 @@ fn apply_patch(
     }
     let fs = ControlledFileSystem {
         access,
+        rewind_scope: scope.clone(),
         root: repository.root().to_owned(),
         cancellation,
         last_error: Mutex::new(None),
@@ -378,6 +379,7 @@ impl Drop for Attempt {
 }
 
 struct ControlledFileSystem {
+    rewind_scope: Scope,
     access: RepositoryEditAccess,
     root: PathBuf,
     cancellation: TurnCancellation,
@@ -453,6 +455,12 @@ impl PatchFileSystem for ControlledFileSystem {
     }
     fn write_file(&self, path: &Path, contents: Vec<u8>, _follow_symlinks: bool) -> io::Result<()> {
         let path = self.relative(path)?;
+        crate::rewind::before_edit(
+            &self.rewind_scope.thread_id,
+            &self.rewind_scope.session_id,
+            self.rewind_scope.turn_id,
+            &self.root.join(path),
+        )?;
         self.write_attempted.store(true, Ordering::Relaxed);
         let result = self.capture(self.access.write(path, &contents));
         if result.is_ok() {
@@ -480,6 +488,12 @@ impl PatchFileSystem for ControlledFileSystem {
     }
     fn remove(&self, path: &Path, _follow_symlinks: bool) -> io::Result<()> {
         let path = self.relative(path)?;
+        crate::rewind::before_edit(
+            &self.rewind_scope.thread_id,
+            &self.rewind_scope.session_id,
+            self.rewind_scope.turn_id,
+            &self.root.join(path),
+        )?;
         self.write_attempted.store(true, Ordering::Relaxed);
         self.capture(self.access.remove_file(path))
     }

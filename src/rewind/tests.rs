@@ -1,0 +1,168 @@
+use super::*;
+fn fixture(git: bool) -> (tempfile::TempDir, PathBuf, RewindStore) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("repo");
+    fs::create_dir(&root).unwrap();
+    if git {
+        assert!(
+            Command::new("git")
+                .arg("init")
+                .arg(&root)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    let path = temp.path().join("state/thread.jsonl");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let store = RewindStore::new(&path, &root);
+    (temp, root, store)
+}
+fn begin(s: &RewindStore, n: u64) -> TurnCheckpoint {
+    TurnCheckpoint::begin(
+        &s.dir.with_extension("jsonl"),
+        &s.root,
+        &s.dir.display().to_string(),
+        "session",
+        n,
+    )
+    .unwrap()
+}
+fn edit(s: &RewindStore, n: u64, path: &str, value: &str) {
+    before_edit(
+        &s.dir.display().to_string(),
+        "session",
+        n,
+        &s.root.join(path),
+    )
+    .unwrap();
+    fs::write(s.root.join(path), value).unwrap();
+}
+fn restore(s: &RewindStore, id: &str) {
+    let p = s.preview(id).unwrap();
+    s.restore(id, &p.token, false).unwrap();
+}
+#[test]
+fn git_dirty_apply_and_shell_preserve_index_head_stash_and_ignored() {
+    let (_t, r, s) = fixture(true);
+    fs::write(r.join("U"), "user dirty").unwrap();
+    fs::write(r.join("A"), "before\r\n").unwrap();
+    fs::write(r.join(".gitignore"), "cache/\n").unwrap();
+    fs::create_dir(r.join("cache")).unwrap();
+    fs::write(r.join("cache/build"), "build").unwrap();
+    Command::new("git")
+        .arg("-C")
+        .arg(&r)
+        .args(["add", "."])
+        .output()
+        .unwrap();
+    let index = fs::read(r.join(".git/index")).unwrap();
+    let head = fs::read(r.join(".git/HEAD")).unwrap();
+    let turn = begin(&s, 1);
+    edit(&s, 1, "A", "patch after");
+    fs::write(r.join("B"), "shell generated").unwrap();
+    turn.finish().unwrap();
+    drop(turn);
+    let points = s.list().unwrap();
+    assert_eq!(points.len(), 1);
+    let p = s.preview(&points[0].id).unwrap();
+    assert_eq!(p.files.len(), 2);
+    assert!(p.conflicts.is_empty());
+    restore(&s, &points[0].id);
+    assert_eq!(fs::read_to_string(r.join("A")).unwrap(), "before\r\n");
+    assert!(!r.join("B").exists());
+    assert_eq!(fs::read_to_string(r.join("U")).unwrap(), "user dirty");
+    assert_eq!(fs::read(r.join(".git/index")).unwrap(), index);
+    assert_eq!(fs::read(r.join(".git/HEAD")).unwrap(), head);
+    assert_eq!(fs::read_to_string(r.join("cache/build")).unwrap(), "build");
+    assert!(!r.join(".git/refs/stash").exists());
+    let undo = s.list().unwrap()[0].id.clone();
+    restore(&s, &undo);
+    assert_eq!(fs::read_to_string(r.join("A")).unwrap(), "patch after");
+    assert!(r.join("B").exists());
+}
+#[test]
+fn plain_restart_conflicts_preview_and_undo() {
+    let (_t, r, s) = fixture(false);
+    fs::write(r.join("a"), "old").unwrap();
+    let turn = begin(&s, 1);
+    edit(&s, 1, "a", "new");
+    edit(&s, 1, "b", "created");
+    turn.finish().unwrap();
+    drop(turn);
+    let s = RewindStore::new(&s.dir.with_extension("jsonl"), &r);
+    let id = s.list().unwrap()[0].id.clone();
+    let old = s.preview(&id).unwrap();
+    fs::write(r.join("a"), "manual").unwrap();
+    assert!(s.restore(&id, &old.token, true).is_err());
+    let p = s.preview(&id).unwrap();
+    assert_eq!(p.conflicts, vec!["a"]);
+    assert!(s.restore(&id, &p.token, false).is_err());
+    assert_eq!(fs::read_to_string(r.join("a")).unwrap(), "manual");
+    let undo = s.restore(&id, &p.token, true).unwrap();
+    assert_eq!(fs::read_to_string(r.join("a")).unwrap(), "old");
+    assert!(!r.join("b").exists());
+    restore(&s, &undo);
+    assert_eq!(fs::read_to_string(r.join("a")).unwrap(), "manual");
+}
+#[test]
+fn no_change_does_not_consume_retention_and_current_diff_tracks_shell() {
+    let (_t, r, s) = fixture(true);
+    let t = begin(&s, 1);
+    assert!(
+        current_diff(&s.dir.display().to_string(), "session", 1)
+            .unwrap()
+            .files
+            .is_empty()
+    );
+    t.finish().unwrap();
+    drop(t);
+    assert!(s.list().unwrap().is_empty());
+    let t = begin(&s, 2);
+    fs::write(r.join("command"), "from shell").unwrap();
+    assert_eq!(
+        current_diff(&s.dir.display().to_string(), "session", 2)
+            .unwrap()
+            .files
+            .len(),
+        1
+    );
+    t.finish().unwrap();
+    drop(t);
+    assert_eq!(s.load().unwrap().retain, 100);
+}
+#[test]
+fn retention_configurable_and_historical_restores_later_paths_only() {
+    let (_t, r, s) = fixture(false);
+    fs::write(r.join("a"), "0").unwrap();
+    for n in 1..=3 {
+        let t = begin(&s, n);
+        edit(&s, n, "a", &n.to_string());
+        if n == 3 {
+            edit(&s, n, "b", "3");
+        }
+        t.finish().unwrap();
+    }
+    let points = s.list().unwrap();
+    fs::write(r.join("untouched"), "mine").unwrap();
+    restore(&s, &points[1].id);
+    assert_eq!(fs::read_to_string(r.join("a")).unwrap(), "1");
+    assert!(!r.join("b").exists());
+    assert_eq!(fs::read_to_string(r.join("untouched")).unwrap(), "mine");
+    s.set_retention(1).unwrap();
+    assert_eq!(s.list().unwrap().len(), 1);
+    assert!(s.set_retention(0).is_err());
+}
+#[test]
+fn git_attributes_do_not_normalize_checkpoint_bytes() {
+    let (_t, r, s) = fixture(true);
+    fs::write(r.join(".gitattributes"), "*.txt text eol=lf\n").unwrap();
+    fs::write(r.join("crlf.txt"), b"exact\r\nbytes\r\n").unwrap();
+    let t = begin(&s, 1);
+    fs::write(r.join("crlf.txt"), "after\n").unwrap();
+    t.finish().unwrap();
+    drop(t);
+    restore(&s, &s.list().unwrap()[0].id);
+    assert_eq!(fs::read(r.join("crlf.txt")).unwrap(), b"exact\r\nbytes\r\n");
+}

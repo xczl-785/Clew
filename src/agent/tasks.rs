@@ -753,6 +753,35 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         self.hook_feedback.clear();
         task.write_start(self, turn_id, sampled_model_context, cancellation)
             .await?;
+        let rewind = if task_kind.is_regular() {
+            if let Some(store) = &self.thread_store {
+                let path = store.path().to_owned();
+                let root = store.repository().root().to_owned();
+                let thread = self.identity.thread_id.as_str().to_owned();
+                let session = self.identity.session_id.as_str().to_owned();
+                match tokio::task::spawn_blocking(move || {
+                    crate::rewind::TurnCheckpoint::begin(
+                        &path,
+                        &root,
+                        &thread,
+                        &session,
+                        turn_id.value(),
+                    )
+                })
+                .await
+                {
+                    Ok(Ok(checkpoint)) => Some(checkpoint),
+                    _ => {
+                        self.observe_run(RunObservation::HookNotice { notice: crate::hooks::HookNotice { event: "Rewind".into(), message: "Workspace checkpoint unavailable; this Turn cannot be rewound. Editing remains available.".into() }});
+                        None
+                    }
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         receipt.started = Some(turn_id);
         self.record_trace(turn_id, None, TraceEvent::TurnStarted { task_kind });
         let result = task
@@ -768,6 +797,12 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                 },
             )
             .await;
+        if let Some(rewind) = rewind {
+            let saved = tokio::task::spawn_blocking(move || rewind.finish()).await;
+            if !matches!(saved, Ok(Ok(()))) {
+                self.observe_run(RunObservation::HookNotice { notice: crate::hooks::HookNotice { event: "Rewind".into(), message: "Workspace checkpoint finalization failed; inspect files before recovery.".into() }});
+            }
+        }
         match result {
             Ok(mut output) => {
                 let elapsed = elapsed_ms(started);

@@ -32,6 +32,7 @@ pub mod project_memory;
 mod repository;
 #[cfg(any(windows, target_os = "macos"))]
 pub mod restricted_execution;
+pub mod rewind;
 pub mod siwc_auth;
 pub mod skills;
 
