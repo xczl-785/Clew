@@ -154,20 +154,22 @@ trait SessionTask<M: Model + Send, T: ToolExecutor, C: Compactor>: Send {
         None
     }
     fn prepare(&self, agent: &mut Agent<M, T, C>) -> Result<(), TurnError>;
-    fn write_start(
-        &self,
+    async fn write_start(
+        &mut self,
         agent: &mut Agent<M, T, C>,
         turn_id: TurnId,
         sampled_model_context: Option<crate::SampledModelContext>,
     ) -> Result<(), TurnError> {
-        agent.persist_event(
-            turn_id,
-            None,
-            ThreadEvent::TurnStarted {
-                task_kind: self.kind(),
-                sampled_model_context,
-            },
-        )
+        agent
+            .persist_event(
+                turn_id,
+                None,
+                ThreadEvent::TurnStarted {
+                    task_kind: self.kind(),
+                    sampled_model_context,
+                },
+            )
+            .await
     }
     fn run(
         self,
@@ -330,8 +332,8 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
         Ok(())
     }
 
-    fn write_start(
-        &self,
+    async fn write_start(
+        &mut self,
         agent: &mut Agent<M, T, C>,
         turn_id: TurnId,
         sampled_model_context: Option<crate::SampledModelContext>,
@@ -340,14 +342,16 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
             agent.fence_command_followups(turn_id.value().saturating_sub(1));
             agent.commit_edited_input(turn_id, prepared, sampled_model_context)
         } else {
-            agent.persist_event(
-                turn_id,
-                None,
-                ThreadEvent::TurnStarted {
-                    task_kind: TaskKind::Regular,
-                    sampled_model_context,
-                },
-            )
+            agent
+                .persist_event(
+                    turn_id,
+                    None,
+                    ThreadEvent::TurnStarted {
+                        task_kind: TaskKind::Regular,
+                        sampled_model_context,
+                    },
+                )
+                .await
         }
     }
 
@@ -389,16 +393,18 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
                         content: input.content().into(),
                         trigger_ids: vec![],
                     };
-                    agent.persist_event(
-                        turn_id,
-                        None,
-                        ThreadEvent::CollaborationMessage {
-                            message: message.clone(),
-                        },
-                    )?;
+                    agent
+                        .persist_event(
+                            turn_id,
+                            None,
+                            ThreadEvent::CollaborationMessage {
+                                message: message.clone(),
+                            },
+                        )
+                        .await?;
                     agent.history.append_collaboration(message);
                 } else {
-                    agent.record_turn_input(turn_id, input.clone())?;
+                    agent.record_turn_input(turn_id, input.clone()).await?;
                 }
                 user_images =
                     UserTurnImages::new(history_index, input.id(), input.images().to_vec());
@@ -451,13 +457,15 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
                 }
             }
             Self::Question(question) => {
-                agent.persist_event(
-                    turn_id,
-                    None,
-                    ThreadEvent::UserMessage {
-                        content: question.clone(),
-                    },
-                )?;
+                agent
+                    .persist_event(
+                        turn_id,
+                        None,
+                        ThreadEvent::UserMessage {
+                            content: question.clone(),
+                        },
+                    )
+                    .await?;
                 agent.history.append_user_message(question.clone());
                 if let Ok(input) = TurnInput::new("host-question", question)
                     && agent
@@ -474,14 +482,16 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
                 }
             }
             Self::PeerThread(input) => {
-                agent.persist_event(
-                    turn_id,
-                    None,
-                    ThreadEvent::PeerThreadMessage {
-                        input: input.clone(),
-                        historical: false,
-                    },
-                )?;
+                agent
+                    .persist_event(
+                        turn_id,
+                        None,
+                        ThreadEvent::PeerThreadMessage {
+                            input: input.clone(),
+                            historical: false,
+                        },
+                    )
+                    .await?;
                 agent.history.append_peer_thread(input.clone());
                 agent.observe_run(RunObservation::PeerThreadMessage {
                     thread_id: agent.identity.thread_id.clone(),
@@ -633,7 +643,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
     #[tracing::instrument(skip_all, fields(thread_id = self.identity.thread_id.as_str(), session_id = self.identity.session_id.as_str(), turn_id = tracing::field::Empty))]
     async fn run_task<S: SessionTask<M, T, C>>(
         &mut self,
-        task: S,
+        mut task: S,
         cancellation: &TurnCancellation,
         receipt: &mut TurnExecutionReceipt,
     ) -> Result<TaskOutput, TurnError> {
@@ -698,7 +708,8 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         } else {
             None
         };
-        task.write_start(self, turn_id, sampled_model_context)?;
+        task.write_start(self, turn_id, sampled_model_context)
+            .await?;
         receipt.started = Some(turn_id);
         self.record_trace(turn_id, None, TraceEvent::TurnStarted { task_kind });
         let result = task
@@ -724,7 +735,8 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                     ThreadEvent::TurnCompleted {
                         elapsed_ms: Some(elapsed),
                     },
-                )?;
+                )
+                .await?;
                 let output = output.install(self, turn_id, peer_dispatch_id.is_some());
                 self.record_trace(turn_id, None, TraceEvent::TurnCompleted);
                 Ok(output)
@@ -735,7 +747,8 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                         if peer_dispatch_id.is_none() {
                             self.fence_command_followups(turn_id.value());
                         }
-                        self.persist_event(turn_id, None, ThreadEvent::TurnCancelled)?;
+                        self.persist_event(turn_id, None, ThreadEvent::TurnCancelled)
+                            .await?;
                         self.record_trace(turn_id, None, TraceEvent::TurnCancelled);
                     }
                     TurnError::ThreadStore(_)
@@ -747,7 +760,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                         if peer_dispatch_id.is_none() {
                             self.fence_command_followups(turn_id.value());
                         }
-                        self.persist_turn_failed(turn_id, kind)?;
+                        self.persist_turn_failed(turn_id, kind).await?;
                         self.record_trace(turn_id, None, TraceEvent::TurnFailed { kind });
                     }
                 }

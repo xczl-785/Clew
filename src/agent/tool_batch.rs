@@ -214,7 +214,8 @@ where
                                     &mut states[next],
                                     cancellation,
                                     mcp_images,
-                                )?;
+                                )
+                                .await?;
                             }
                             next += 1;
                             continue;
@@ -312,7 +313,8 @@ where
                                 &mut states[next],
                                 cancellation,
                                 mcp_images,
-                            )?;
+                            )
+                            .await?;
                         }
                     }
                 }
@@ -341,7 +343,7 @@ where
                     states[index] = CallState::Finished(result);
                     // Preserve the existing serial durable-prefix boundary.
                     if limit == Some(1) {
-                        self.commit_batch_slot(turn_id, step_id, &calls[index], &mut states[index], cancellation, mcp_images)?;
+                        self.commit_batch_slot(turn_id, step_id, &calls[index], &mut states[index], cancellation, mcp_images).await?;
                     }
                 }
                 _ = async {
@@ -358,7 +360,8 @@ where
         // isolates late results; actual workers retain supervised permits until join.
         drop(running);
         for (call, state) in calls.iter().zip(&mut states) {
-            self.commit_batch_slot(turn_id, step_id, call, state, cancellation, mcp_images)?;
+            self.commit_batch_slot(turn_id, step_id, call, state, cancellation, mcp_images)
+                .await?;
         }
         if cancellation.is_cancelled() {
             return Err(TurnError::Cancelled);
@@ -406,7 +409,7 @@ where
         });
     }
 
-    fn commit_batch_slot(
+    async fn commit_batch_slot(
         &mut self,
         turn_id: TurnId,
         step_id: StepId,
@@ -437,7 +440,7 @@ where
             Some(receipt) => output.with_approval(receipt.clone()),
             None => output,
         };
-        self.commit_tool_output(turn_id, step_id, output)?;
+        self.commit_tool_output(turn_id, step_id, output).await?;
         self.command_tool_output_committed(call.tool_name(), result.content());
         if !cancellation.is_cancelled() && !result.is_error() {
             mcp_images.admit_committed(call.id(), result.mcp_images());

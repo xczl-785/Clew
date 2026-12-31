@@ -84,7 +84,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                 .is_some_and(|(policy, tokens)| tokens > policy.input_capacity())
         {
             let initial_input = prefix..self.history.entries().len();
-            self.record_collaboration_input(turn_id)?;
+            self.record_collaboration_input(turn_id).await?;
             candidate = self.skill_input_request(&prepared.contexts, user_images)?;
             compacted = self
                 .try_downshift_compaction(
@@ -108,7 +108,8 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
             ThreadEvent::SkillContexts {
                 contexts: prepared.contexts.clone(),
             },
-        )?;
+        )
+        .await?;
         for context in &prepared.contexts {
             self.history.append_skill_context(context.clone());
         }

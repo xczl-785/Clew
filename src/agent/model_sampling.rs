@@ -220,7 +220,8 @@ where
                     sample: sample.clone(),
                     after_compaction,
                 },
-            )?;
+            )
+            .await?;
             self.last_usage_context = Some(sample.clone());
             self.record_trace(
                 turn_id,
@@ -240,7 +241,8 @@ where
                 turn_id,
                 Some(step_id),
                 ThreadEvent::PostCompactionUsageUnreported { after_compaction },
-            )?;
+            )
+            .await?;
         }
         Ok(Some((response, assistant_state)))
     }

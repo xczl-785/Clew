@@ -213,7 +213,8 @@ where
                             sample: compaction_usage_sample(sample.model, usage),
                             context,
                         },
-                    )?;
+                    )
+                    .await?;
                 }
                 sample.summary
             }
@@ -425,7 +426,8 @@ where
                             sample: sample.clone(),
                             context: Some(context),
                         },
-                    )?;
+                    )
+                    .await?;
                     self.record_trace(
                         turn_id,
                         None,

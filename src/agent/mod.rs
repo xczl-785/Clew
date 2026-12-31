@@ -1380,7 +1380,7 @@ where
                 // Persist every admitted input before a failed method can terminate the Turn.
                 for input in &pending {
                     let index = self.history.entries().len();
-                    self.record_turn_input(turn_id, input.clone())?;
+                    self.record_turn_input(turn_id, input.clone()).await?;
                     user_images.insert(index, input.id(), input.images().to_vec());
                 }
                 if !pending.is_empty() {
@@ -1398,7 +1398,7 @@ where
                 self.refresh_authorized_skills(cancellation).await?;
             }
             if peer_dispatch_id.is_none() {
-                self.record_collaboration_input(turn_id)?;
+                self.record_collaboration_input(turn_id).await?;
                 self.reconcile_command_activity()?;
             }
             let (plain, plain_estimate) = self.build_model_request(
@@ -1455,7 +1455,7 @@ where
             if cancellation.is_cancelled() {
                 return Err(TurnError::Cancelled);
             }
-            if peer_dispatch_id.is_none() && self.record_command_completions(turn_id)? {
+            if peer_dispatch_id.is_none() && self.record_command_completions(turn_id).await? {
                 let (request, estimate) = self.build_model_request(
                     self.history.entries().to_vec(),
                     pending_tool_prefix.as_deref(),
@@ -1484,7 +1484,8 @@ where
             if cancellation.is_cancelled() {
                 return Err(TurnError::Cancelled);
             }
-            self.accept_prepared_world_state(turn_id, prepared.world_state.take())?;
+            self.accept_prepared_world_state(turn_id, prepared.world_state.take())
+                .await?;
 
             pending_tool_prefix = None;
             *step_sequence += 1;
@@ -1533,12 +1534,9 @@ where
                 ModelResponse::WithState { .. } => unreachable!("assistant state normalized"),
                 ModelResponse::FinalText(content) => {
                     if !steerable {
-                        return self.prepare_single_answer(
-                            turn_id,
-                            step_id,
-                            content,
-                            assistant_state,
-                        );
+                        return self
+                            .prepare_single_answer(turn_id, step_id, content, assistant_state)
+                            .await;
                     }
                     self.record_trace(turn_id, Some(step_id), TraceEvent::ModelReturnedFinalAnswer);
                     self.persist_event(
@@ -1548,7 +1546,8 @@ where
                             content: content.clone(),
                             assistant_state: assistant_state.clone(),
                         },
-                    )?;
+                    )
+                    .await?;
                     self.observe_process_messages(turn_id, step_id, &assistant_state, false);
                     self.history
                         .append_assistant_message_with_state(content.clone(), assistant_state);
@@ -1607,7 +1606,8 @@ where
                         ));
                     }
 
-                    self.commit_call_batch(turn_id, step_id, &calls, assistant_state)?;
+                    self.commit_call_batch(turn_id, step_id, &calls, assistant_state)
+                        .await?;
 
                     let first_output = self.history.entries().len();
                     let executed = self
@@ -1946,7 +1946,7 @@ where
         Ok(current.update_from(previous))
     }
 
-    fn accept_prepared_world_state(
+    async fn accept_prepared_world_state(
         &mut self,
         turn_id: TurnId,
         candidate: Option<crate::world_state::WorldStateUpdate>,
@@ -1958,7 +1958,8 @@ where
                 ThreadEvent::WorldState {
                     update: update.clone(),
                 },
-            )?;
+            )
+            .await?;
             let rebased_rules =
                 project_rule_prefix_rebuilt(project_rule_epoch(self.history.entries()), &update);
             let rebased_tools = update.tool_prefix_rebased;
@@ -2059,7 +2060,7 @@ where
         }
     }
 
-    fn prepare_single_answer(
+    async fn prepare_single_answer(
         &mut self,
         turn_id: TurnId,
         step_id: StepId,
@@ -2074,7 +2075,8 @@ where
                 content: content.clone(),
                 assistant_state: assistant_state.clone(),
             },
-        )?;
+        )
+        .await?;
         Ok(tasks::TaskOutput::Answer {
             answer: FinalAnswer {
                 content,
@@ -2106,7 +2108,7 @@ where
         }
     }
 
-    fn commit_call_batch(
+    async fn commit_call_batch(
         &mut self,
         turn_id: TurnId,
         step_id: StepId,
@@ -2131,7 +2133,8 @@ where
                 calls: calls.iter().map(PersistedCall::from_call).collect(),
                 assistant_state: assistant_state.clone(),
             },
-        )?;
+        )
+        .await?;
         self.observe_process_messages(turn_id, step_id, &assistant_state, true);
         self.history = updated_history;
         for call in calls {
@@ -2144,7 +2147,7 @@ where
         Ok(())
     }
 
-    fn commit_tool_output(
+    async fn commit_tool_output(
         &mut self,
         turn_id: TurnId,
         step_id: StepId,
@@ -2179,7 +2182,8 @@ where
                     approval: output.approval().cloned(),
                 }
             },
-        )?;
+        )
+        .await?;
         self.history = updated_history;
         self.record_trace(
             turn_id,
@@ -2219,7 +2223,7 @@ where
         }
     }
 
-    fn record_collaboration_input(&mut self, turn_id: TurnId) -> Result<(), TurnError> {
+    async fn record_collaboration_input(&mut self, turn_id: TurnId) -> Result<(), TurnError> {
         let Some(inbox) = self.collaboration_inbox.clone() else {
             return Ok(());
         };
@@ -2230,14 +2234,19 @@ where
                 ThreadEvent::CollaborationMessage {
                     message: message.clone(),
                 },
-            )?;
+            )
+            .await?;
             inbox.recorded(&message.id, self.history.entries().len());
             self.history.append_collaboration(message);
         }
         Ok(())
     }
 
-    fn record_turn_input(&mut self, turn_id: TurnId, input: TurnInput) -> Result<(), TurnError> {
+    async fn record_turn_input(
+        &mut self,
+        turn_id: TurnId,
+        input: TurnInput,
+    ) -> Result<(), TurnError> {
         let attachments = if input.images().is_empty() {
             Vec::new()
         } else {
@@ -2276,7 +2285,7 @@ where
                 selections: input.skills().to_vec(),
             }
         };
-        self.persist_event(turn_id, None, event)?;
+        self.append_durable_event(turn_id, None, event).await?;
         if attachments.is_empty() {
             self.history.append_user_message(input.content());
         } else {
@@ -2294,7 +2303,7 @@ where
         Ok(())
     }
 
-    fn persist_event(
+    async fn persist_event(
         &mut self,
         turn_id: TurnId,
         step_id: Option<StepId>,
@@ -2311,32 +2320,71 @@ where
             // own unacknowledged submissions. Other terminal paths preserve records.
             if !matches!(event, ThreadEvent::TurnCancelled) {
                 for input in pending {
-                    self.record_turn_input(turn_id, input)?;
+                    self.record_turn_input(turn_id, input).await?;
                 }
             }
         }
-        let Some(thread_store) = self.thread_store.as_mut() else {
+        self.append_durable_event(turn_id, step_id, event).await
+    }
+
+    // The Agent remains the sole writer. Transfer the entire store (including
+    // its exclusive file lock and publication watermark) for one blocking
+    // commit, await it without racing cancellation, then install runtime facts.
+    // If the host drops the future or the blocking task panics, this Agent is
+    // unavailable rather than silently continuing without its durable writer.
+    async fn append_durable_event(
+        &mut self,
+        turn_id: TurnId,
+        step_id: Option<StepId>,
+        event: ThreadEvent,
+    ) -> Result<(), TurnError> {
+        if self.persistence_failed {
+            return Err(TurnError::SessionUnavailableAfterPersistenceFailure);
+        }
+        if self.thread_store.is_none() {
             return Ok(());
-        };
-        let result = thread_store.append(
-            self.identity.session_id.as_str(),
-            turn_id.value(),
-            step_id.map(StepId::value),
-            event,
-        );
-        if let Err(error) = result {
+        }
+        let session = self.identity.session_id.as_str().to_owned();
+        let result = self
+            .write_thread_store(move |store| {
+                store.append(&session, turn_id.value(), step_id.map(StepId::value), event)
+            })
+            .await;
+        if result.is_err() {
             tracing::error!(
                 event = "session_persistence_failed",
                 turn_id = turn_id.value(),
                 reason = "session_unavailable"
             );
-            self.persistence_failed = true;
-            return Err(TurnError::ThreadStore(error));
         }
-        Ok(())
+        result
     }
 
-    fn persist_turn_failed(
+    async fn write_thread_store<R: Send + 'static>(
+        &mut self,
+        write: impl FnOnce(&mut JsonlThreadStore) -> Result<R, ThreadStoreError> + Send + 'static,
+    ) -> Result<R, TurnError> {
+        if self.persistence_failed {
+            return Err(TurnError::SessionUnavailableAfterPersistenceFailure);
+        }
+        let mut store = self
+            .thread_store
+            .take()
+            .ok_or(TurnError::ThreadStore(ThreadStoreError::InvalidRecord))?;
+        self.persistence_failed = true;
+        let span = tracing::Span::current();
+        let (store, result) = tokio::task::spawn_blocking(move || {
+            let result = span.in_scope(|| write(&mut store));
+            (store, result)
+        })
+        .await
+        .map_err(|_| TurnError::ThreadStore(ThreadStoreError::Io(std::io::ErrorKind::Other)))?;
+        self.thread_store = Some(store);
+        self.persistence_failed = result.is_err();
+        result.map_err(TurnError::ThreadStore)
+    }
+
+    async fn persist_turn_failed(
         &mut self,
         turn_id: TurnId,
         kind: TurnFailureKind,
@@ -2348,6 +2396,7 @@ where
                 kind: kind.as_persisted_str().to_owned(),
             },
         )
+        .await
     }
 
     fn fail_for_history(
@@ -2486,8 +2535,8 @@ mod tests {
         assert_eq!(restored, vec![catalog_keep, prefix_extra]);
     }
 
-    #[test]
-    fn token_anchor_cannot_survive_rule_epoch_replacement() {
+    #[tokio::test]
+    async fn token_anchor_cannot_survive_rule_epoch_replacement() {
         use crate::world_state::{ProjectRuleVersion, WorldStateSnapshot};
         struct Metered;
         impl crate::Model for Metered {
@@ -2532,6 +2581,7 @@ mod tests {
         );
         agent
             .accept_prepared_world_state(super::TurnId(1), candidate.world_state.take())
+            .await
             .unwrap();
         assert!(
             agent.token_anchor.is_none(),
@@ -3768,6 +3818,55 @@ mod tests {
                 .iter()
                 .any(|entry| matches!(entry, crate::thread_store::ThreadDisplayEntry::Interrupted))
         );
+    }
+
+    #[tokio::test]
+    async fn durable_write_wait_keeps_runtime_responsive_and_writer_exclusive() {
+        let store = failing_thread_store(usize::MAX);
+        let path = store.path().to_owned();
+        let handle = store.read_handle();
+        let before = handle.committed_byte_length();
+        let mut agent = Agent::new(
+            SequenceModel(VecDeque::new()),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "durable-wait").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap();
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let write = agent.write_thread_store(move |store| {
+            entered_tx.send(()).unwrap();
+            // Test-only guard: a regression must fail, not deadlock the suite.
+            release_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            store.append(
+                "durable-wait",
+                1,
+                None,
+                ThreadEvent::TurnStarted {
+                    task_kind: TaskKind::Regular,
+                    sampled_model_context: None,
+                },
+            )
+        });
+        let observe = async {
+            entered_rx.await.unwrap();
+            assert_eq!(handle.committed_byte_length(), before);
+            assert!(matches!(
+                JsonlThreadStore::open(&path),
+                Err(ThreadStoreError::ThreadAlreadyActive)
+            ));
+            release_tx.send(()).unwrap();
+        };
+        let (result, ()) = tokio::join!(write, observe);
+        result.unwrap();
+        assert!(handle.committed_byte_length() > before);
+        assert!(!agent.persistence_failed);
+        drop(agent);
+        assert!(JsonlThreadStore::open(&path).is_ok());
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     fn failing_thread_store(successful_appends: usize) -> JsonlThreadStore {

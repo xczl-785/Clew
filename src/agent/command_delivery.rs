@@ -147,7 +147,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         }
     }
 
-    pub(super) fn record_command_completions(
+    pub(super) async fn record_command_completions(
         &mut self,
         turn_id: TurnId,
     ) -> Result<bool, TurnError> {
@@ -164,7 +164,8 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
             ThreadEvent::CommandCompletions {
                 commands: commands.clone(),
             },
-        )?;
+        )
+        .await?;
         self.history.append_command_completions(commands);
         self.command_deliveries.pending.clear();
         Ok(true)
