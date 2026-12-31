@@ -20,7 +20,7 @@ import {
   registerLocalPageScheme,
 } from "./local-page-preview.ts";
 import { agentOpenAddress } from "./browser-preview-url.ts";
-import type { DesktopAPI, MemoryResult } from "../shared";
+import type { DesktopAPI, MemoryResult, HookSource } from "../shared";
 import { applySkillPolicy } from "./skill-policy";
 import {
   app,
@@ -2192,8 +2192,15 @@ function routes() {
       }
       return query(bin, { op: "projectMemory", repo, request });
     },
-    hooks: (k, change) =>
-      query(bin, { op: "hooks", repo: project(k).path, change }),
+    hooks: async (k, change) => {
+      const reply = (await query(bin, {
+        op: "hooks",
+        repo: project(k).path,
+        change,
+      })) as { sources?: HookSource[] };
+      if (!Array.isArray(reply.sources)) throw Error("invalid_data_reply");
+      return reply.sources;
+    },
 
     policySnapshot: () => query(bin, { op: "policySnapshot" }),
     readPolicyFile: (name) =>

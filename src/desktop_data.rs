@@ -1217,10 +1217,10 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
         Query::Hooks { repo, change } => {
             let repository = binding(&repo)?;
             let manager = clew::hooks::HookManager::new(root.clone(), repository.root());
-            Ok(json!(match change {
+            Ok(json!({"sources": match change {
                 Some(action) => manager.change(action)?,
                 None => manager.sources(),
-            }))
+            }}))
         }
 
         Query::PolicySnapshot => Ok(json!(

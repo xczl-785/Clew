@@ -43,7 +43,13 @@ async fn query(home: &std::path::Path, repo: &std::path::Path, change: Option<Va
         "{}",
         String::from_utf8_lossy(&out.stdout)
     );
-    serde_json::from_slice(&out.stdout).unwrap()
+    let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        reply.is_object(),
+        "desktop-data transport requires an object"
+    );
+    assert_eq!(reply["sources"].as_array().unwrap().len(), 3);
+    reply["sources"].clone()
 }
 async fn start(client: &mut Client, id: &str) {
     assert_eq!(
