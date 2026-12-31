@@ -485,11 +485,13 @@ impl MemoryStore {
         let target = self.repository.join("AGENTS.md");
         plain(&target, false)?;
         let original = read(&target)?;
-        let proposed = format!(
-            "{}\n\n## Project experience: {name}\n\n{}\n",
-            original.as_deref().unwrap_or("").trim_end(),
-            content.trim()
-        );
+        let existing = original.as_deref().unwrap_or("");
+        let section = format!("## Project experience: {name}\n\n{}\n", content.trim());
+        let proposed = if existing.trim().is_empty() {
+            section
+        } else {
+            format!("{}\n\n{section}", existing.trim_end())
+        };
         if proposed.len() > FILE_BYTES {
             return Err("memory_file_too_large");
         }

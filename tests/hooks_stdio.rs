@@ -1,5 +1,4 @@
 //! Production executable + SessionFactory + real Hook processes, loopback model only.
-#![cfg(unix)]
 use clew::app_server_client::{
     Client,
     wire::{Command, Frame, VERSION},
@@ -57,7 +56,7 @@ async fn start(client: &mut Client, id: &str) {
             desktop_user: false,
             skills: vec![],
             input_id: id.into(),
-            text: "finish fixture work; fixture-only-token=hook-environment-canary-917".into()
+            text: "完成中文项目/文件.txt; fixture-only-token=hook-environment-canary-917".into()
         }))
         .await
         .unwrap()["accepted"],
@@ -85,15 +84,15 @@ async fn production_hooks_stop_corrections_idle_async_notice_and_live_hash_manag
     let repo = dir.path().join("repo");
     fs::create_dir_all(home.join(".clew")).unwrap();
     fs::create_dir_all(repo.join(".clew")).unwrap();
-    fs::write(home.join(".clew/hooks.json"),json!({"hooks":{"Stop":[{"hooks":[{"command":"n=$(cat rounds 2>/dev/null || echo 0); n=$((n+1)); echo $n > rounds; if [ $n -lt 3 ]; then echo native-fix-again >&2; exit 2; fi"},{"command":"sleep 0.3; echo late-native-failure >&2; exit 7","async":true}]}]}}).to_string()).unwrap();
+    fs::write(home.join(".clew/hooks.json"),json!({"hooks":{"Stop":[{"hooks":[{"command":shell(r#"n=$(cat rounds 2>/dev/null || echo 0); n=$((n+1)); echo $n > rounds; if [ $n -lt 3 ]; then echo native-fix-again >&2; exit 2; fi"#, r#"$n=0; if(Test-Path rounds){$n=[int](Get-Content -Raw rounds)}; $n++; [IO.File]::WriteAllText('rounds',[string]$n,(New-Object Text.UTF8Encoding($false))); if($n -lt 3){[Console]::Error.WriteLine('native-fix-again'); exit 2}"#)},{"command":shell(r#"sleep 0.3; echo late-native-failure >&2; exit 7"#, r#"Start-Sleep -Milliseconds 300; [Console]::Error.WriteLine('late-native-failure'); exit 7"#),"async":true}]}]}}).to_string()).unwrap();
     // A trusted notification/test Hook may need its own inherited environment.
     // The canary is synthetic, never a real credential.
     let global_path = home.join(".clew/hooks.json");
     let mut global: Value = serde_json::from_slice(&fs::read(&global_path).unwrap()).unwrap();
-    global["hooks"]["UserPromptSubmit"] = json!([{"hooks":[{"command":"cat > hook-stdin.json; printf '%s' \"$CLEW_HOOK_TEST_TOKEN\" > env-canary; printf '{\"additionalContext\":\"environment observed: %s\"}' \"$CLEW_HOOK_TEST_TOKEN\""}]}]);
+    global["hooks"]["UserPromptSubmit"] = json!([{"hooks":[{"command":shell(r#"cat > hook-stdin.json; printf '%s' "$CLEW_HOOK_TEST_TOKEN" > env-canary; printf '{"additionalContext":"environment observed: %s"}' "$CLEW_HOOK_TEST_TOKEN""#, r#"[IO.File]::WriteAllText('hook-stdin.json',[Console]::In.ReadToEnd(),(New-Object Text.UTF8Encoding($false))); [IO.File]::WriteAllText('env-canary',$env:CLEW_HOOK_TEST_TOKEN,(New-Object Text.UTF8Encoding($false))); [Console]::Out.Write((@{additionalContext="environment observed: $env:CLEW_HOOK_TEST_TOKEN"}|ConvertTo-Json -Compress))"#)}]}]);
     fs::write(global_path, global.to_string()).unwrap();
     let project_path = repo.join(".clew/hooks.json");
-    fs::write(&project_path,json!({"hooks":{"UserPromptSubmit":[{"hooks":[{"command":"echo project-fired >> project-marker"}]}]}}).to_string()).unwrap();
+    fs::write(&project_path,json!({"hooks":{"UserPromptSubmit":[{"hooks":[{"command":shell(r#"echo project-fired >> project-marker"#, r#"[IO.File]::AppendAllText('project-marker', "project-fired`n", (New-Object Text.UTF8Encoding($false)))"#)}]}]}}).to_string()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let config = dir.path().join("config.json");
@@ -161,6 +160,7 @@ async fn production_hooks_stop_corrections_idle_async_notice_and_live_hash_manag
     );
     let stdin = fs::read_to_string(repo.join("hook-stdin.json")).unwrap();
     assert!(!stdin.contains("hook-environment-canary-917"));
+    assert!(stdin.contains("完成中文项目/文件.txt"));
     assert!(stdin.contains("[redacted]"));
     assert_eq!(fs::read_to_string(repo.join("rounds")).unwrap().trim(), "3");
     bounded(async {
@@ -257,4 +257,9 @@ async fn production_hooks_stop_corrections_idle_async_notice_and_live_hash_manag
     assert!(bodies[1].contains("native-fix-again"));
     assert!(bodies[2].contains("native-fix-again"));
     bounded(client.request(Command::Close)).await.unwrap();
+}
+
+// Exercise the platform's real Hook shell, not a mock command runner.
+fn shell(unix: &'static str, windows: &'static str) -> &'static str {
+    if cfg!(windows) { windows } else { unix }
 }

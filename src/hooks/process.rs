@@ -23,41 +23,51 @@ struct ProcessTree {
     _job: std::os::windows::io::OwnedHandle,
 }
 impl ProcessTree {
-    fn attach(child: &tokio::process::Child) -> std::io::Result<Self> {
+    fn attach(child: &mut tokio::process::Child) -> std::io::Result<Option<Self>> {
         #[cfg(unix)]
         {
-            Ok(Self {
+            Ok(Some(Self {
                 pid: child.id().expect("newly spawned child"),
-            })
+            }))
         }
         #[cfg(windows)]
         {
-            use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-            use windows_sys::Win32::System::JobObjects::*;
-            let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-            if raw.is_null() {
-                return Err(std::io::Error::last_os_error());
+            let attached = (|| -> std::io::Result<Self> {
+                use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+                use windows_sys::Win32::System::JobObjects::*;
+                let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+                if raw.is_null() {
+                    return Err(std::io::Error::last_os_error());
+                }
+                // SAFETY: newly created, non-inheritable owned Win32 handle.
+                let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+                let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION =
+                    unsafe { std::mem::zeroed() };
+                limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                let process = child
+                    .raw_handle()
+                    .ok_or_else(|| std::io::Error::other("Hook process already exited"))?;
+                if unsafe {
+                    SetInformationJobObject(
+                        job.as_raw_handle(),
+                        JobObjectExtendedLimitInformation,
+                        std::ptr::from_ref(&limits).cast(),
+                        std::mem::size_of_val(&limits) as u32,
+                    )
+                } == 0
+                    || unsafe { AssignProcessToJobObject(job.as_raw_handle(), process) } == 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(Self { _job: job })
+            })();
+            match attached {
+                Ok(tree) => Ok(Some(tree)),
+                // A short Hook may finish before Job assignment. try_wait caches
+                // its status; keep the pipes and normal result decoding intact.
+                Err(_) if child.try_wait()?.is_some() => Ok(None),
+                Err(error) => Err(error),
             }
-            // SAFETY: newly created, non-inheritable owned Win32 handle.
-            let job = unsafe { OwnedHandle::from_raw_handle(raw) };
-            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            let process = child
-                .raw_handle()
-                .ok_or_else(|| std::io::Error::other("Hook process already exited"))?;
-            if unsafe {
-                SetInformationJobObject(
-                    job.as_raw_handle(),
-                    JobObjectExtendedLimitInformation,
-                    std::ptr::from_ref(&limits).cast(),
-                    std::mem::size_of_val(&limits) as u32,
-                )
-            } == 0
-                || unsafe { AssignProcessToJobObject(job.as_raw_handle(), process) } == 0
-            {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(Self { _job: job })
         }
     }
 }
@@ -70,6 +80,17 @@ impl Drop for ProcessTree {
         // Windows OwnedHandle closes KILL_ON_JOB_CLOSE after this method.
     }
 }
+#[cfg(windows)]
+fn powershell_command(command: &str) -> String {
+    // PowerShell 5.1 otherwise uses the active OEM codepage (e.g. CP936).
+    // Set both console streams and native-pipeline encoding without a BOM.
+    format!(
+        "[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false); \
+         [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); \
+         $OutputEncoding = [Console]::OutputEncoding; {command}"
+    )
+}
+
 pub(super) async fn run(
     command: &config::HookCommand,
     workspace: &std::path::Path,
@@ -79,13 +100,8 @@ pub(super) async fn run(
     #[cfg(windows)]
     let mut child = {
         let mut c = tokio::process::Command::new("powershell.exe");
-        c.args([
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            &command.command,
-        ]);
+        c.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"])
+            .arg(powershell_command(&command.command));
         c
     };
     #[cfg(not(windows))]
@@ -109,7 +125,7 @@ pub(super) async fn run(
         Ok(child) => child,
         Err(e) => return HookOutcome::diagnostic(format!("Hook could not start: {e}")),
     };
-    let tree = match ProcessTree::attach(&child) {
+    let tree = match ProcessTree::attach(&mut child) {
         Ok(tree) => tree,
         Err(error) => {
             let _ = child.kill().await;
@@ -176,4 +192,33 @@ pub(super) async fn run(
             .push(format!("Hook exited {code:?}: {stderr}")),
     }
     outcome
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn exited_before_job_assignment_keeps_json_and_exit_two() {
+        let mut child = tokio::process::Command::new("powershell.exe")
+            .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"])
+            .arg(powershell_command(
+                r#"[Console]::Out.Write('{"decision":"deny","reason":"中文快速阻断"}'); [Console]::Error.Write('中文反馈'); exit 2"#,
+            ))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        // Force the race deterministically rather than depending on scheduling.
+        assert_eq!(child.wait().await.unwrap().code(), Some(2));
+        assert!(ProcessTree::attach(&mut child).unwrap().is_none());
+        let output = child.wait_with_output().await.unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(String::from_utf8(output.stderr).unwrap(), "中文反馈");
+        let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let outcome = HookOutcome::from_json(&value);
+        assert_eq!(outcome.decision, HookDecision::Deny);
+        assert_eq!(outcome.message(), "中文快速阻断");
+    }
 }

@@ -243,7 +243,8 @@ impl PolicyStore {
             .write_all(&body)
             .and_then(|_| temporary.as_file().sync_all())
             .map_err(|e| e.to_string())?;
-        crate::state_files::replace(temporary.path(), &target).map_err(|e| e.to_string())?;
+        let temporary = temporary.into_temp_path();
+        crate::state_files::replace(&temporary, &target).map_err(|e| e.to_string())?;
         Ok(())
     }
     pub fn save_prefix(&self, prefix: &[String]) -> Result<(), String> {
@@ -834,25 +835,28 @@ mod tests {
     }
     #[test]
     fn host_identity_and_overlap() {
-        let (_root, store) = fixture(
-            "host_executable(name='git',paths=['/usr/bin/git'])\nprefix_rule(pattern=['git','status'])\nprefix_rule(pattern=['git'],decision='prompt')",
-        );
+        let (trusted, other) = if cfg!(windows) {
+            ("C:/Program Files/Git/bin/git.exe", "C:/Temp/git.exe")
+        } else {
+            ("/usr/bin/git", "/tmp/git")
+        };
+        let (_root, store) = fixture(&format!(
+            "host_executable(name='git',paths=['{trusted}'])\nprefix_rule(pattern=['git','status'])\nprefix_rule(pattern=['git'],decision='prompt')",
+        ));
         let s = store.snapshot();
         assert!(s.diagnostics.is_empty(), "{:?}", s.diagnostics);
         assert_eq!(
-            s.evaluate(
-                &["/usr/bin/git".into(), "status".into()],
-                Decision::Forbidden
-            )
-            .decision,
+            s.evaluate(&[trusted.into(), "status".into()], Decision::Forbidden)
+                .decision,
             Decision::Prompt
         );
         assert_eq!(
-            s.evaluate(&["/tmp/git".into(), "status".into()], Decision::Forbidden)
+            s.evaluate(&[other.into(), "status".into()], Decision::Forbidden)
                 .decision,
             Decision::Forbidden
         );
     }
+
     #[test]
     fn shell_wrappers_and_dynamic_commands_keep_stricter_decisions() {
         let (_root, store) = fixture(

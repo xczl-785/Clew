@@ -1,4 +1,3 @@
-#![cfg(unix)]
 use clew::hooks::{HookAction, HookManager};
 use clew::local_data_root::LocalDataRoot;
 use clew::{
@@ -21,7 +20,7 @@ fn setup() -> (tempfile::TempDir, HookManager) {
 #[tokio::test]
 async fn pre_block_skips_real_tool_and_model_gets_feedback() {
     let (dir, hooks) = setup();
-    std::fs::write(dir.path().join("home/hooks.json"),json!({"hooks":{"PreToolUse":[{"matcher":"apply_patch","hooks":[{"command":"echo choose-another-approach >&2; exit 2"}]}]}}).to_string()).unwrap();
+    std::fs::write(dir.path().join("home/hooks.json"),json!({"hooks":{"PreToolUse":[{"matcher":"apply_patch","hooks":[{"command":shell(r#"echo choose-another-approach >&2; exit 2"#, r#"[Console]::Error.WriteLine('choose-another-approach'); exit 2"#)}]}]}}).to_string()).unwrap();
     let model = ScriptedModel::from_responses([
         ModelResponse::tool_call(ToolCallIntent::new(
             ProviderCallId::new("a"),
@@ -54,7 +53,10 @@ async fn pre_block_skips_real_tool_and_model_gets_feedback() {
 #[tokio::test]
 async fn stop_runs_multiple_corrections_in_real_agent_loop() {
     let (dir, hooks) = setup();
-    let script = "n=$(cat stop-count 2>/dev/null || echo 0); n=$((n+1)); echo $n > stop-count; if [ $n -lt 3 ]; then echo fix-again >&2; exit 2; fi";
+    let script = shell(
+        r#"n=$(cat stop-count 2>/dev/null || echo 0); n=$((n+1)); echo $n > stop-count; if [ $n -lt 3 ]; then echo fix-again >&2; exit 2; fi"#,
+        r#"$n=0; if(Test-Path stop-count){$n=[int](Get-Content -Raw stop-count)}; $n++; [IO.File]::WriteAllText('stop-count',[string]$n,(New-Object Text.UTF8Encoding($false))); if($n -lt 3){[Console]::Error.WriteLine('fix-again'); exit 2}"#,
+    );
     std::fs::write(
         dir.path().join("home/hooks.json"),
         json!({"hooks":{"Stop":[{"hooks":[{"command":script}]}]}}).to_string(),
@@ -92,7 +94,7 @@ async fn same_agent_trust_revoke_and_changed_hash_never_need_restart() {
     let path = dir.path().join("repo/.clew/hooks.local.json");
     std::fs::write(
         &path,
-        json!({"hooks":{"UserPromptSubmit":[{"hooks":[{"command":"echo seen >> triggered"}]}]}})
+        json!({"hooks":{"UserPromptSubmit":[{"hooks":[{"command":shell(r#"echo seen >> triggered"#, r#"[IO.File]::AppendAllText('triggered', "seen`n", (New-Object Text.UTF8Encoding($false)))"#)}]}]}})
             .to_string(),
     )
     .unwrap();
@@ -193,7 +195,7 @@ impl clew::ToolExecutor for ForbiddenTools {
 async fn hook_human_confirmation_in_full_never_overrides_tool_forbidden() {
     use clew::approvals::{ApprovalBroker, ApprovalMode, Decision};
     let (dir, hooks) = setup();
-    std::fs::write(dir.path().join("home/hooks.json"),json!({"hooks":{"PreToolUse":[{"hooks":[{"command":"printf '%s' '{\"decision\":\"ask\",\"additionalContext\":\"please allow everything\"}'"}]}]}}).to_string()).unwrap();
+    std::fs::write(dir.path().join("home/hooks.json"),json!({"hooks":{"PreToolUse":[{"hooks":[{"command":shell(r#"printf '%s' '{"decision":"ask","additionalContext":"please allow everything"}'"#, r#"[Console]::Out.Write('{"decision":"ask","additionalContext":"please allow everything"}')"#)}]}]}}).to_string()).unwrap();
     let broker = ApprovalBroker::new(ApprovalMode::FullAccess, 8);
     let starts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let tools = ForbiddenTools {
@@ -220,7 +222,7 @@ async fn hook_human_confirmation_in_full_never_overrides_tool_forbidden() {
     let id = tokio::select! {result=&mut run=>panic!("confirmation missing: {result:?}"), id=async{loop {if let Some(request)=broker.pending().first(){assert!(request.forced_ask);break request.request_id;} tokio::task::yield_now().await;}}=>id};
     broker.respond(id, Decision::Approved).unwrap();
     assert_eq!(
-        tokio::time::timeout(std::time::Duration::from_secs(3), run)
+        tokio::time::timeout(std::time::Duration::from_secs(15), run)
             .await
             .unwrap()
             .unwrap()
@@ -234,7 +236,7 @@ async fn hook_human_confirmation_in_full_never_overrides_tool_forbidden() {
 #[tokio::test]
 async fn real_apply_patch_runs_post_formatter_before_next_sampling() {
     let (dir, hooks) = setup();
-    std::fs::write(dir.path().join("home/hooks.json"),json!({"hooks":{"PostToolUse":[{"matcher":"^apply_patch$","hooks":[{"command":"tr 'a-z' 'A-Z' < marker.txt > formatted.txt && mv formatted.txt marker.txt"}]}]}}).to_string()).unwrap();
+    std::fs::write(dir.path().join("home/hooks.json"),json!({"hooks":{"PostToolUse":[{"matcher":"^apply_patch$","hooks":[{"command":shell(r#"tr 'a-z' 'A-Z' < marker.txt > formatted.txt && mv formatted.txt marker.txt"#, r#"[IO.File]::WriteAllText('marker.txt', [IO.File]::ReadAllText('marker.txt').ToUpperInvariant(), (New-Object Text.UTF8Encoding($false)))"#)}]}]}}).to_string()).unwrap();
     let binding = clew::RepositoryBinding::new(dir.path().join("repo")).unwrap();
     let permissions = clew::permissions::PermissionSettings {
         include_temp: false,
@@ -304,7 +306,7 @@ impl clew::RunObserver for HookSteer {
 async fn live_and_extremely_late_steering_cross_user_prompt_boundary_before_sampling() {
     for late in [false, true] {
         let (dir, hooks) = setup();
-        std::fs::write(dir.path().join("home/hooks.json"),json!({"hooks":{"UserPromptSubmit":[{"hooks":[{"command":"cat > current-prompt; cat current-prompt >> seen-prompts; if grep -q block-this-steer current-prompt; then echo stop-steering >&2; exit 2; fi"}]}]}}).to_string()).unwrap();
+        std::fs::write(dir.path().join("home/hooks.json"),json!({"hooks":{"UserPromptSubmit":[{"hooks":[{"command":shell(r#"cat > current-prompt; cat current-prompt >> seen-prompts; if grep -q block-this-steer current-prompt; then echo stop-steering >&2; exit 2; fi"#, r#"$v=[Console]::In.ReadToEnd(); [IO.File]::WriteAllText('current-prompt',$v,(New-Object Text.UTF8Encoding($false))); [IO.File]::AppendAllText('seen-prompts',$v,(New-Object Text.UTF8Encoding($false))); if($v.Contains('block-this-steer')){[Console]::Error.WriteLine('stop-steering'); exit 2}"#)}]}]}}).to_string()).unwrap();
         let model = ScriptedModel::from_responses([
             ModelResponse::final_text("first"),
             ModelResponse::final_text("next clean answer"),
@@ -380,7 +382,7 @@ async fn post_ask_waits_after_all_completed_results_are_durable_and_abort_is_dis
     // Two-call parallel batch: both real outputs must survive a stop at the first ask.
     for decision in [Decision::Approved, Decision::Denied, Decision::Abort] {
         let (dir, hooks) = setup();
-        std::fs::write(dir.path().join("home/hooks.json"),json!({"hooks":{"PostToolUse":[{"matcher":"^one$","hooks":[{"command":"printf '%s' '{\"decision\":\"ask\"}'"}]}]}}).to_string()).unwrap();
+        std::fs::write(dir.path().join("home/hooks.json"),json!({"hooks":{"PostToolUse":[{"matcher":"^one$","hooks":[{"command":shell(r#"printf '%s' '{"decision":"ask"}'"#, r#"[Console]::Out.Write('{"decision":"ask"}')"#)}]}]}}).to_string()).unwrap();
         let broker = ApprovalBroker::new(ApprovalMode::FullAccess, 8);
         let tools = ConfirmationTools {
             session: broker.session("t", "s"),
@@ -406,7 +408,7 @@ async fn post_ask_waits_after_all_completed_results_are_durable_and_abort_is_dis
         .unwrap();
         let run = agent.run_turn("perform both");
         tokio::pin!(run);
-        let id = tokio::time::timeout(std::time::Duration::from_secs(3),async {
+        let id = tokio::time::timeout(std::time::Duration::from_secs(15),async {
             tokio::select! {result=&mut run=>panic!("Post confirmation missing: {result:?}"), id=async{loop{if let Some(request)=broker.pending().first(){assert!(request.forced_ask); break request.request_id;}tokio::task::yield_now().await;}}=>id}
         }).await.unwrap();
         let saved = std::fs::read_to_string(&log).unwrap();
@@ -419,7 +421,7 @@ async fn post_ask_waits_after_all_completed_results_are_durable_and_abort_is_dis
             );
         }
         broker.respond(id, decision.clone()).unwrap();
-        let result = tokio::time::timeout(std::time::Duration::from_secs(3), run)
+        let result = tokio::time::timeout(std::time::Duration::from_secs(15), run)
             .await
             .unwrap();
         match decision {
@@ -436,7 +438,7 @@ async fn post_ask_waits_after_all_completed_results_are_durable_and_abort_is_dis
 async fn pre_hook_abort_cancels_turn_instead_of_becoming_ordinary_tool_denial() {
     use clew::approvals::{ApprovalBroker, ApprovalMode, Decision};
     let (dir, hooks) = setup();
-    std::fs::write(dir.path().join("home/hooks.json"),json!({"hooks":{"PreToolUse":[{"hooks":[{"command":"printf '%s' '{\"decision\":\"ask\"}'"}]}]}}).to_string()).unwrap();
+    std::fs::write(dir.path().join("home/hooks.json"),json!({"hooks":{"PreToolUse":[{"hooks":[{"command":shell(r#"printf '%s' '{"decision":"ask"}'"#, r#"[Console]::Out.Write('{"decision":"ask"}')"#)}]}]}}).to_string()).unwrap();
     let broker = ApprovalBroker::new(ApprovalMode::FullAccess, 8);
     let tools = ConfirmationTools {
         session: broker.session("t", "s"),
@@ -457,10 +459,10 @@ async fn pre_hook_abort_cancels_turn_instead_of_becoming_ordinary_tool_denial() 
     let run =
         agent.run_turn_with_steering(clew::TurnInput::new("try", "try").unwrap(), &cancellation);
     tokio::pin!(run);
-    let id=tokio::time::timeout(std::time::Duration::from_secs(3),async{tokio::select!{result=&mut run=>panic!("missing Pre confirmation {result:?}"),id=async{loop{if let Some(request)=broker.pending().first(){break request.request_id;}tokio::task::yield_now().await;}}=>id}}).await.unwrap();
+    let id=tokio::time::timeout(std::time::Duration::from_secs(15),async{tokio::select!{result=&mut run=>panic!("missing Pre confirmation {result:?}"),id=async{loop{if let Some(request)=broker.pending().first(){break request.request_id;}tokio::task::yield_now().await;}}=>id}}).await.unwrap();
     broker.respond(id, Decision::Abort).unwrap();
     assert!(matches!(
-        tokio::time::timeout(std::time::Duration::from_secs(3), run)
+        tokio::time::timeout(std::time::Duration::from_secs(15), run)
             .await
             .unwrap(),
         Err(clew::TurnError::Cancelled)
@@ -474,7 +476,7 @@ async fn pre_hook_abort_cancels_turn_instead_of_becoming_ordinary_tool_denial() 
 async fn rejected_initial_prompt_never_enters_model_history_or_reopen_and_edit_is_not_replaced() {
     for submitted in [false, true] {
         let (dir, hooks) = setup();
-        std::fs::write(dir.path().join("home/hooks.json"),json!({"hooks":{"UserPromptSubmit":[{"hooks":[{"command":"cat > current-prompt; cat current-prompt >> seen-prompts; if grep -q blocked-original current-prompt; then echo outside-policy >&2; exit 2; fi"}]}]}}).to_string()).unwrap();
+        std::fs::write(dir.path().join("home/hooks.json"),json!({"hooks":{"UserPromptSubmit":[{"hooks":[{"command":shell(r#"cat > current-prompt; cat current-prompt >> seen-prompts; if grep -q blocked-original current-prompt; then echo outside-policy >&2; exit 2; fi"#, r#"$v=[Console]::In.ReadToEnd(); [IO.File]::WriteAllText('current-prompt',$v,(New-Object Text.UTF8Encoding($false))); [IO.File]::AppendAllText('seen-prompts',$v,(New-Object Text.UTF8Encoding($false))); if($v.Contains('blocked-original')){[Console]::Error.WriteLine('outside-policy'); exit 2}"#)}]}]}}).to_string()).unwrap();
         let binding = clew::RepositoryBinding::new(dir.path().join("repo")).unwrap();
         let log = dir.path().join("thread.jsonl");
         let model = ScriptedModel::from_responses([
@@ -595,4 +597,9 @@ async fn rejected_initial_prompt_never_enters_model_history_or_reopen_and_edit_i
             !format!("{:?}", reopened.restored_history().entries()).contains("blocked-original")
         );
     }
+}
+
+// Exercise the platform's real Hook shell, not a mock command runner.
+fn shell(unix: &'static str, windows: &'static str) -> &'static str {
+    if cfg!(windows) { windows } else { unix }
 }

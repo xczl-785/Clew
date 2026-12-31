@@ -18,7 +18,7 @@ Clew 支持本机确定性 `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`
 }
 ```
 
-`matcher` 是工具名正则，空串匹配全部；Prompt/Stop 的匹配文本为空。命令在绑定项目目录执行，Unix 使用 `/bin/sh -c`，Windows 使用非交互 PowerShell。默认 timeout 600 秒，按命令覆盖。`.clew/hooks.local.json` 是本机配置约定；请在仓库 `.gitignore` 或本机 `.git/info/exclude` 排除它，Clew 不擅自改仓库忽略文件。
+`matcher` 是工具名正则，空串匹配全部；Prompt/Stop 的匹配文本为空。命令在绑定项目目录执行，Unix 使用 `/bin/sh -c`，Windows 使用非交互 Windows PowerShell（`powershell.exe`），启动时将控制台输入、输出和原生命令管道编码统一为无 BOM UTF-8；JSON 输入、输出及错误反馈可保留中文。默认 timeout 600 秒，按命令覆盖。`.clew/hooks.local.json` 是本机配置约定；请在仓库 `.gitignore` 或本机 `.git/info/exclude` 排除它，Clew 不擅自改仓库忽略文件。
 
 ## stdin / stdout / 退出码
 
@@ -30,13 +30,13 @@ Pre 阻断成为该 Call 的 `not_started` 失败输出，模型可选其他方�
 
 ## 异步与边界
 
-`async:true` 不阻塞主回合，结果不能回头否决已发生动作。默认每会话最多同时 8 个，可用 `asyncLimit` 调整（最低 1）；满额跳过本次触发并提示。Stop 重试上限与 async 容量按全局→项目→本机的有效可信、启用来源中最后一个显式值决定；省略字段不会覆盖上层设置。取消停止所属轮的后台任务，关闭会话停止该会话任务；Unix 回收进程组，Windows 绑定 KILL_ON_JOB_CLOSE Job Object。主动脱离进程组的脚本不在 Unix 回收保证内；Windows Job 在启动后立即绑定，启动至绑定的竞态窗口及原生环境仍需 Windows 验证。
+`async:true` 不阻塞主回合，结果不能回头否决已发生动作。默认每会话最多同时 8 个，可用 `asyncLimit` 调整（最低 1）；满额跳过本次触发并提示。Stop 重试上限与 async 容量按全局→项目→本机的有效可信、启用来源中最后一个显式值决定；省略字段不会覆盖上层设置。取消停止所属轮的后台任务，关闭会话停止该会话任务；Unix 回收进程组，Windows 绑定 KILL_ON_JOB_CLOSE Job Object。主动脱离进程组的脚本不在 Unix 回收保证内；Windows Job 在启动后立即绑定；若绑定前进程已经退出，仍读取并处理其退出码和 stdout/stderr，不把合法阻断或 JSON 决策当作生命周期接管失败。启动至绑定间抢先脱离的子进程不在保证范围，原生回收实测结果见 [当前状态](../STATUS.md)。
 
 配置文件最多 1 MiB，stdin 总摘要预算 64 KiB，stdout/stderr 各保留 16 KiB但持续排空；模型只保留本轮最近 16 条事件反馈，每条最多 16 KiB。项目哈希覆盖配置内容而非引用脚本及其依赖，与本机用户信任脚本的权限模型一致。无配置不创建状态文件；坏配置/坏 matcher 隔离，不阻断其他有效来源或正常会话。
 
 参考：[Claude Code Hooks](https://code.claude.com/docs/en/hooks)、[Codex Hooks](https://learn.chatgpt.com/docs/hooks)。本实现限定上述四类确定性本机命令事件，不包含 HTTP/Prompt/模型型 Hook 或额外生命周期事件。
 
-验证：`cargo test --locked -p clew --lib hooks::tests` 与 `cargo test --locked -p clew --test lifecycle_hooks`。隔离本机子进程与脚本模型不代表真实供应商、Windows 原生或用户主观体验。
+验证（Windows / Unix 共用）：`cargo test --locked -p clew --lib hooks -- --test-threads=1`、`cargo test --locked -p clew --test lifecycle_hooks --test hooks_stdio -- --test-threads=1`。Windows 直接执行系统 `powershell.exe`，无需安装 bash 或替代 shell；包含中文 stdin/stdout JSON、中文 stderr 与 exit 2、超时/取消/会话销毁的子进程树回收，以及绑定前已退出的确定性竞态回归。后者只在 Windows 编译运行。隔离本机子进程与脚本模型不代表真实供应商或用户主观体验；交叉编译不代表 Windows 实测。
 
 ## 用户管理
 

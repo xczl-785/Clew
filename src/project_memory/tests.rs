@@ -140,7 +140,7 @@ fn large_index_keeps_topics_and_useful_budget() {
 }
 #[test]
 fn traversal_and_symlinks_rejected() {
-    let (tmp, store) = fixture();
+    let (_tmp, store) = fixture();
     assert!(
         store
             .execute(
@@ -155,7 +155,7 @@ fn traversal_and_symlinks_rejected() {
     save(&store, "ok.md", "hello");
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink(tmp.path().join("outside"), store.directory.join("bad.md"))
+        std::os::unix::fs::symlink(_tmp.path().join("outside"), store.directory.join("bad.md"))
             .unwrap();
         assert!(
             store
@@ -190,6 +190,10 @@ fn promotion_requires_preview_revision_and_never_agent() {
     assert_eq!(
         fs::read_to_string(store.repository.join("AGENTS.md")).unwrap(),
         "Handwritten rules\n"
+    );
+    assert_eq!(
+        preview["content"],
+        "Handwritten rules\n\n## Project experience: lesson.md\n\nRun tests serially\n"
     );
     let req = MemoryRequest::ConfirmPromote {
         name: "lesson.md".into(),
@@ -479,4 +483,41 @@ fn index_failure_after_update_and_delete_reports_actual_topic_state() {
     assert_eq!(result["deleted"], "topic.md");
     assert_eq!(result["indexWarning"], "memory_invalid_utf8");
     assert!(!store.directory.join("topic.md").exists());
+}
+
+#[test]
+fn promotion_to_new_or_blank_agents_starts_with_heading() {
+    for original in [None, Some(""), Some(" \r\n\t ")] {
+        let (_tmp, store) = fixture();
+        save(&store, "lesson.md", "Useful experience");
+        let target = store.repository.join("AGENTS.md");
+        if let Some(original) = original {
+            fs::write(&target, original).unwrap();
+        }
+        let preview = store
+            .execute(
+                MemoryRequest::PreviewPromote {
+                    name: "lesson.md".into(),
+                },
+                false,
+            )
+            .unwrap();
+        assert_eq!(
+            preview["content"],
+            "## Project experience: lesson.md\n\nUseful experience\n"
+        );
+        store
+            .execute(
+                MemoryRequest::ConfirmPromote {
+                    name: "lesson.md".into(),
+                    version: preview["version"].as_str().unwrap().into(),
+                },
+                false,
+            )
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(target).unwrap(),
+            preview["content"].as_str().unwrap()
+        );
+    }
 }
