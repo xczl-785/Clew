@@ -10,3 +10,5 @@ memory-disabled = 自動記憶關閉
 memory-boundary = 只儲存專案經驗，不授予權限；請勿儲存 API key / token / 憑據。
 memory-cleanup = 索引超出200行/25KiB，請精簡索引；主題檔案完整保留。
 memory-help = 編輯文字可刪改單條記憶；關閉自動記憶不刪除檔案
+memory-saved-index-warning = 主題已儲存，但索引未更新，請整理 MEMORY.md。
+memory-deleted-index-warning = 主題已刪除，但索引未更新，請整理 MEMORY.md。

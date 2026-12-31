@@ -14,7 +14,7 @@ const output = path.join(temporary, "app.js");
 await build({
   stdin: {
     contents: `import React from 'react';import{createRoot}from'react-dom/client';import{MemorySettings}from'./src/renderer/MemorySettings';import{applyLanguage}from'./src/renderer/i18n';import './src/renderer/styles/index.css';
-const root=createRoot(document.getElementById('root'));const files={A:'A private note',B:'B private note'};let release;window.writes=[];window.clew={projectMemory:async(id,r)=>{if(id==='A'&&r.op==='list'&&!window.released)await new Promise(resolve=>release=resolve);if(r.op==='list')return{enabled:true,directory:'/isolated/'+id,files:[{name:'MEMORY.md',version:'1',bytes:files[id].length}],notices:[]};if(r.op==='read')return{content:files[id],version:'1',nextOffset:null};if(r.op==='write'){window.writes.push({id,...r});files[id]=r.content;return{saved:true}}if(r.op==='preview_promote')return{target:id+'/AGENTS.md',content:'Existing rule\\n'+files[id],version:'preview'};if(r.op==='confirm_promote'){window.writes.push({id,...r});return{saved:true}}if(r.op==='set_enabled')return{enabled:r.enabled,files:[{name:'MEMORY.md',version:'1',bytes:1}],notices:[]};if(r.op==='search')return{matches:[{name:'MEMORY.md',line:1,text:files[id]}]};return{};}};window.show=(id,locale='en')=>{applyLanguage({preference:locale,locale,version:'1',writable:true,source:'test'});root.render(<MemorySettings key={id} project={{id,path:'/isolated/'+id,name:id}}/>)};window.releaseA=()=>{window.released=true;release?.()};window.show('A');`,
+const root=createRoot(document.getElementById('root'));const files={A:'A private note',B:'B private note',C:'C private note'};let release;window.writes=[];window.clew={projectMemory:async(id,r)=>{if(id==='A'&&r.op==='list'&&!window.released)await new Promise(resolve=>release=resolve);if(r.op==='list')return{enabled:true,directory:'/isolated/'+id,files:[{name:'MEMORY.md',version:'1',bytes:files[id].length}],notices:[]};if(r.op==='read')return{content:files[id],version:'1',exists:true,nextOffset:null};if(r.op==='write'){window.writes.push({id,...r});files[id]=r.content;return{saved:true,version:'1',indexWarning:window.indexWarning?'memory_invalid_utf8':null}}if(r.op==='delete'){window.writes.push({id,...r});return{deleted:r.name,indexWarning:'memory_invalid_utf8'}}if(r.op==='preview_promote')return{target:id+'/AGENTS.md',content:'Existing rule\\n'+files[id],version:'preview'};if(r.op==='confirm_promote'){window.writes.push({id,...r});return{saved:true}}if(r.op==='set_enabled')return{enabled:r.enabled,files:[{name:'MEMORY.md',version:'1',bytes:1}],notices:[]};if(r.op==='search')return{matches:[{name:'MEMORY.md',line:1,text:files[id]}]};return{};}};window.show=(id,locale='en')=>{applyLanguage({preference:locale,locale,version:'1',writable:true,source:'test'});root.render(<MemorySettings key={id} project={{id,path:'/isolated/'+id,name:id}}/>)};window.releaseA=()=>{window.released=true;release?.()};window.show('A');`,
     resolveDir: desktop,
     loader: "tsx",
   },
@@ -84,6 +84,18 @@ try {
   assert.equal(await page.evaluate(() => window.writes.length), 1);
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   assert.equal(await page.evaluate(() => window.writes.length), 1);
+  await page.evaluate(() => (window.indexWarning = true));
+  await page.getByLabel("Edit project memory").fill("B corrected note");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page
+    .getByText("Topic saved, but the index was not updated. Repair MEMORY.md.")
+    .waitFor();
+  await page.getByRole("button", { name: "Delete file", exact: true }).click();
+  await page
+    .getByText(
+      "Topic deleted, but the index was not updated. Repair MEMORY.md.",
+    )
+    .waitFor();
   await page.getByRole("button", { name: "Disable auto memory" }).click();
   await page.getByRole("button", { name: "Enable auto memory" }).waitFor();
   await page.evaluate(() => window.show("C", "zh-Hant"));
@@ -105,6 +117,7 @@ try {
             "B-only save",
             "promotion preview/cancel no write",
             "toggle",
+            "partial index save/delete feedback",
             "en/zh-Hant/zh-Hans production component",
           ],
           errors,
@@ -116,7 +129,7 @@ try {
   }
   assert.deepEqual(errors, []);
   console.log(
-    "PASS project memory UI: isolation, save, preview/cancel, toggle, three locales; 0 pageerror",
+    "PASS project memory UI: isolation, save, preview/cancel, toggle, three locales, partial index feedback; 0 pageerror",
   );
 } finally {
   await browser.close();

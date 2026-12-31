@@ -58,5 +58,15 @@
     "args": {},
     "context": "Project working memory management",
     "max_columns": null
+  },
+  "memory-saved-index-warning": {
+    "args": {},
+    "context": "Project working memory topic operation succeeded, index update failed",
+    "max_columns": null
+  },
+  "memory-deleted-index-warning": {
+    "args": {},
+    "context": "Project working memory topic operation succeeded, index update failed",
+    "max_columns": null
   }
 }

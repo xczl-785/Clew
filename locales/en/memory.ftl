@@ -10,3 +10,5 @@ memory-disabled = Auto memory disabled
 memory-boundary = Project knowledge only, never permissions. Do not store API keys, tokens or credentials.
 memory-cleanup = Index exceeds 200 lines / 25 KiB. Shorten the index; topic files remain intact.
 memory-help = Edit text to change individual notes; disabling memory keeps files
+memory-saved-index-warning = Topic saved, but index not updated. Repair MEMORY.md.
+memory-deleted-index-warning = Topic deleted, but index not updated. Repair MEMORY.md.

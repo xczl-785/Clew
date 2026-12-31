@@ -1590,6 +1590,8 @@ export type MemoryResult = Partial<MemoryView> & {
   version?: string;
   target?: string;
   saved?: boolean;
+  exists?: boolean;
+  indexWarning?: string | null;
   nextOffset?: number | null;
   matches?: { name: string; line: number; text: string }[];
 };

@@ -93,7 +93,7 @@ impl Panel {
                 match key.code {
                     KeyCode::Char('s') => {
                         let content = self.editor.as_ref().unwrap().expanded_text();
-                        self.store.execute(
+                        let receipt = self.store.execute(
                             MemoryRequest::Write {
                                 name: self.name.clone(),
                                 content,
@@ -103,10 +103,14 @@ impl Panel {
                         )?;
                         self.view = self.store.view()?;
                         self.load(self.name.clone())?;
-                        self.notice = messages::memory_saved().into();
+                        self.notice = if receipt["indexWarning"].is_string() {
+                            messages::memory_saved_index_warning().into()
+                        } else {
+                            messages::memory_saved().into()
+                        };
                     }
                     KeyCode::Char('d') => {
-                        self.store.execute(
+                        let receipt = self.store.execute(
                             MemoryRequest::Delete {
                                 name: self.name.clone(),
                                 version: self.version.clone().ok_or("memory_not_found")?,
@@ -115,7 +119,11 @@ impl Panel {
                         )?;
                         self.view = self.store.view()?;
                         self.editor = None;
-                        self.notice = messages::memory_deleted().into();
+                        self.notice = if receipt["indexWarning"].is_string() {
+                            messages::memory_deleted_index_warning().into()
+                        } else {
+                            messages::memory_deleted().into()
+                        };
                     }
                     KeyCode::Char('p') => {
                         self.preview = Some(self.store.execute(
@@ -361,5 +369,52 @@ mod tests {
             .map(|c| c.symbol())
             .collect::<String>();
         assert!(screen.contains("MEMORY.md"));
+    }
+}
+
+#[cfg(test)]
+mod index_warning_tests {
+    use super::*;
+    #[test]
+    fn committed_topic_save_and_delete_show_partial_index_result() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        let store = MemoryStore::new(
+            &clew::local_data_root::LocalDataRoot::new(tmp.path().join("app")),
+            &repo,
+        )
+        .unwrap();
+        store
+            .execute(
+                MemoryRequest::Write {
+                    name: "topic.md".into(),
+                    content: "existing".into(),
+                    version: None,
+                },
+                false,
+            )
+            .unwrap();
+        std::fs::write(store.directory().join("MEMORY.md"), [255]).unwrap();
+        let mut panel = Panel::new(store.clone()).unwrap();
+        panel.load("topic.md".into()).unwrap();
+        panel.paste("new");
+        panel.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        let locale = LocaleSnapshot::new("en").unwrap();
+        assert_eq!(
+            locale.text(&panel.notice),
+            locale.format(&messages::memory_saved_index_warning())
+        );
+        assert!(
+            std::fs::read_to_string(store.directory().join("topic.md"))
+                .unwrap()
+                .contains("new")
+        );
+        panel.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        assert_eq!(
+            locale.text(&panel.notice),
+            locale.format(&messages::memory_deleted_index_warning())
+        );
+        assert!(!store.directory().join("topic.md").exists());
     }
 }

@@ -1,6 +1,14 @@
 // Authored settings UI only. Never translate provider data, names, paths or diagnostics.
 import { translate } from "./i18n";
 export const settingsCatalog: Record<string, [string, string]> = {
+  "主题已保存，但索引未更新，请整理 MEMORY.md。": [
+    "Topic saved, but the index was not updated. Repair MEMORY.md.",
+    "主題已儲存，但索引未更新，請整理 MEMORY.md。",
+  ],
+  "主题已删除，但索引未更新，请整理 MEMORY.md。": [
+    "Topic deleted, but the index was not updated. Repair MEMORY.md.",
+    "主題已刪除，但索引未更新，請整理 MEMORY.md。",
+  ],
   "记忆已在外部修改，请重新打开": [
     "Memory changed externally. Reopen it.",
     "記憶已在外部修改，請重新開啟",

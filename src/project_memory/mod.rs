@@ -370,7 +370,8 @@ impl MemoryStore {
         match request {
             MemoryRequest::List => Ok(json!(self.view()?)),
             MemoryRequest::Read { name, offset } => {
-                let text = read(&self.path(&name)?)?.unwrap_or_default();
+                let stored = read(&self.path(&name)?)?;
+                let text = stored.as_deref().unwrap_or_default();
                 if offset > text.len() || !text.is_char_boundary(offset) {
                     return Err("memory_invalid_offset");
                 }
@@ -379,7 +380,7 @@ impl MemoryStore {
                     end -= 1;
                 }
                 Ok(
-                    json!({"name":name,"content":&text[offset..end],"version":revision(Some(&text)),"nextOffset":(end<text.len()).then_some(end)}),
+                    json!({"name":name,"content":&text[offset..end],"version":revision(stored.as_deref()),"exists":stored.is_some(),"nextOffset":(end<text.len()).then_some(end)}),
                 )
             }
             MemoryRequest::Write {
@@ -390,7 +391,10 @@ impl MemoryStore {
                 let _lock = self.lock()?;
                 let path = self.path(&name)?;
                 let old = read(&path)?;
-                if old.is_some() && version.as_deref() != Some(revision(old.as_deref()).as_str()) {
+                if match version.as_deref() {
+                    Some(expected) => expected != revision(old.as_deref()),
+                    None => old.is_some(),
+                } {
                     return Err("memory_version_conflict");
                 }
                 write_atomic(&path, &content)?;

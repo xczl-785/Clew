@@ -392,3 +392,91 @@ fn malformed_index_does_not_disguise_committed_topic_write_as_failure() {
         "new lesson"
     );
 }
+
+#[test]
+fn deleted_file_is_a_distinct_version_and_stale_editor_cannot_resurrect_it() {
+    let (_tmp, store) = fixture();
+    let read = || {
+        store
+            .execute(
+                MemoryRequest::Read {
+                    name: "empty.md".into(),
+                    offset: 0,
+                },
+                false,
+            )
+            .unwrap()
+    };
+    let missing = read();
+    assert_eq!(missing["exists"], false);
+    let write = |version: Option<String>| {
+        store.execute(
+            MemoryRequest::Write {
+                name: "empty.md".into(),
+                content: String::new(),
+                version,
+            },
+            false,
+        )
+    };
+    write(Some(missing["version"].as_str().unwrap().to_owned())).unwrap();
+    let opened = read();
+    assert_eq!(opened["exists"], true);
+    assert_ne!(opened["version"], missing["version"]);
+    assert_eq!(write(None).unwrap_err(), "memory_version_conflict");
+    assert_eq!(
+        write(Some(missing["version"].as_str().unwrap().to_owned())).unwrap_err(),
+        "memory_version_conflict"
+    );
+    let stale = opened["version"].as_str().unwrap().to_owned();
+    store
+        .execute(
+            MemoryRequest::Delete {
+                name: "empty.md".into(),
+                version: stale.clone(),
+            },
+            false,
+        )
+        .unwrap();
+    assert_eq!(write(Some(stale)).unwrap_err(), "memory_version_conflict");
+    assert!(!store.directory.join("empty.md").exists());
+    assert_eq!(read()["version"], missing["version"]);
+    write(None).unwrap();
+    assert_eq!(read()["exists"], true);
+}
+
+#[test]
+fn index_failure_after_update_and_delete_reports_actual_topic_state() {
+    let (_tmp, store) = fixture();
+    let saved = save(&store, "topic.md", "old content");
+    std::fs::write(store.directory.join("MEMORY.md"), [255]).unwrap();
+    let result = store
+        .execute(
+            MemoryRequest::Update {
+                name: "topic.md".into(),
+                old: "old".into(),
+                new: "new".into(),
+                version: saved["version"].as_str().unwrap().into(),
+            },
+            false,
+        )
+        .unwrap();
+    assert_eq!(result["saved"], true);
+    assert_eq!(result["indexWarning"], "memory_invalid_utf8");
+    assert_eq!(
+        std::fs::read_to_string(store.directory.join("topic.md")).unwrap(),
+        "new content"
+    );
+    let result = store
+        .execute(
+            MemoryRequest::Delete {
+                name: "topic.md".into(),
+                version: result["version"].as_str().unwrap().into(),
+            },
+            false,
+        )
+        .unwrap();
+    assert_eq!(result["deleted"], "topic.md");
+    assert_eq!(result["indexWarning"], "memory_invalid_utf8");
+    assert!(!store.directory.join("topic.md").exists());
+}

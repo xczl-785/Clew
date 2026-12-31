@@ -25,6 +25,7 @@ export function MemorySettings({ project }: { project?: Project }) {
   const [name, setName] = useState("MEMORY.md");
   const [draft, setDraft] = useState("");
   const [version, setVersion] = useState<string>();
+  const [exists, setExists] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<MemoryResult>();
   const [preview, setPreview] = useState<MemoryResult>();
@@ -39,12 +40,14 @@ export function MemorySettings({ project }: { project?: Project }) {
   async function load(file: string) {
     let offset = 0,
       content = "",
-      revision: string | undefined;
+      revision: string | undefined,
+      exists = false;
     for (;;) {
       const result = await call({ op: "read", name: file, offset });
       if (revision && revision !== result.version)
         throw Error(st("记忆已在外部修改，请重新打开"));
       revision = result.version;
+      exists = result.exists === true;
       content += result.content ?? "";
       if (result.nextOffset == null) break;
       offset = result.nextOffset;
@@ -53,6 +56,7 @@ export function MemorySettings({ project }: { project?: Project }) {
     setName(file);
     setDraft(content);
     setVersion(revision);
+    setExists(exists);
     setPreview(undefined);
   }
   async function run(work: () => Promise<void>) {
@@ -70,6 +74,7 @@ export function MemorySettings({ project }: { project?: Project }) {
     setView(undefined);
     setDraft("");
     setVersion(undefined);
+    setExists(false);
     setPreview(undefined);
     if (project)
       void run(async () => {
@@ -80,10 +85,22 @@ export function MemorySettings({ project }: { project?: Project }) {
   if (!project) return <p>{st("先打开一个工作区，再管理它的记忆。")}</p>;
   const save = () =>
     run(async () => {
-      await call({ op: "write", name, content: draft, version });
+      const receipt = await call({
+        op: "write",
+        name,
+        content: draft,
+        version,
+      });
+      // The topic is already committed; retain its new version even if index refresh fails.
+      setVersion(receipt.version);
+      setExists(true);
+      setPreview(undefined);
       await refresh();
-      await load(name);
-      setNotice(st("已保存；当前会话下一轮即生效。"));
+      setNotice(
+        receipt.indexWarning
+          ? st("主题已保存，但索引未更新，请整理 MEMORY.md。")
+          : st("已保存；当前会话下一轮即生效。"),
+      );
     });
   return (
     <section className="grid min-w-0 gap-3" aria-label={st("工作区记忆")}>
@@ -206,6 +223,7 @@ export function MemorySettings({ project }: { project?: Project }) {
           onChange={(e) => {
             setName(e.target.value);
             setVersion(undefined);
+            setExists(false);
             setPreview(undefined);
           }}
         />
@@ -228,13 +246,30 @@ export function MemorySettings({ project }: { project?: Project }) {
             {st("保存")}
           </Button>
           <Button
-            disabled={busy || !version}
+            disabled={busy || !exists || !version}
             onClick={() =>
               void run(async () => {
-                await call({ op: "delete", name, version: version! });
+                const receipt = await call({
+                  op: "delete",
+                  name,
+                  version: version!,
+                });
                 await refresh();
-                await load("MEMORY.md");
-                setNotice(st("记忆已删除。"));
+                if (receipt.indexWarning) {
+                  // A damaged index may itself be unreadable; do not mask the committed deletion.
+                  setName("MEMORY.md");
+                  setDraft("");
+                  setVersion(undefined);
+                  setExists(false);
+                  setPreview(undefined);
+                } else {
+                  await load("MEMORY.md");
+                }
+                setNotice(
+                  receipt.indexWarning
+                    ? st("主题已删除，但索引未更新，请整理 MEMORY.md。")
+                    : st("记忆已删除。"),
+                );
               })
             }
           >
@@ -242,7 +277,7 @@ export function MemorySettings({ project }: { project?: Project }) {
             {st("删除文件")}
           </Button>
           <Button
-            disabled={busy || !version}
+            disabled={busy || !exists || !version}
             onClick={() =>
               void run(async () =>
                 setPreview(await call({ op: "preview_promote", name })),
