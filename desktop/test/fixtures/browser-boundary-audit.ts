@@ -11,9 +11,21 @@ import { agentOpenAddress } from "../../src/main/browser-preview-url";
 
 app.setPath("userData", process.env.CLEW_QA_NATIVE_USER_DATA!);
 app.dock?.hide();
+const proxyModes = new Map<Electron.Session, string>();
+let appDnsCalls = 0;
 const decisions: Array<{ url: string; type: string; cancel: boolean }> = [];
 // Observe the production handler's answer, never replace the boundary with a stub.
 app.on("session-created", (profile) => {
+  const setProxy = profile.setProxy.bind(profile);
+  profile.setProxy = (config) => {
+    proxyModes.set(profile, config.mode!);
+    return setProxy(config);
+  };
+  const resolveHost = profile.resolveHost.bind(profile);
+  profile.resolveHost = (...args) => {
+    appDnsCalls++;
+    return resolveHost(...args);
+  };
   const register = profile.webRequest.onBeforeRequest.bind(profile.webRequest);
   profile.webRequest.onBeforeRequest = ((listener: any) =>
     register((details, respond) =>
@@ -190,6 +202,7 @@ function mark(name: string) {
   const a = await manual(origin + "/page");
   const b = await manual(origin.replace("127.0.0.1", "localhost") + "/page");
   for (const id of [a, b]) {
+    assert.equal(proxyModes.get(wc(id).session), "direct");
     assert.equal(
       await wc(id).executeJavaScript(
         `document.getElementById('count').click();document.getElementById('count').textContent`,
@@ -383,6 +396,7 @@ function mark(name: string) {
   if (process.env.CLEW_BROWSER_TEST_PUBLIC === "1") {
     p.control.reset();
     const pub = await manual("https://www.iana.org/domains/");
+    assert.equal(proxyModes.get(wc(pub).session), "system");
     assert.match(
       await wc(pub).executeJavaScript("document.title"),
       /Domain Name/,
@@ -406,14 +420,14 @@ function mark(name: string) {
       ),
       true,
     );
-    for (const url of [
+    const denied = [
       origin + "/public-denied",
       "https://127.0.0.1:1/public-denied",
       "https://192.168.1.1/public-denied",
-      "https://preview-private.invalid:" +
-        new URL(origin).port +
-        "/public-denied",
-    ]) {
+      "https://169.254.169.254/public-denied",
+      "https://preview-private.local/public-denied",
+    ];
+    for (const url of denied) {
       assert.equal(
         await wc(pub).executeJavaScript(
           `fetch(${JSON.stringify(url)},{mode:'no-cors'}).then(()=>false,()=>true)`,
@@ -422,33 +436,44 @@ function mark(name: string) {
       );
     }
     assert(!hits.includes("/public-denied"));
-    const alias =
-      "wss://preview-private.invalid:" +
-      new URL(origin).port +
-      "/private-socket";
+    const privateSocket = "wss://preview-private.local/private-socket";
     assert.equal(
       await wc(pub).executeJavaScript(
-        `new Promise(resolve=>{const s=new WebSocket(${JSON.stringify(alias)});s.onopen=()=>{s.close();resolve(false)};s.onerror=()=>resolve(true)})`,
+        `new Promise(resolve=>{const s=new WebSocket(${JSON.stringify(privateSocket)});s.onopen=()=>{s.close();resolve(false)};s.onerror=()=>resolve(true)})`,
       ),
       true,
     );
+    for (const url of denied.slice(1)) {
+      assert(
+        decisions.some((d) => d.url === url && d.cancel),
+        "URL-level restriction: " + url,
+      );
+    }
     assert(
       decisions.some(
-        (d) => d.url.startsWith("https://preview-private.invalid:") && d.cancel,
+        (d) => d.url === privateSocket && d.type === "webSocket" && d.cancel,
       ),
-      "DNS alias must be rejected by production main-process callback",
-    );
-    assert(
-      decisions.some(
-        (d) => d.url === alias && d.type === "webSocket" && d.cancel,
-      ),
-      "WSS must reach production main-process callback",
+      "WSS local-domain refusal",
     );
     assert(
       decisions.some(
         (d) => d.url.startsWith("https://cdn.jsdelivr.net/") && !d.cancel,
       ),
     );
+    // Public WSS is admitted by the production gate; network/upstream success
+    // is separately observable and can vary. No messages are sent.
+    const socket = "wss://echo.websocket.org/";
+    const publicWss = await wc(pub).executeJavaScript(
+      `new Promise(resolve=>{const s=new WebSocket(${JSON.stringify(socket)}); const done=value=>{clearTimeout(timer);s.close();resolve(value)};const timer=setTimeout(()=>done(false),5000);s.onopen=()=>done(true);s.onerror=()=>done(false)})`,
+    );
+    assert(
+      decisions.some(
+        (d) => d.url === socket && d.type === "webSocket" && !d.cancel,
+      ),
+      "public WSS admitted",
+    );
+    console.log("PUBLIC_WSS_UPSTREAM_CONNECTED " + publicWss);
+    assert.equal(appDnsCalls, 0, "Clew must not pre-resolve request domains");
     const native = wc(pub).id;
     await wc(pub).executeJavaScript(
       `location.href=${JSON.stringify(origin + "/public-nav-denied")};true`,
@@ -456,10 +481,23 @@ function mark(name: string) {
     await delay(400);
     assert(!hits.includes("/public-nav-denied"));
     assert.equal(wc(pub).id, native);
+    const publicContents = wc(pub);
+    const publicProfile = publicContents.session;
+    // Only a trusted explicit address submission crosses zones. It must
+    // allocate a clean direct Guest, not reuse system routing or state.
+    await p.navigate(1, pub, "address", origin + "/page");
+    await ready(pub);
+    assert.notEqual(wc(pub).session, publicProfile);
+    assert.equal(proxyModes.get(wc(pub).session), "direct");
+    await until(() => publicContents.isDestroyed(), "public guest released");
     mark(
-      "real public HTTPS + same-zone cross-origin + public CDN; main-process DNS-alias HTTPS/WSS rejection and literal private/loopback refusal",
+      "explicit public-to-local address replaces partition and restores direct routing",
+    );
+    mark(
+      "default public HTTPS + same-zone cross-origin + public CDN/WSS admission; literal private/loopback/local-domain refusal, zero app DNS lookups",
     );
   }
+  assert.equal(appDnsCalls, 0);
   assert.equal(owner.isVisible(), false);
 })()
   .catch((e) => {

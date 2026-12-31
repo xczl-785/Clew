@@ -46,18 +46,9 @@ try {
   });
   const userData = path.join(slot, "profile");
   const child = spawn(
-    createRequire(import.meta.url)("electron"),
-    [
-      entry,
-      "--user-data-dir=" + userData,
-      "--host-resolver-rules=" +
-        [
-          "MAP preview-private.invalid 127.0.0.1",
-          process.env.CLEW_QA_PUBLIC_DNS_RULES,
-        ]
-          .filter(Boolean)
-          .join(","),
-    ],
+    process.env.CLEW_QA_ELECTRON_BIN ||
+      createRequire(import.meta.url)("electron"),
+    [entry, "--user-data-dir=" + userData],
     {
       env: {
         PATH: process.env.PATH,
@@ -76,12 +67,7 @@ try {
     },
   );
   console.log("ISOLATED_ELECTRON_PID " + child.pid);
-  console.log(
-    "PUBLIC_DNS_CONDITION " +
-      (process.env.CLEW_QA_PUBLIC_DNS_RULES
-        ? "isolated explicit public DNS mapping"
-        : "system default"),
-  );
+  console.log("PUBLIC_DNS_CONDITION system default");
   const timer = setTimeout(() => child.kill(), 90000);
   try {
     assert.equal(

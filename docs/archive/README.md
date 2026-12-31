@@ -11,7 +11,7 @@
 
 | 位置 | 用途 |
 | --- | --- |
-| [Desktop 浏览器边界审计](deliveries/2026-12-31-browser-boundary-audit.md) | 2026-12-31 分层证据、origin修复及Fake-IP网络取舍 |
+| [Desktop 浏览器边界审计](deliveries/2026-12-31-browser-boundary-audit.md) | 2026-12-31 分层证据、origin修复及默认Fake-IP兼容 |
 | [Desktop UI 交付](deliveries/2026-12-29-desktop-ui-foundation-wave6.md) | 从 Wave 6 查看迁移范围、交付证据和当时的验证边界 |
 | [Windows MXC](mxc/README.md) | 独立剥离时的设计、验证和接入证据 |
 | [早期交互改版](interaction-redesign/README.md) | P1–P10 原型、截图和评阅证据 |

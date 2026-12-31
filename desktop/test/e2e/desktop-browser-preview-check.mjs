@@ -115,7 +115,7 @@ let tls,
   tlsPort,
   tlsConnections = 0;
 const testPublic = process.env.CLEW_BROWSER_TEST_PUBLIC === "1";
-const privateAlias = "cba-preview-private.invalid";
+const privateAlias = "cba-preview-private.local";
 const cases = [];
 const mark = (name) => {
   cases.push(name);
@@ -138,9 +138,6 @@ try {
       "--user-data-dir=" + f.userData,
       "--disable-background-timer-throttling",
       "--disable-renderer-backgrounding",
-      ...(testPublic
-        ? ["--host-resolver-rules=MAP " + privateAlias + " 127.0.0.1"]
-        : []),
     ],
     env: f.env,
     cwd: f.repo,
@@ -793,7 +790,7 @@ try {
     assert.equal(
       tlsConnections,
       initialConnections,
-      "public address fixtures must not reach the local TLS socket, even by DNS alias",
+      "literal loopback and known local-domain requests must not reach local TLS",
     );
     assert.equal(
       requests.filter((route) => route === "/deny-from-public").length,

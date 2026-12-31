@@ -53,8 +53,8 @@ function classify(url: URL): PreviewZone | undefined {
     return "local";
   const ip = host.startsWith("[") ? host.slice(1, -1) : host;
   if (isIP(ip)) return publicPreviewIP(ip) ? "public" : undefined;
-  // Fully qualified DNS names only; reject names known to be local before
-  // asking Chromium to resolve all their address records.
+  // Fully qualified DNS names only; reject known local names. Actual DNS
+  // and routing of admitted domains are owned by Chromium/user networking.
   const absolute = host.replace(/\.$/, "");
   if (
     !absolute.includes(".") ||

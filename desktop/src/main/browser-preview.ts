@@ -26,8 +26,6 @@ import {
   previewViewBounds,
 } from "./browser-preview-presentation.ts";
 import type { DesktopTaskSource } from "./desktop-task-source.ts";
-import { BlockList, isIP } from "node:net";
-import { networkInterfaces } from "node:os";
 import { session, WebContentsView, type BrowserWindow } from "electron";
 import type {
   BrowserPreviewEvent,
@@ -43,7 +41,6 @@ import {
   agentReadingAddress,
   ordinaryPublicLink,
   previewAddress,
-  publicPreviewIP,
   type PreviewZone,
 } from "./browser-preview-url";
 
@@ -69,7 +66,7 @@ function readAddress(raw: unknown, zone: PreviewZone, origin: string) {
 type Guest = {
   view: WebContentsView;
   zone: PreviewZone;
-  direct: Promise<boolean>;
+  proxyReady: Promise<boolean>;
   navigationOrigin?: string;
   readNavigation?: { origin: string; current?: () => boolean };
   mainDocument?: DocumentLoad;
@@ -80,43 +77,6 @@ type Guest = {
   agentOpenOrigin?: string;
   captureSource?: { task: DesktopTaskSource; origin: string };
 };
-
-function publicPreviewResolver(profile: Electron.Session) {
-  const pending = new Map<string, Promise<"allowed" | "private" | "load">>();
-  return (host: string) => {
-    const previous = pending.get(host);
-    if (previous) return previous;
-    const lookup = (async () => {
-      try {
-        const name = host.replace(/^\[|\]$/g, "");
-        const ips = isIP(name)
-          ? [name]
-          : (await profile.resolveHost(name)).endpoints.map(
-              (entry) => entry.address,
-            );
-        if (!ips.length) return "load" as const;
-        const self = new BlockList();
-        for (const addresses of Object.values(networkInterfaces()))
-          for (const address of addresses ?? [])
-            self.addAddress(
-              address.address,
-              address.family === "IPv6" ? "ipv6" : "ipv4",
-            );
-        return ips.every(
-          (ip) =>
-            publicPreviewIP(ip) &&
-            !self.check(ip, isIP(ip) === 6 ? "ipv6" : "ipv4"),
-        )
-          ? ("allowed" as const)
-          : ("private" as const);
-      } catch {
-        return "load" as const;
-      }
-    })().finally(() => pending.delete(host));
-    pending.set(host, lookup);
-    return lookup;
-  };
-}
 
 type Preview = {
   id: string;
@@ -198,20 +158,20 @@ export class BrowserPreviews {
     const profile = session.fromPartition("cba-preview-" + randomUUID(), {
       cache: false,
     });
-    // Neither zone sends preview URLs through the system HTTP proxy. In the
-    // public zone Chromium's request must use the same local resolver context
-    // we consult, not a proxy's independent routing/DNS.
-    const direct = profile.setProxy({ mode: "direct" }).then(
-      () => true,
-      () => false,
-    );
+    // Public pages follow Chromium's system network stack (including PAC,
+    // proxy-side DNS and TUN). Loopback developer pages stay direct.
+    const proxyReady = profile
+      .setProxy({ mode: zone === "public" ? "system" : "direct" })
+      .then(
+        () => true,
+        () => false,
+      );
     profile.setPermissionCheckHandler(() => false);
     profile.setPermissionRequestHandler((_wc, _permission, respond) =>
       respond(false),
     );
     profile.setDevicePermissionHandler(() => false);
     profile.setDisplayMediaRequestHandler((_request, respond) => respond({}));
-    const publicDestination = publicPreviewResolver(profile);
     profile.webRequest.onBeforeRequest((details, respond) => {
       if (
         details.resourceType === "mainFrame" &&
@@ -248,27 +208,9 @@ export class BrowserPreviews {
         // browser-control lease to pin an unrelated native navigation.
         retireCaptureOutside(details.url);
       }
-      if (zone === "local") {
-        respond({});
-        return;
-      }
-      // Check every public web request with Chromium's session resolver before
-      // allowing it, including redirects, top-level navigation and sockets.
-      // Permission/LNA denials remain in effect separately; this is not an
-      // atomic DNS-to-socket binding or a general network sandbox.
-      void publicDestination(permitted.hostname).then((result) => {
-        if (!current()) {
-          respond({ cancel: true });
-          return;
-        }
-        if (
-          details.resourceType === "mainFrame" &&
-          outsideControlOrigin(details.url)
-        ) {
-          respond({ cancel: true });
-        } else if (result === "allowed") respond({});
-        else reject(result);
-      });
+      // URL zoning is the host boundary; DNS and actual routing belong to
+      // Chromium and the user's network. Do not classify resolved Fake-IP.
+      respond({});
     });
     profile.webRequest.onBeforeSendHeaders((details, respond) => {
       const privateHeader = Object.keys(details.requestHeaders).some((name) =>
@@ -359,7 +301,7 @@ export class BrowserPreviews {
         disableDialogs: true,
       },
     });
-    const guest: Guest = { view, zone, direct };
+    const guest: Guest = { view, zone, proxyReady };
     const current = () => tab.guest === guest && this.tabs.get(tab.id) === tab;
     function retireCaptureOutside(url: string) {
       const source = guest.captureSource;
@@ -1068,9 +1010,9 @@ export class BrowserPreviews {
         const stopped = () => resolve(false);
         grant.signal.addEventListener("abort", stopped, { once: true });
         if (grant.signal.aborted) stopped();
-        void guest.direct.then((direct) => {
+        void guest.proxyReady.then((ready) => {
           grant.signal.removeEventListener("abort", stopped);
-          resolve(direct);
+          resolve(ready);
         });
       });
       if (
@@ -1901,7 +1843,7 @@ export class BrowserPreviews {
       problem: undefined,
       loading: true,
     });
-    const ready = await guest.direct;
+    const ready = await guest.proxyReady;
     if (
       this.tabs.get(tab.id) !== tab ||
       tab.guest !== guest ||
