@@ -100,11 +100,9 @@ pub(super) async fn run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    for (name, _) in std::env::vars_os() {
-        if secret_key(&name.to_string_lossy()) {
-            child.env_remove(name);
-        }
-    }
+    // User-owned/trusted scripts retain their ordinary local environment.
+    // Credentials are excluded from serialized stdin and model-visible feedback;
+    // this process is not a sandbox for a script the user has explicitly trusted.
     #[cfg(unix)]
     child.process_group(0);
     let mut child = match child.spawn() {

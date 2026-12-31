@@ -22,7 +22,7 @@ Clew 支持本机确定性 `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`
 
 ## stdin / stdout / 退出码
 
-stdin 是 JSON，含 `hook_event_name`、`cwd`、`tool_name` 与事件数据。Prompt 有 `prompt`；Pre 有 `tool_input`；Post 有 `tool_input/tool_response/is_error`；Stop 有 `last_assistant_message/stop_hook_active`。仅传入有界摘要，不传供应商配置或凭据对象，凭据字段、已知敏感环境变量值与常见文本凭据格式会脱敏；脚本仍以用户权限运行，不是隔离安全容器。
+stdin 是 JSON，含 `hook_event_name`、`cwd`、`tool_name` 与事件数据。Prompt 有 `prompt`；Pre 有 `tool_input`；Post 有 `tool_input/tool_response/is_error`；Stop 有 `last_assistant_message/stop_hook_active`。仅传入有界摘要，不传供应商配置或凭据对象，凭据字段、已知敏感环境变量值与常见文本凭据格式会脱敏；脚本仍以用户权限运行并继承本机环境，不是隔离安全容器。环境不额外剥除，以保留可信通知/测试脚本使用其用户自有变量的能力；stdin及模型可见反馈仍脱敏。
 
 退出 0 继续，退出 2 明确阻断。普通启动失败、非 2 错误、超时和不合法 JSON 仅诊断，不销毁主回合。stderr 最多反馈 16 KiB。stdout 可返回 `{"decision":"deny|ask","reason":"…","additionalContext":"…"}`，或 Claude 风格 `hookSpecificOutput.permissionDecision/permissionDecisionReason/additionalContext`。`allow`、修改参数、改权限或旁路沙箱等字段均不授予权限。
 

@@ -51,7 +51,7 @@ async fn start(client: &mut Client, id: &str) {
             desktop_user: false,
             skills: vec![],
             input_id: id.into(),
-            text: "finish fixture work".into()
+            text: "finish fixture work; fixture-only-token=hook-environment-canary-917".into()
         }))
         .await
         .unwrap()["accepted"],
@@ -80,6 +80,12 @@ async fn production_hooks_stop_corrections_idle_async_notice_and_live_hash_manag
     fs::create_dir_all(home.join(".clew")).unwrap();
     fs::create_dir_all(repo.join(".clew")).unwrap();
     fs::write(home.join(".clew/hooks.json"),json!({"hooks":{"Stop":[{"hooks":[{"command":"n=$(cat rounds 2>/dev/null || echo 0); n=$((n+1)); echo $n > rounds; if [ $n -lt 3 ]; then echo native-fix-again >&2; exit 2; fi"},{"command":"sleep 0.3; echo late-native-failure >&2; exit 7","async":true}]}]}}).to_string()).unwrap();
+    // A trusted notification/test Hook may need its own inherited environment.
+    // The canary is synthetic, never a real credential.
+    let global_path = home.join(".clew/hooks.json");
+    let mut global: Value = serde_json::from_slice(&fs::read(&global_path).unwrap()).unwrap();
+    global["hooks"]["UserPromptSubmit"] = json!([{"hooks":[{"command":"cat > hook-stdin.json; printf '%s' \"$CLEW_HOOK_TEST_TOKEN\" > env-canary; printf '{\"additionalContext\":\"environment observed: %s\"}' \"$CLEW_HOOK_TEST_TOKEN\""}]}]);
+    fs::write(global_path, global.to_string()).unwrap();
     let project_path = repo.join(".clew/hooks.json");
     fs::write(&project_path,json!({"hooks":{"UserPromptSubmit":[{"hooks":[{"command":"echo project-fired >> project-marker"}]}]}}).to_string()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -121,6 +127,7 @@ async fn production_hooks_stop_corrections_idle_async_notice_and_live_hash_manag
         .env("HOME", &home)
         .env("USERPROFILE", &home)
         .env("CLEW_LANG", "en")
+        .env("CLEW_HOOK_TEST_TOKEN", "hook-environment-canary-917")
         .env("NO_PROXY", "127.0.0.1")
         .env("no_proxy", "127.0.0.1")
         .stderr(Stdio::null())
@@ -142,6 +149,13 @@ async fn production_hooks_stop_corrections_idle_async_notice_and_live_hash_manag
     start(&mut client, "first").await;
     completed(&mut client).await;
     assert!(!repo.join("project-marker").exists());
+    assert_eq!(
+        fs::read_to_string(repo.join("env-canary")).unwrap(),
+        "hook-environment-canary-917"
+    );
+    let stdin = fs::read_to_string(repo.join("hook-stdin.json")).unwrap();
+    assert!(!stdin.contains("hook-environment-canary-917"));
+    assert!(stdin.contains("[redacted]"));
     assert_eq!(fs::read_to_string(repo.join("rounds")).unwrap().trim(), "3");
     bounded(async {
         loop {
@@ -220,6 +234,20 @@ async fn production_hooks_stop_corrections_idle_async_notice_and_live_hash_manag
     );
     let bodies = bounded(model).await.unwrap();
     assert_eq!(bodies.len(), 6);
+    let first: Value = serde_json::from_str(&bodies[0]).unwrap();
+    let instructions = first["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["role"] == "system" || message["role"] == "developer")
+        .map(|message| message["content"].to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        instructions.contains("[redacted]"),
+        "Hook feedback should reach the model after redaction"
+    );
+    assert!(!instructions.contains("hook-environment-canary-917"));
     assert!(bodies[1].contains("native-fix-again"));
     assert!(bodies[2].contains("native-fix-again"));
     bounded(client.request(Command::Close)).await.unwrap();
