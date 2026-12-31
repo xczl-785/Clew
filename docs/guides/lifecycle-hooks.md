@@ -26,11 +26,11 @@ stdin 是 JSON，含 `hook_event_name`、`cwd`、`tool_name` 与事件数据。P
 
 退出 0 继续，退出 2 明确阻断。普通启动失败、非 2 错误、超时和不合法 JSON 仅诊断，不销毁主回合。stderr 最多反馈 16 KiB。stdout 可返回 `{"decision":"deny|ask","reason":"…","additionalContext":"…"}`，或 Claude 风格 `hookSpecificOutput.permissionDecision/permissionDecisionReason/additionalContext`。`allow`、修改参数、改权限或旁路沙箱等字段均不授予权限。
 
-Pre 阻断成为该 Call 的 `not_started` 失败输出，模型可选其他方案；Post 不能撤销已发生的工具动作，反馈交给下一次采样。Stop 明确阻断将候选回答保留在历史并继续模型修正，默认允许 5 次，配置最低 2 次，达到上限明确结束为未通过，而非伪称验收成功。Prompt 阻断保留已接纳用户输入，不发起模型采样。ask 是单独人工确认，确认回执不能作为工具授权；之后仍走原授权与最终启动门禁。
+Pre 阻断成为该 Call 的 `not_started` 失败输出，模型可选其他方案；Post 在真实工具回执持久化后执行；并行批次先保存所有结果再运行 Post。Post 不能撤销已发生的动作，阻断反馈交给下一次采样；Post ask 经人工允许后继续，拒绝/超时停止当前轮且保留真实结果。任何事件的人审 Abort 都取消当前轮，普通拒绝不伪装为取消。Stop 明确阻断将候选回答保留在历史并继续模型修正，默认允许 5 次，配置最低 2 次，达到上限明确结束为未通过，而非伪称验收成功。Prompt 阻断保留已接纳用户输入，不发起下一次模型采样；运行中主人追加输入同样检查，内部协作输入不触发。已有有效 Prompt Hook 时，即便在结束边界接纳的追加也先检查再结束。ask 是单独人工确认，确认回执不能作为工具授权；之后仍走原授权与最终启动门禁。
 
 ## 异步与边界
 
-`async:true` 不阻塞主回合，结果不能回头否决已发生动作。默认每会话最多同时 8 个，可用 `asyncLimit` 调整（最低 1）；满额跳过本次触发并提示。取消停止所属轮的后台任务，关闭会话停止该会话任务；Unix 回收进程组，Windows 绑定 KILL_ON_JOB_CLOSE Job Object。主动脱离进程组的脚本不在 Unix 回收保证内；Windows Job 在启动后立即绑定，启动至绑定的竞态窗口及原生环境仍需 Windows 验证。
+`async:true` 不阻塞主回合，结果不能回头否决已发生动作。默认每会话最多同时 8 个，可用 `asyncLimit` 调整（最低 1）；满额跳过本次触发并提示。Stop 重试上限与 async 容量按全局→项目→本机的有效可信、启用来源中最后一个显式值决定；省略字段不会覆盖上层设置。取消停止所属轮的后台任务，关闭会话停止该会话任务；Unix 回收进程组，Windows 绑定 KILL_ON_JOB_CLOSE Job Object。主动脱离进程组的脚本不在 Unix 回收保证内；Windows Job 在启动后立即绑定，启动至绑定的竞态窗口及原生环境仍需 Windows 验证。
 
 配置文件最多 1 MiB，stdin 总摘要预算 64 KiB，stdout/stderr 各保留 16 KiB但持续排空；模型只保留本轮最近 16 条事件反馈，每条最多 16 KiB。项目哈希覆盖配置内容而非引用脚本及其依赖，与本机用户信任脚本的权限模型一致。无配置不创建状态文件；坏配置/坏 matcher 隔离，不阻断其他有效来源或正常会话。
 

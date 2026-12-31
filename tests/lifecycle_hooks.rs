@@ -268,3 +268,172 @@ async fn real_apply_patch_runs_post_formatter_before_next_sampling() {
         "FORMATTED\n"
     );
 }
+
+struct HookSteer {
+    handle: clew::TurnInputHandle,
+    sent: bool,
+    late: bool,
+}
+impl clew::RunObserver for HookSteer {
+    fn observe(
+        &mut self,
+        event: &clew::RunObservation,
+    ) -> Result<(), clew::ObservationDeliveryError> {
+        let turn = match event {
+            clew::RunObservation::AssistantMessageCommitted { turn_id, .. } if !self.late => {
+                Some(*turn_id)
+            }
+            clew::RunObservation::TurnFinishing { turn_id, .. } if self.late => Some(*turn_id),
+            _ => None,
+        };
+        if let Some(turn) = turn
+            && !self.sent
+        {
+            self.sent = true;
+            self.handle
+                .steer(
+                    turn,
+                    clew::TurnInput::new("steer", "block-this-steer").unwrap(),
+                )
+                .unwrap();
+        }
+        Ok(())
+    }
+}
+#[tokio::test]
+async fn live_and_extremely_late_steering_cross_user_prompt_boundary_before_sampling() {
+    for late in [false, true] {
+        let (dir, hooks) = setup();
+        std::fs::write(dir.path().join("home/hooks.json"),json!({"hooks":{"UserPromptSubmit":[{"hooks":[{"command":"cat > current-prompt; cat current-prompt >> seen-prompts; if grep -q block-this-steer current-prompt; then echo stop-steering >&2; exit 2; fi"}]}]}}).to_string()).unwrap();
+        let model = ScriptedModel::from_responses([
+            ModelResponse::final_text("first"),
+            ModelResponse::final_text("must not sample"),
+        ]);
+        let mut agent = Agent::new(
+            model,
+            AgentLimits::new(1, 1000000).unwrap(),
+            SessionIdentity::new("t", "s").unwrap(),
+        )
+        .with_hooks(hooks);
+        let handle = agent.turn_input_handle();
+        agent = agent.with_run_observer(HookSteer {
+            handle,
+            sent: false,
+            late,
+        });
+        let result = agent
+            .run_turn_with_steering(
+                clew::TurnInput::new("initial", "first question").unwrap(),
+                &clew::TurnCancellation::new(),
+            )
+            .await;
+        assert!(format!("{result:?}").contains("stop-steering"));
+        assert_eq!(agent.into_model().received_requests().len(), 1);
+        let seen = std::fs::read_to_string(dir.path().join("repo/seen-prompts")).unwrap();
+        assert!(seen.contains("first question") && seen.contains("block-this-steer"));
+    }
+}
+
+struct ConfirmationTools {
+    session: clew::approvals::ApprovalSession,
+}
+impl clew::ToolExecutor for ConfirmationTools {
+    fn approval_session(&self) -> Option<&clew::approvals::ApprovalSession> {
+        Some(&self.session)
+    }
+    fn prepare(&mut self, name: &str, _: &str) -> clew::ToolJob {
+        let name = name.to_owned();
+        Box::new(move |_| ToolResult::success(format!("actual-result-{name}")))
+    }
+}
+#[tokio::test]
+async fn post_ask_waits_after_all_completed_results_are_durable_and_abort_is_distinct() {
+    use clew::approvals::{ApprovalBroker, ApprovalMode, Decision};
+    use clew::thread_store::JsonlThreadStore;
+    // Two-call parallel batch: both real outputs must survive a stop at the first ask.
+    for decision in [Decision::Approved, Decision::Denied, Decision::Abort] {
+        let (dir, hooks) = setup();
+        std::fs::write(dir.path().join("home/hooks.json"),json!({"hooks":{"PostToolUse":[{"matcher":"^one$","hooks":[{"command":"printf '%s' '{\"decision\":\"ask\"}'"}]}]}}).to_string()).unwrap();
+        let broker = ApprovalBroker::new(ApprovalMode::FullAccess, 8);
+        let tools = ConfirmationTools {
+            session: broker.session("t", "s"),
+        };
+        let model = ScriptedModel::from_responses([
+            ModelResponse::tool_calls([
+                ToolCallIntent::new(ProviderCallId::new("a"), "one", "{}"),
+                ToolCallIntent::new(ProviderCallId::new("b"), "two", "{}"),
+            ])
+            .unwrap(),
+            ModelResponse::final_text("done"),
+        ]);
+        let binding = clew::RepositoryBinding::new(dir.path().join("repo")).unwrap();
+        let log = dir.path().join("thread.jsonl");
+        let mut agent = Agent::with_tool_executor(
+            model,
+            tools,
+            AgentLimits::new(2, 1000000).unwrap(),
+            SessionIdentity::new("t", "s").unwrap(),
+        )
+        .with_hooks(hooks)
+        .with_thread_store(JsonlThreadStore::create(&log, "t", &binding).unwrap())
+        .unwrap();
+        let run = agent.run_turn("perform both");
+        tokio::pin!(run);
+        let id = tokio::time::timeout(std::time::Duration::from_secs(3),async {
+            tokio::select! {result=&mut run=>panic!("Post confirmation missing: {result:?}"), id=async{loop{if let Some(request)=broker.pending().first(){assert!(request.forced_ask); break request.request_id;}tokio::task::yield_now().await;}}=>id}
+        }).await.unwrap();
+        let saved = std::fs::read_to_string(&log).unwrap();
+        for name in ["one", "two"] {
+            assert!(
+                saved
+                    .lines()
+                    .any(|line| line.contains("\"event\":\"function_call_output\"")
+                        && line.contains(&format!("actual-result-{name}")))
+            );
+        }
+        broker.respond(id, decision.clone()).unwrap();
+        let result = tokio::time::timeout(std::time::Duration::from_secs(3), run)
+            .await
+            .unwrap();
+        match decision {
+            Decision::Approved => assert_eq!(result.unwrap().content(), "done"),
+            Decision::Denied => {
+                assert!(format!("{result:?}").contains("PostToolUse Hook confirmation denied"))
+            }
+            Decision::Abort => assert!(matches!(result, Err(clew::TurnError::Cancelled))),
+            _ => unreachable!(),
+        }
+    }
+}
+#[tokio::test]
+async fn pre_hook_abort_cancels_turn_instead_of_becoming_ordinary_tool_denial() {
+    use clew::approvals::{ApprovalBroker, ApprovalMode, Decision};
+    let (dir, hooks) = setup();
+    std::fs::write(dir.path().join("home/hooks.json"),json!({"hooks":{"PreToolUse":[{"hooks":[{"command":"printf '%s' '{\"decision\":\"ask\"}'"}]}]}}).to_string()).unwrap();
+    let broker = ApprovalBroker::new(ApprovalMode::FullAccess, 8);
+    let tools = ConfirmationTools {
+        session: broker.session("t", "s"),
+    };
+    let model = ScriptedModel::from_responses([ModelResponse::tool_call(ToolCallIntent::new(
+        ProviderCallId::new("a"),
+        "one",
+        "{}",
+    ))]);
+    let mut agent = Agent::with_tool_executor(
+        model,
+        tools,
+        AgentLimits::new(1, 1000000).unwrap(),
+        SessionIdentity::new("t", "s").unwrap(),
+    )
+    .with_hooks(hooks);
+    let run = agent.run_turn("try");
+    tokio::pin!(run);
+    let id=tokio::time::timeout(std::time::Duration::from_secs(3),async{tokio::select!{result=&mut run=>panic!("missing Pre confirmation {result:?}"),id=async{loop{if let Some(request)=broker.pending().first(){break request.request_id;}tokio::task::yield_now().await;}}=>id}}).await.unwrap();
+    broker.respond(id, Decision::Abort).unwrap();
+    assert!(matches!(
+        tokio::time::timeout(std::time::Duration::from_secs(3), run)
+            .await
+            .unwrap(),
+        Err(clew::TurnError::Cancelled)
+    ));
+}

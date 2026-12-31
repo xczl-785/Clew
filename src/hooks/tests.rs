@@ -334,3 +334,85 @@ async fn dropping_last_session_owner_stops_background_tree() {
     .await
     .unwrap();
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn layered_budgets_only_explicit_trusted_enabled_values_override() {
+    let (_dir, manager) = fixture();
+    write(
+        &manager,
+        "global",
+        json!({"stopHookMaxRetries":12,"asyncLimit":2,"hooks":{"Stop":[{"hooks":[{"command":"sleep 30","async":true}]}]}}),
+    );
+    write(
+        &manager,
+        "project",
+        json!({"hooks":{"Stop":[{"hooks":vec![json!({"command":"sleep 30","async":true}); 10]}]}}),
+    );
+    write(
+        &manager,
+        "local",
+        json!({"stopHookMaxRetries":1,"asyncLimit":16}),
+    );
+    let trust = |index: usize| {
+        let source = manager.sources().remove(index);
+        manager
+            .change(HookAction::Trust {
+                layer: source.layer,
+                hash: source.hash,
+            })
+            .unwrap();
+    };
+    trust(1);
+    assert_eq!(manager.stop_limit(), 12);
+    let cancel = TurnCancellation::new();
+    manager.run(HookEvent::Stop, None, json!({}), &cancel).await;
+    assert_eq!(manager.inner.active.load(Ordering::SeqCst), 2);
+    assert!(
+        manager
+            .drain_notices()
+            .iter()
+            .any(|n| n.message.contains("capacity"))
+    );
+    cancel.cancel();
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while manager.inner.active.load(Ordering::SeqCst) != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    trust(2);
+    assert_eq!(manager.stop_limit(), 2); // explicit override clamped at minimum
+    let cancel = TurnCancellation::new();
+    manager.run(HookEvent::Stop, None, json!({}), &cancel).await;
+    assert_eq!(manager.inner.active.load(Ordering::SeqCst), 11);
+    cancel.cancel();
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while manager.inner.active.load(Ordering::SeqCst) != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    manager
+        .change(HookAction::Enable {
+            layer: "local".into(),
+            enabled: false,
+        })
+        .unwrap();
+    assert_eq!(manager.stop_limit(), 12);
+    manager
+        .change(HookAction::Enable {
+            layer: "local".into(),
+            enabled: true,
+        })
+        .unwrap();
+    write(
+        &manager,
+        "local",
+        json!({"stopHookMaxRetries":9,"asyncLimit":4}),
+    );
+    assert_eq!(manager.stop_limit(), 12); // changed hash loses override
+}

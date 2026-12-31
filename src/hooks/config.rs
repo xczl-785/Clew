@@ -29,16 +29,10 @@ pub struct HookGroup {
 pub struct Config {
     #[serde(default)]
     pub hooks: BTreeMap<String, Vec<HookGroup>>,
-    #[serde(default = "stop_limit", rename = "stopHookMaxRetries")]
-    pub stop_limit: usize,
-    #[serde(default = "async_limit", rename = "asyncLimit")]
-    pub async_limit: usize,
-}
-fn stop_limit() -> usize {
-    5
-}
-fn async_limit() -> usize {
-    8
+    #[serde(default, rename = "stopHookMaxRetries")]
+    pub stop_limit: Option<usize>,
+    #[serde(default, rename = "asyncLimit")]
+    pub async_limit: Option<usize>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct SavedSource {
@@ -199,12 +193,23 @@ impl HookManager {
         crate::state_files::replace(file.path(), &path).map_err(|_| "hooks_write_failed")?;
         Ok(self.sources())
     }
+    pub(crate) fn has_user_prompt_hooks(&self) -> bool {
+        self.sources()
+            .into_iter()
+            .filter(|s| s.exists && s.trusted && s.enabled && s.problem.is_none())
+            .filter_map(|s| serde_json::from_str::<Config>(&s.content).ok())
+            .any(|c| {
+                c.hooks
+                    .get("UserPromptSubmit")
+                    .is_some_and(|groups| !groups.is_empty())
+            })
+    }
     pub fn stop_limit(&self) -> usize {
         self.sources()
             .into_iter()
             .filter(|s| s.exists && s.trusted && s.enabled && s.problem.is_none())
             .filter_map(|s| serde_json::from_str::<Config>(&s.content).ok())
-            .map(|c| c.stop_limit)
+            .filter_map(|c| c.stop_limit)
             .last()
             .unwrap_or(5)
             .max(2)

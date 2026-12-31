@@ -54,6 +54,7 @@ where
         let mut states: Vec<_> = calls.iter().map(|_| CallState::Waiting).collect();
         let mut running = FuturesUnordered::new();
         let mut next = 0;
+        let mut post_error = None;
 
         let execution_capacity = self.tool_runner.snapshot().capacity;
         for (index, call) in calls.iter().enumerate() {
@@ -79,7 +80,7 @@ where
         }
 
         loop {
-            if cancellation.is_cancelled() {
+            if cancellation.is_cancelled() || post_error.is_some() {
                 // Collect every already available real result before classifying
                 // unfinished calls. Never wait here for a worker to exit.
                 while let Some(Some((index, result))) = running.next().now_or_never() {
@@ -95,7 +96,12 @@ where
                                 Some(step_id),
                                 TraceEvent::ToolSkipped { call_id },
                             );
-                            ToolResult::failure(CANCELLED_TOOL_OUTPUT).not_started()
+                            if !cancellation.is_cancelled() && post_error.is_some() {
+                                ToolResult::failure("Tool skipped: PostToolUse confirmation denied")
+                                    .not_started()
+                            } else {
+                                ToolResult::failure(CANCELLED_TOOL_OUTPUT).not_started()
+                            }
                         }
                         CallState::Running => {
                             self.record_trace(
@@ -154,6 +160,9 @@ where
                                 cancellation,
                             )
                             .await);
+                if cancellation.is_cancelled() {
+                    break;
+                }
                 if hook_blocked {
                     let result = ToolResult::failure(format!(
                         "Hook blocked tool before execution: {}",
@@ -383,7 +392,9 @@ where
                     states[index] = CallState::Finished(result);
                     // Preserve the existing serial durable-prefix boundary.
                     if limit == Some(1) {
-                        self.commit_batch_slot(turn_id, step_id, &calls[index], &mut states[index], cancellation, mcp_images).await?;
+                        if let Some(payload) = self.commit_batch_slot(turn_id, step_id, &calls[index], &mut states[index], cancellation, mcp_images).await? {
+                            post_error = self.post_tool_hook(turn_id, step_id, &calls[index], payload, cancellation).await.err();
+                        }
                     }
                 }
                 _ = async {
@@ -399,14 +410,72 @@ where
         // Dropping coordination futures cancels them. Dropping worker receivers
         // isolates late results; actual workers retain supervised permits until join.
         drop(running);
+        let mut post_hooks = Vec::new();
         for (call, state) in calls.iter().zip(&mut states) {
-            self.commit_batch_slot(turn_id, step_id, call, state, cancellation, mcp_images)
-                .await?;
+            if let Some(payload) = self
+                .commit_batch_slot(turn_id, step_id, call, state, cancellation, mcp_images)
+                .await?
+            {
+                post_hooks.push((call, payload));
+            }
+        }
+        // Parallel siblings are all durable before a potentially long Hook or
+        // human confirmation; no post decision can undo their execution.
+        for (call, payload) in post_hooks {
+            if cancellation.is_cancelled() || post_error.is_some() {
+                break;
+            }
+            post_error = self
+                .post_tool_hook(turn_id, step_id, call, payload, cancellation)
+                .await
+                .err();
         }
         if cancellation.is_cancelled() {
             return Err(TurnError::Cancelled);
         }
+        if let Some(error) = post_error {
+            return Err(error);
+        }
         self.reconcile_command_activity()?;
+        Ok(())
+    }
+
+    async fn post_tool_hook(
+        &mut self,
+        turn_id: TurnId,
+        step_id: StepId,
+        call: &FunctionCall,
+        payload: serde_json::Value,
+        cancellation: &TurnCancellation,
+    ) -> Result<(), TurnError> {
+        let event = crate::hooks::HookEvent::PostToolUse;
+        let outcome = self
+            .run_hooks(event, Some(call.tool_name()), payload, cancellation)
+            .await;
+        let denied = outcome.decision == crate::hooks::HookDecision::Ask
+            && !self
+                .hook_confirmation(
+                    event,
+                    Some(call),
+                    outcome.message(),
+                    turn_id,
+                    step_id,
+                    cancellation,
+                )
+                .await;
+        if cancellation.is_cancelled() {
+            return Err(TurnError::Cancelled);
+        }
+        if denied {
+            return Err(TurnError::Model {
+                kind: ModelErrorKind::RequestRejected,
+                reason: None,
+                diagnostic:
+                    "PostToolUse Hook confirmation denied; executed tool results remain committed"
+                        .into(),
+                facts: None,
+            });
+        }
         Ok(())
     }
 
@@ -457,19 +526,14 @@ where
         state: &mut CallState,
         cancellation: &TurnCancellation,
         mcp_images: &mut McpTurnImages,
-    ) -> Result<(), TurnError> {
+    ) -> Result<Option<serde_json::Value>, TurnError> {
         let result = match std::mem::replace(state, CallState::Recorded) {
             CallState::Finished(result) => result,
-            CallState::Recorded => return Ok(()),
+            CallState::Recorded => return Ok(None),
             CallState::Waiting | CallState::Running => {
                 unreachable!("batch must be closed before commit")
             }
         };
-        if !cancellation.is_cancelled()
-            && result.failed_execution != Some(crate::history::FailedExecution::NotStarted)
-        {
-            let _ = self.run_hooks(crate::hooks::HookEvent::PostToolUse, Some(call.tool_name()), serde_json::json!({"tool_input":serde_json::from_str::<serde_json::Value>(call.arguments()).unwrap_or_else(|_| serde_json::json!(call.arguments())),"tool_response":result.content(),"is_error":result.is_error()}), cancellation).await;
-        }
         let output = if result.is_error() {
             let mut output = FunctionCallOutput::failure(call.id(), result.content());
             output.failed_execution = result.failed_execution;
@@ -490,6 +554,8 @@ where
         if !cancellation.is_cancelled() && !result.is_error() {
             mcp_images.admit_committed(call.id(), result.mcp_images());
         }
-        Ok(())
+        Ok((self.hooks.is_some() && !cancellation.is_cancelled()
+            && result.failed_execution != Some(crate::history::FailedExecution::NotStarted))
+            .then(|| serde_json::json!({"tool_input":serde_json::from_str::<serde_json::Value>(call.arguments()).unwrap_or_else(|_| serde_json::json!(call.arguments())),"tool_response":result.content(),"is_error":result.is_error()})))
     }
 }

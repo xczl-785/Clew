@@ -171,7 +171,16 @@ impl HookManager {
         if serde_json::to_vec(&input).is_ok_and(|v| v.len() > 64 * 1024) {
             input = json!({"hook_event_name":event.name(),"cwd":self.inner.workspace,"tool_name":tool,"summary":"Context exceeded 64 KiB; use the local workspace to inspect details."});
         }
-        for source in self.sources() {
+        let sources = self.sources();
+        let async_limit = sources
+            .iter()
+            .filter(|s| s.exists && s.trusted && s.enabled && s.problem.is_none())
+            .filter_map(|s| serde_json::from_str::<config::Config>(&s.content).ok())
+            .filter_map(|c| c.async_limit)
+            .last()
+            .unwrap_or(8)
+            .max(1);
+        for source in sources {
             if !source.exists || !source.enabled {
                 continue;
             }
@@ -224,7 +233,7 @@ impl HookManager {
                             .inner
                             .active
                             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-                                (n < config.async_limit.max(1)).then_some(n + 1)
+                                (n < async_limit).then_some(n + 1)
                             })
                             .is_err()
                         {

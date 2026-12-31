@@ -524,34 +524,9 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
             Self::Collaboration | Self::CommandCompletion => {}
         }
         if let Some(prompt) = hook_prompt {
-            let outcome = agent
-                .run_hooks(
-                    crate::hooks::HookEvent::UserPromptSubmit,
-                    None,
-                    serde_json::json!({"prompt":prompt}),
-                    cancellation,
-                )
-                .await;
-            let blocked = outcome.decision == crate::hooks::HookDecision::Deny
-                || (outcome.decision == crate::hooks::HookDecision::Ask
-                    && !agent
-                        .hook_confirmation(
-                            crate::hooks::HookEvent::UserPromptSubmit,
-                            None,
-                            outcome.message(),
-                            turn_id,
-                            StepId(1),
-                            cancellation,
-                        )
-                        .await);
-            if blocked {
-                return Err(TurnError::Model {
-                    kind: ModelErrorKind::RequestRejected,
-                    reason: None,
-                    diagnostic: format!("UserPromptSubmit Hook blocked: {}", outcome.message()),
-                    facts: None,
-                });
-            }
+            agent
+                .check_user_prompt_hook(&prompt, turn_id, StepId(1), cancellation)
+                .await?;
         }
         let mut initial_input_range =
             initial_prefix_len.map(|start| start..agent.history.entries().len());
@@ -594,8 +569,17 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
             if cancellation.is_cancelled() {
                 return Err(TurnError::Cancelled);
             }
-            // Admission and close share one lock. Extremely late accepted input is
-            // recorded by terminal persistence, without promising another sampling.
+            // With an active UserPromptSubmit hook, an admitted late steer
+            // must cross the same boundary before the turn can finish.
+            if agent
+                .hooks
+                .as_ref()
+                .is_some_and(|hooks| hooks.has_user_prompt_hooks())
+                && !active.close_if_empty()
+            {
+                continue;
+            }
+            // Without a prompt hook, preserve the existing terminal receipt behavior.
             return Ok(answer);
         }
     }

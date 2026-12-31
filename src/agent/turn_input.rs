@@ -260,6 +260,15 @@ pub(super) struct ActiveTurnInput {
 }
 
 impl ActiveTurnInput {
+    pub(super) fn close_if_empty(&self) -> bool {
+        let mut state = self.handle.state.lock().unwrap();
+        let active = state.active.as_mut().unwrap();
+        if !active.pending.is_empty() {
+            return false;
+        }
+        active.accepting = false;
+        true
+    }
     pub fn take_pending(&self) -> Vec<TurnInput> {
         self.handle
             .state

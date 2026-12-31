@@ -1395,6 +1395,15 @@ where
                     self.record_turn_input(turn_id, input.clone()).await?;
                     user_images.insert(index, input.id(), input.images().to_vec());
                 }
+                for input in &pending {
+                    self.check_user_prompt_hook(
+                        input.content(),
+                        turn_id,
+                        StepId(*step_sequence + 1),
+                        cancellation,
+                    )
+                    .await?;
+                }
                 if !pending.is_empty() {
                     self.refresh_authorized_skills(cancellation).await?;
                 }
@@ -1558,6 +1567,9 @@ where
                                     cancellation,
                                 )
                                 .await);
+                    if cancellation.is_cancelled() {
+                        return Err(TurnError::Cancelled);
+                    }
                     if blocked {
                         let limit = self.hooks.as_ref().map_or(5, |h| h.stop_limit());
                         if stop_hook_retries >= limit {

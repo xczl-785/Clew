@@ -66,7 +66,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         );
         // This acknowledgement is deliberately discarded: it cannot become a
         // command authorization or bypass its normal policy / sandbox checks.
-        session
+        match session
             .authorize(
                 identity,
                 action,
@@ -74,6 +74,42 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                 cancellation,
             )
             .await
-            .is_ok()
+        {
+            Ok(_) => true,
+            Err(crate::approvals::ApprovalError::Abort) => {
+                cancellation.cancel();
+                false
+            }
+            Err(_) => false,
+        }
+    }
+    pub(super) async fn check_user_prompt_hook(
+        &mut self,
+        prompt: &str,
+        turn_id: TurnId,
+        step: StepId,
+        cancellation: &TurnCancellation,
+    ) -> Result<(), TurnError> {
+        let event = HookEvent::UserPromptSubmit;
+        let outcome = self
+            .run_hooks(event, None, json!({"prompt":prompt}), cancellation)
+            .await;
+        let blocked = outcome.decision == crate::hooks::HookDecision::Deny
+            || (outcome.decision == crate::hooks::HookDecision::Ask
+                && !self
+                    .hook_confirmation(event, None, outcome.message(), turn_id, step, cancellation)
+                    .await);
+        if cancellation.is_cancelled() {
+            return Err(TurnError::Cancelled);
+        }
+        if blocked {
+            return Err(TurnError::Model {
+                kind: ModelErrorKind::RequestRejected,
+                reason: None,
+                diagnostic: format!("UserPromptSubmit Hook blocked: {}", outcome.message()),
+                facts: None,
+            });
+        }
+        Ok(())
     }
 }
