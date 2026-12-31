@@ -1210,15 +1210,23 @@ async fn context_projection_follows_real_preflight_compaction_and_usage_stays_se
     let (waiting, second_request) = oneshot::channel();
     let (release, steered) = oneshot::channel();
     let model = tokio::spawn(async move {
+        let first_answer = format!(
+            "First answer. {}",
+            "Earlier assistant analysis. ".repeat(40)
+        );
+        let second_answer = format!(
+            "Second answer, before compaction. {}",
+            "Additional assistant context. ".repeat(40)
+        );
         let (request, write) = model_request(&listener).await;
-        answer(request, write, "First answer", 42_000).await;
+        answer(request, write, &first_answer, 42_000).await;
         let (request, write) = model_request(&listener).await;
         assert!(request.to_string().contains("SYNTHETIC_CONTEXT_SECOND"));
         waiting.send(()).unwrap();
         steered.await.unwrap();
-        answer(request, write, "Second answer, before compaction", 44_000).await;
+        answer(request, write, &second_answer, 44_000).await;
         let (request, write) = model_request(&listener).await;
-        assert!(request.to_string().contains("SYNTHETIC_CONTEXT_STEER"));
+        assert!(request.to_string().contains("First answer."));
         assert!(
             request
                 .get("tools")
@@ -1361,7 +1369,25 @@ async fn context_projection_follows_real_preflight_compaction_and_usage_stays_se
     assert_eq!(usage["requests"], "3");
     assert_eq!(usage["input"], "86073");
     assert_eq!(usage["last"]["input"], "73");
-    assert!(usage.get("context").is_none() && usage["last"].get("context").is_none());
+    assert!(usage["last"].get("context").is_none());
+    let breakdown = usage["context"]
+        .as_object()
+        .expect("four-part context estimate");
+    assert_eq!(breakdown.len(), 4);
+    for key in ["rules", "tools", "images", "history"] {
+        assert!(breakdown.contains_key(key), "missing estimate key {key}");
+    }
+    for gauge_key in [
+        "tokens",
+        "input_capacity_tokens",
+        "auto_compact_limit_tokens",
+        "source",
+    ] {
+        assert!(
+            !breakdown.contains_key(gauge_key),
+            "usage must stay separate from context gauge key {gauge_key}"
+        );
+    }
     assert_ne!(
         after_tokens, 73,
         "the preflight estimate is not the last provider report"
