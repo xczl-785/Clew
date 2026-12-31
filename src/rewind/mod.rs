@@ -115,7 +115,7 @@ impl RewindStore {
         match fs::read(self.manifest_path()) {
             Ok(bytes) => {
                 let m: Manifest = serde_json::from_slice(&bytes)?;
-                if m.root != self.root {
+                if dunce::simplified(&m.root) != dunce::simplified(&self.root) {
                     return Err(error("rewind_repository_mismatch"));
                 }
                 Ok(m)
@@ -137,7 +137,7 @@ impl RewindStore {
     fn is_git(&self) -> bool {
         Command::new("git")
             .arg("-C")
-            .arg(&self.root)
+            .arg(dunce::simplified(&self.root))
             .args(["rev-parse", "--show-toplevel"])
             .output()
             .is_ok_and(|o| o.status.success())
@@ -151,13 +151,16 @@ impl RewindStore {
         fs::create_dir_all(self.dir.join("objects"))?;
         let mut cmd = Command::new("git");
         cmd.arg("-C")
-            .arg(&self.root)
+            .arg(dunce::simplified(&self.root))
             .args(["-c", "core.autocrlf=false", "-c", "core.safecrlf=false"])
             .args(args)
-            .env("GIT_OBJECT_DIRECTORY", self.dir.join("objects"))
+            .env(
+                "GIT_OBJECT_DIRECTORY",
+                dunce::simplified(&self.dir.join("objects")),
+            )
             .env("GIT_OPTIONAL_LOCKS", "0");
         if let Some(index) = index {
-            cmd.env("GIT_INDEX_FILE", index);
+            cmd.env("GIT_INDEX_FILE", dunce::simplified(index));
         }
         cmd.stdin(if input.is_some() {
             Stdio::piped()
@@ -189,7 +192,7 @@ impl RewindStore {
         // preimage. update-index only touches the private index.
         let listing = Command::new("git")
             .arg("-C")
-            .arg(&self.root)
+            .arg(dunce::simplified(&self.root))
             .args([
                 "ls-files",
                 "--cached",
@@ -203,13 +206,13 @@ impl RewindStore {
         }
         let format = Command::new("git")
             .arg("-C")
-            .arg(&self.root)
+            .arg(dunce::simplified(&self.root))
             .args(["rev-parse", "--show-object-format"])
             .output()?;
         let sha256 = format.stdout.starts_with(b"sha256");
         let prefix_output = Command::new("git")
             .arg("-C")
-            .arg(&self.root)
+            .arg(dunce::simplified(&self.root))
             .args(["rev-parse", "--show-prefix"])
             .output()?;
         if !prefix_output.status.success() {
@@ -865,6 +868,23 @@ impl TurnCheckpoint {
             key: k,
             notice: m.last_restore,
         })
+    }
+    /// A successful task has consumed the injected reminder. Failed or cancelled
+    /// tasks leave it available for retry, and an intervening restore is not lost.
+    pub(crate) fn acknowledge_notice(&self) -> io::Result<()> {
+        let Some(notice) = &self.notice else {
+            return Ok(());
+        };
+        let handle = active().lock().unwrap().get(&self.key).cloned();
+        if let Some(handle) = handle {
+            let a = handle.lock().unwrap();
+            let mut m = a.store.load()?;
+            if m.last_restore.as_ref() == Some(notice) {
+                m.last_restore = None;
+                a.store.save(&m)?;
+            }
+        }
+        Ok(())
     }
     pub fn finish(&self) -> io::Result<()> {
         let handle = active().lock().unwrap().get(&self.key).cloned();

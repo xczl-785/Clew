@@ -16,6 +16,35 @@ async fn bounded<T>(f: impl std::future::Future<Output = T>) -> T {
         .await
         .expect("rewind fixture timeout")
 }
+// Exercise the packaged lookup without teaching production code to accept a
+// test-only environment override or modifying the shared Cargo target directory.
+fn fixture_executable(root: &std::path::Path, commands: bool) -> std::path::PathBuf {
+    let executable = std::path::PathBuf::from(env!("CARGO_BIN_EXE_clew"));
+    #[cfg(windows)]
+    if commands {
+        let helper = std::env::var_os("MXC_TEST_HELPER")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                executable
+                    .parent()
+                    .unwrap()
+                    .join("mxc/0.1.0/mxc-helper.exe")
+            });
+        assert!(
+            helper.is_file(),
+            "Windows command tests need MXC_TEST_HELPER pointing to a built mxc-helper.exe, or the packaged sibling mxc/0.1.0/mxc-helper.exe"
+        );
+        let stage = root.join("application");
+        let helper_dir = stage.join("mxc/0.1.0");
+        fs::create_dir_all(&helper_dir).unwrap();
+        fs::copy(helper, helper_dir.join("mxc-helper.exe")).unwrap();
+        let staged = stage.join("clew.exe");
+        fs::copy(executable, &staged).unwrap();
+        return staged;
+    }
+    let _ = (root, commands);
+    executable
+}
 async fn exercise(git: bool) {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
@@ -41,7 +70,7 @@ async fn exercise(git: bool) {
     fs::write(&config,json!({"models":{"default_profile":"fixture","services":{"fixture":{"base_url":format!("http://{address}/v1"),"auth":{"type":"none"}}},"profiles":{"fixture":{"service":"fixture","model":"fixture-model","protocol":"chat_completions","context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":40960,"connect_timeout_seconds":2,"wait_notice_seconds":1,"read_timeout_seconds":12,"request_deadline_seconds":25}}}}).to_string()).unwrap();
     let server = tokio::spawn(async move {
         let mut bodies = vec![];
-        for step in 0..3 {
+        for step in 0..(if git { 5 } else { 4 }) {
             let (socket, _) = listener.accept().await.unwrap();
             let (read, mut write) = socket.into_split();
             let mut reader = BufReader::new(read);
@@ -66,7 +95,7 @@ async fn exercise(git: bool) {
                 )
             } else if step == 1 && git {
                 let command = if cfg!(windows) {
-                    "[IO.File]::WriteAllText('B.txt','shell generated',(New-Object Text.UTF8Encoding($false)))"
+                    "[IO.File]::WriteAllText((Join-Path (Get-Location).Path 'B.txt'),'shell generated',(New-Object Text.UTF8Encoding($false)))"
                 } else {
                     "printf 'shell generated' > B.txt"
                 };
@@ -80,13 +109,11 @@ async fn exercise(git: bool) {
             let chunk = json!({"id":format!("rewind-{step}"),"object":"chat.completion.chunk","created":1,"model":"fixture-model","choices":[{"index":0,"delta":delta,"finish_reason":finish}]});
             let body = format!("data: {chunk}\n\ndata: [DONE]\n\n");
             write.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
-            if step == 1 && !git {
-                break;
-            }
         }
         bodies
     });
-    let mut process = Process::new(env!("CARGO_BIN_EXE_clew"));
+    let executable = fixture_executable(dir.path(), git);
+    let mut process = Process::new(executable);
     process
         .args(["app-server", "--stdio", "--repo"])
         .arg(&repo)
@@ -172,9 +199,33 @@ async fn exercise(git: bool) {
         fs::read_to_string(repo.join("U.txt")).unwrap(),
         "user uncommitted\n"
     );
+    for turn in 0..2 {
+        bounded(client.request(Command::Start {
+            desktop_user: false,
+            input_id: format!("after-restore-{turn}"),
+            text: "Describe the current state without changing files.".into(),
+            skills: vec![],
+        }))
+        .await
+        .unwrap();
+        bounded(async {
+            loop {
+                if let Some(Frame::Event { event, .. }) = client.next_event().await {
+                    if event["type"] == "turn_result" {
+                        assert_eq!(event["outcome"], "completed", "{event}");
+                        break;
+                    }
+                }
+            }
+        })
+        .await;
+    }
     bounded(client.request(Command::Close)).await.unwrap();
     bounded(client.close()).await.unwrap();
-    bounded(server).await.unwrap();
+    let requests = bounded(server).await.unwrap();
+    let reminder = "User explicitly restored workspace code";
+    assert!(requests[requests.len() - 2].to_string().contains(reminder));
+    assert!(!requests[requests.len() - 1].to_string().contains(reminder));
     if !git {
         async fn cold(
             home: &std::path::Path,

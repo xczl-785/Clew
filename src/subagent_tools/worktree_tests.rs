@@ -6,7 +6,7 @@ use std::{path::Path, process::Command, time::Duration};
 fn git(path: &Path, args: &[&str]) {
     let output = Command::new("git")
         .arg("-C")
-        .arg(path)
+        .arg(dunce::simplified(path))
         .args(args)
         .output()
         .unwrap();
@@ -45,6 +45,23 @@ async fn idle(session: &SubagentSession) {
 }
 #[tokio::test]
 async fn isolated_spawn_edit_result_parent_merge_and_history_binding() {
+    #[cfg(windows)]
+    {
+        let helper = std::env::var_os("MXC_TEST_HELPER")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::env::current_exe()
+                    .unwrap()
+                    .parent()
+                    .unwrap()
+                    .join("mxc/0.1.0/mxc-helper.exe")
+            });
+        assert!(
+            helper.is_file(),
+            "Windows worktree command test requires the restricted command helper: set MXC_TEST_HELPER to the built mxc-helper.exe (missing {})",
+            helper.display()
+        );
+    }
     let fixture = Fixture::new();
     init(&fixture);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -126,16 +143,18 @@ async fn isolated_spawn_edit_result_parent_merge_and_history_binding() {
     assert!(!repo.root().join("child.txt").exists());
     assert!(path.join("child.txt").exists());
     let command_cwd = std::fs::read_to_string(path.join("command-cwd.txt")).unwrap();
-    assert_eq!(std::fs::canonicalize(command_cwd.trim()).unwrap(), path);
+    assert_eq!(dunce::canonicalize(command_cwd.trim()).unwrap(), path);
     assert!(!repo.root().join("command-cwd.txt").exists());
     let record = SubagentCatalog::new(&catalog)
         .lookup("parent", ack["agent_id"].as_str().unwrap())
         .unwrap();
     assert_eq!(
-        clew::JsonlThreadStore::inspect(&record.path)
-            .unwrap()
-            .repository()
-            .root(),
+        dunce::simplified(
+            clew::JsonlThreadStore::inspect(&record.path)
+                .unwrap()
+                .repository()
+                .root()
+        ),
         path
     );
     let (_tools, merged) = call(

@@ -182,20 +182,17 @@ impl Panel {
             ));
         }
         if let Some(p) = &self.preview {
-            text.push_str(&format!(
-                "受影响文件：{}\n外部冲突：{}\n按 o 显式选择覆盖冲突：{}\n\n{}",
-                p["files"],
-                p["conflicts"],
-                self.overwrite,
-                p["diff"].as_str().unwrap_or("")
-            ));
+            text.push_str(&preview_text(p, self.overwrite));
         } else {
             for (i, p) in self.points.iter().enumerate() {
                 text.push_str(&format!(
-                    "{} {} · files={}\n",
+                    "{} {} · {}\n",
                     if i == self.selected { "▶" } else { " " },
                     p["label"].as_str().unwrap_or("turn"),
                     p["files"]
+                        .as_u64()
+                        .map(|n| format!("{n} 个文件"))
+                        .unwrap_or_else(|| "仅对话".into())
                 ));
             }
             if self.points.is_empty() {
@@ -207,6 +204,74 @@ impl Panel {
             .map(Line::from)
             .collect::<Vec<_>>();
         frame.render_widget(Paragraph::new(lines).scroll((self.scroll, 0)), area);
+    }
+}
+fn preview_text(preview: &Value, overwrite: bool) -> String {
+    let conversation_only = preview["coverage"] == "conversation_only";
+    let files = if conversation_only {
+        "仅对话（无代码快照）".into()
+    } else {
+        let rows = preview["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|file| {
+                let kind = match file["kind"].as_str().unwrap_or("") {
+                    "add" => "新增",
+                    "restore" => "恢复",
+                    "delete" => "删除",
+                    "modify" => "修改",
+                    _ => "变更",
+                };
+                format!("  {kind}：{}", file["path"].as_str().unwrap_or("未知文件"))
+            })
+            .collect::<Vec<_>>();
+        if rows.is_empty() {
+            "无".into()
+        } else {
+            format!("\n{}", rows.join("\n"))
+        }
+    };
+    let conflicts = preview["conflicts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    let conflicts = if conflicts.is_empty() {
+        "无".into()
+    } else {
+        conflicts.join("、")
+    };
+    format!(
+        "受影响文件：{files}\n外部冲突：{conflicts}\n按 o 显式选择覆盖冲突：{}\n\n{}",
+        if overwrite { "是" } else { "否" },
+        preview["diff"].as_str().unwrap_or("")
+    )
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rewind_preview_is_readable_for_files_conflicts_and_conversation_only() {
+        let preview = serde_json::json!({"files":[{"kind":"modify","path":"a.txt"},{"kind":"add","path":"新增.txt"}],"conflicts":[],"diff":"@@ diff"});
+        let text = preview_text(&preview, false);
+        assert!(text.contains("修改：a.txt"));
+        assert!(text.contains("新增：新增.txt"));
+        assert!(text.contains("外部冲突：无"));
+        assert!(!text.contains("[{"));
+        let text = preview_text(
+            &serde_json::json!({"files":[],"conflicts":["a.txt","b.txt"]}),
+            true,
+        );
+        assert!(text.contains("外部冲突：a.txt、b.txt"));
+        assert!(text.contains("覆盖冲突：是"));
+        let text = preview_text(
+            &serde_json::json!({"coverage":"conversation_only","files":null}),
+            false,
+        );
+        assert!(text.contains("仅对话"));
+        assert!(!text.contains("null"));
     }
 }
 pub(super) fn open(

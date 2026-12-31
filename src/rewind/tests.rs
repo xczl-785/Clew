@@ -266,3 +266,64 @@ fn historical_git_restore_uses_selected_full_baseline_and_flags_later_external_a
     assert!(!r.join("b").exists());
     assert_eq!(fs::read_to_string(r.join("a")).unwrap(), "a0");
 }
+
+#[test]
+fn canonical_repository_and_state_paths_support_git_snapshots_and_restore() {
+    let (temp, root, _) = fixture(true);
+    // std canonicalize deliberately produces the Windows verbatim prefix, as
+    // RepositoryBinding does in production. Keep it through filesystem access.
+    let root = fs::canonicalize(root).unwrap();
+    let state = fs::canonicalize(temp.path().join("state")).unwrap();
+    let store = RewindStore::new(&state.join("thread.jsonl"), &root);
+    fs::write(root.join("a.txt"), "before").unwrap();
+    let turn = begin(&store, 1);
+    fs::write(root.join("a.txt"), "after").unwrap();
+    turn.finish().unwrap();
+    drop(turn);
+    assert!(store.load().unwrap().git);
+    // Prefix spelling alone must not make an existing snapshot foreign.
+    let normalized = RewindStore::new(&state.join("thread.jsonl"), dunce::simplified(&root));
+    assert_eq!(normalized.list().unwrap().len(), 1);
+    restore(&store, &store.list().unwrap()[0].id);
+    assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "before");
+}
+
+#[test]
+fn restore_notice_is_consumed_once_without_losing_protection_checkpoint() {
+    let (_temp, root, store) = fixture(false);
+    fs::write(root.join("a"), "before").unwrap();
+    let turn = begin(&store, 1);
+    edit(&store, 1, "a", "after");
+    turn.finish().unwrap();
+    drop(turn);
+    restore(&store, &store.list().unwrap()[0].id);
+    let protection = store.list().unwrap()[0].id.clone();
+    let abandoned = begin(&store, 2);
+    assert!(abandoned.notice.is_some());
+    // A prepared task that never consumes the reminder must leave it for retry.
+    drop(abandoned);
+    let failed = begin(&store, 3);
+    assert!(failed.notice.is_some());
+    failed.finish().unwrap();
+    drop(failed);
+    let successful = begin(&store, 4);
+    assert!(successful.notice.is_some());
+    successful.finish().unwrap();
+    successful.acknowledge_notice().unwrap();
+    drop(successful);
+    assert!(store.load().unwrap().last_restore.is_none());
+    let next = begin(&store, 5);
+    assert!(next.notice.is_none());
+    next.finish().unwrap();
+    drop(next);
+    assert!(
+        store
+            .list()
+            .unwrap()
+            .iter()
+            .any(|p| p.id == protection && p.protection)
+    );
+    restore(&store, &protection);
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "after");
+    assert!(store.load().unwrap().last_restore.is_some());
+}

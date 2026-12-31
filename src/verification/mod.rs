@@ -8,8 +8,26 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
+static EVIDENCE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+fn evidence_stamp_at(nanos: u128) -> String {
+    let sequence = EVIDENCE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    format!("{nanos:039}-{:010}-{sequence:020}", std::process::id())
+}
+
+fn evidence_stamp() -> Result<String, String> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_nanos();
+    Ok(evidence_stamp_at(nanos))
+}
+
 #[derive(Clone)]
 pub struct Verification {
     root: LocalDataRoot,
@@ -51,10 +69,7 @@ impl Verification {
     pub(crate) fn output_files(&self) -> Result<(PathBuf, PathBuf), String> {
         let dir = self.evidence_dir();
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|e| e.to_string())?
-            .as_nanos();
+        let stamp = evidence_stamp()?;
         Ok((
             dir.join(format!("{stamp}-stdout.log")),
             dir.join(format!("{stamp}-stderr.log")),
@@ -68,11 +83,8 @@ impl Verification {
     ) -> Result<PathBuf, String> {
         let dir = self.evidence_dir();
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|e| e.to_string())?
-            .as_nanos();
-        let path = dir.join(format!("{stamp:039}-{turn:020}-{attempt:04}.json"));
+        let stamp = evidence_stamp()?;
+        let path = dir.join(format!("{stamp}-{turn:020}-{attempt:04}.json"));
         use std::io::Write;
         let mut file = fs::OpenOptions::new()
             .write(true)

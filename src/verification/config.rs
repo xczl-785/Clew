@@ -158,8 +158,20 @@ impl Verification {
         let mut result = VerifyConfig::default();
         for s in self.sources() {
             if s.exists && s.trusted && s.problem.is_none() {
-                if let Ok(config) = serde_json::from_str(&s.content) {
-                    result = config;
+                // The source was validated as VerifyConfig and (for projects)
+                // trusted by its exact content hash. Overlay only supplied fields.
+                // Omitted fields keep the prior layer; explicit false/[] still win.
+                if let (
+                    Ok(serde_json::Value::Object(mut merged)),
+                    Ok(serde_json::Value::Object(fields)),
+                ) = (
+                    serde_json::to_value(&result),
+                    serde_json::from_str(&s.content),
+                ) {
+                    merged.extend(fields);
+                    if let Ok(config) = serde_json::from_value(serde_json::Value::Object(merged)) {
+                        result = config;
+                    }
                 }
             }
         }

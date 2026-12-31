@@ -35,4 +35,6 @@
 
 `cargo test --lib worktrees::tests`、`cargo test --lib worktree_fork_rebinds`、`cargo test --bin clew worktree`、`cargo test --test worktree_stdio`；Desktop `npm run typecheck`、`npm run check:ui-boundaries`、`CHROME_BIN=<Chrome executable> node test/worktrees-check.mjs`。
 
+Windows 原生子代理命令用例可先设置 `MXC_TEST_HELPER` 为已构建的 `mxc-helper.exe` 绝对路径；仅测试二进制读取此变量，正式程序仍使用打包同目录 helper，不改变权限。Git 参数与影子索引路径统一简化 Windows `\\?\` 前缀，受管标记、真实路径与来源绑定校验保持不变。
+
 测试包括真实 Git dirty/index/HEAD/stash保全、双 checkout冲突、二进制/中文/移动删除、monorepo子目录、普通缓存与其他忽略文件、异常残留与运行锁、实际 ProductionModel 本地回环的 spawn/编辑/受限命令cwd/合入/只读收尾续派/非 Git拒绝、实际desktop-data进程wire，以及TUI确认和真实React浏览器交互。平台与实跑结果在本批交付证据中列明；模拟供应商、无界面组件运行不替代真实供应商、Windows原生Git或用户体验验收。

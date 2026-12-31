@@ -57,3 +57,73 @@ fn same_turn_after_restart_never_overwrites_prior_evidence() {
     assert!(fs::read_to_string(first).unwrap().contains("first run"));
     assert_eq!(reopened.view().evidence.len(), 2);
 }
+
+#[test]
+fn trusted_project_overlays_only_explicit_fields() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("home");
+    let w = d.path().join("repo");
+    fs::create_dir_all(w.join(".clew")).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    let v = Verification::new(LocalDataRoot::new(&home), &w, "t");
+    fs::write(home.join("verify.json"), r#"{"enabled":true,"commands":[{"command":"global"}],"maxRetries":7,"review":true,"reviewMaxRetries":3}"#).unwrap();
+    let project = w.join(".clew/verify.json");
+    fs::write(&project, r#"{"commands":[{"command":"project"}]}"#).unwrap();
+    assert_eq!(v.config().commands[0].command, "global");
+    let trust = || {
+        let s = v.sources().remove(1);
+        v.change(VerifyAction::Trust {
+            layer: "project".into(),
+            hash: s.hash,
+        })
+        .unwrap();
+    };
+    trust();
+    let c = v.config();
+    assert!(c.enabled && c.review);
+    assert_eq!((c.max_retries, c.review_max_retries), (7, 3));
+    assert_eq!(c.commands[0].command, "project");
+
+    fs::write(
+        &project,
+        r#"{"enabled":false,"review":false,"commands":[],"maxRetries":4,"reviewMaxRetries":2}"#,
+    )
+    .unwrap();
+    assert!(v.config().enabled && v.config().review);
+    assert_eq!(v.config().commands[0].command, "global");
+    assert_eq!(v.config().max_retries, 7);
+    trust();
+    let c = v.config();
+    assert!(!c.enabled && !c.review && c.commands.is_empty());
+    assert_eq!((c.max_retries, c.review_max_retries), (4, 2));
+    v.change(VerifyAction::Session {
+        enabled: Some(true),
+        review: Some(true),
+    })
+    .unwrap();
+    assert!(v.config().enabled && v.config().review);
+}
+
+#[test]
+fn evidence_names_unique_even_at_same_timestamp_and_clock_regression() {
+    use std::collections::HashSet;
+    let mut names = HashSet::new();
+    for time in [100, 100, 99, 100] {
+        assert!(names.insert(evidence_stamp_at(time)));
+    }
+    let d = tempfile::tempdir().unwrap();
+    let v = Verification::new(LocalDataRoot::new(d.path().join("home")), d.path(), "t");
+    let mut paths = HashSet::new();
+    for i in 0..64 {
+        let (stdout, stderr) = v.output_files().unwrap();
+        assert!(paths.insert(stdout) && paths.insert(stderr));
+        let report = v
+            .save_evidence(1, 1, &serde_json::json!({"run":i}))
+            .unwrap();
+        assert!(paths.insert(report.clone()));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&fs::read(report).unwrap()).unwrap()["run"],
+            i
+        );
+    }
+}

@@ -213,6 +213,48 @@ async fn failed_check_corrects_and_passes_without_replaying_user_input() {
     assert_eq!(evidence.view().evidence.len(), 2);
 }
 #[tokio::test]
+async fn trusted_partial_project_uses_global_enable_in_actual_gate() {
+    use clew::verification::VerifyAction;
+    let (_d, v, m, _cp, calls, id) = setup(true, false, true, false);
+    std::fs::create_dir_all(v.workspace().join(".clew")).unwrap();
+    std::fs::write(
+        v.workspace().join(".clew/verify.json"),
+        r#"{"commands":[{"command":"project-check"}]}"#,
+    )
+    .unwrap();
+    assert!(v.config().enabled);
+    assert!(v.config().commands.is_empty());
+    let project = v.sources().remove(1);
+    v.change(VerifyAction::Trust {
+        layer: "project".into(),
+        hash: project.hash,
+    })
+    .unwrap();
+    assert_eq!(v.config().commands[0].command, "project-check");
+    let evidence = v.clone();
+    let mut agent = Agent::with_tool_executor(
+        m,
+        FixtureTools::new(v.workspace().to_path_buf(), [result(0)]),
+        AgentLimits::new(1, 1000000).unwrap(),
+        id,
+    )
+    .with_verification(v);
+    assert!(
+        agent
+            .run_turn("fix original requirement")
+            .await
+            .unwrap()
+            .content()
+            .contains("Verification passed")
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let reports = evidence.view().evidence;
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0]["passed"], true);
+    assert!(reports[0].to_string().contains("project-check"));
+}
+
+#[tokio::test]
 async fn exhausted_check_preserves_changes_and_failure_evidence() {
     let (_d, v, m, _cp, calls, id) = setup(true, true, true, false);
     let root = v.workspace().to_path_buf();

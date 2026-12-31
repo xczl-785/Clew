@@ -77,7 +77,7 @@ fn git_command(root: &Path) -> Command {
         .arg("-c")
         .arg("core.quotepath=false")
         .arg("-C")
-        .arg(root)
+        .arg(dunce::simplified(root))
         .env_remove("GIT_INDEX_FILE")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
@@ -121,7 +121,7 @@ fn git(root: &Path, args: &[&str]) -> Result<String> {
 fn repository(root: &Path) -> Result<PathBuf> {
     let path = git(root, &["rev-parse", "--show-toplevel"])
         .map_err(|_| "Worktree isolation requires a Git repository".to_owned())?;
-    fs::canonicalize(path).map_err(|e| e.to_string())
+    dunce::canonicalize(path).map_err(|e| e.to_string())
 }
 /// A temporary index also captures untracked, nonignored files and staged
 /// deletions as their actual working-tree contents, without touching real staging.
@@ -134,11 +134,15 @@ fn snapshot(root: &Path, scratch: &Path) -> Result<String> {
     fs::remove_file(&index).map_err(|e| e.to_string())?;
     for args in [&["read-tree", "HEAD"][..], &["add", "-A", "--", "."][..]] {
         let mut command = git_command(root);
-        command.env("GIT_INDEX_FILE", &index).args(args);
+        command
+            .env("GIT_INDEX_FILE", dunce::simplified(&index))
+            .args(args);
         checked(run(command, None)?)?;
     }
     let mut command = git_command(root);
-    command.env("GIT_INDEX_FILE", &index).arg("write-tree");
+    command
+        .env("GIT_INDEX_FILE", dunce::simplified(&index))
+        .arg("write-tree");
     checked(run(command, None)?).map(|b| String::from_utf8_lossy(&b).trim().to_owned())
 }
 fn commit_tree(root: &Path, tree: &str, parent: &str) -> Result<String> {
@@ -178,7 +182,7 @@ fn managed_root(data: &LocalDataRoot) -> PathBuf {
 impl ManagedWorktree {
     pub fn create(data: &LocalDataRoot, source: &Path, owner: &str) -> Result<Self> {
         let git_root = repository(source)?;
-        let source = fs::canonicalize(source).map_err(|e| e.to_string())?;
+        let source = dunce::canonicalize(source).map_err(|e| e.to_string())?;
         let relative = source
             .strip_prefix(&git_root)
             .map_err(|_| "Workspace is outside Git root")?
@@ -188,7 +192,7 @@ impl ManagedWorktree {
         })?;
         let root = managed_root(data);
         fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-        let root = fs::canonicalize(root).map_err(|e| e.to_string())?;
+        let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
         if root.starts_with(&git_root) {
             return Err("Managed worktrees must be outside the source repository".into());
         }
@@ -246,12 +250,16 @@ impl ManagedWorktree {
         crate::state_files::replace(&path, &self.record_path()).map_err(|e| format!("{e:?}"))
     }
     pub fn for_path(path: &Path) -> Result<Option<Self>> {
+        // RepositoryBinding may retain a Windows verbatim prefix. Normalize only
+        // its spelling: canonical ownership/symlink checks below still apply,
+        // including for cleaned checkouts whose directory no longer exists.
+        let path = dunce::simplified(path);
         for directory in path.ancestors().skip(1) {
             let record_path = directory.join("managed.json");
             if !record_path.is_file() {
                 continue;
             }
-            let Ok(record) =
+            let Ok(mut record) =
                 serde_json::from_slice::<Self>(&fs::read(&record_path).map_err(|e| e.to_string())?)
             else {
                 continue;
@@ -259,9 +267,18 @@ impl ManagedWorktree {
             if record.marker != MARKER {
                 continue;
             }
+            // Existing records can predate the Git-for-Windows path fix.
+            for field in [
+                &mut record.source,
+                &mut record.git_root,
+                &mut record.checkout_path,
+                &mut record.path,
+            ] {
+                *field = dunce::simplified(field).to_path_buf();
+            }
             if (record.path != path && record.checkout_path != path)
                 || record.directory() != directory
-                || fs::canonicalize(directory).map_err(|e| e.to_string())? != directory
+                || dunce::canonicalize(directory).map_err(|e| e.to_string())? != directory
                 || record.checkout_path != directory.join("repo")
                 || record
                     .source
@@ -280,12 +297,12 @@ impl ManagedWorktree {
         Ok(None)
     }
     pub fn list(data: &LocalDataRoot, source: &Path) -> Result<Vec<Self>> {
-        let source = fs::canonicalize(source).map_err(|e| e.to_string())?;
+        let source = dunce::canonicalize(source).map_err(|e| e.to_string())?;
         let root = managed_root(data);
         if !root.exists() {
             return Ok(Vec::new());
         }
-        let root = fs::canonicalize(root).map_err(|e| e.to_string())?;
+        let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
         let mut result = Vec::new();
         for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
@@ -302,20 +319,22 @@ impl ManagedWorktree {
     }
     fn validate(&self) -> Result<()> {
         let current = Self::for_path(&self.path)?.ok_or("Managed worktree marker missing")?;
-        if current.base != self.base || current.source != self.source || current.owner != self.owner
+        if current.base != self.base
+            || current.source != dunce::simplified(&self.source)
+            || current.owner != self.owner
         {
             return Err("Managed worktree ownership changed".into());
         }
         if self.checkout_path.exists() {
-            if fs::canonicalize(&self.checkout_path).map_err(|e| e.to_string())?
-                != self.checkout_path
+            if dunce::canonicalize(&self.checkout_path).map_err(|e| e.to_string())?
+                != dunce::simplified(&self.checkout_path)
             {
                 return Err("Managed path was replaced".into());
             }
             let common = git(&self.checkout_path, &["rev-parse", "--git-common-dir"])?;
             let expected = git(&self.git_root, &["rev-parse", "--git-common-dir"])?;
             let canonical =
-                |base: &Path, p: &str| fs::canonicalize(base.join(p)).map_err(|e| e.to_string());
+                |base: &Path, p: &str| dunce::canonicalize(base.join(p)).map_err(|e| e.to_string());
             if canonical(&self.checkout_path, &common)? != canonical(&self.git_root, &expected)? {
                 return Err("Managed Git ownership changed".into());
             }
@@ -347,7 +366,11 @@ impl ManagedWorktree {
         if !self.checkout_path.exists() && self.is_registered()? {
             git(
                 &self.git_root,
-                &["worktree", "remove", &self.checkout_path.to_string_lossy()],
+                &[
+                    "worktree",
+                    "remove",
+                    &dunce::simplified(&self.checkout_path).to_string_lossy(),
+                ],
             )?;
         }
         git(
@@ -357,7 +380,7 @@ impl ManagedWorktree {
                 "add",
                 "-b",
                 &self.branch,
-                &self.checkout_path.to_string_lossy(),
+                &dunce::simplified(&self.checkout_path).to_string_lossy(),
                 &self.base,
             ],
         )?;
@@ -519,13 +542,21 @@ impl ManagedWorktree {
             }
             git(
                 &self.git_root,
-                &["worktree", "remove", &self.checkout_path.to_string_lossy()],
+                &[
+                    "worktree",
+                    "remove",
+                    &dunce::simplified(&self.checkout_path).to_string_lossy(),
+                ],
             )?;
         }
         if !self.checkout_path.exists() && self.is_registered()? {
             git(
                 &self.git_root,
-                &["worktree", "remove", &self.checkout_path.to_string_lossy()],
+                &[
+                    "worktree",
+                    "remove",
+                    &dunce::simplified(&self.checkout_path).to_string_lossy(),
+                ],
             )?;
         }
         // Never prune other worktrees or delete a branch whose tip changed.
@@ -560,16 +591,15 @@ impl ManagedWorktree {
     pub fn merge(&mut self, target: &Path) -> Result<MergeResult> {
         let _lease = self.lease()?;
         self.validate()?;
-        let target = fs::canonicalize(target).map_err(|e| e.to_string())?;
-        if target != self.source {
+        let target = dunce::canonicalize(target).map_err(|e| e.to_string())?;
+        if target != dunce::simplified(&self.source) {
             return Err("Merge target must be the originating workspace".into());
         }
-        if self
-            .view()?
-            .files
-            .iter()
-            .any(|file| !self.git_root.join(file).starts_with(&self.source))
-        {
+        if self.view()?.files.iter().any(|file| {
+            !dunce::simplified(&self.git_root)
+                .join(file)
+                .starts_with(dunce::simplified(&self.source))
+        }) {
             return Err("Isolated changes extend outside the original workspace binding; preserved for manual review".into());
         }
         let target = self.git_root.clone();
@@ -695,5 +725,7 @@ pub fn binding_belongs_to(
     ManagedWorktree::for_path(child.root())
         .ok()
         .flatten()
-        .is_some_and(|record| record.source == parent.root() && record.owner == owner)
+        .is_some_and(|record| {
+            record.source == dunce::simplified(parent.root()) && record.owner == owner
+        })
 }

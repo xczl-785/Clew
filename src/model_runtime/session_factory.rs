@@ -650,12 +650,21 @@ impl SessionFactory {
             )
             .with_file_editing();
         #[cfg(any(windows, target_os = "macos"))]
+        let command_adapter = {
+            #[cfg(all(test, windows))]
+            let adapter = match std::env::var_os("MXC_TEST_HELPER") {
+                Some(path) => {
+                    clew::restricted_execution::ExecutionAdapter::from_helper(path.into())
+                }
+                None => clew::restricted_execution::ExecutionAdapter::installed(),
+            };
+            #[cfg(not(all(test, windows)))]
+            let adapter = clew::restricted_execution::ExecutionAdapter::installed();
+            adapter.map_err(|_| "restricted execution backend location unavailable".to_owned())?
+        };
+        #[cfg(any(windows, target_os = "macos"))]
         let tools = tools
-            .with_command_execution(
-                permissions.clone(),
-                clew::restricted_execution::ExecutionAdapter::installed()
-                    .map_err(|_| "restricted execution backend location unavailable".to_owned())?,
-            )
+            .with_command_execution(permissions.clone(), command_adapter)
             .map_err(|_| "command execution environment unavailable".to_owned())?;
         let instruction_discovery = self.instruction_discovery()?;
         let tools = tools

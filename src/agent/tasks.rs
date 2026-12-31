@@ -827,7 +827,15 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
             )
             .await;
         if let Some(rewind) = rewind {
-            let saved = tokio::task::spawn_blocking(move || rewind.finish()).await;
+            let consumed_notice = result.is_ok() && receipt.model_sampling_started();
+            let saved = tokio::task::spawn_blocking(move || {
+                rewind.finish()?;
+                if consumed_notice {
+                    rewind.acknowledge_notice()?;
+                }
+                Ok::<(), std::io::Error>(())
+            })
+            .await;
             if !matches!(saved, Ok(Ok(()))) {
                 self.observe_run(RunObservation::HookNotice { notice: crate::hooks::HookNotice { event: "Rewind".into(), message: "Workspace checkpoint finalization failed; inspect files before recovery.".into() }});
             }

@@ -203,14 +203,14 @@ fn inherited_default_permissions_move_only_workspace_and_full_access_remains_exp
         .resolve(&f.repo, &[])
         .unwrap();
     let isolated = permissions.for_isolated_worktree(&w.path).unwrap();
-    assert_eq!(isolated.workspace(), w.path);
+    assert_eq!(dunce::simplified(isolated.workspace()), w.path);
     assert!(isolated.can_write_declared(&w.path.join("a.txt")));
     assert!(!isolated.can_write_declared(&f.repo.join("a.txt")));
     let full = crate::permissions::EffectivePermissions::unrestricted(f.repo.clone())
         .for_isolated_worktree(&w.path)
         .unwrap();
     assert!(full.is_unrestricted());
-    assert_eq!(full.workspace(), w.path);
+    assert_eq!(dunce::simplified(full.workspace()), w.path);
 }
 #[test]
 fn abnormal_missing_checkout_cleanup_removes_only_its_git_registration() {
@@ -373,4 +373,74 @@ async fn worktree_task_lease_covers_rewind_and_durable_terminal() {
         fs::read_to_string(f.repo.join("a.txt")).unwrap(),
         "first\nsecond\nthird\n"
     );
+}
+
+#[test]
+fn canonical_bindings_and_legacy_record_paths_keep_exact_ownership() {
+    let f = Fixture::new();
+    let source = fs::canonicalize(&f.repo).unwrap();
+    let parent = crate::RepositoryBinding::new(&source).unwrap();
+    let mut w = ManagedWorktree::create(&f.data, parent.root(), "child").unwrap();
+    let child = crate::RepositoryBinding::new(&w.path).unwrap();
+    let path = fs::canonicalize(&w.path).unwrap();
+    assert_eq!(ManagedWorktree::for_path(&path).unwrap().unwrap().id, w.id);
+    assert_eq!(
+        ManagedWorktree::list(&f.data, parent.root()).unwrap().len(),
+        1
+    );
+    assert!(binding_belongs_to(&child, &parent, "child"));
+    assert!(!binding_belongs_to(&child, &parent, "another-owner"));
+
+    // Existing records may contain fs::canonicalize's verbatim Windows paths.
+    let mut old = w.clone();
+    old.source = fs::canonicalize(&old.source).unwrap();
+    old.git_root = fs::canonicalize(&old.git_root).unwrap();
+    old.checkout_path = fs::canonicalize(&old.checkout_path).unwrap();
+    old.path = fs::canonicalize(&old.path).unwrap();
+    old.save().unwrap();
+    w = ManagedWorktree::for_path(child.root()).unwrap().unwrap();
+    assert_eq!(w.source, dunce::simplified(parent.root()));
+    fs::write(w.path.join("a.txt"), "canonical path edit\n").unwrap();
+    assert!(w.merge(parent.root()).unwrap().merged);
+    assert!(!w.path.exists());
+    assert_eq!(ManagedWorktree::for_path(&path).unwrap().unwrap().id, w.id);
+    w.ensure_checkout().unwrap();
+    assert!(w.cleanup().unwrap());
+    assert_eq!(
+        fs::read(f.repo.join("a.txt")).unwrap(),
+        b"canonical path edit\n"
+    );
+}
+
+#[test]
+fn normalized_lookup_still_rejects_tampered_marker_and_binding_scope() {
+    let f = Fixture::new();
+    let mut w = f.create();
+    let path = fs::canonicalize(&w.path).unwrap();
+    let valid = w.clone();
+    w.branch = "not-clew-owned".into();
+    w.save().unwrap();
+    assert!(
+        ManagedWorktree::for_path(&path)
+            .unwrap_err()
+            .contains("marker")
+    );
+    w = valid.clone();
+    w.path = w.checkout_path.join("escaped-scope");
+    w.save().unwrap();
+    assert!(
+        ManagedWorktree::for_path(&path)
+            .unwrap_err()
+            .contains("marker")
+    );
+    valid.save().unwrap();
+    let mut w = ManagedWorktree::for_path(&path).unwrap().unwrap();
+    let unrelated = f._root.path().join("other");
+    fs::create_dir(&unrelated).unwrap();
+    assert!(
+        w.merge(&fs::canonicalize(&unrelated).unwrap())
+            .unwrap_err()
+            .contains("originating")
+    );
+    assert!(w.cleanup().unwrap());
 }
