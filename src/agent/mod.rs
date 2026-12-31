@@ -2115,10 +2115,8 @@ where
         calls: &[FunctionCall],
         assistant_state: crate::history::AssistantState,
     ) -> Result<(), TurnError> {
-        let mut updated_history = self.history.clone();
-        if let Err(error) = updated_history.append_call_batch(
-            FunctionCallBatch::new(calls.to_vec()).with_state(assistant_state.clone()),
-        ) {
+        let batch = FunctionCallBatch::new(calls.to_vec()).with_state(assistant_state.clone());
+        if let Err(error) = self.history.validate_call_batch(&batch) {
             return Err(self.fail_for_history(
                 turn_id,
                 step_id,
@@ -2136,7 +2134,11 @@ where
         )
         .await?;
         self.observe_process_messages(turn_id, step_id, &assistant_state, true);
-        self.history = updated_history;
+        // Persistence does not mutate history. The single writer still owns the
+        // exact identity state validated above; append only after durable success.
+        self.history
+            .append_call_batch(batch)
+            .expect("validated call batch remains valid after persistence");
         for call in calls {
             self.record_trace(
                 turn_id,
@@ -2154,8 +2156,7 @@ where
         output: FunctionCallOutput,
     ) -> Result<(), TurnError> {
         let call_id = output.call_id();
-        let mut updated_history = self.history.clone();
-        if let Err(error) = updated_history.append_output(output.clone()) {
+        if let Err(error) = self.history.validate_output(&output) {
             return Err(self.fail_for_history(
                 turn_id,
                 step_id,
@@ -2184,7 +2185,9 @@ where
             },
         )
         .await?;
-        self.history = updated_history;
+        self.history
+            .append_output(output)
+            .expect("validated output remains valid after persistence");
         self.record_trace(
             turn_id,
             Some(step_id),
@@ -3822,6 +3825,8 @@ mod tests {
 
     #[tokio::test]
     async fn durable_write_wait_keeps_runtime_responsive_and_writer_exclusive() {
+        use crate::thread_store::ThreadEvent;
+        use crate::{TaskKind, ThreadStoreError};
         let store = failing_thread_store(usize::MAX);
         let path = store.path().to_owned();
         let handle = store.read_handle();
@@ -4113,6 +4118,55 @@ mod tests {
                 kind: TurnFailureKind::History,
             })
         ));
+    }
+
+    #[tokio::test]
+    async fn incremental_call_output_commits_preserve_old_body_allocations() {
+        let mut agent = Agent::with_tool_executor(
+            OneResponseModel(None),
+            ScriptedTool::respond_with(ToolResult::success("unused")),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "incremental-history").unwrap(),
+        );
+        agent
+            .history
+            .append_user_message("old body".repeat(512 * 1024));
+        let body_address = match &agent.history.entries()[0] {
+            HistoryEntry::UserMessage(body) => body.as_ptr(),
+            _ => unreachable!(),
+        };
+        let calls: Vec<_> = (1..=16)
+            .map(|id| {
+                FunctionCall::new(
+                    CallId::new(id),
+                    ProviderCallId::new(format!("call-{id}")),
+                    "read_file",
+                    "{}",
+                )
+            })
+            .collect();
+        agent
+            .commit_call_batch(TurnId(1), StepId(1), &calls, Default::default())
+            .await
+            .unwrap();
+        assert!(
+            matches!(&agent.history.entries()[0], HistoryEntry::UserMessage(body) if body.as_ptr() == body_address)
+        );
+        for call in calls {
+            agent
+                .commit_tool_output(
+                    TurnId(1),
+                    StepId(1),
+                    FunctionCallOutput::success(call.id(), "x".repeat(1024)),
+                )
+                .await
+                .unwrap();
+            assert!(
+                matches!(&agent.history.entries()[0], HistoryEntry::UserMessage(body) if body.as_ptr() == body_address)
+            );
+        }
+        assert_eq!(agent.history.entries().len(), 18);
+        assert!(!agent.history.has_pending_calls());
     }
 
     #[tokio::test]

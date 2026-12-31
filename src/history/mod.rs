@@ -624,9 +624,11 @@ impl InMemoryHistory {
         }
     }
 
-    pub(crate) fn append_call_batch(
-        &mut self,
-        batch: FunctionCallBatch,
+    /// Validate only the new calls against the existing identity index. Does not
+    /// copy or mutate old entries; the single writer may persist before append.
+    pub(crate) fn validate_call_batch(
+        &self,
+        batch: &FunctionCallBatch,
     ) -> Result<(), HistoryError> {
         if batch.calls().is_empty() {
             return Err(HistoryError::EmptyCallBatch);
@@ -649,6 +651,14 @@ impl InMemoryHistory {
             }
         }
 
+        Ok(())
+    }
+
+    pub(crate) fn append_call_batch(
+        &mut self,
+        batch: FunctionCallBatch,
+    ) -> Result<(), HistoryError> {
+        self.validate_call_batch(&batch)?;
         for call in batch.calls() {
             self.output_recorded.insert(call.id(), false);
         }
@@ -656,13 +666,17 @@ impl InMemoryHistory {
         Ok(())
     }
 
-    pub(crate) fn append_output(&mut self, output: FunctionCallOutput) -> Result<(), HistoryError> {
-        match self.output_recorded.get_mut(&output.call_id()) {
-            None => return Err(HistoryError::UnknownCall(output.call_id())),
-            Some(true) => return Err(HistoryError::DuplicateOutput(output.call_id())),
-            Some(recorded) => *recorded = true,
+    pub(crate) fn validate_output(&self, output: &FunctionCallOutput) -> Result<(), HistoryError> {
+        match self.output_recorded.get(&output.call_id()) {
+            None => Err(HistoryError::UnknownCall(output.call_id())),
+            Some(true) => Err(HistoryError::DuplicateOutput(output.call_id())),
+            Some(false) => Ok(()),
         }
+    }
 
+    pub(crate) fn append_output(&mut self, output: FunctionCallOutput) -> Result<(), HistoryError> {
+        self.validate_output(&output)?;
+        self.output_recorded.insert(output.call_id(), true);
         self.entries.push(HistoryEntry::FunctionCallOutput(output));
         Ok(())
     }
@@ -717,6 +731,43 @@ mod tests {
                 super::HistoryEntry::WorldState(update),
             ]
         );
+    }
+
+    #[test]
+    fn incremental_validation_is_read_only_and_preserves_identity_errors() {
+        let mut history = InMemoryHistory::new();
+        let batch = FunctionCallBatch::new(vec![FunctionCall::new(
+            CallId::new(1),
+            ProviderCallId::new("one"),
+            "read_file",
+            "{}",
+        )]);
+        let output = FunctionCallOutput::success(CallId::new(1), "result");
+        history.validate_call_batch(&batch).unwrap();
+        assert!(history.entries().is_empty());
+        assert_eq!(
+            history.validate_output(&output),
+            Err(HistoryError::UnknownCall(CallId::new(1)))
+        );
+        history.append_call_batch(batch.clone()).unwrap();
+        assert_eq!(
+            history.validate_call_batch(&batch),
+            Err(HistoryError::DuplicateCall(CallId::new(1)))
+        );
+        history.validate_output(&output).unwrap();
+        history.validate_output(&output).unwrap();
+        assert!(history.has_pending_calls());
+        assert_eq!(history.entries().len(), 1);
+        history.append_output(output.clone()).unwrap();
+        assert_eq!(
+            history.validate_output(&output),
+            Err(HistoryError::DuplicateOutput(CallId::new(1)))
+        );
+        assert_eq!(
+            history.append_output(output),
+            Err(HistoryError::DuplicateOutput(CallId::new(1)))
+        );
+        assert_eq!(history.entries().len(), 2);
     }
 
     #[test]
