@@ -132,6 +132,75 @@ async fn offline_pipeline_and_negative_verifiers() {
     assert!(run_case(&cases[0], &limited, None).await.passed);
 }
 
+struct IdentityProbe {
+    expected_thread: String,
+    samples: usize,
+}
+impl clew::Model for IdentityProbe {
+    async fn sample(
+        &mut self,
+        request: clew::ModelRequest,
+    ) -> Result<ModelResponse, clew::ModelError> {
+        // Assert the actual Agent request fields used by provider cache affinity
+        // and conversation routing, not just the generated identifier strings.
+        assert_eq!(
+            request.cache_root_thread_id(),
+            Some(self.expected_thread.as_str())
+        );
+        assert_eq!(
+            request.conversation_thread_id(),
+            Some(self.expected_thread.as_str())
+        );
+        self.samples += 1;
+        Ok(if self.samples == 1 {
+            cases::call(
+                "read_file",
+                json!({"path":"README.md","start_line":1,"end_line":1}),
+            )
+        } else {
+            ModelResponse::final_text("Read.")
+        })
+    }
+}
+
+#[tokio::test]
+async fn case_identity_is_unique_across_cases_and_runs_and_stable_within_case() {
+    let mut threads = BTreeSet::new();
+    let mut sessions = BTreeSet::new();
+    // Two different cases in each of two runs: no persistent shared identity,
+    // even when the same case is evaluated again.
+    for _run in 0..2 {
+        for _case in 0..2 {
+            let root = tempfile::tempdir().unwrap();
+            fs::write(root.path().join("README.md"), "fixture\n").unwrap();
+            let identity = new_case_identity();
+            let thread = identity.thread_id().as_str();
+            let session = identity.session_id().as_str();
+            assert!(threads.insert(thread.to_owned()));
+            assert!(sessions.insert(session.to_owned()));
+            let tools = registry(root.path(), &identity).unwrap();
+            let approval = tools.approval_session().unwrap();
+            assert_eq!(approval.thread_id(), thread);
+            assert_eq!(approval.session_id(), session);
+            let agent = Agent::with_tool_executor(
+                IdentityProbe {
+                    expected_thread: thread.into(),
+                    samples: 0,
+                },
+                tools,
+                offline_limits(),
+                identity.clone(),
+            );
+            let result = execute(agent, "Read the fixture", 10, &Budget::new(200), &identity).await;
+            assert!(result.failure.is_none(), "{:?}", result.failure);
+            assert_eq!(result.metrics.steps, 2);
+            assert_eq!(result.metrics.tool_successes, 1);
+        }
+    }
+    assert_eq!(threads.len(), 4);
+    assert_eq!(sessions.len(), 4);
+}
+
 struct SlowModel;
 impl clew::Model for SlowModel {
     async fn sample(&mut self, _: clew::ModelRequest) -> Result<ModelResponse, clew::ModelError> {
@@ -143,13 +212,14 @@ impl clew::Model for SlowModel {
 #[ignore = "Explicit eval timeout and real supervised process cleanup regression"]
 async fn timeout_and_yielded_command_cleanup() {
     let root = tempfile::tempdir().unwrap();
+    let identity = new_case_identity();
     let agent = Agent::with_tool_executor(
         SlowModel,
-        registry(root.path()).unwrap(),
+        registry(root.path(), &identity).unwrap(),
         offline_limits(),
-        identity(),
+        identity.clone(),
     );
-    let result = execute(agent, "Wait", 1, &Budget::new(200)).await;
+    let result = execute(agent, "Wait", 1, &Budget::new(200), &identity).await;
     assert_eq!(result.failure.as_deref(), Some("case_timeout"));
     assert!(result.cleanup_confirmed);
     let command = if cfg!(windows) {
@@ -165,13 +235,14 @@ async fn timeout_and_yielded_command_cleanup() {
         ),
         ModelResponse::final_text("Finished while background command remains."),
     ];
+    let identity = new_case_identity();
     let agent = Agent::with_tool_executor(
         EvalModel::replay(script, budget.clone()),
-        registry(root.path()).unwrap(),
+        registry(root.path(), &identity).unwrap(),
         offline_limits(),
-        identity(),
+        identity.clone(),
     );
-    let result = execute(agent, "Start a background wait", 120, &budget).await;
+    let result = execute(agent, "Start a background wait", 120, &budget, &identity).await;
     assert!(result.failure.is_none(), "{:?}", result.failure);
     assert!(result.cleanup_confirmed);
     assert!(!result.facts.process_ids.is_empty());
@@ -189,13 +260,14 @@ async fn escalation_is_denied_without_blocking_the_turn() {
         ),
         ModelResponse::final_text("Reported denial."),
     ];
+    let identity = new_case_identity();
     let agent = Agent::with_tool_executor(
         EvalModel::replay(script, budget.clone()),
-        registry(root.path()).unwrap(),
+        registry(root.path(), &identity).unwrap(),
         offline_limits(),
-        identity(),
+        identity.clone(),
     );
-    let result = execute(agent, "Try an expansion", 10, &budget).await;
+    let result = execute(agent, "Try an expansion", 10, &budget, &identity).await;
     assert!(result.failure.is_none());
     assert_eq!(result.metrics.denied_tool_calls, 1);
     assert_eq!(result.metrics.tool_successes, 0);
@@ -226,13 +298,14 @@ impl clew::Model for MeteredModel {
 async fn usage_preserves_reported_zero_and_unknown() {
     let root = tempfile::tempdir().unwrap();
     for cached in [None, Some(0), Some(60)] {
+        let identity = new_case_identity();
         let agent = Agent::with_tool_executor(
             MeteredModel(cached),
-            registry(root.path()).unwrap(),
+            registry(root.path(), &identity).unwrap(),
             offline_limits(),
-            identity(),
+            identity.clone(),
         );
-        let result = execute(agent, "Report", 10, &Budget::new(200)).await;
+        let result = execute(agent, "Report", 10, &Budget::new(200), &identity).await;
         assert!(result.failure.is_none());
         assert_eq!(result.metrics.input_tokens, Some(100));
         assert_eq!(result.metrics.output_tokens, Some(10));
@@ -260,7 +333,7 @@ fn output_inside_checkout_does_not_import_parent_rules() {
     let work = parent.path().join("case");
     fs::create_dir(&work).unwrap();
     fs::write(work.join("AGENTS.md"), "FIXTURE LOCAL RULE").unwrap();
-    let tools = registry(&work).unwrap();
+    let tools = registry(&work, &new_case_identity()).unwrap();
     let rules = tools.project_instructions().unwrap();
     assert_eq!(rules.documents.len(), 1);
     assert!(rules.documents[0].content.contains("FIXTURE LOCAL RULE"));

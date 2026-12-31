@@ -232,7 +232,7 @@ fn write_report(directory: &Path, report: &Report) -> Result<(), String> {
     Ok(())
 }
 
-fn registry(root: &Path) -> Result<ToolRegistry, &'static str> {
+fn registry(root: &Path, identity: &SessionIdentity) -> Result<ToolRegistry, &'static str> {
     let repository = RepositoryBinding::new(root).map_err(|_| "workspace_binding_failed")?;
     let permissions = clew::permissions::PermissionSettings::default()
         .resolve(repository.root(), &[])
@@ -254,10 +254,17 @@ fn registry(root: &Path) -> Result<ToolRegistry, &'static str> {
         )
         .map_err(|_| "command_backend_unavailable")?;
     let broker = clew::approvals::ApprovalBroker::new(clew::approvals::ApprovalMode::Ask, 32);
-    Ok(tools.with_approvals(broker.session("eval-case", "eval-session")))
+    Ok(tools.with_approvals(broker.session(
+        identity.thread_id().as_str(),
+        identity.session_id().as_str(),
+    )))
 }
-fn identity() -> SessionIdentity {
-    SessionIdentity::new("eval-case", "eval-session").unwrap()
+fn new_case_identity() -> SessionIdentity {
+    SessionIdentity::new(
+        crate::new_runtime_id("eval-thread"),
+        crate::new_runtime_id("eval-session"),
+    )
+    .unwrap()
 }
 fn offline_limits() -> AgentLimits {
     AgentLimits::with_tool_parallel_limit(None, crate::REQUEST_SIZE_SAFETY_LIMIT_BYTES).unwrap()
@@ -275,6 +282,7 @@ async fn execute<M: Model + Send, C: Compactor>(
     prompt: &str,
     seconds: u64,
     budget: &Budget,
+    identity: &SessionIdentity,
 ) -> Execution {
     let observations = observe::Observe::default();
     agent = agent.with_run_observer(observations.clone());
@@ -339,7 +347,7 @@ async fn execute<M: Model + Send, C: Compactor>(
         drop(tools);
         true
     } else {
-        cleanup(tools, ids).await
+        cleanup(tools, ids, identity).await
     };
     let cleanup_confirmed =
         runtime.shutdown_and_wait(Duration::from_secs(30)).await && cleanup_confirmed;
@@ -354,7 +362,7 @@ async fn execute<M: Model + Send, C: Compactor>(
         cleanup_confirmed,
     }
 }
-async fn cleanup(tools: ToolRegistry, ids: &BTreeSet<String>) -> bool {
+async fn cleanup(tools: ToolRegistry, ids: &BTreeSet<String>, identity: &SessionIdentity) -> bool {
     let mut script: Vec<_> = ids
         .iter()
         .map(|id| {
@@ -370,7 +378,7 @@ async fn cleanup(tools: ToolRegistry, ids: &BTreeSet<String>) -> bool {
         EvalModel::replay(script, budget),
         tools,
         offline_limits(),
-        identity(),
+        identity.clone(),
     );
     let result = agent
         .run_turn("Stop this eval session's remaining commands.")
@@ -413,13 +421,15 @@ async fn run_case(case: &cases::Case, options: &Options, live: Option<&Live>) ->
             return result;
         }
     };
+    // Each independent case owns a fresh provider conversation/cache root and tool session.
+    let identity = new_case_identity();
     let setup = (|| {
         for (path, content) in &case.files {
             let target = work.path().join(path);
             fs::create_dir_all(target.parent().unwrap()).map_err(|_| "fixture_copy_failed")?;
             fs::write(target, content).map_err(|_| "fixture_copy_failed")?;
         }
-        registry(work.path())
+        registry(work.path(), &identity)
     })();
     let tools = match setup {
         Ok(t) => t,
@@ -454,7 +464,7 @@ async fn run_case(case: &cases::Case, options: &Options, live: Option<&Live>) ->
             ModelRequestTiming::new(Duration::from_secs(30), Duration::from_secs(1800)).unwrap(),
         ),
     };
-    let agent = Agent::with_tool_executor(model, tools, limits, identity())
+    let agent = Agent::with_tool_executor(model, tools, limits, identity.clone())
         .with_tool_execution_runtime(runtime)
         .with_auto_compactor(
             ModelCompactor::new(compactor),
@@ -470,7 +480,14 @@ async fn run_case(case: &cases::Case, options: &Options, live: Option<&Live>) ->
             .unwrap(),
         )
         .unwrap();
-    let execution = execute(agent, &case.prompt, options.timeout_secs, &budget).await;
+    let execution = execute(
+        agent,
+        &case.prompt,
+        options.timeout_secs,
+        &budget,
+        &identity,
+    )
+    .await;
     result.metrics = execution.metrics;
     result.failure = execution.failure;
     if !execution.cleanup_confirmed {
@@ -531,7 +548,7 @@ async fn run_case(case: &cases::Case, options: &Options, live: Option<&Live>) ->
     }
     if let Some(verifier) = case.verifier {
         // Install a trusted fresh checker after the model stops. No verifier result/answer is injected into model requests.
-        let check = verify(work.path(), verifier, options.command_secs).await;
+        let check = verify(work.path(), verifier, options.command_secs, &identity).await;
         result
             .checks
             .push(Check::new("trusted_executable_tests", check.0));
@@ -559,7 +576,12 @@ async fn run_case(case: &cases::Case, options: &Options, live: Option<&Live>) ->
     }
     result
 }
-async fn verify(root: &Path, source: &str, seconds: u64) -> (bool, Option<String>, bool) {
+async fn verify(
+    root: &Path,
+    source: &str,
+    seconds: u64,
+    identity: &SessionIdentity,
+) -> (bool, Option<String>, bool) {
     use std::io::Write;
     let mut checker = match tempfile::Builder::new()
         .prefix("eval_verify_")
@@ -577,7 +599,7 @@ async fn verify(root: &Path, source: &str, seconds: u64) -> (bool, Option<String
         "{}_bin",
         checker.path().file_stem().unwrap().to_str().unwrap()
     );
-    let tools = match registry(root) {
+    let tools = match registry(root, identity) {
         Ok(t) => t,
         Err(reason) => return (false, Some(reason.into()), true),
     };
@@ -590,13 +612,14 @@ async fn verify(root: &Path, source: &str, seconds: u64) -> (bool, Option<String
         EvalModel::replay(script, budget.clone()),
         tools,
         offline_limits(),
-        identity(),
+        identity.clone(),
     );
     let execution = execute(
         agent,
         "Execute the trusted local verifier.",
         seconds.saturating_add(30),
         &budget,
+        identity,
     )
     .await;
     let passed = execution.failure.is_none()

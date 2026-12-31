@@ -21,7 +21,7 @@ cargo test --locked --bin clew eval_harness::tests -- --include-ignored --nocapt
 python3 scripts/check-coding-eval-live.py --binary /path/to/clew --output /path/to/live-fixture
 ```
 
-`--case` 可重复，未知 ID 报错而不是悄悄跑空集合。省略 `--output` 时在系统临时目录生成唯一结果目录并打印位置。每题使用该目录下的独立临时副本，已完成的题目立即写入 `report.json` / `report.md`；正常结束后删除副本，报告保留。不会改动 fixture 原件或日常会话；不要把报告输出指定到有同名重要文件的目录。未确认命令回收时保留该题副本并在控制台给出位置，不冒称清理完毕。
+`--case` 可重复，未知 ID 报错而不是悄悄跑空集合。省略 `--output` 时在系统临时目录生成唯一结果目录并打印位置。每题使用该目录下的独立临时副本及独立的 thread/session identity（同题内保持一致，跨题或重跑不共用供应商会话身份与缓存亲和键），已完成的题目立即写入 `report.json` / `report.md`；正常结束后删除副本，报告保留。不会改动 fixture 原件或日常会话；不要把报告输出指定到有同名重要文件的目录。未确认命令回收时保留该题副本并在控制台给出位置，不冒称清理完毕。
 
 可执行验证器需要 `rustc` 在 PATH 中，无需下载 crate。macOS 使用既有 Seatbelt 后端；Windows 使用既有 MXC helper，因此 Windows 宜通过打包入口得到含 helper 的开发构建，而不是假定裸 Cargo binary 自带 helper。其他平台未提供受限命令后端时，代码定位仍可执行，需命令验证的题目如实失败，不退回普通 shell。
 
@@ -59,6 +59,6 @@ JSON baseline 按 case ID 对齐，输出 pass→fail、步数/工具数/耗时/
 
 ## 已验证与未验证
 
-2026-12-31，macOS arm64 release：10 项定向回归通过；正常 CLI 在隔离 HOME、故意无效的个人配置和移除 API-key 环境变量后，两次全量均 4/4，通过率 100%。每轮 15 个模型 Step、11 个解题工具调用，其中 10 个成功；另一个是 `command-debug` 要求先复现的失败，随后修复成功。四题预算失败仍完成整批记录，单题过滤正常，17 个源 fixture 文件前后 SHA-256 一致，输出报告不含机器路径。超时、后台命令收尾、请求扩权被拒、错误答案及仅引用但未读取证据的负例均有回归。命令排错题拒绝“无关命令失败→正确补丁→无关命令成功”，接受 quiet/改名检查程序，并验证 yield/poll/完成通知的结果归因。
+2026-12-31，macOS arm64 release：11 项定向回归通过；正常 CLI 在隔离 HOME、故意无效的个人配置和移除 API-key 环境变量后，两次全量均 4/4，通过率 100%。每轮 15 个模型 Step、11 个解题工具调用，其中 10 个成功；另一个是 `command-debug` 要求先复现的失败，随后修复成功。四题预算失败仍完成整批记录，单题过滤正常，17 个源 fixture 文件前后 SHA-256 一致，输出报告不含机器路径。跨题及重跑的会话身份隔离、同题请求身份稳定、超时、后台命令收尾、请求扩权被拒、错误答案及仅引用但未读取证据的负例均有回归。命令排错题拒绝“无关命令失败→正确补丁→无关命令成功”，接受 quiet/改名检查程序，并验证 yield/poll/完成通知的结果归因。
 
 `check-coding-eval-live.py` 通过隔离 fake profile、无凭据的本机合成 SSE 服务验证真实 `--live` 接线：3 个 ProductionModel 请求、两次真实仓库工具调用，合成 input/output 为 300/30，cache-read 150（50%），配置字节未变。这只是模拟传输经 live 入口，不是供应商性能/计费/自主解题证据。未调用任何真实付费模型；Windows 原生 helper、真实供应商授权及模型自主修复质量仍未验证。
