@@ -180,3 +180,10 @@ Rust 用真实目录与来源写者已同步的日志边界；脱机读取必须
 ## Verification evidence and trust
 
 `verify.json` stores owner-configured check commands. Project verification content is trusted by SHA-256 through local `verify-state.json`; session choices are scoped by workspace and thread. Configuration writes use a closed temporary handle before atomic replacement. Check output is not a model tool parameter: host-only file sinks retain stdout/stderr beside uniquely-created attempt JSON. A new process reusing turn/attempt numbers cannot overwrite old evidence. These files are evidence, not executable authorization or transcript success facts; read failures, cancellation and unavailable review must not become a passing result. The model receives bounded feedback, while local evidence remains readable.
+## 受管 Worktree 与会话绑定
+
+显式worktree子方仍在父会话分区的subagents目录保存历史与关系，日志RepositoryBinding改为隔离checkout对应子目录；跨绑定归属须匹配宿主受管标记的source与owner，不凭任意路径认领父子关系。普通共享子方行为不变。只读子历史、列表、恢复均使用同一归属验证。
+
+主会话/正式分叉使用独立目标工作区分区；`fork_conversation_into`只改变新副本绑定，保留精确已提交历史前缀，原日志不改写。来源会话可能位于另一工作区，不能将来源Thread ID误当当前工作区文件位置。
+
+受管checkout/临时分支回收后，标记与私有Git快照引用保留；历史读取允许已核实受管且已回收的逻辑绑定，不为查看而重建目录，也不将缺失目录视为可执行权限。显式续开/续派才恢复checkout，重新使用当前宿主权限。Git快照不改用户HEAD、真实index或stash；原分支不自动commit/push。合入与清理分别报告，失败保留真实成果。工作区细则及残余风险见[Worktree指南](../guides/worktrees.md)。

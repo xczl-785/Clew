@@ -1028,6 +1028,7 @@ fn runtime_ids_are_unique_across_rapid_calls() {
 }
 
 struct CliArguments {
+    worktree: bool,
     profile_name: Option<String>,
     repository_root: Option<String>,
     resume_id: Option<String>,
@@ -1048,13 +1049,18 @@ impl CliArguments {
         data_root: Option<&LocalDataRoot>,
         locale: &LocaleSnapshot,
     ) -> Result<StartupTarget, String> {
-        let (repository, resume_path) = if let Some(id) = &self.resume_id {
+        let (mut repository, mut resume_path) = if let Some(id) = &self.resume_id {
             let root = data_root.ok_or_else(|| locale.format(&messages::cli_data_unavailable()))?;
             let inspection = ConversationCatalog::find_thread(root, id)
                 .map_err(|error| resume_error(locale, id, error))?;
             let path = fs::canonicalize(inspection.path()).map_err(|error| {
                 locale.format(&messages::cli_thread_recovery(format!("{error:?}")))
             })?;
+            if let Some(mut worktree) =
+                clew::worktrees::ManagedWorktree::for_path(inspection.repository().root())?
+            {
+                worktree.ensure_checkout()?;
+            }
             (inspection.repository().clone(), Some(path))
         } else {
             let repository = RepositoryBinding::new(
@@ -1065,6 +1071,25 @@ impl CliArguments {
             })?;
             (repository, None)
         };
+        if self.worktree {
+            let data = data_root.ok_or("application data unavailable")?;
+            let owner = crate::new_runtime_id("fork");
+            let worktree =
+                clew::worktrees::ManagedWorktree::create(data, repository.root(), &owner)?;
+            let isolated = RepositoryBinding::new(&worktree.path)
+                .map_err(|e| format!("worktree binding: {e:?}"))?;
+            if let Some(source) = &self.resume_id {
+                let catalog = ConversationCatalog::with_data_root(data, repository.clone())
+                    .map_err(|e| format!("{e:?}"))?;
+                let destination = ConversationCatalog::with_data_root(data, isolated.clone())
+                    .map_err(|e| format!("{e:?}"))?;
+                catalog
+                    .fork_conversation_into(&destination, source, &owner, None, None)
+                    .map_err(|e| e.code().to_owned())?;
+                resume_path = Some(destination.workspace_dir().join(format!("{owner}.jsonl")));
+            }
+            repository = isolated;
+        }
         Ok(StartupTarget {
             arguments: self,
             repository,
@@ -1101,6 +1126,7 @@ impl CliArguments {
                 locale.format(&messages::cli_command_unknown())
             });
         }
+        let mut worktree = false;
         let mut profile_name = None;
         let mut repository_root = None;
         let mut resume_id = None;
@@ -1110,6 +1136,10 @@ impl CliArguments {
         let mut index = usize::from(explicit_tui);
         while index < arguments.len() {
             match arguments[index].as_str() {
+                "--worktree" => {
+                    worktree = true;
+                    index += 1;
+                }
                 "--config" => {
                     index += 1;
                     config_path = Some(
@@ -1207,6 +1237,7 @@ impl CliArguments {
             repository_root = Some(".".to_owned());
         }
         Ok(Self {
+            worktree,
             profile_name,
             repository_root,
             resume_id,
@@ -1794,4 +1825,106 @@ fn missing_model_or_credentials_never_create_a_managed_thread() {
     assert!(create_managed_conversation(&catalog, Some(&model)).is_err());
     assert!(catalog.list().unwrap().is_empty());
     fs::remove_dir_all(fixture).unwrap();
+}
+
+#[tokio::test]
+async fn worktree_cli_default_is_shared_and_explicit_creation_preserves_dirty_source() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+    for args in [
+        &["init"][..],
+        &["config", "user.name", "fixture"],
+        &["config", "user.email", "fixture@localhost"],
+    ] {
+        assert!(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    fs::write(repo.join("a"), "base").unwrap();
+    for args in [&["add", "."][..], &["commit", "-m", "fixture"]] {
+        assert!(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    fs::write(repo.join("a"), "dirty").unwrap();
+    let data = LocalDataRoot::new(root.path().join("state"));
+    let locale = LocaleSnapshot::new("en").unwrap();
+    let args = vec!["--repo".into(), repo.to_string_lossy().into_owned()];
+    let ordinary = CliArguments::parse(args.clone())
+        .unwrap()
+        .resolve(Some(&data), &locale)
+        .unwrap();
+    assert_eq!(ordinary.repository, RepositoryBinding::new(&repo).unwrap());
+    assert!(
+        clew::worktrees::ManagedWorktree::list(&data, &repo)
+            .unwrap()
+            .is_empty()
+    );
+    let mut isolated = args;
+    isolated.push("--worktree".into());
+    let target = CliArguments::parse(isolated)
+        .unwrap()
+        .resolve(Some(&data), &locale)
+        .unwrap();
+    assert_ne!(target.repository, ordinary.repository);
+    assert_eq!(
+        fs::read(target.repository.root().join("a")).unwrap(),
+        b"dirty"
+    );
+    assert_eq!(fs::read(repo.join("a")).unwrap(), b"dirty");
+    let catalog = ConversationCatalog::with_data_root(&data, ordinary.repository.clone()).unwrap();
+    let source = catalog.create("source-thread").unwrap();
+    let source_path = source.path().to_owned();
+    struct WorktreeFixtureModel;
+    impl clew::Model for WorktreeFixtureModel {
+        async fn sample(
+            &mut self,
+            _: clew::ModelRequest,
+        ) -> Result<clew::ModelResponse, clew::ModelError> {
+            Ok(clew::ModelResponse::final_text("saved result"))
+        }
+    }
+    let mut agent = clew::Agent::new(
+        WorktreeFixtureModel,
+        clew::AgentLimits::new(1, 1024 * 1024).unwrap(),
+        clew::SessionIdentity::new("source-thread", "session").unwrap(),
+    )
+    .with_thread_store(source)
+    .unwrap();
+    agent.run_turn("saved goal").await.unwrap();
+    drop(agent);
+    let before = fs::read(&source_path).unwrap();
+    let fork = CliArguments::parse(vec![
+        "--resume".into(),
+        "source-thread".into(),
+        "--worktree".into(),
+    ])
+    .unwrap()
+    .resolve(Some(&data), &locale)
+    .unwrap();
+    let fork_path = fork.resume_path.unwrap();
+    assert_ne!(fork_path, source_path);
+    assert_eq!(
+        JsonlThreadStore::inspect(&fork_path).unwrap().repository(),
+        &fork.repository
+    );
+    assert!(
+        fs::read_to_string(fork_path)
+            .unwrap()
+            .contains("saved goal")
+    );
+    assert_eq!(fs::read(source_path).unwrap(), before);
 }

@@ -567,6 +567,16 @@ async function openBoundSession(
     // Reserve synchronously before this probe, so remove cannot win while an
     // in-flight open is between the catalog and actual child creation.
     if (tid && (await owns(tid)).exists !== true) throw Error("missing_thread");
+    // A reclaimed managed checkout remains a readable historical project.
+    // Recreate its cwd only for this explicit session open, before child spawn.
+    if (!(await stat(p.path).catch(() => undefined))?.isDirectory()) {
+      const restored = (await query(bin, {
+        op: "worktree",
+        repo: p.path,
+        action: "ensure",
+      })) as { error?: string };
+      if (restored.error) throw Error(restored.error);
+    }
     const profile =
       requestedProfile === undefined
         ? undefined
@@ -1577,6 +1587,37 @@ function routes() {
       return readCatalogRevision(key, project, (request) =>
         query(bin, request),
       );
+    },
+    worktree: async (key, request) => {
+      const p = project(key);
+      const actions = [
+        "current",
+        "list",
+        "create",
+        "fork",
+        "diff",
+        "merge",
+        "cleanup",
+      ];
+      if (!request || !actions.includes(request.action))
+        throw Error("invalid_worktree_request");
+      const result = (await query(bin, {
+        op: "worktree",
+        repo: p.path,
+        action: request.action,
+        id: request.id === undefined ? undefined : text(request.id, 256),
+        discardIgnored: request.discardIgnored === true,
+        thread:
+          request.thread === undefined ? undefined : threadId(request.thread),
+        cutoff:
+          request.cutoff === undefined ? undefined : forkCutoff(request.cutoff),
+      })) as import("../shared").WorktreeReply & { error?: string };
+      if (result.error) throw Error(result.error);
+      if (result.worktree && ["create", "fork"].includes(request.action)) {
+        result.project = await store.register(result.worktree.path);
+        await syncPeerThreadRoots();
+      }
+      return result;
     },
     chooseProject: async () => {
       if (!win) return null;

@@ -153,6 +153,9 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         if let Some(panel) = &mut state.verification_panel {
             panel.draw(frame, &state.locale);
         }
+        if let Some(panel) = &mut state.worktree_panel {
+            panel.draw(frame, &state.locale);
+        }
         if let Some(panel) = &mut state.memory_panel {
             panel.draw(frame, &state.locale);
         }
@@ -284,6 +287,9 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         state.draw_collaboration(frame);
     }
     if let Some(panel) = &mut state.verification_panel {
+        panel.draw(frame, &state.locale);
+    }
+    if let Some(panel) = &mut state.worktree_panel {
         panel.draw(frame, &state.locale);
     }
     if let Some(panel) = &mut state.memory_panel {
@@ -754,7 +760,10 @@ pub(super) fn draw_model_summary(frame: &mut ratatui::Frame<'_>, area: Rect, sta
         available
     });
     let project = truncate_columns(
-        window_title::project_name(&state.repository_root),
+        state
+            .worktree_label
+            .as_deref()
+            .unwrap_or_else(|| window_title::project_name(&state.repository_root)),
         project_width,
     );
     let right_width =

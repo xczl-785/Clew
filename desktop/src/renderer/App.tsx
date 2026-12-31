@@ -4,6 +4,7 @@ import { windowsPathSpelling } from "../path-spelling";
 import { canClaimPeerThread } from "./peer-thread-admission.ts";
 import { RewindDialog } from "./RewindDialog";
 import { ForkDialog } from "./ConversationFork";
+import { Worktrees } from "./Worktrees";
 import { editNotCommittedMessage, editUnknownMessage } from "./EditSentMessage";
 import { positiveSequence } from "../edit-input-facts";
 import { MAX_DRAFT_IMAGES } from "./image-drafts";
@@ -221,6 +222,11 @@ export function App() {
     fixedCutoff?: number;
     generation: string;
   } | null>(null);
+  const [worktreeSource, setWorktreeSource] = useState<{
+    projectId: string;
+    threadId?: string;
+  }>();
+  const [worktreeLabel, setWorktreeLabel] = useState<string>();
   const activeFork = useRef<string | null>(null);
   const forkView = useRef<{
     pid: string;
@@ -303,6 +309,7 @@ export function App() {
       | "fork"
       | "usage"
       | "remove-project"
+      | "worktrees"
     >(""),
     [settingsRoute, setSettingsRoute] = useState<{
       projectId?: string;
@@ -1128,6 +1135,23 @@ export function App() {
     if (window.innerWidth <= 750) openNav(false);
     return v.key;
   };
+  useEffect(() => {
+    let active = true;
+    setWorktreeLabel(undefined);
+    if (pid && api.worktree)
+      void api
+        .worktree(pid, { action: "current" })
+        .then((result) => {
+          if (active)
+            setWorktreeLabel(
+              result.current ? `隔离 · ${result.current.branch}` : undefined,
+            );
+        })
+        .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [pid]);
   const newThread = (project = p) => {
     if (!project) return;
     const key = navigateProject(project, true);
@@ -3472,6 +3496,11 @@ export function App() {
       void archiveAction(pid, id, action === "archive");
       return;
     }
+    if (action === "fork-worktree") {
+      setWorktreeSource({ projectId: pid, threadId: id });
+      dialog("worktrees");
+      return;
+    }
     if (action === "fork") {
       beginConversationFork(pid, id, name, "latest");
       return;
@@ -3856,6 +3885,13 @@ export function App() {
               if (pid) refreshProject(pid, true);
             }}
             onNew={() => newThread()}
+            worktreeLabel={worktreeLabel}
+            onWorktrees={() => {
+              if (p) {
+                setWorktreeSource({ projectId: p.id });
+                dialog("worktrees");
+              }
+            }}
             onNewInProject={(id) => {
               const project = projects.find((entry) => entry.id === id);
               if (project && canReadProject(id)) newThread(project);
@@ -3987,10 +4023,20 @@ export function App() {
         openForkSource={
           visibleView?.base?.forkOrigin && p
             ? () => {
-                const sourceId = visibleView.base!.forkOrigin!.threadId;
+                const forkOrigin = visibleView.base!.forkOrigin!;
+                const sourceId = forkOrigin.threadId;
+                const sourceProject = forkOrigin.repositoryRoot
+                  ? projects.find(
+                      (project) => project.path === forkOrigin.repositoryRoot,
+                    )
+                  : p;
+                if (!sourceProject) {
+                  setCatalogNotice("来源项目未打开，请先打开来源工作区。");
+                  return;
+                }
                 const origin = liveSelection.current;
                 void api
-                  .archiveState(p.id, sourceId)
+                  .archiveState(sourceProject.id, sourceId)
                   .then((state) => {
                     if (state === "unavailable")
                       throw Error("fork_source_unavailable");
@@ -4002,9 +4048,10 @@ export function App() {
                     )
                       return;
                     return openHistorical(
-                      p,
+                      sourceProject,
                       sourceId,
-                      titleInCatalog(p.id, sourceId) || tr("原会话"),
+                      titleInCatalog(sourceProject.id, sourceId) ||
+                        tr("原会话"),
                       state === "archived",
                     );
                   })
@@ -4504,6 +4551,25 @@ export function App() {
           close={() => {
             setRemoval(null);
             dialog("");
+          }}
+        />
+      )}
+      {dlg === "worktrees" && worktreeSource && (
+        <Worktrees
+          api={api}
+          projectId={worktreeSource.projectId}
+          threadId={worktreeSource.threadId}
+          close={() => dialog("")}
+          opened={(result) => {
+            if (!result.project) return;
+            const project = result.project;
+            setProjects((old) =>
+              old.some((p) => p.id === project.id) ? old : [...old, project],
+            );
+            dialog("");
+            if (result.threadId)
+              void openHistorical(project, result.threadId, "隔离分叉会话");
+            else newThread(project);
           }}
         />
       )}

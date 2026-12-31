@@ -41,6 +41,15 @@ const MAX_SNAPSHOT_BYTES: u64 = 64 * 1024 * 1024;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum Query {
+    Worktree {
+        repo: PathBuf,
+        action: String,
+        #[serde(default, rename = "discardIgnored")]
+        discard_ignored: bool,
+        id: Option<String>,
+        thread: Option<String>,
+        cutoff: Option<u64>,
+    },
     Projects,
     Language {
         preference: Option<String>,
@@ -789,7 +798,7 @@ fn binding(path: &Path) -> Result<RepositoryBinding, &'static str> {
     if !path.is_absolute() {
         return Err("invalid_project");
     }
-    RepositoryBinding::new(path).map_err(|_| "invalid_project")
+    RepositoryBinding::for_history(path).map_err(|_| "invalid_project")
 }
 fn limit(value: Option<usize>) -> Result<usize, &'static str> {
     match value.unwrap_or(30) {
@@ -980,7 +989,7 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                 "authority":"read_only_snapshot","sequence":s.sequence,
                 "archiveState":catalog::observed_archive_state(&path),
                 "occupied":clew::is_thread_occupied(&path),
-                "forkOrigin":s.fork_origin().map(|(thread_id, cutoff)| json!({"threadId":thread_id,"cutoff":cutoff}))}),
+                "forkOrigin":s.fork_origin().map(|(thread_id, cutoff)| json!({"threadId":thread_id,"cutoff":cutoff,"repositoryRoot":s.fork_source_repository}))}),
             )
         }
         Query::EditInput { repo, id, anchor } => {
@@ -1016,6 +1025,27 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             clew::rewind::service::handle(&catalog, &id, None, request)
                 .map_err(|e| clew::rewind::service::error_code(&e))
         }
+        Query::Worktree {
+            repo,
+            action,
+            discard_ignored,
+            id,
+            thread,
+            cutoff,
+        } => Ok(
+            match worktree_request(
+                root,
+                &repo,
+                &action,
+                id.as_deref(),
+                thread.as_deref(),
+                cutoff,
+                discard_ignored,
+            ) {
+                Ok(value) => value,
+                Err(message) => json!({"error":message}),
+            },
+        ),
         Query::ForkPoints { repo, id } => {
             let catalog = ConversationCatalog::open_existing(root, binding(&repo)?)
                 .map_err(error)?
@@ -3414,5 +3444,80 @@ mod policy_management_tests {
             store.snapshot().evaluate(&argv, Decision::Allow).decision,
             Decision::Forbidden
         );
+    }
+}
+
+fn worktree_request(
+    root: &LocalDataRoot,
+    repo: &Path,
+    action: &str,
+    id: Option<&str>,
+    thread: Option<&str>,
+    cutoff: Option<u64>,
+    discard_ignored: bool,
+) -> Result<Value, String> {
+    use clew::worktrees::ManagedWorktree;
+    if matches!(action, "create" | "fork") {
+        let owner = crate::new_runtime_id("fork");
+        let mut record = ManagedWorktree::create(root, repo, &owner)?;
+        if action == "fork" {
+            let run = || -> Result<(), String> {
+                let catalog = ConversationCatalog::with_data_root(
+                    root,
+                    RepositoryBinding::new(repo).map_err(|e| format!("{e:?}"))?,
+                )
+                .map_err(|e| format!("{e:?}"))?;
+                let destination = ConversationCatalog::with_data_root(
+                    root,
+                    RepositoryBinding::new(&record.path).map_err(|e| format!("{e:?}"))?,
+                )
+                .map_err(|e| format!("{e:?}"))?;
+                catalog
+                    .fork_conversation_into(
+                        &destination,
+                        thread.ok_or("source thread required")?,
+                        &owner,
+                        cutoff,
+                        None,
+                    )
+                    .map_err(|e| e.code().to_owned())?;
+                Ok(())
+            };
+            if let Err(error) = run() {
+                let _ = record.cleanup();
+                return Err(error);
+            }
+        }
+        return Ok(
+            json!({"worktree":record,"threadId": if action=="fork" {Some(owner)} else {None}}),
+        );
+    }
+    let current = ManagedWorktree::for_path(repo)?;
+    // Desktop must restore cwd before spawning the core; only explicit open
+    // reaches this internal operation. History/list reads remain read-only.
+    if action == "ensure" {
+        let mut record = current.ok_or("Workspace unavailable")?;
+        record.ensure_checkout()?;
+        return Ok(json!({"current": record}));
+    }
+    if action == "current" {
+        return Ok(json!({"current":current}));
+    }
+    let source = current
+        .as_ref()
+        .map_or(repo, |record| record.source.as_path());
+    let records = ManagedWorktree::list(root, source)?;
+    if action == "list" {
+        return Ok(json!({"current":current,"worktrees":records}));
+    }
+    let mut record = records
+        .into_iter()
+        .find(|record| Some(record.id.as_str()) == id)
+        .ok_or("Unknown managed worktree")?;
+    match action {
+        "diff" => Ok(json!(record.view()?)),
+        "merge" => Ok(json!(record.merge(source)?)),
+        "cleanup" => Ok(json!({"cleaned":record.cleanup_with_ignored(discard_ignored)?})),
+        _ => Err("Unknown worktree action".into()),
     }
 }

@@ -49,7 +49,13 @@ const actionsStyle =
   "nav-meta-actions mt-0.5 flex flex-wrap items-center justify-end gap-2";
 
 export type ThreadAction =
-  "rename" | "favorite" | "archive" | "restore" | "fork" | "copy-id";
+  | "rename"
+  | "favorite"
+  | "archive"
+  | "restore"
+  | "fork"
+  | "fork-worktree"
+  | "copy-id";
 type ProjectAction = "open" | "refresh" | "remove";
 export type NavThread = {
   key: string;
@@ -87,6 +93,8 @@ type NavProps = {
   onMore: (id: string) => void;
   onProjectAction: (id: string, action: ProjectAction) => void;
   onNew: () => void;
+  onWorktrees?: () => void;
+  worktreeLabel?: string;
   onNewInProject: (id: string) => void;
   onOpen: () => void;
   onRefreshProjects: () => void;
@@ -271,6 +279,11 @@ function ThreadMenu({
           label: "分叉会话",
           mark: <GitBranch aria-hidden="true" size={15} />,
         },
+        {
+          action: "fork-worktree",
+          label: "分叉到隔离工作区",
+          mark: <GitBranch aria-hidden="true" size={15} />,
+        },
         { action: "copy-id", label: "复制会话 ID", mark: "⧉" },
         {
           action: "favorite",
@@ -348,6 +361,8 @@ export function WorkbenchNav({
   onMore,
   onProjectAction,
   onNew,
+  onWorktrees,
+  worktreeLabel,
   onNewInProject,
   onOpen,
   onRefreshProjects,
@@ -379,6 +394,21 @@ export function WorkbenchNav({
           <SquarePen aria-hidden="true" size={16} />
           {tr("新建对话")}
         </Button>
+        {onWorktrees && (
+          <Button
+            variant="ghost"
+            className={command}
+            type="button"
+            disabled={!activeId}
+            onClick={onWorktrees}
+            title={worktreeLabel || "隔离工作区"}
+            data-testid="worktrees"
+          >
+            <GitBranch aria-hidden="true" size={16} />
+            <span className="truncate">{worktreeLabel || "隔离工作区"}</span>
+          </Button>
+        )}
+
         <Button
           variant="ghost"
           className={command}

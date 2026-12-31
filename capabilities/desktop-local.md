@@ -314,3 +314,6 @@ The command-rule settings also list all user `.rules` files (including empty, in
 已结束回复旁的撤销图标打开标准 Dialog：选择回合/恢复模式，预览文件列表与 diff，确认后执行；外部冲突逐项列出并要求显式选择覆盖，否则只能取消。支持仅代码保留对话、代码加轮前分叉、仅对话分叉。保护快照可撤回上次恢复；保留量默认为100，可在同一面板调整。首轮前可建立空对话，原持久历史不删；来源仍在运行时宿主拒绝恢复，不由渲染层自行改文件。
 
 持久、覆盖与边界见[编辑能力](coding-edits.md#持久-turn-rewind)和[持久契约](../docs/contracts/PERSISTENCE_CONTRACT.md#turn-rewind-与轮前精确分叉)。实际平台体验与测试状态见 STATUS。
+## 隔离工作区会话
+
+左侧隔离工作区入口支持新建受管Git会话、查看diff、显式合入和安全清理；当前隔离会话显示分支名。会话菜单「分叉到隔离工作区」可选择已结束回合，原历史不改动，新会话绑定隔离目录。共享后端 `desktop_data::Worktree` / `worktrees`，不由renderer自行执行Git。确认前不合入，冲突显示具体文件并保留现场；ignored非构建产物可另行预览确认清理。完整边界见[Worktree指南](../docs/guides/worktrees.md)，组件交互复验 `desktop/test/worktrees-check.mjs`。

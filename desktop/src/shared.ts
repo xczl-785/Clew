@@ -2,6 +2,37 @@ import type { FollowUp, SendKey } from "./desktop-preferences";
 import type { ModelCredentialStatus } from "./model-credential";
 import type { PatchDetails, ToolActivity } from "./transcript-facts";
 
+export type ManagedWorktree = {
+  id: string;
+  source: string;
+  path: string;
+  branch: string;
+  base: string;
+  owner: string;
+  state: string;
+};
+export type WorktreeRequest = {
+  action: "current" | "list" | "create" | "fork" | "diff" | "merge" | "cleanup";
+  id?: string;
+  thread?: string;
+  cutoff?: number;
+  discardIgnored?: boolean;
+};
+export type WorktreeReply = {
+  current?: ManagedWorktree | null;
+  worktrees?: ManagedWorktree[];
+  worktree?: ManagedWorktree;
+  files?: string[];
+  ignoredFiles?: string[];
+  summary?: string;
+  diff?: string;
+  merged?: boolean;
+  conflicts?: string[];
+  cleaned?: boolean;
+  cleanupError?: string | null;
+  project?: Project;
+  threadId?: string | null;
+};
 export type Project = { id: string; path: string; name: string };
 export type CatalogRevision = { catalog: string; project: string | null };
 export type Page = {
@@ -161,7 +192,11 @@ export type ForkChoices = {
 export type ForkResult = { threadId: string; cutoff: number };
 export type History = {
   workingModel?: WorkingModel | null;
-  forkOrigin?: { threadId: string; cutoff: number } | null;
+  forkOrigin?: {
+    threadId: string;
+    cutoff: number;
+    repositoryRoot?: string | null;
+  } | null;
   entries: Entry[];
   before: number | null;
   archiveState?: ArchiveState;
@@ -1100,6 +1135,10 @@ export interface DesktopAPI {
   projects(): Promise<Project[]>;
   catalogRevision(projectId?: string): Promise<CatalogRevision>;
   chooseProject(): Promise<Project | null>;
+  worktree?(
+    projectId: string,
+    request: WorktreeRequest,
+  ): Promise<WorktreeReply>;
   removeProject(projectId: string): Promise<Project[]>;
   threads(
     projectId: string,

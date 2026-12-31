@@ -61,6 +61,7 @@ fn snapshot(id: &str) -> ChildViewSnapshot {
             working_model_selection_invalid: false,
             last_sampled_model_identity: None,
             fork_origin: None,
+            fork_source_repository: None,
             entry_sequences: Vec::new(),
             actions: Vec::new(),
             thread_id: id.into(),

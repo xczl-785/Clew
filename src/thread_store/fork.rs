@@ -16,6 +16,8 @@ pub(crate) struct ForkOrigin {
     pub(super) thread_id: String,
     pub(super) cutoff: u64,
     requested_cutoff: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) repository_root: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -388,20 +390,35 @@ impl ConversationCatalog {
         cutoff: Option<u64>,
         live: Option<&ThreadReadHandle>,
     ) -> Result<ConversationFork, ConversationForkError> {
+        self.fork_conversation_into(self, source_id, target_id, cutoff, live)
+    }
+
+    /// Explicit worktree forks preserve the source transcript and transfer only
+    /// portable conversation facts into a separately bound target catalog.
+    pub fn fork_conversation_into(
+        &self,
+        destination: &ConversationCatalog,
+        source_id: &str,
+        target_id: &str,
+        cutoff: Option<u64>,
+        live: Option<&ThreadReadHandle>,
+    ) -> Result<ConversationFork, ConversationForkError> {
         let source_path = root_path(self, source_id)?;
         if source_id == target_id || !target_id.starts_with("fork-") {
             return Err(ConversationForkError::InvalidSource);
         }
-        let target = root_path(self, target_id)?;
+        let target = root_path(destination, target_id)?;
         // A receipt lost after publication can be read back even if source has since advanced.
-        if let Some(outcome) = existing_result(self, &target, source_id, target_id, cutoff)? {
+        if let Some(outcome) = existing_result(destination, &target, source_id, target_id, cutoff)?
+        {
             return Ok(outcome);
         }
         let _target_lock = acquire_thread_lock(&target).map_err(|error| match error {
             ThreadStoreError::ThreadAlreadyActive => ConversationForkError::InProgress,
             _ => ConversationForkError::Storage,
         })?;
-        if let Some(outcome) = existing_result(self, &target, source_id, target_id, cutoff)? {
+        if let Some(outcome) = existing_result(destination, &target, source_id, target_id, cutoff)?
+        {
             return Ok(outcome);
         }
         working_model::ensure_absent(&target).map_err(|_| ConversationForkError::Storage)?;
@@ -440,8 +457,16 @@ impl ConversationCatalog {
             thread_id: source_id.to_owned(),
             cutoff: point.sequence,
             requested_cutoff: cutoff,
+            repository_root: (self.repository() != destination.repository())
+                .then(|| self.repository().root().to_path_buf()),
         };
-        let records = portable_records(prefix, target_id, origin.clone())?;
+        let mut records = portable_records(prefix, target_id, origin.clone())?;
+        if let ThreadEvent::ThreadCreated {
+            repository_root, ..
+        } = &mut records[0].event
+        {
+            *repository_root = destination.repository().root().to_path_buf();
+        }
         restore_history(&records[1..], None)
             .map_err(|_| ConversationForkError::SourceUnavailable)?;
         // With a historical cutoff, current custom/automatic titles may describe
@@ -452,7 +477,13 @@ impl ConversationCatalog {
             .flatten()
             .unwrap_or_else(|| point.label.clone());
         let title: String = title.chars().take(100).collect();
-        write_fork(self, &source_path, &target, &records, &format!("↳ {title}"))?;
+        write_fork(
+            destination,
+            &source_path,
+            &target,
+            &records,
+            &format!("↳ {title}"),
+        )?;
         Ok(ConversationFork {
             thread_id: target_id.to_owned(),
             cutoff: origin.cutoff,
@@ -777,6 +808,41 @@ mod tests {
         let catalog = ConversationCatalog::at(root.path().join("state"), repo).unwrap();
         let store = catalog.create("source").unwrap();
         (root, catalog, store)
+    }
+
+    #[test]
+    fn worktree_fork_rebinds_exact_prefix_without_touching_source() {
+        let (root, catalog, mut store) = fixture();
+        start(&mut store, 1, "first target");
+        let cutoff = finish(&mut store, 1, "first answer");
+        start(&mut store, 2, "later target");
+        finish(&mut store, 2, "later answer");
+        let source_bytes = fs::read(store.path()).unwrap();
+        let live = store.read_handle();
+        let repo = root.path().join("isolated");
+        fs::create_dir(&repo).unwrap();
+        let destination = ConversationCatalog::at(
+            root.path().join("state"),
+            RepositoryBinding::new(&repo).unwrap(),
+        )
+        .unwrap();
+        catalog
+            .fork_conversation_into(
+                &destination,
+                "source",
+                "fork-isolated",
+                Some(cutoff),
+                Some(&live),
+            )
+            .unwrap();
+        let fork =
+            JsonlThreadStore::inspect(destination.workspace_dir().join("fork-isolated.jsonl"))
+                .unwrap();
+        assert_eq!(fork.repository(), destination.repository());
+        let text = fs::read_to_string(fork.path()).unwrap();
+        assert!(text.contains("first target"));
+        assert!(!text.contains("later target"));
+        assert_eq!(fs::read(store.path()).unwrap(), source_bytes);
     }
 
     fn start(store: &mut JsonlThreadStore, turn: u64, question: &str) {

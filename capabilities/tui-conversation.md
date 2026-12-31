@@ -368,3 +368,6 @@ TUI投影最近一次`ContextTokensMeasured`：输入框上方状态行右侧显
 持久、覆盖与边界见[编辑能力](coding-edits.md#持久-turn-rewind)和[持久契约](../docs/contracts/PERSISTENCE_CONTRACT.md#turn-rewind-与轮前精确分叉)。实际平台体验与测试状态见 STATUS。
 
 代码加对话分叉的保护快照属于原会话；需撤回该代码恢复时，回到原会话打开 Rewind 选择保护快照，新分叉不会复制原会话快照库。
+## 隔离工作区
+
+`--worktree` 新建、`--resume <ID> --worktree` 精确分叉到受管Git checkout；顶栏标识隔离分支。`/worktrees` 由同一宿主管理器读取受管列表、diff，合入与清理均先预览再确认；冲突保留双方。创建/合并/残留边界见[Worktree指南](../docs/guides/worktrees.md)。TUI测试入口 `src/tui/worktree_panel.rs`。

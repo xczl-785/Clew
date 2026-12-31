@@ -93,6 +93,7 @@ mod rewind_picker;
 mod session_picker;
 mod settings_panel;
 mod siwc_configuration;
+mod worktree_panel;
 use session_picker::{SessionAction, SessionPopup};
 mod display_messages;
 pub(crate) mod file_popup;
@@ -415,6 +416,13 @@ impl SlashCommand {
         if self.name == "/rewind" {
             return "选择回合，预览并恢复代码或对话".into();
         }
+        if self.name == "/worktrees" {
+            return match locale.id() {
+                "en" => "Inspect, merge or clean isolated worktrees",
+                _ => "查看、合入或清理隔离工作区",
+            }
+            .into();
+        }
         if self.name == "/hooks" {
             return match locale.id() {
                 "en" => "Review, trust, enable or disable lifecycle Hooks",
@@ -442,6 +450,10 @@ impl SlashCommand {
 const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand {
         name: "/rewind",
+        aliases: &[],
+    },
+    SlashCommand {
+        name: "/worktrees",
         aliases: &[],
     },
     SlashCommand {
@@ -717,7 +729,10 @@ where
         }
         let queued_start = if state.permissions_modal_open()
             || state.mcp_panel.is_some()
-            || (state.memory_panel.is_some() || state.verification_panel.is_some())
+            || state.memory_panel.is_some()
+            || state.verification_panel.is_some()
+            || state.worktree_panel.is_some()
+            || state.rewind_panel.is_some()
             || state.edit_query.is_some()
         {
             None
@@ -728,7 +743,10 @@ where
             && state.edit_query.is_none()
             && !state.permissions_modal_open()
             && state.mcp_panel.is_none()
-            && (state.memory_panel.is_none() && state.verification_panel.is_none())
+            && state.memory_panel.is_none()
+            && state.verification_panel.is_none()
+            && state.worktree_panel.is_none()
+            && state.rewind_panel.is_none()
             && !state.skill_initialization_pending();
         let mut background_request = if !background_ready {
             None
@@ -753,7 +771,10 @@ where
             && state.edit_query.is_none()
             && !state.permissions_modal_open()
             && state.mcp_panel.is_none()
-            && (state.memory_panel.is_none() && state.verification_panel.is_none())
+            && state.memory_panel.is_none()
+            && state.verification_panel.is_none()
+            && state.worktree_panel.is_none()
+            && state.rewind_panel.is_none()
             && let Some(question) = initial_question.take()
         {
             UiAction::Submit(question)
@@ -792,6 +813,7 @@ where
             }
             UiAction::OpenMemory => state.open_memory(managed),
             UiAction::OpenRewind => rewind_picker::open(&mut state, managed, fork_read.as_ref()),
+            UiAction::OpenWorktrees => state.open_worktrees(managed),
             UiAction::OpenMcpCatalog => state.open_mcp_catalog(
                 managed,
                 Some(session.mcp_published_tools()),
@@ -1423,6 +1445,7 @@ async fn run_blank_loop(
             }
             UiAction::OpenMemory => state.open_memory(Some(managed)),
             UiAction::OpenRewind => rewind_picker::open(&mut state, Some(managed), None),
+            UiAction::OpenWorktrees => state.open_worktrees(Some(managed)),
             UiAction::OpenMcpCatalog => state.open_mcp_catalog(Some(managed), None, None),
             UiAction::NewConversation => {
                 state.cancel_skill_refresh();
@@ -1852,6 +1875,7 @@ enum UiAction {
     OpenMcpCatalog,
     OpenMemory,
     Verification(String),
+    OpenWorktrees,
     Hooks(String),
     ChangeLanguage(String),
     ReloadLanguage,
@@ -2146,6 +2170,8 @@ struct TuiState {
     memory_panel: Option<memory_panel::Panel>,
     rewind_panel: Option<rewind_picker::Panel>,
     rewind_escape: Option<Instant>,
+    worktree_panel: Option<worktree_panel::Panel>,
+    worktree_label: Option<String>,
     approval_broker: Option<ApprovalPort>,
     permission_approval: Option<permission_approval::PermissionApprovalPanel>,
     permission_modes: Option<permission_approval::PermissionModePanel>,
@@ -2406,6 +2432,7 @@ impl TuiState {
             && self.memory_panel.is_none()
             && self.rewind_panel.is_none()
             && self.verification_panel.is_none()
+            && self.worktree_panel.is_none()
             && self.app_settings.is_none()
             && !self.paste_burst.is_active()
             && self.management.is_none()
@@ -2445,6 +2472,7 @@ impl TuiState {
             || self.memory_panel.is_some()
             || self.rewind_panel.is_some()
             || self.verification_panel.is_some()
+            || self.worktree_panel.is_some()
             || self.skill_management_open
             || content.width == 0
             || content.height == 0
@@ -2603,6 +2631,13 @@ impl TuiState {
             memory_panel: None,
             rewind_panel: None,
             rewind_escape: None,
+            worktree_panel: None,
+            worktree_label: clew::worktrees::ManagedWorktree::for_path(std::path::Path::new(
+                &metadata.repository_root,
+            ))
+            .ok()
+            .flatten()
+            .map(|w| format!("⎇ {}", w.branch)),
             approval_broker: None,
             permission_approval: None,
             permission_modes: None,
@@ -2761,6 +2796,7 @@ impl TuiState {
                     | "/usage"
                     | "/memory"
                     | "/rewind"
+                    | "/worktrees"
                     | "/permissions"
                     | "/policy"
                     | "/compact"
@@ -2797,6 +2833,7 @@ impl TuiState {
                     | "/usage"
                     | "/memory"
                     | "/rewind"
+                    | "/worktrees"
                     | "/permissions"
                     | "/policy"
                     | "/agents"
@@ -2869,6 +2906,7 @@ impl TuiState {
                 "/mcp" => UiAction::OpenMcpCatalog,
                 "/memory" => UiAction::OpenMemory,
                 "/rewind" => UiAction::OpenRewind,
+                "/worktrees" => UiAction::OpenWorktrees,
                 "/edit" => UiAction::OpenEdit,
                 "/usage" => {
                     let notice = self.usage_notice();
@@ -3038,6 +3076,14 @@ impl TuiState {
         {
             if panel.key(key) {
                 self.verification_panel = None;
+            }
+            return UiAction::Continue;
+        }
+        if !is_exit_key(key)
+            && let Some(panel) = &mut self.worktree_panel
+        {
+            if panel.key(key) {
+                self.worktree_panel = None;
             }
             return UiAction::Continue;
         }
@@ -3391,7 +3437,7 @@ impl TuiState {
                 _ => UiAction::Continue,
             };
         }
-        if self.verification_panel.is_some() || self.rewind_panel.is_some() {
+        if self.verification_panel.is_some() || self.rewind_panel.is_some() || self.worktree_panel.is_some() {
             return match event {
                 Event::Key(key) => self.handle_key(key),
                 _ => UiAction::Continue,

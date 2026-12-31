@@ -2,11 +2,12 @@
 
 ## 当前能力与入口
 
-普通受管父会话及按完整 ID 恢复的根会话通过 `SubagentTools` 使用七个工具。子方只有对父通信与等待能力。根 TUI 使用 `/agents`、`Ctrl+G` 或底部摘要[只读查看](#界面与证据)直接子方，导航见 [TUI 能力](tui-conversation.md#子方协作只读查看)。resume 仅在工作区分区查找根对话，不递归打开子 Thread。验证及用户验收见[当前状态](../docs/STATUS.md)。
+普通受管父会话及按完整 ID 恢复的根会话通过 `SubagentTools` 使用协作工具。子方只有对父通信与等待能力。根 TUI 使用 `/agents`、`Ctrl+G` 或底部摘要[只读查看](#界面与证据)直接子方，导航见 [TUI 能力](tui-conversation.md#子方协作只读查看)。resume 仅在工作区分区查找根对话，不递归打开子 Thread。验证及用户验收见[当前状态](../docs/STATUS.md)。
 
 | 工具 | 职责 |
 | --- | --- |
-| `spawn_agent` | 创建直接子方并提交初始输入 |
+| `spawn_agent` | 创建直接子方并提交初始输入；可显式 worktree 隔离 |
+| `manage_worktree` | 查看受管 checkout、diff、显式合入与安全清理 |
 | `send_message` | 普通消息；空闲接收方不自动执行，未加载子方不隐式恢复 |
 | `followup_task` | 触发执行、追加输入或显式恢复未加载子方 |
 | `list_agents` | 查看直接子方的驻留状态与可发现历史关系 |
@@ -20,14 +21,14 @@
 
 ### 身份与创建
 
-`spawn_agent` 要求 `task_name`、`message`，可选 `fork_turns` 和 `model_profile`。
+`spawn_agent` 要求 `task_name`、`message`，可选 `fork_turns`、`model_profile` 和 `isolation: "worktree"`。
 
 - 子 Agent 是独立 Thread，拥有自己的 Session、Turn、History，复用公共 Agent 循环。只开放父方与多个直接子方，不开放递归创建与兄弟自由派工。
 - 创建包含初始触发输入。成功表示必要的子身份、关系和初始输入记录完成，执行已交给运行时负责；不表示模型已读或业务完成。创建 Call 只有一个 Output，终结结果通过后续协作通知返回。
 - 创建期间预留容量，初始化失败清理资源，不留下可调度半成品。已形成的持久事实不伪装为未发生；尚未建立持久创建协议的内部增量不得作为生产入口开放。
-- 子方沿用父方规范化Repository Binding，仓库工具保持只读职责，命令继承父宿主的版本化权限策略，见[权限契约](../docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)。父子共享监督和审批 broker，具体批准／缓存仍属各自 Session；显式配置与真实资源容量仍由各自既有机制执行。运行中切档使子方后续动作同步重审；父会话重建且资源基线变化时先关闭旧协作组，避免旧子方保留更宽权限。
+- 默认子方沿用父方规范化Repository Binding；显式 worktree 时改为对应隔离路径（保留子目录范围），仓库工具保持只读职责，命令继承父宿主的版本化权限策略，见[权限契约](../docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)。父子共享监督和审批 broker，具体批准／缓存仍属各自 Session；显式配置与真实资源容量仍由各自既有机制执行。运行中切档使子方后续动作同步重审；父会话重建且资源基线变化时先关闭旧协作组，避免旧子方保留更宽权限。
 - 同一父子会话组的权限持久owner是根Thread，不因子方创建／装配改成子路径；子方继续或恢复采用父方当时模式，不以旧子方副本覆盖当前父策略。根Thread保存／恢复与缺失元数据时的执行准入见[持久契约](../docs/contracts/PERSISTENCE_CONTRACT.md#thread权限模式)。
-- 应用子方也装配受控 `apply_patch` 和 `get_turn_diff`，遵守[编辑规则](coding-edits.md#行为规则)。`ChildTools::prepare_in_context` 须转交真实 ToolCallContext，编辑回执与累计差异使用子方自己的Thread/Session/Turn；新Turn重新累计，不能退化为直接库调用scope。父方累计差异不自动合并子方变化；子方修改仍保留在共享磁盘。
+- 应用子方也装配受控 `apply_patch` 和 `get_turn_diff`，遵守[编辑规则](coding-edits.md#行为规则)。`ChildTools::prepare_in_context` 须转交真实 ToolCallContext，编辑回执与累计差异使用子方自己的Thread/Session/Turn；新Turn重新累计，不能退化为直接库调用scope。父方累计差异不自动合并子方变化；默认子方修改保留在共享磁盘，显式隔离子方修改保留在受管 checkout，须显式合入。
 
 ### 背景与模型
 
@@ -59,7 +60,7 @@
 - 子轮失败回执可保留工具可辨识的固定模型错误分类（例如 `model_rate_limited` 与 `model_quota_exhausted`）；不携带上游报文。可选 `last_persisted_tool_step` 仅标记本轮最近已完整写入工具结果的 Step（可含失败结果），不表示工具或任务完成，也不自动恢复或重放。
 - 最新结构化续派在模型输入可辨为当前任务；旧任务保留在历史，其任务内限制不继续绑定新任务。文本不提升宿主权限、项目规则或身份。使用Thread、Turn与既有消息身份关联，不新增业务任务实体、另一份任务ID或任务查询系统。
 - 模型和普通工具工作默认可在父子间并行；同一 Step 的受控编辑按工具能力准入，同一 Thread 的遗留执行仍保留互斥。仅显式共享容量沿用域保护。Exclusive 不等于跨 Agent 文件分工或整文件版本锁。调度冲突与补丁上下文冲突分别报告，不自动排队/重放。回读后生成新补丁属于新的模型Call。
-- 子方报告属于有来源的Agent内容，不替代磁盘结果或组合检查。父方承担分工与最终集成：按实际文件及检查输出判断是否继续修正；不从“两个子方均完成”推导整体通过，不提供自动合并、任务级文件锁或每次创建时自动隔离 worktree。试用见[编码集成指南](../docs/guides/multi-agent-coding-testing.md)。
+- 子方报告属于有来源的Agent内容，不替代磁盘结果或组合检查。父方承担分工与最终集成：按实际文件及检查输出判断是否继续修正；不从“两个子方均完成”推导整体通过，不提供隐式自动合并或任务级文件锁；worktree 仅在显式 isolation 时创建，合入须显式调用。试用见[编码集成指南](../docs/guides/multi-agent-coding-testing.md)。
 
 ### 生命周期与恢复
 
@@ -124,3 +125,9 @@
 发现与恢复：`tests/subagent_catalog.rs`覆盖发现、父归属、坏记录、占用关闭和legacy；`tests/subagent_restoration.rs`覆盖空闲恢复、容量、无自动执行与新来源。`model_runtime`测试固定profile/父子身份与恢复边界，并以未闭合Turn及未配对Call证明发现不写入、显式修复一次、真实输出保留。`src/subagent_tools/recovery_tests.rs`用本地HTTP验证重开→发现→同历史跟进→关闭不复活，以及满额拒绝、不调用模型和原profile采用新模型（`recovered_child_uses_current_configuration_for_its_saved_profile`）。
 
 其中`recovery_preserves_effective_reasoning_instead_of_profile_default`固定基础profile为service_default、创建快照为显式推理档位，验证恢复后的真实请求仍用保存档位、保留历史且使用新Session；旧实现会返回SubagentModelChanged。另验证不受当前服务支持的保存档位不能绕过配置校验。
+
+## 显式 Worktree 隔离
+
+行为与操作见[受管 Worktree](../docs/guides/worktrees.md)和[持久契约](../docs/contracts/PERSISTENCE_CONTRACT.md#受管-worktree-与会话绑定)。dirty父工作区可创建；默认受限权限及命令cwd重绑定，FullAccess仍保持用户所选权限，不承诺强沙箱。无净改动子轮收尾回收，实际改动保留并结构化通知父方。后台执行尚未收束则保留。父方 `manage_worktree` 合入拒绝运行子方或未收束后台命令，保留空闲身份供续派；Git三方冲突不改变目标，真实成果不由清理入口删除。
+
+回归：`src/worktrees/tests.rs` 与 `src/subagent_tools/worktree_tests.rs`，包括实际生产子方装配、dirty继承、编辑只发生在隔离目录、终态、合入和清理后历史/续派。

@@ -113,6 +113,7 @@ const api: DesktopAPI = {
   rewind: (...a) => call("rewind", ...a),
   forkChoices: (...a) => call("forkChoices", ...a),
   forkThread: (...a) => call("forkThread", ...a),
+  worktree: (...a) => call("worktree", ...a),
   renameThread: (...a) => call("renameThread", ...a),
   setPermission: (...a) => call("setPermission", ...a),
   setReasoning: (...a) => call("setReasoning", ...a),
