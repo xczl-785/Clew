@@ -696,6 +696,30 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         if cancellation.is_cancelled() {
             return Err(TurnError::Cancelled);
         }
+        // Keep checkout ownership across preparation, both Rewind snapshots, and
+        // the durable terminal. Late steering remains inside this same lease.
+        let _worktree_lease = if let Some(root) = self
+            .tool_executor
+            .repository_binding()
+            .map(|binding| binding.root())
+        {
+            match crate::worktrees::ManagedWorktree::for_path(root) {
+                Ok(Some(mut worktree)) => {
+                    let lease = worktree
+                        .execution_lease(self.idle_child_unload_check())
+                        .map_err(|_| {
+                            TurnError::ThreadStore(ThreadStoreError::ThreadAlreadyActive)
+                        })?;
+                    worktree.ensure_checkout().map_err(|_| {
+                        TurnError::ThreadStore(ThreadStoreError::ThreadAlreadyActive)
+                    })?;
+                    Some(lease)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         let mut model_replaced = false;
         if let Some(prepare) = &mut self.turn_preparation
             && let Some(prepared) = prepare().map_err(TurnError::from)?

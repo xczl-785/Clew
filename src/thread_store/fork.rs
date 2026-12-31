@@ -313,6 +313,7 @@ impl ConversationCatalog {
             thread_id: source_id.into(),
             cutoff,
             requested_cutoff: Some(cutoff),
+            repository_root: None,
         };
         let records = portable_records(prefix, target_id, origin)?;
         restore_history(&records[1..], None)

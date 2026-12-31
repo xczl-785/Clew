@@ -279,3 +279,98 @@ fn same_file_nonoverlapping_changes_merge_without_staging_target() {
     assert!(result.contains("first agent\n") && result.contains("second agent\n"));
     assert_eq!(fs::read(f.repo.join(".git/index")).unwrap(), index);
 }
+
+#[tokio::test]
+async fn worktree_task_lease_covers_rewind_and_durable_terminal() {
+    use crate::{
+        Agent, AgentLimits, Model, ModelError, ModelRequest, ModelResponse, RunObservation,
+        RunObserver, SessionIdentity, TraceEvent,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    struct Edit(PathBuf);
+    impl Model for Edit {
+        async fn sample(
+            &mut self,
+            _: ModelRequest,
+        ) -> std::result::Result<ModelResponse, ModelError> {
+            fs::write(self.0.join("a.txt"), "isolated change\n").unwrap();
+            Ok(ModelResponse::final_text("done"))
+        }
+    }
+    struct Check {
+        worktree: ManagedWorktree,
+        thread_path: PathBuf,
+        checked: Arc<AtomicUsize>,
+    }
+    impl RunObserver for Check {
+        fn observe(
+            &mut self,
+            event: &RunObservation,
+        ) -> std::result::Result<(), crate::ObservationDeliveryError> {
+            if let RunObservation::Trace(record) = event {
+                match record.event() {
+                    TraceEvent::TurnStarted { .. } | TraceEvent::TurnCompleted => {
+                        assert!(self.worktree.path.exists());
+                        assert!(
+                            self.worktree.lease().is_err(),
+                            "cleanup must not race either Rewind boundary"
+                        );
+                        if matches!(record.event(), TraceEvent::TurnCompleted) {
+                            let snapshots = crate::rewind::RewindStore::new(
+                                &self.thread_path,
+                                &self.worktree.path,
+                            )
+                            .list()
+                            .unwrap();
+                            assert_eq!(
+                                snapshots.len(),
+                                1,
+                                "after-image is durable before terminal publication"
+                            );
+                        }
+                        self.checked.fetch_add(1, Ordering::SeqCst);
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+    }
+    let f = Fixture::new();
+    let mut w = f.create();
+    let binding = crate::RepositoryBinding::new(&w.path).unwrap();
+    let thread_path = f._root.path().join("state/lease.jsonl");
+    fs::create_dir_all(thread_path.parent().unwrap()).unwrap();
+    let id = SessionIdentity::new("worktree-rewind", "lease-test").unwrap();
+    let store =
+        crate::JsonlThreadStore::create(&thread_path, id.thread_id().as_str(), &binding).unwrap();
+    let checked = Arc::new(AtomicUsize::new(0));
+    let mut agent = Agent::with_tool_executor(
+        Edit(w.path.clone()),
+        crate::ToolRegistry::new(binding),
+        AgentLimits::new(1, 100000).unwrap(),
+        id,
+    )
+    .with_thread_store(store)
+    .unwrap()
+    .with_run_observer(Check {
+        worktree: w.clone(),
+        thread_path,
+        checked: checked.clone(),
+    });
+    assert!(w.cleanup().unwrap());
+    assert!(!w.path.exists());
+    agent.run_turn("edit isolated checkout").await.unwrap();
+    assert_eq!(checked.load(Ordering::SeqCst), 2);
+    assert!(
+        w.lease().is_ok(),
+        "normal terminal releases the existing lease"
+    );
+    assert_eq!(
+        fs::read_to_string(f.repo.join("a.txt")).unwrap(),
+        "first\nsecond\nthird\n"
+    );
+}

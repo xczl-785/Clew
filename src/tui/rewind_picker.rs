@@ -176,7 +176,10 @@ impl Panel {
             self.notice
         );
         if self.mode == 1 {
-            text.push_str(&format!("\n保护快照留在原会话 {}；需撤回代码时回到原会话 /rewind。\n", self.source));
+            text.push_str(&format!(
+                "\n保护快照留在原会话 {}；需撤回代码时回到原会话 /rewind。\n",
+                self.source
+            ));
         }
         if let Some(p) = &self.preview {
             text.push_str(&format!(

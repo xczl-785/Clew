@@ -3437,7 +3437,10 @@ impl TuiState {
                 _ => UiAction::Continue,
             };
         }
-        if self.verification_panel.is_some() || self.rewind_panel.is_some() || self.worktree_panel.is_some() {
+        if self.verification_panel.is_some()
+            || self.rewind_panel.is_some()
+            || self.worktree_panel.is_some()
+        {
             return match event {
                 Event::Key(key) => self.handle_key(key),
                 _ => UiAction::Continue,

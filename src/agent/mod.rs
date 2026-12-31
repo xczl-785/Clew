@@ -1383,28 +1383,6 @@ where
         mcp_images: &mut McpTurnImages,
         user_images: &mut UserTurnImages,
     ) -> Result<tasks::TaskOutput, TurnError> {
-        let _worktree_lease = if let Some(root) = self
-            .tool_executor
-            .repository_binding()
-            .map(|binding| binding.root())
-        {
-            match crate::worktrees::ManagedWorktree::for_path(root) {
-                Ok(Some(mut worktree)) => {
-                    let lease = worktree
-                        .execution_lease(self.idle_child_unload_check())
-                        .map_err(|_| {
-                            TurnError::ThreadStore(ThreadStoreError::ThreadAlreadyActive)
-                        })?;
-                    worktree.ensure_checkout().map_err(|_| {
-                        TurnError::ThreadStore(ThreadStoreError::ThreadAlreadyActive)
-                    })?;
-                    Some(lease)
-                }
-                _ => None,
-            }
-        } else {
-            None
-        };
         let (turn_id, cancellation, active, steerable) =
             (task.turn_id, task.cancellation, task.active, task.steerable);
         let peer_dispatch_id = task.peer_dispatch_id;
