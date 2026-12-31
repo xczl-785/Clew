@@ -62,8 +62,8 @@ macOS使用固定来源Codex提取的Seatbelt后端，不依赖MXC。宿主对Ma
 
 - 用户规则仅由宿主装配的 `~/.clew/rules/*.rules` 加载；当前不自动加载项目规则。聊天、仓库说明、模型输出及普通审批结果都不生成规则。解析/匹配复用[固定 Codex execpolicy 核心](../../crates/execpolicy/SOURCES.md)，支持完整 Starlark `prefix_rule`、参数候选列表、`justification`、加载期 `match/not_match` 与 `host_executable`。
 - 可识别 shell 片段分别求值，最终严格 `forbidden > prompt > allow`。显式 allow 只替代该片段的危险fallback，不覆盖其他规则/片段的 prompt 或 forbidden。forbidden 在 Ask/Auto/Full 下均先于缓存和审批拒绝；显式 prompt 必须人工确认，Full/Never 拒绝。未命中规则保持现有三档 fallback。
-- 普通 allow 仅改变命令审批，不赋予额外写路径、网络或无沙箱权限。本实现不提供规则声明的沙箱旁路。显式 denied-read 不由规则解除。未知/动态脚本不构造显式 allow 证明，保留既有危险fallback；不是对任意解释器/编码程序的完整分析保证。
-- 坏规则文件整文件隔离，定位来源与解析错误，其余文件和会话可继续。规则目录缺失是正常空策略。每次准入重新读取，最终启动复验版本指纹；外部修改、禁用或撤销使旧启动授权过期，会话无需重启。会话缓存也绑定该指纹。
+- 普通 allow 仅改变命令审批，不赋予额外写路径、网络或无沙箱权限。本实现不提供规则声明的沙箱旁路。显式 denied-read 不由规则解除。只对可确定的前缀 token 构造显式 allow 证明，前缀之后的动态参数不改变用户已授权范围；未知可执行前缀保留既有危险fallback；不是对任意解释器/编码程序的完整分析保证。
+- 坏规则文件整文件隔离，定位来源与解析错误，其余文件和会话可继续。规则目录缺失是正常空策略。每次准入重新读取，最终启动复验版本指纹；外部修改、禁用或撤销使旧启动授权过期，会话无需重启。命令会话缓存也绑定该指纹；规则管理不取消无关 patch/MCP 待审或非命令缓存。
 - 宿主生成与命令绑定的持久前缀候选，只有人工持久审批入口能原子保存；模型 reviewer 的 Decision 不能写规则。写失败不批准、不关闭待审。写入采用与配置相同的 OS 文件锁、临时文件同步与原子替换；用户源文件不能被管理页重排。
 - 管理状态按规则来源与语义指纹存于 rules/management.json，禁用可恢复，撤销不修改用户 Starlark 源程序；重新明确授权同一前缀可重新启用。管理状态损坏时暂停 allow 规则并提示修复，prompt/forbidden仍可用，不阻止会话启动。
 - 用户明确持久放行的前缀后续可携带其他参数，接受这一可撤销授权的残余风险；候选拒绝裸危险/解释器、代码文本解释入口，支持 git status/diff、cargo test/check、npm test/run、pytest 及具体解释器脚本/模块。离线 `clew policy check --rules PATH -- PROGRAM ARG...` 仅输出决策、命中、理由与解析信息，绝不启动被检查程序。

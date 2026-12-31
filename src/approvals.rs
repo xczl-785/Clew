@@ -43,6 +43,7 @@ pub enum Decision {
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalError {
     InvalidTargetDirectory,
+    RuleWriteFailed { message: String },
     Forbidden,
     Denied,
     Abort,
@@ -386,6 +387,33 @@ impl ApprovalBroker {
             .as_ref()
             .map(|s| s.snapshot())
     }
+    pub fn read_policy_file(&self, name: &str) -> Result<crate::execpolicy::PolicyFile, String> {
+        self.shared
+            .state
+            .lock()
+            .unwrap()
+            .policy_store
+            .as_ref()
+            .ok_or("rule store is unavailable")?
+            .read_file(name)
+    }
+    pub fn save_policy_file(
+        &self,
+        name: &str,
+        revision: &str,
+        content: &str,
+    ) -> Result<(), String> {
+        let mut state = self.shared.state.lock().unwrap();
+        state
+            .policy_store
+            .as_ref()
+            .ok_or("rule store is unavailable")?
+            .save_file(name, revision, content)?;
+        Self::invalidate_command_rules(&mut state);
+        drop(state);
+        self.shared.changed.notify_waiters();
+        Ok(())
+    }
     pub fn set_rule_enabled(&self, id: &str, enabled: bool) -> Result<(), String> {
         let mut state = self.shared.state.lock().unwrap();
         state
@@ -393,7 +421,7 @@ impl ApprovalBroker {
             .as_ref()
             .ok_or("rule store is unavailable")?
             .set_enabled(id, enabled)?;
-        Self::update_state_policy(&mut state, None, None);
+        Self::invalidate_command_rules(&mut state);
         drop(state);
         self.shared.changed.notify_waiters();
         Ok(())
@@ -405,11 +433,28 @@ impl ApprovalBroker {
             .as_ref()
             .ok_or("rule store is unavailable")?
             .remove(id)?;
-        Self::update_state_policy(&mut state, None, None);
+        Self::invalidate_command_rules(&mut state);
         drop(state);
         self.shared.changed.notify_waiters();
         Ok(())
     }
+    fn invalidate_command_rules(state: &mut State) {
+        let ids = state
+            .pending
+            .iter()
+            .filter(|(_, p)| p.request.action.policy_revision.is_some())
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>();
+        for id in ids {
+            state.persistent_revisions.remove(&id);
+            if let Some(pending) = state.pending.remove(&id) {
+                let _ = pending.response.send(Err(ApprovalError::Stale));
+            }
+        }
+        // Command cache keys include their rule revision; unrelated tool cache
+        // entries and pending patch/MCP approvals keep their existing lifetime.
+    }
+
     /// This host UI endpoint is intentionally not an ApprovalReviewer decision.
     pub fn respond_persistent(&self, request_id: u64) -> Result<(), ApprovalError> {
         let mut state = self.shared.state.lock().unwrap();
@@ -434,12 +479,20 @@ impl ApprovalBroker {
             return Err(ApprovalError::Denied);
         }
         let store = state.policy_store.as_ref().ok_or(ApprovalError::Denied)?;
-        if Some(store.snapshot().revision.as_str()) != action.policy_revision.as_deref() {
-            return Err(ApprovalError::Stale);
+        // A human may repair a malformed rule file while this dialog remains open.
+        // Re-check the concrete action rather than requiring a process restart;
+        // a newly forbidden command can never be approved by this endpoint.
+        if crate::execpolicy::check_shell(&store.snapshot(), command, cfg!(windows), |_, _, _| {
+            crate::execpolicy::Decision::Allow
+        })
+        .decision
+            == crate::execpolicy::Decision::Forbidden
+        {
+            return Err(ApprovalError::Forbidden);
         }
         store
             .save_prefix(prefix)
-            .map_err(|_| ApprovalError::Denied)?;
+            .map_err(|message| ApprovalError::RuleWriteFailed { message })?;
         let revision = store.snapshot().revision;
         state.persistent_revisions.insert(request_id, revision);
         let pending = state.pending.remove(&request_id).unwrap();
@@ -1053,14 +1106,23 @@ impl Authorization {
             return Err(ApprovalError::Stale);
         }
         if let Some(revision) = &self.action.policy_revision {
-            if state
+            let snapshot = state
                 .policy_store
                 .as_ref()
-                .map(|s| s.snapshot().revision)
-                .as_ref()
-                != Some(revision)
-            {
+                .ok_or(ApprovalError::Stale)?
+                .snapshot();
+            if &snapshot.revision != revision {
                 return Err(ApprovalError::Stale);
+            }
+            if let Some(command) = self.action.arguments.get("command").and_then(Value::as_str) {
+                if crate::execpolicy::check_shell(&snapshot, command, cfg!(windows), |_, _, _| {
+                    crate::execpolicy::Decision::Allow
+                })
+                .decision
+                    == crate::execpolicy::Decision::Forbidden
+                {
+                    return Err(ApprovalError::Forbidden);
+                }
             }
         }
         let session = state

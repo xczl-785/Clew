@@ -764,21 +764,29 @@ impl ToolRegistry {
                         .get("command")
                         .and_then(Value::as_str)
                         .unwrap();
-                    let platform = if cfg!(windows) {
-                        CommandPlatform::PowerShell
-                    } else {
-                        CommandPlatform::Posix
-                    };
-                    let check =
-                        crate::execpolicy::check_shell(&snapshot, command, cfg!(windows), |part| {
-                            match command_policy::assess(part, platform) {
+                    let check = crate::execpolicy::check_shell(
+                        &snapshot,
+                        command,
+                        cfg!(windows),
+                        |part, windows, cmd_shell| {
+                            let platform = if windows {
+                                CommandPlatform::PowerShell
+                            } else {
+                                CommandPlatform::Posix
+                            };
+                            match if cmd_shell {
+                                command_policy::assess_cmd(part)
+                            } else {
+                                command_policy::assess(part, platform)
+                            } {
                                 CommandRisk::Dangerous(_) if mode == ApprovalMode::FullAccess => {
                                     crate::execpolicy::Decision::Forbidden
                                 }
                                 CommandRisk::Dangerous(_) => crate::execpolicy::Decision::Prompt,
                                 CommandRisk::Ordinary => crate::execpolicy::Decision::Allow,
                             }
-                        });
+                        },
+                    );
                     admission = match check.decision {
                         crate::execpolicy::Decision::Forbidden => AdmissionDecision::Forbidden {
                             reason: format!(

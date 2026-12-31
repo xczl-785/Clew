@@ -735,3 +735,222 @@ async fn automatic_denial_retains_bounded_identity_scoped_evidence() {
     wrong.step += 1;
     assert!(session.receipt_for(&wrong).is_none());
 }
+
+#[tokio::test]
+async fn explicit_policy_external_revocation_stales_start_and_never_reuses_old_cache() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::execpolicy::PolicyStore::new(root.path());
+    store.save_prefix(&["git".into(), "status".into()]).unwrap();
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+    broker.bind_policy_store(store.clone());
+    let session = broker.session("thread", "session");
+    let action = Action::new(
+        "run_command",
+        serde_json::json!({"command":"git status"}),
+        None,
+        false,
+    )
+    .with_explicit_policy(
+        store.snapshot().revision,
+        Some(vec!["git".into(), "status".into()]),
+    );
+    let identity = Identity {
+        thread_id: "thread".into(),
+        session_id: "session".into(),
+        turn: 1,
+        step: 1,
+        call_id: 1,
+    };
+    let mut token = session
+        .authorize(
+            identity,
+            action,
+            AdmissionDecision::Allow,
+            &TurnCancellation::new(),
+        )
+        .await
+        .unwrap();
+    let id = store.snapshot().rules[0].id.clone();
+    // Simulate desktop-data or a second application instance, not broker.invalidate.
+    store.set_enabled(&id, false).unwrap();
+    assert_eq!(token.commit_start(), Err(ApprovalError::Stale));
+}
+
+#[tokio::test]
+async fn persistent_approval_write_failure_preserves_pending_and_grants_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::execpolicy::PolicyStore::new(root.path());
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+    broker.bind_policy_store(store.clone());
+    let session = broker.session("thread", "session");
+    let action = Action::new(
+        "run_command",
+        serde_json::json!({"command":"git status --short"}),
+        None,
+        false,
+    )
+    .with_explicit_policy(
+        store.snapshot().revision,
+        Some(vec!["git".into(), "status".into()]),
+    );
+    let identity = Identity {
+        thread_id: "thread".into(),
+        session_id: "session".into(),
+        turn: 1,
+        step: 1,
+        call_id: 1,
+    };
+    let task = tokio::spawn(async move {
+        session
+            .authorize(
+                identity,
+                action,
+                AdmissionDecision::NeedsApproval,
+                &TurnCancellation::new(),
+            )
+            .await
+    });
+    let pending = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            if let Some(p) = broker.pending().into_iter().next() {
+                break p;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.path().join(".lock"))
+        .unwrap();
+    lock.try_lock().unwrap();
+    assert!(matches!(
+        broker.respond_persistent(pending.request_id),
+        Err(ApprovalError::RuleWriteFailed { .. })
+    ));
+    assert_eq!(broker.pending().len(), 1);
+    assert!(!root.path().join("default.rules").exists());
+    drop(lock);
+    broker.respond_persistent(pending.request_id).unwrap();
+    let mut token = task.await.unwrap().unwrap();
+    token.commit_start().unwrap();
+    assert_eq!(store.snapshot().rules.len(), 1);
+}
+
+#[tokio::test]
+async fn explicit_prompt_and_forbidden_respect_ask_auto_and_full_never() {
+    for mode in [
+        ApprovalMode::Ask,
+        ApprovalMode::Auto,
+        ApprovalMode::FullAccess,
+    ] {
+        let broker = ApprovalBroker::new(mode, 8);
+        let session = broker.session("thread", "session");
+        assert!(matches!(
+            session
+                .authorize(
+                    identity(1),
+                    action("git reset --hard"),
+                    AdmissionDecision::Forbidden {
+                        reason: "explicit forbidden".into()
+                    },
+                    &TurnCancellation::new()
+                )
+                .await,
+            Err(ApprovalError::Forbidden)
+        ));
+        let waiting = tokio::spawn(async move {
+            session
+                .authorize(
+                    identity(2),
+                    action("git status"),
+                    AdmissionDecision::ForceAsk,
+                    &TurnCancellation::new(),
+                )
+                .await
+        });
+        if mode == ApprovalMode::FullAccess {
+            assert!(matches!(
+                waiting.await.unwrap(),
+                Err(ApprovalError::Forbidden)
+            ));
+            assert!(broker.pending().is_empty());
+        } else {
+            let pending = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                loop {
+                    if let Some(p) = broker.pending().into_iter().next() {
+                        break p;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(pending.mode, ApprovalMode::Ask);
+            assert!(pending.forced_ask);
+            broker
+                .respond(pending.request_id, Decision::Approved)
+                .unwrap();
+            waiting.await.unwrap().unwrap().commit_start().unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn command_rule_management_keeps_unrelated_patch_approval_alive() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::execpolicy::PolicyStore::new(root.path());
+    store.save_prefix(&["git".into(), "status".into()]).unwrap();
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+    broker.bind_policy_store(store.clone());
+    let command_session = broker.session("thread", "session");
+    let patch_session = command_session.clone();
+    let command = action("git status").with_explicit_policy(store.snapshot().revision, None);
+    let command_task = tokio::spawn(async move {
+        command_session
+            .authorize(
+                identity(30),
+                command,
+                AdmissionDecision::NeedsApproval,
+                &TurnCancellation::new(),
+            )
+            .await
+    });
+    let patch_task = tokio::spawn(async move {
+        patch_session
+            .authorize(
+                identity(31),
+                Action::new("apply_patch", json!({"patch":"fixture"}), None, true),
+                AdmissionDecision::NeedsApproval,
+                &TurnCancellation::new(),
+            )
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while broker.pending().len() != 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let version = broker.mode_snapshot().1;
+    broker
+        .set_rule_enabled(&store.snapshot().rules[0].id, false)
+        .unwrap();
+    assert_eq!(broker.mode_snapshot().1, version);
+    assert!(matches!(
+        command_task.await.unwrap(),
+        Err(ApprovalError::Stale)
+    ));
+    let patch = broker.pending();
+    assert_eq!(patch.len(), 1);
+    assert_eq!(patch[0].action.tool_name(), "apply_patch");
+    broker
+        .respond(patch[0].request_id, Decision::ApprovedForSession)
+        .unwrap();
+    patch_task.await.unwrap().unwrap().commit_start().unwrap();
+}

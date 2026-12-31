@@ -1,7 +1,7 @@
 //! Pure command-risk classification. Ordinary is a policy fallback, not a safety proof.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum CommandRisk {
+pub(crate) enum CommandRisk {
     Ordinary,
     Dangerous(CommandRestriction),
 }
@@ -41,7 +41,11 @@ pub(crate) enum CommandPlatform {
     PowerShell,
 }
 
-pub(super) fn assess(command: &str, platform: CommandPlatform) -> CommandRisk {
+pub(crate) fn assess_cmd(command: &str) -> CommandRisk {
+    scan(command, CommandPlatform::PowerShell, true, 0)
+}
+
+pub(crate) fn assess(command: &str, platform: CommandPlatform) -> CommandRisk {
     scan(command, platform, false, 0)
 }
 
@@ -67,20 +71,8 @@ fn scan(command: &str, platform: CommandPlatform, cmd: bool, depth: usize) -> Co
                     return risk;
                 }
             }
-            // Method calls are syntax, unlike a quoted method name printed by echo.
-            if platform == CommandPlatform::PowerShell
-                && node.kind() == "invokation_expression"
-                && has_url(source)
-            {
-                let mut members = node.walk();
-                if node.named_children(&mut members).any(|child| {
-                    child.kind() == "member_name"
-                        && command[child.byte_range()]
-                            .trim_matches(['\'', '"'])
-                            .eq_ignore_ascii_case("shellexecute")
-                }) {
-                    return CommandRisk::Dangerous(CommandRestriction::ExternalUrlShellExecute);
-                }
+            if let Some(restriction) = syntax_restriction(node, command, platform) {
+                return CommandRisk::Dangerous(restriction);
             }
             let mut cursor = node.walk();
             pending.extend(node.named_children(&mut cursor));
@@ -89,6 +81,29 @@ fn scan(command: &str, platform: CommandPlatform, cmd: bool, depth: usize) -> Co
     // Keep the original invocation on opaque/partially understood scripts. This is
     // a finite heuristic, not an allow rule or a proof about an arbitrary program.
     classify(&words(command, platform), platform, cmd, depth)
+}
+
+/// Shared non-command syntax facts, consumed by both fallback and explicit rules.
+pub(crate) fn syntax_restriction(
+    node: tree_sitter::Node<'_>,
+    command: &str,
+    platform: CommandPlatform,
+) -> Option<CommandRestriction> {
+    if platform == CommandPlatform::PowerShell
+        && node.kind() == "invokation_expression"
+        && has_url(&command[node.byte_range()])
+    {
+        let mut members = node.walk();
+        if node.named_children(&mut members).any(|child| {
+            child.kind() == "member_name"
+                && command[child.byte_range()]
+                    .trim_matches(['\'', '"'])
+                    .eq_ignore_ascii_case("shellexecute")
+        }) {
+            return Some(CommandRestriction::ExternalUrlShellExecute);
+        }
+    }
+    None
 }
 
 fn executable(word: &str, platform: CommandPlatform) -> String {

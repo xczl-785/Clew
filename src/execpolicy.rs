@@ -21,12 +21,20 @@ pub struct RuleView {
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct PolicySnapshot {
+    pub files: Vec<String>,
     pub rules: Vec<RuleView>,
     pub diagnostics: Vec<String>,
     pub revision: String,
     #[serde(skip)]
     policy: Policy,
 }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PolicyFile {
+    pub name: String,
+    pub content: String,
+    pub revision: String,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Management {
     #[serde(default)]
@@ -70,6 +78,51 @@ impl PolicyStore {
     pub fn path(&self) -> &Path {
         &self.directory
     }
+    fn check_file_name(name: &str) -> Result<(), String> {
+        if Path::new(name).components().count() != 1
+            || !matches!(
+                Path::new(name).components().next(),
+                Some(std::path::Component::Normal(_))
+            )
+            || Path::new(name).extension().is_none_or(|s| s != "rules")
+        {
+            return Err("choose a .rules filename within the user rules directory".into());
+        }
+        Ok(())
+    }
+    pub fn read_file(&self, name: &str) -> Result<PolicyFile, String> {
+        Self::check_file_name(name)?;
+        let bytes = match fs::read(self.directory.join(name)) {
+            Ok(v) => v,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e.to_string()),
+        };
+        let revision = digest(&bytes);
+        let content = String::from_utf8(bytes).map_err(|_| {
+            "rule file is not UTF-8; repair its encoding before editing".to_string()
+        })?;
+        Ok(PolicyFile {
+            name: name.into(),
+            content,
+            revision,
+        })
+    }
+    /// Human management endpoint: unlike suggestions, authored prefixes may be
+    /// arbitrarily broad. The editor shows the full source and validates before save.
+    pub fn save_file(&self, name: &str, revision: &str, content: &str) -> Result<(), String> {
+        Self::check_file_name(name)?;
+        let mut parser = PolicyParser::new();
+        parser
+            .parse(name, content)
+            .map_err(|e| format!("{name}: {e}"))?;
+        self.transaction(name, |old| {
+            if digest(old) != revision {
+                return Err("rule file changed elsewhere; reload before saving".into());
+            }
+            Ok(content.as_bytes().to_vec())
+        })
+    }
+
     pub fn snapshot(&self) -> PolicySnapshot {
         let mut paths = Vec::new();
         let mut diagnostics = Vec::new();
@@ -148,6 +201,10 @@ impl PolicyStore {
         }
         rules.sort_by(|a, b| a.source.cmp(&b.source).then(a.id.cmp(&b.id)));
         PolicySnapshot {
+            files: paths
+                .iter()
+                .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+                .collect(),
             rules,
             diagnostics,
             revision: digest(&revision),
@@ -333,7 +390,7 @@ pub fn valid_persistent_prefix(prefix: &[String]) -> bool {
 /// The suggestion is host-derived and only usable after a human chooses it.
 pub fn suggested_prefix(command: &str, windows: bool) -> Option<Vec<String>> {
     let commands = segments(command, windows);
-    if commands.len() != 1 || !commands[0].literal {
+    if commands.len() != 1 {
         return None;
     }
     let argv = &commands[0].argv;
@@ -348,30 +405,41 @@ pub fn suggested_prefix(command: &str, windows: bool) -> Option<Vec<String>> {
         2
     };
     let prefix = argv.get(..count)?.to_vec();
-    valid_persistent_prefix(&prefix).then_some(prefix)
+    (commands[0].literal_prefix_words >= prefix.len() && valid_persistent_prefix(&prefix))
+        .then_some(prefix)
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct CommandSegment {
     pub argv: Vec<String>,
     pub source: String,
     pub literal: bool,
+    pub literal_prefix_words: usize,
+    pub windows: bool,
+    pub cmd_shell: bool,
+    pub expanded_wrapper: bool,
+    pub analysis_limit: bool,
 }
 /// Traverse the shell CST, including substitutions and control-flow bodies.
 /// Unknown/dynamic expressions retain fallback; they never receive an allow proof.
 pub fn segments(command: &str, windows: bool) -> Vec<CommandSegment> {
-    segments_at(command, windows, 0)
+    segments_at(command, windows, 0, false)
 }
-fn segments_at(command: &str, windows: bool, depth: usize) -> Vec<CommandSegment> {
+fn segments_at(command: &str, windows: bool, depth: usize, cmd_shell: bool) -> Vec<CommandSegment> {
     if depth > 8 {
         return vec![CommandSegment {
             argv: vec![command.into()],
             source: command.into(),
             literal: false,
+            literal_prefix_words: 0,
+            windows,
+            cmd_shell,
+            expanded_wrapper: false,
+            analysis_limit: true,
         }];
     }
     let mut parser = tree_sitter::Parser::new();
     parser
-        .set_language(&if windows {
+        .set_language(&if windows && !cmd_shell {
             tree_sitter_powershell::LANGUAGE.into()
         } else {
             tree_sitter_bash::LANGUAGE.into()
@@ -382,6 +450,11 @@ fn segments_at(command: &str, windows: bool, depth: usize) -> Vec<CommandSegment
             argv: vec![command.into()],
             source: command.into(),
             literal: false,
+            literal_prefix_words: 0,
+            windows,
+            cmd_shell,
+            expanded_wrapper: false,
+            analysis_limit: false,
         }];
     };
     let mut result = Vec::new();
@@ -397,8 +470,9 @@ fn segments_at(command: &str, windows: bool, depth: usize) -> Vec<CommandSegment
                     crate::tools::command_policy::CommandPlatform::Posix
                 },
             );
+            let mut assignments = 0;
             if !windows {
-                let assignments = argv
+                assignments = argv
                     .iter()
                     .take_while(|a| {
                         a.split_once('=').is_some_and(|(name, _)| {
@@ -410,9 +484,12 @@ fn segments_at(command: &str, windows: bool, depth: usize) -> Vec<CommandSegment
                 argv.drain(..assignments);
             }
             // These forms may change argv at runtime. Still visit their nested commands.
-            let literal = !tree.root_node().has_error()
-                && literal_arguments(source, windows)
-                && !argv.is_empty();
+            let literal_prefix_words = if tree.root_node().has_error() {
+                0
+            } else {
+                literal_prefix_words(source, windows).saturating_sub(assignments)
+            };
+            let literal = literal_prefix_words >= argv.len() && !argv.is_empty();
             let name = argv
                 .first()
                 .map(|s| {
@@ -427,7 +504,7 @@ fn segments_at(command: &str, windows: bool, depth: usize) -> Vec<CommandSegment
                 argv.iter()
                     .position(|s| matches!(s.as_str(), "-c" | "-lc" | "-cl"))
                     .and_then(|i| argv.get(i + 1))
-                    .map(|s| (s.clone(), false))
+                    .map(|s| (s.clone(), false, false))
             } else if matches!(name.as_str(), "powershell" | "pwsh" | "cmd") {
                 argv.iter()
                     .position(|s| {
@@ -436,12 +513,32 @@ fn segments_at(command: &str, windows: bool, depth: usize) -> Vec<CommandSegment
                             "-c" | "-command" | "/c" | "/r"
                         )
                     })
-                    .map(|i| (argv[i + 1..].join(" "), name != "cmd"))
+                    .map(|i| (argv[i + 1..].join(" "), true, name == "cmd"))
+            } else if name == "trap" {
+                let index = if argv.get(1).is_some_and(|s| s == "--") {
+                    2
+                } else {
+                    1
+                };
+                argv.get(index)
+                    .filter(|s| !s.starts_with('-'))
+                    .map(|s| (s.clone(), windows, cmd_shell))
             } else {
                 None
             };
-            if let Some((script, child_windows)) = script {
-                result.extend(segments_at(&script, child_windows, depth + 1));
+            let mut expanded_wrapper = false;
+            if let Some((script, child_windows, child_cmd)) = script {
+                result.extend(segments_at(&script, child_windows, depth + 1, child_cmd));
+                // Only the understood simple wrapper shape replaces its recursive
+                // fallback. Extra interpreter setup flags may have their own effects.
+                expanded_wrapper = literal
+                    && (name == "trap"
+                        || argv.get(1).is_some_and(|arg| {
+                            matches!(
+                                arg.to_ascii_lowercase().as_str(),
+                                "-c" | "-lc" | "-cl" | "-command" | "/c" | "/r"
+                            )
+                        }));
             }
             if literal && matches!(name.as_str(), "env" | "sudo") {
                 let mut i = 1;
@@ -459,12 +556,16 @@ fn segments_at(command: &str, windows: bool, depth: usize) -> Vec<CommandSegment
                         i += 1;
                         continue;
                     }
+                    if argv[i].starts_with('-') {
+                        break;
+                    }
                     let child = argv[i..]
                         .iter()
                         .map(|a| format!("'{}'", a.replace('\'', "'\\''")))
                         .collect::<Vec<_>>()
                         .join(" ");
-                    result.extend(segments_at(&child, windows, depth + 1));
+                    result.extend(segments_at(&child, windows, depth + 1, cmd_shell));
+                    expanded_wrapper = true;
                     break;
                 }
             }
@@ -472,6 +573,33 @@ fn segments_at(command: &str, windows: bool, depth: usize) -> Vec<CommandSegment
                 argv,
                 source: source.into(),
                 literal,
+                literal_prefix_words,
+                windows,
+                cmd_shell,
+                expanded_wrapper,
+                analysis_limit: false,
+            });
+        }
+        if crate::tools::command_policy::syntax_restriction(
+            node,
+            command,
+            if windows {
+                crate::tools::command_policy::CommandPlatform::PowerShell
+            } else {
+                crate::tools::command_policy::CommandPlatform::Posix
+            },
+        )
+        .is_some()
+        {
+            result.push(CommandSegment {
+                argv: vec![],
+                source: command[node.byte_range()].into(),
+                literal: false,
+                literal_prefix_words: 0,
+                windows,
+                cmd_shell,
+                expanded_wrapper: false,
+                analysis_limit: false,
             });
         }
         let mut cursor = node.walk();
@@ -482,13 +610,20 @@ fn segments_at(command: &str, windows: bool, depth: usize) -> Vec<CommandSegment
             argv: vec![command.into()],
             source: command.into(),
             literal: false,
+            literal_prefix_words: 0,
+            windows,
+            cmd_shell,
+            expanded_wrapper: false,
+            analysis_limit: false,
         });
     }
     result
 }
-fn literal_arguments(source: &str, windows: bool) -> bool {
+fn literal_prefix_words(source: &str, windows: bool) -> usize {
     let mut quote = None;
     let mut chars = source.chars().peekable();
+    let mut complete = 0;
+    let mut started = false;
     while let Some(c) = chars.next() {
         if quote == Some('\'') {
             if c == '\'' {
@@ -501,14 +636,17 @@ fn literal_arguments(source: &str, windows: bool) -> bool {
             continue;
         }
         if c == if windows { '`' } else { '\\' } {
+            started = true;
             chars.next();
             continue;
         }
         if c == '"' {
+            started = true;
             quote = if quote == Some('"') { None } else { Some('"') };
             continue;
         }
         if quote.is_none() && c == '\'' {
+            started = true;
             quote = Some(c);
             continue;
         }
@@ -516,10 +654,30 @@ fn literal_arguments(source: &str, windows: bool) -> bool {
             || (!windows && c == '`')
             || (quote.is_none() && matches!(c, '*' | '?' | '[' | '{' | '~'))
         {
-            return false;
+            return complete;
         }
+        if quote.is_none() {
+            if windows && c == '&' && complete == 0 && !started {
+                continue;
+            }
+            if matches!(c, ';' | '|' | '>' | '<' | '&') {
+                break;
+            }
+            if c.is_whitespace() {
+                if started {
+                    complete += 1;
+                    started = false;
+                }
+                continue;
+            }
+        }
+        started = true;
     }
-    quote.is_none()
+    if quote.is_none() {
+        complete + usize::from(started)
+    } else {
+        complete
+    }
 }
 #[derive(Debug, Serialize)]
 pub struct CheckResult {
@@ -532,23 +690,47 @@ pub fn check_shell(
     snapshot: &PolicySnapshot,
     command: &str,
     windows: bool,
-    fallback: impl Fn(&str) -> Decision,
+    fallback: impl Fn(&str, bool, bool) -> Decision,
 ) -> CheckResult {
     let segments = segments(command, windows);
     let mut decision = Decision::Allow;
     let mut matched_rules = Vec::new();
     for segment in &segments {
-        let default = fallback(&segment.source);
-        let evaluation = snapshot.evaluate(&segment.argv, default);
-        // Dynamic commands can still be explicitly forbidden/prompted; never upgrade
-        // their uncertain argv to allow. A wrapper's literal child is also inspected.
-        let value = if !segment.literal && evaluation.decision == Decision::Allow {
-            default
+        let default = if segment.expanded_wrapper {
+            Decision::Allow
         } else {
-            evaluation.decision
+            fallback(&segment.source, segment.windows, segment.cmd_shell)
         };
-        decision = decision.max(value);
-        matched_rules.extend(evaluation.matched_rules);
+        let evaluation = snapshot.evaluate(&segment.argv, default);
+        let mut matches = evaluation
+            .matched_rules
+            .into_iter()
+            .filter(|matched| match matched {
+                RuleMatch::PrefixRuleMatch { matched_prefix, .. } => {
+                    matched_prefix.len() <= segment.literal_prefix_words
+                }
+                RuleMatch::HeuristicsRuleMatch { .. } => true,
+            })
+            .collect::<Vec<_>>();
+        if matches.is_empty() {
+            matches.push(RuleMatch::HeuristicsRuleMatch {
+                command: segment.argv.clone(),
+                decision: default,
+            });
+        }
+        decision = decision.max(
+            matches
+                .iter()
+                .map(RuleMatch::decision)
+                .max()
+                .unwrap_or(default),
+        );
+        matched_rules.extend(matches);
+    }
+    if segments.iter().any(|segment| segment.analysis_limit) {
+        // Preserve the existing whole-call wrapper-depth fallback rather than
+        // accidentally allowing a deeply nested child we stopped inspecting.
+        decision = decision.max(fallback(command, windows, false));
     }
     CheckResult {
         decision,
@@ -585,14 +767,17 @@ mod tests {
             Decision::Allow
         );
         assert_eq!(
-            check_shell(&snapshot, "git status; git reset --hard", false, |_| {
-                Decision::Prompt
-            })
+            check_shell(
+                &snapshot,
+                "git status; git reset --hard",
+                false,
+                |_, _, _| { Decision::Prompt }
+            )
             .decision,
             Decision::Forbidden
         );
         assert_eq!(
-            check_shell(&snapshot, "echo 'git reset --hard'", false, |_| {
+            check_shell(&snapshot, "echo 'git reset --hard'", false, |_, _, _| {
                 Decision::Prompt
             })
             .decision,
@@ -680,18 +865,24 @@ mod tests {
             "echo $(git reset --hard)",
         ] {
             assert_eq!(
-                check_shell(&snapshot, cmd, false, |_| Decision::Allow).decision,
+                check_shell(&snapshot, cmd, false, |_, _, _| Decision::Allow).decision,
                 Decision::Forbidden,
                 "{cmd}"
             );
         }
         assert_eq!(
-            check_shell(&snapshot, "echo '$HOME * ?'", false, |_| Decision::Prompt).decision,
+            check_shell(&snapshot, "echo '$HOME * ?'", false, |_, _, _| {
+                Decision::Prompt
+            })
+            .decision,
             Decision::Allow
         );
         assert_eq!(
-            check_shell(&snapshot, "git status $ARGS", false, |_| Decision::Prompt).decision,
-            Decision::Prompt
+            check_shell(&snapshot, "git status $ARGS", false, |_, _, _| {
+                Decision::Prompt
+            })
+            .decision,
+            Decision::Allow
         );
     }
 
@@ -741,5 +932,216 @@ mod tests {
         ] {
             assert!(suggested_prefix(command, false).is_none(), "{command}");
         }
+    }
+    #[test]
+    fn explicit_cleanup_allow_survives_unwrapped_fallback_but_not_wrapper_rules() {
+        let (_root, store) = fixture("prefix_rule(pattern=['rm','-rf','target'])");
+        let fallback =
+            |part: &str, _windows: bool, _cmd: bool| match crate::tools::command_policy::assess(
+                part,
+                crate::tools::command_policy::CommandPlatform::Posix,
+            ) {
+                crate::tools::command_policy::CommandRisk::Ordinary => Decision::Allow,
+                _ => Decision::Forbidden,
+            };
+        let snapshot = store.snapshot();
+        for cmd in [
+            "rm -rf target",
+            "bash -lc 'rm -rf target'",
+            "env MODE=test rm -rf target",
+            "sudo -n rm -rf target",
+        ] {
+            assert_eq!(
+                check_shell(&snapshot, cmd, false, fallback).decision,
+                Decision::Allow,
+                "{cmd}"
+            );
+        }
+        fs::write(store.path().join("strict.rules"),"prefix_rule(pattern=['bash'],decision='prompt')\nprefix_rule(pattern=['sudo'],decision='forbidden')").unwrap();
+        assert_eq!(
+            check_shell(
+                &store.snapshot(),
+                "bash -lc 'rm -rf target'",
+                false,
+                fallback
+            )
+            .decision,
+            Decision::Prompt
+        );
+        assert_eq!(
+            check_shell(&store.snapshot(), "sudo -n rm -rf target", false, fallback).decision,
+            Decision::Forbidden
+        );
+        assert_eq!(
+            check_shell(
+                &snapshot,
+                "bash --init-file extra -c 'rm -rf target'",
+                false,
+                fallback
+            )
+            .decision,
+            Decision::Forbidden
+        );
+    }
+    fn full_fallback(part: &str, windows: bool, cmd: bool) -> Decision {
+        use crate::tools::command_policy::{self, CommandPlatform, CommandRisk};
+        let risk = if cmd {
+            command_policy::assess_cmd(part)
+        } else {
+            command_policy::assess(
+                part,
+                if windows {
+                    CommandPlatform::PowerShell
+                } else {
+                    CommandPlatform::Posix
+                },
+            )
+        };
+        match risk {
+            CommandRisk::Ordinary => Decision::Allow,
+            _ => Decision::Forbidden,
+        }
+    }
+    #[test]
+    fn syntax_only_risks_traps_cmd_and_dynamic_tails_share_fragment_semantics() {
+        let (_root, store) = fixture(
+            "prefix_rule(pattern=['rm','-rf'])\nprefix_rule(pattern=['git','reset','--hard'],decision='forbidden')",
+        );
+        for (cmd, windows) in [
+            (
+                "Write-Output ok; $browser.ShellExecute('https://example.invalid')",
+                true,
+            ),
+            ("trap 'git reset --hard' EXIT", false),
+            ("cmd /c 'git reset --hard'", true),
+            ("cmd /c 'del /f target'", true),
+        ] {
+            assert_eq!(
+                check_shell(&store.snapshot(), cmd, windows, full_fallback).decision,
+                Decision::Forbidden,
+                "{cmd}"
+            );
+        }
+        assert_eq!(
+            check_shell(
+                &store.snapshot(),
+                "rm -rf \"$buildDir\"",
+                false,
+                full_fallback
+            )
+            .decision,
+            Decision::Allow
+        );
+        assert_eq!(
+            suggested_prefix("rm -rf \"$buildDir\"", false),
+            Some(vec!["rm".into(), "-rf".into()])
+        );
+        fs::write(
+            store.path().join("default.rules"),
+            "prefix_rule(pattern=['rm','-rf','target'])",
+        )
+        .unwrap();
+        assert_eq!(
+            check_shell(
+                &store.snapshot(),
+                "rm -rf \"$buildDir\"",
+                false,
+                full_fallback
+            )
+            .decision,
+            Decision::Forbidden
+        );
+        assert_eq!(
+            check_shell(
+                &store.snapshot(),
+                "$command -rf target",
+                false,
+                full_fallback
+            )
+            .decision,
+            Decision::Allow
+        ); // existing opaque fallback, not an explicit allow proof
+        assert!(suggested_prefix("$command -rf target", false).is_none());
+    }
+    #[test]
+    fn ordinary_rule_load_cost_probe() {
+        let (_root, store) = fixture(
+            &(0..50)
+                .map(|i| format!("prefix_rule(pattern=['tool{i}','check'])\n"))
+                .collect::<String>(),
+        );
+        let mut times = Vec::new();
+        for _ in 0..100 {
+            let now = std::time::Instant::now();
+            let snapshot = store.snapshot();
+            assert_eq!(snapshot.rules.len(), 50);
+            times.push(now.elapsed().as_micros());
+        }
+        times.sort();
+        eprintln!(
+            "50-rule snapshot parse: p50={}us p95={}us max={}us",
+            times[50], times[95], times[99]
+        );
+    }
+    #[test]
+    fn manual_editor_supports_arbitrary_prefixes_and_preserves_bad_or_stale_drafts() {
+        let (_root, store) = fixture("");
+        let file = store.read_file("manual.rules").unwrap();
+        store
+            .save_file(
+                &file.name,
+                &file.revision,
+                "prefix_rule(pattern=['rm'],decision='allow')",
+            )
+            .unwrap();
+        let first = store.read_file("manual.rules").unwrap();
+        assert_eq!(
+            store
+                .snapshot()
+                .evaluate(&["rm".into(), "-rf".into()], Decision::Prompt)
+                .decision,
+            Decision::Allow
+        );
+        assert!(
+            store
+                .save_file(&first.name, &first.revision, "prefix_rule(!")
+                .is_err()
+        );
+        assert_eq!(
+            store.read_file("manual.rules").unwrap().content,
+            first.content
+        );
+        store
+            .save_file(
+                &first.name,
+                &first.revision,
+                "prefix_rule(pattern=['rm'],decision='prompt')",
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .snapshot()
+                .evaluate(&["rm".into(), "-rf".into()], Decision::Allow)
+                .decision,
+            Decision::Prompt
+        );
+        assert!(store.save_file(&first.name, &first.revision, "").is_err());
+        let current = store.read_file("manual.rules").unwrap();
+        store
+            .save_file(
+                &current.name,
+                &current.revision,
+                "prefix_rule(pattern=['rm'],decision='forbidden')",
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .snapshot()
+                .evaluate(&["rm".into(), "-rf".into()], Decision::Allow)
+                .decision,
+            Decision::Forbidden
+        );
+        assert!(store.read_file("../other.rules").is_err());
+        assert!(store.read_file("settings.json").is_err());
     }
 }
