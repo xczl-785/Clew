@@ -111,7 +111,7 @@ try {
         cached: i === 31 ? null : "50",
         cacheWrite: i === 0 ? null : "0",
         output: "5",
-        changes: i === 0 ? null : i === 16 ? ["tools", "checkpoint"] : [],
+        changes: i === 0 ? null : i === 31 ? ["tools", "checkpoint"] : [],
       })),
       context: { rules: "10", tools: "20", images: "30", history: "40" },
     };
@@ -120,21 +120,38 @@ try {
   const trend = page.getByRole("region", { name: "逐轮缓存趋势" });
   await trend.locator("tbody tr").last().waitFor();
   assert.equal(await trend.locator("tbody tr").count(), 32);
-  assert.match(await trend.innerText(), /工具定义、压缩检查点/);
-  assert.match(await trend.locator("tbody tr").last().innerText(), /未报告/);
+  const latest = trend.locator("tbody tr").first();
+  assert.equal(await latest.locator("td").first().textContent(), "32（最新）");
+  assert.match(await latest.innerText(), /工具定义、压缩检查点/);
+  assert.match(await latest.innerText(), /未报告/);
+  const oldest = trend.locator("tbody tr").last();
+  assert.equal(await oldest.locator("td").first().textContent(), "1");
+  assert.match(await oldest.innerText(), /暂无对照/);
   const context = page.getByRole("region", { name: "上下文分项估算" });
   assert.match(await context.innerText(), /10.0%/);
   assert.match(await context.innerText(), /40.0%/);
   assert.equal(await page.getByRole("alert").count(), 0);
   if (process.env.CLEW_USAGE_SCREENSHOT) {
     await page.addStyleTag({ path: `${desktop}/dist/renderer/index.css` });
+    const viewport = trend.locator("div").first();
+    assert.equal(await viewport.evaluate((el) => el.scrollTop), 0);
+    assert.ok(
+      await latest.evaluate(
+        (el) =>
+          el.getBoundingClientRect().bottom <=
+          el.closest("div").getBoundingClientRect().bottom,
+      ),
+    );
     await page.screenshot({ path: process.env.CLEW_USAGE_SCREENSHOT });
+    await oldest.scrollIntoViewIfNeeded();
+    assert.ok(await viewport.evaluate((el) => el.scrollTop > 0));
   }
   await page.evaluate(() => {
     window.healthFixture = {};
   });
   await page.getByRole("button", { name: "刷新", exact: true }).click();
   await page.getByText("暂无分项记录", { exact: true }).waitFor();
+  await page.getByText("暂无普通样本", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log(
     "Usage panel: cumulative/recent cache ratios and edge cases passed",

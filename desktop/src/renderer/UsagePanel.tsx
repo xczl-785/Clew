@@ -66,6 +66,7 @@ const changeLabels: Record<PrefixChange, string> = {
 };
 
 function ContextHealth({ usage }: { usage: Usage }) {
+  const recent = usage.recent ?? [];
   const context = usage.context;
   const total = context
     ? Object.values(context).reduce((sum, value) => sum + BigInt(value), 0n)
@@ -74,9 +75,9 @@ function ContextHealth({ usage }: { usage: Usage }) {
     <>
       <section aria-label="逐轮缓存趋势">
         <h3>
-          最近普通样本 <small>旧 → 新，最多32次</small>
+          最近普通样本 <small>新 → 旧，最多32次</small>
         </h3>
-        {usage.recent?.length ? (
+        {recent.length ? (
           <div className="max-h-56 overflow-auto text-xs">
             <table className="w-full text-left tabular-nums [&_td]:py-1 [&_th]:font-normal [&_th]:text-muted">
               <thead>
@@ -89,31 +90,37 @@ function ContextHealth({ usage }: { usage: Usage }) {
                 </tr>
               </thead>
               <tbody>
-                {usage.recent.map((sample, index) => (
-                  <tr key={index}>
-                    <td>{index + 1}</td>
-                    <td>{cacheHitRate(sample)}</td>
-                    <td>
-                      {sample.cached === null
-                        ? "未报告"
-                        : tokens(sample.cached)}{" "}
-                      /{" "}
-                      {sample.cacheWrite === null
-                        ? "未报告"
-                        : tokens(sample.cacheWrite)}
-                    </td>
-                    <td>{tokens(sample.input)}</td>
-                    <td>
-                      {sample.changes == null
-                        ? "暂无对照"
-                        : sample.changes.length
-                          ? sample.changes
-                              .map((change) => changeLabels[change] ?? change)
-                              .join("、")
-                          : "未变"}
-                    </td>
-                  </tr>
-                ))}
+                {recent
+                  .slice()
+                  .reverse()
+                  .map((sample, index) => (
+                    <tr key={recent.length - index}>
+                      <td>
+                        {recent.length - index}
+                        {index === 0 ? "（最新）" : ""}
+                      </td>
+                      <td>{cacheHitRate(sample)}</td>
+                      <td>
+                        {sample.cached === null
+                          ? "未报告"
+                          : tokens(sample.cached)}{" "}
+                        /{" "}
+                        {sample.cacheWrite === null
+                          ? "未报告"
+                          : tokens(sample.cacheWrite)}
+                      </td>
+                      <td>{tokens(sample.input)}</td>
+                      <td>
+                        {sample.changes == null
+                          ? "暂无对照"
+                          : sample.changes.length
+                            ? sample.changes
+                                .map((change) => changeLabels[change] ?? change)
+                                .join("、")
+                            : "未变"}
+                      </td>
+                    </tr>
+                  ))}
               </tbody>
             </table>
           </div>
