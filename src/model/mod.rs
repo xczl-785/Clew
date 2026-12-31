@@ -299,6 +299,7 @@ impl std::fmt::Debug for ProjectRuleMessage {
 pub struct ModelRequest {
     instructions: String,
     project_rule_messages: BTreeMap<usize, ProjectRuleMessage>,
+    memory_context: Option<String>,
     history: Vec<HistoryEntry>,
     tools: Vec<ToolSpec>,
     request_local_tools: Vec<ToolSpec>,
@@ -324,6 +325,7 @@ impl ModelRequest {
         Self {
             instructions,
             project_rule_messages: BTreeMap::new(),
+            memory_context: None,
             history,
             tools,
             request_local_tools: Vec::new(),
@@ -334,6 +336,15 @@ impl ModelRequest {
             mcp_images: HashMap::new(),
             user_images: HashMap::new(),
         }
+    }
+
+    pub fn with_memory_context(mut self, context: Option<String>) -> Self {
+        self.memory_context = context.filter(|text| !text.is_empty());
+        self
+    }
+
+    pub fn memory_context(&self) -> Option<&str> {
+        self.memory_context.as_deref()
     }
 
     pub fn instructions(&self) -> &str {
@@ -693,6 +704,7 @@ impl ModelRequest {
             .collect::<Vec<_>>();
         let projection = json!({
             "instructions": self.instructions,
+            "project_memory": self.memory_context,
             "history": history,
             "tools": tools
         });

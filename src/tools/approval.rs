@@ -703,6 +703,9 @@ impl ToolRegistry {
         context: &ToolCallContext<'_>,
         cancellation: TurnCancellation,
     ) -> Option<ToolAuthorizationFuture> {
+        if name == "project_memory" {
+            return None;
+        }
         let session = self.approvals.clone()?;
         // Syntax errors are local ToolResults, not requests for authority.
         // The matching unapproved worker can only return the validation error.

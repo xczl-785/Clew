@@ -556,6 +556,7 @@ impl SessionFactory {
             }
             ToolRegistry::new(self.repository.clone())
                 .with_skills(environment.session(&store, &self.startup_settings)?)
+                .with_project_memory(&environment.application)
         } else {
             ToolRegistry::new(self.repository.clone())
         };

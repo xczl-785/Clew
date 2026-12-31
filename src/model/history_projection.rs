@@ -396,6 +396,10 @@ fn project_with_rules(
     if !pending.is_empty() {
         return Err(invalid("History has unfinished Calls"));
     }
+    if let Some(text) = request.and_then(ModelRequest::memory_context) {
+        let index = usize::from(matches!(projected.first(), Some(Entry::Summary(_))));
+        projected.insert(index, Entry::User(text.to_owned()));
+    }
     Ok(projected)
 }
 

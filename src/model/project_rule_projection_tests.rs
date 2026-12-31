@@ -293,3 +293,31 @@ fn production_rule_scope_identifies_connection_and_exact_wire_route() {
     ));
     assert_ne!(scope, sdk.project_rule_projection_scope().unwrap());
 }
+
+#[test]
+fn memory_is_unprivileged_ephemeral_user_context_across_wire_routes() {
+    let marker = "MEMORY_ONLY_BOUND_PROJECT: cargo test -- --test-threads=1";
+    let base = ModelRequest::new(
+        "fixed coding instructions".into(),
+        vec![HistoryEntry::UserMessage("do task".into())],
+        Vec::new(),
+    );
+    let request = base.clone().with_memory_context(Some(marker.into()));
+    assert_eq!(base.history(), request.history());
+    assert!(request.project_rule_guidance().next().is_none());
+    assert_eq!(
+        request.encoded_size_bytes() - base.encoded_size_bytes(),
+        serde_json::to_string(marker).unwrap().len() - 4
+    );
+    for (body, field, _) in wires(&request) {
+        let messages = body[field].as_array().unwrap();
+        let memory = messages
+            .iter()
+            .filter(|m| m.to_string().contains(marker))
+            .collect::<Vec<_>>();
+        assert_eq!(memory.len(), 1, "{body}");
+        assert_eq!(memory[0]["role"], "user");
+        assert!(!body["instructions"].to_string().contains(marker));
+        assert!(!body["system"].to_string().contains(marker));
+    }
+}

@@ -382,3 +382,49 @@ async fn compaction_keeps_project_rules_outside_the_replaced_history() {
     ));
     assert!(!format!("{:?}", history.entries()).contains("ROOT_RULE"));
 }
+
+#[tokio::test]
+async fn project_memory_cross_session_and_external_toggle_use_production_turn_path() {
+    use clew::local_data_root::LocalDataRoot;
+    use clew::project_memory::{MemoryRequest, MemoryStore};
+    let f = Fixture::new();
+    let root = LocalDataRoot::new(f.0.join("app"));
+    let mut agent=Agent::with_tool_executor(
+        ScriptedModel::from_responses([
+            ModelResponse::tool_calls(vec![ToolCallIntent::new(ProviderCallId::new("memory-call"),"project_memory",r##"{"op":"write","name":"testing.md","content":"# Unit tests use --test-threads=1"}"##)]).unwrap(),
+            ModelResponse::final_text("Saved"),
+        ]),
+        f.registry().with_project_memory(&root),AgentLimits::new(4,1024*1024).unwrap(),SessionIdentity::new("memory-first","one").unwrap());
+    agent
+        .run_turn("Remember this repo's tests require --test-threads=1")
+        .await
+        .unwrap();
+    assert_eq!(fs::read_dir(f.0.join("repo")).unwrap().count(), 0);
+    let mut second = Agent::with_tool_executor(
+        ScriptedModel::from_responses([
+            ModelResponse::final_text("one"),
+            ModelResponse::final_text("two"),
+        ]),
+        f.registry().with_project_memory(&root),
+        AgentLimits::new(2, 1024 * 1024).unwrap(),
+        SessionIdentity::new("memory-second", "two").unwrap(),
+    );
+    second.run_turn("How should tests run?").await.unwrap();
+    MemoryStore::new(&root, &f.0.join("repo"))
+        .unwrap()
+        .execute(MemoryRequest::SetEnabled { enabled: false }, false)
+        .unwrap();
+    second
+        .run_turn("Now continue without memory")
+        .await
+        .unwrap();
+    let (model, _, history) = second.into_parts();
+    assert!(
+        model.received_requests()[0]
+            .memory_context()
+            .unwrap()
+            .contains("--test-threads=1")
+    );
+    assert!(model.received_requests()[1].memory_context().is_none());
+    assert!(!format!("{:?}", history.entries()).contains("--test-threads=1"));
+}

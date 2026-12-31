@@ -1776,6 +1776,7 @@ where
             for reader in [
                 crate::tools::READ_COMMAND_OUTPUT,
                 crate::tools::READ_MCP_OUTPUT,
+                "project_memory",
             ] {
                 if !prefix.iter().any(|prior| prior.name == reader)
                     && let Some(tool) = tools.iter().find(|tool| tool.name() == reader)
@@ -1796,6 +1797,7 @@ where
             latest_world_state(&history).and_then(|state| state.project_rules.as_ref()),
         );
         ModelRequest::new(self.model_instructions(), history, tools)
+            .with_memory_context(self.tool_executor.memory_context())
             .with_request_local_tools(request_local)
             .with_incremental_tool_declarations(incremental)
             .with_preserved_tool_prefix(preserve_prefix)

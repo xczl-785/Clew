@@ -168,6 +168,7 @@ where
             self.tool_executor.specifications(),
         )
         .with_project_rule_messages(project_rules)
+        .with_memory_context(request.memory_context().map(str::to_owned))
         .with_cache_root_thread_id(request.cache_root_thread_id().map(str::to_owned))
         .with_conversation_thread_id(request.conversation_thread_id().map(str::to_owned));
         let identity = &self.identity;

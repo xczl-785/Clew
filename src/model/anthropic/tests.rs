@@ -708,3 +708,30 @@ fn assistant_tail_can_be_estimated_for_checkpoint_but_cannot_be_sent() {
             .is_some()
     );
 }
+
+#[test]
+fn project_memory_is_a_user_message_not_system_authority() {
+    let config = AnthropicModelConfig::new(
+        "fixture",
+        "synthetic".into(),
+        1024,
+        Duration::from_secs(1),
+        Duration::from_secs(1),
+    )
+    .unwrap();
+    let request = ModelRequest::new(
+        "fixed".into(),
+        vec![HistoryEntry::UserMessage("task".into())],
+        vec![],
+    )
+    .with_memory_context(Some("BOUND_MEMORY_SENTINEL".into()));
+    let body = config.request_body(&request).unwrap();
+    assert!(!body["system"].to_string().contains("BOUND_MEMORY_SENTINEL"));
+    let message = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m.to_string().contains("BOUND_MEMORY_SENTINEL"))
+        .unwrap();
+    assert_eq!(message["role"], "user");
+}

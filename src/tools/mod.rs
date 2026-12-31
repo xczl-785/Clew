@@ -442,6 +442,11 @@ pub trait ToolExecutor {
     fn project_instructions(&self) -> Option<&InstructionSnapshot> {
         None
     }
+    /// Unprivileged project memory, separate from project rules and durable history.
+    fn memory_context(&self) -> Option<String> {
+        None
+    }
+
     /// Exact load-time paths, in the same order as the installed documents.
     /// Executors providing no provenance cannot prove old guidance replayable.
     fn project_instruction_provenance(&self) -> &[InstructionProvenance] {
@@ -579,6 +584,8 @@ pub struct ToolRegistry {
     instruction_provenance: Option<Vec<InstructionProvenance>>,
     instruction_discovery: InstructionDiscovery,
     global_instruction_source: GlobalInstructionSource,
+    memory: Option<crate::project_memory::MemoryStore>,
+    memory_snapshot: Option<String>,
     skills: Option<crate::skills::SkillsSession>,
     editing: Option<editing::EditingTools>,
     web: Option<web::WebTools>,
@@ -601,6 +608,8 @@ impl ToolRegistry {
             instruction_provenance: None,
             instruction_discovery: Default::default(),
             global_instruction_source: GlobalInstructionSource::Disabled,
+            memory: None,
+            memory_snapshot: None,
             skills: None,
             editing: None,
             web: None,
@@ -801,6 +810,19 @@ impl ToolRegistry {
             self.editing = Some(editing::EditingTools::new(self.repository.clone()));
         }
         Ok(self)
+    }
+
+    pub fn with_project_memory(mut self, root: &crate::local_data_root::LocalDataRoot) -> Self {
+        match crate::project_memory::MemoryStore::new(root, self.repository.root()) {
+            Ok(memory) => {
+                self.memory_snapshot = Some(memory.context());
+                self.memory = Some(memory);
+            }
+            Err(error) => {
+                tracing::warn!(event = "memory_unavailable", error);
+            }
+        }
+        self
     }
 
     pub fn with_skills(mut self, skills: crate::skills::SkillsSession) -> Self {
@@ -1354,7 +1376,11 @@ impl ToolExecutor for ToolRegistry {
         }
     }
 
+    fn memory_context(&self) -> Option<String> {
+        self.memory_snapshot.clone().filter(|s| !s.is_empty())
+    }
     fn refresh_project_instructions(&mut self) -> Result<(), InstructionLoadError> {
+        self.memory_snapshot = self.memory.as_ref().map(|memory| memory.context());
         self.reload_instruction_sources(true)
     }
     fn project_instructions(&self) -> Option<&InstructionSnapshot> {
@@ -1595,6 +1621,9 @@ impl ToolExecutor for ToolRegistry {
 
     fn specifications(&self) -> Vec<ToolSpec> {
         let mut specs = repository_tool_specs();
+        if self.memory.is_some() {
+            specs.push(crate::project_memory::specification());
+        }
         if self.editing.is_some() {
             specs.extend(editing::specifications());
         }
@@ -1645,6 +1674,23 @@ impl ToolExecutor for ToolRegistry {
     }
 
     fn prepare(&mut self, tool_name: &str, arguments: &str) -> ToolJob {
+        if tool_name == "project_memory"
+            && let Some(memory) = self.memory.clone()
+        {
+            let args = arguments.to_owned();
+            return Box::new(move |cancel| {
+                if cancel.is_cancelled() {
+                    return cancelled();
+                }
+                let result = serde_json::from_str(&args)
+                    .map_err(|_| "memory_invalid_arguments")
+                    .and_then(|request| memory.execute(request, true));
+                match result {
+                    Ok(value) => ToolResult::success(value.to_string()),
+                    Err(code) => failure(code, code),
+                }
+            });
+        }
         if self.approvals.is_some() {
             return Box::new(|_| {
                 failure(
@@ -1691,6 +1737,9 @@ impl ToolExecutor for ToolRegistry {
         arguments: &str,
         context: ToolCallContext<'_>,
     ) -> ToolJob {
+        if tool_name == "project_memory" {
+            return self.prepare(tool_name, arguments);
+        }
         if self.approvals.is_some() {
             if let Some(error) = self.invalid_patch_arguments(tool_name, arguments) {
                 return Box::new(move |_| error);

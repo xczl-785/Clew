@@ -265,6 +265,9 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
     fn permission_context(&self) -> Option<String> {
         self.repository_tools.permission_context()
     }
+    fn memory_context(&self) -> Option<String> {
+        self.repository_tools.memory_context()
+    }
     fn refresh_project_instructions(&mut self) -> Result<(), InstructionLoadError> {
         self.repository_tools.refresh_project_instructions()
     }
@@ -861,6 +864,9 @@ impl ToolExecutor for ChildTools {
     }
     fn permission_context(&self) -> Option<String> {
         self.repository_tools.permission_context()
+    }
+    fn memory_context(&self) -> Option<String> {
+        self.repository_tools.memory_context()
     }
     fn refresh_project_instructions(&mut self) -> Result<(), InstructionLoadError> {
         self.repository_tools.refresh_project_instructions()

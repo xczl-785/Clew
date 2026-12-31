@@ -21,6 +21,10 @@ impl ModelRequest {
         let mut estimate = ContextEstimate::default();
         estimate.rules = chat::estimate_serialized_tokens(self.instructions());
         let mut rules = vec![self.instructions().to_owned()];
+        if let Some(memory) = self.memory_context() {
+            estimate.rules += chat::estimate_serialized_tokens(memory);
+            rules.push(memory.to_owned());
+        }
         // Compare current rule state, not its changing history position.
         if let Some((_, rule)) = self.project_rule_guidance().last() {
             rules.push(rule.to_owned());

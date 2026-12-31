@@ -1903,3 +1903,26 @@ async fn stream_error_retries_never_restore_overflow_eligibility() {
         assert_eq!(worker.await.unwrap().len(), 2);
     }
 }
+
+#[test]
+fn project_memory_is_user_context_and_not_system_instruction() {
+    let request = ModelRequest::new(
+        "fixed".into(),
+        vec![HistoryEntry::UserMessage("task".into())],
+        vec![],
+    )
+    .with_memory_context(Some("BOUND_MEMORY_SENTINEL".into()));
+    let body = config().request_body(&request).unwrap();
+    assert!(
+        !body["systemInstruction"]
+            .to_string()
+            .contains("BOUND_MEMORY_SENTINEL")
+    );
+    let message = body["contents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m.to_string().contains("BOUND_MEMORY_SENTINEL"))
+        .unwrap();
+    assert_eq!(message["role"], "user");
+}
