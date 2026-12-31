@@ -36,6 +36,8 @@ pub enum TraceEvent {
     /// Low-frequency observation of accepted usage; durable metadata is recorded first.
     /// Never part of model-visible History.
     ModelUsageMeasured {
+        context: Option<crate::usage::ContextObservation>,
+        ordinary: bool,
         model: Option<crate::usage::UsageModelIdentity>,
         input_tokens: u64,
         cached_input_tokens: Option<u64>,

@@ -55,6 +55,7 @@ try {
         last: { ...window.testUsage, model: "fixture" },
         historyIncomplete: false,
         partialTail: false,
+        ...window.healthFixture,
       }),
     };
   });
@@ -103,6 +104,37 @@ try {
       expected,
     ]);
   }
+  await page.evaluate(() => {
+    window.healthFixture = {
+      recent: Array.from({ length: 32 }, (_, i) => ({
+        input: "100",
+        cached: i === 31 ? null : "50",
+        cacheWrite: i === 0 ? null : "0",
+        output: "5",
+        changes: i === 0 ? null : i === 16 ? ["tools", "checkpoint"] : [],
+      })),
+      context: { rules: "10", tools: "20", images: "30", history: "40" },
+    };
+  });
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  const trend = page.getByRole("region", { name: "逐轮缓存趋势" });
+  await trend.locator("tbody tr").last().waitFor();
+  assert.equal(await trend.locator("tbody tr").count(), 32);
+  assert.match(await trend.innerText(), /工具定义、压缩检查点/);
+  assert.match(await trend.locator("tbody tr").last().innerText(), /未报告/);
+  const context = page.getByRole("region", { name: "上下文分项估算" });
+  assert.match(await context.innerText(), /10.0%/);
+  assert.match(await context.innerText(), /40.0%/);
+  assert.equal(await page.getByRole("alert").count(), 0);
+  if (process.env.CLEW_USAGE_SCREENSHOT) {
+    await page.addStyleTag({ path: `${desktop}/dist/renderer/index.css` });
+    await page.screenshot({ path: process.env.CLEW_USAGE_SCREENSHOT });
+  }
+  await page.evaluate(() => {
+    window.healthFixture = {};
+  });
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await page.getByText("暂无分项记录", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log(
     "Usage panel: cumulative/recent cache ratios and edge cases passed",

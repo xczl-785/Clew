@@ -137,7 +137,16 @@ export type UsageTokens = {
   cacheWrite: string | null;
   output: string;
 };
+export type PrefixChange =
+  "rules" | "tools" | "skills" | "model_protocol" | "checkpoint";
 export type Usage = UsageTokens & {
+  recent?: (UsageTokens & { changes: PrefixChange[] | null })[];
+  context?: {
+    rules: string;
+    tools: string;
+    images: string;
+    history: string;
+  } | null;
   requests: string;
   last: (UsageTokens & { model: string | null }) | null;
   historyIncomplete: boolean;

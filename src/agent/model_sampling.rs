@@ -189,7 +189,24 @@ where
             }
         };
         if let Some(usage) = usage {
+            let mut context = request.usage_context(self.model.project_rule_projection_scope());
+            let previous = self.last_usage_context.as_ref().or_else(|| {
+                self.thread_store
+                    .as_ref()
+                    .and_then(|s| s.usage_snapshot().recent.back())
+            });
+            context.compare(previous, self.usage_model_identity.as_ref());
+            // A new durable checkpoint is a prefix change even if its summary
+            // happens to be byte-identical to the preceding checkpoint.
+            if after_compaction.is_some()
+                && previous.is_some()
+                && let Some(changes) = &mut context.changes
+                && !changes.contains(&crate::usage::PrefixChange::Checkpoint)
+            {
+                changes.push(crate::usage::PrefixChange::Checkpoint);
+            }
             let sample = crate::usage::UsageSample {
+                context: Some(context),
                 model: self.usage_model_identity.clone(),
                 input_tokens: usage.input_tokens(),
                 cached_input_tokens: usage.cached_input_tokens(),
@@ -204,10 +221,13 @@ where
                     after_compaction,
                 },
             )?;
+            self.last_usage_context = Some(sample.clone());
             self.record_trace(
                 turn_id,
                 Some(step_id),
                 TraceEvent::ModelUsageMeasured {
+                    context: sample.context,
+                    ordinary: true,
                     model: sample.model,
                     input_tokens: sample.input_tokens,
                     cached_input_tokens: sample.cached_input_tokens,

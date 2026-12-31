@@ -1250,5 +1250,86 @@
     "args": {},
     "context": "No recorded usage in a thread with incomplete history",
     "max_columns": null
+  },
+  "ui-usage-trend-title": {
+    "args": {},
+    "context": "Read-only usage observability",
+    "max_columns": null
+  },
+  "ui-usage-trend-row": {
+    "args": {
+      "index": "number",
+      "ratio": "text",
+      "read": "text",
+      "write": "text",
+      "input": "number",
+      "changes": "text"
+    },
+    "context": "Read-only usage observability",
+    "max_columns": null
+  },
+  "ui-usage-context-title": {
+    "args": {},
+    "context": "Read-only usage observability",
+    "max_columns": null
+  },
+  "ui-usage-context-row": {
+    "args": {
+      "category": "text",
+      "tokens": "number",
+      "share": "text"
+    },
+    "context": "Read-only usage observability",
+    "max_columns": null
+  },
+  "ui-usage-context-unavailable": {
+    "args": {},
+    "context": "Read-only usage observability",
+    "max_columns": null
+  },
+  "ui-usage-prefix-unknown": {
+    "args": {},
+    "context": "Read-only usage observability",
+    "max_columns": null
+  },
+  "ui-usage-prefix-stable": {
+    "args": {},
+    "context": "Read-only usage observability",
+    "max_columns": null
+  },
+  "ui-usage-prefix-rules": {
+    "args": {},
+    "context": "Read-only usage observability",
+    "max_columns": null
+  },
+  "ui-usage-prefix-tools": {
+    "args": {},
+    "context": "Read-only usage observability",
+    "max_columns": null
+  },
+  "ui-usage-prefix-skills": {
+    "args": {},
+    "context": "Read-only usage observability",
+    "max_columns": null
+  },
+  "ui-usage-prefix-model": {
+    "args": {},
+    "context": "Read-only usage observability",
+    "max_columns": null
+  },
+  "ui-usage-prefix-checkpoint": {
+    "args": {},
+    "context": "Read-only usage observability",
+    "max_columns": null
+  },
+  "ui-usage-category-images": {
+    "args": {},
+    "context": "Read-only usage observability",
+    "max_columns": null
+  },
+  "ui-usage-category-history": {
+    "args": {},
+    "context": "Read-only usage observability",
+    "max_columns": null
   }
 }

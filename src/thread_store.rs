@@ -1228,7 +1228,11 @@ impl JsonlThreadStore {
         update_pending_compaction_observation(&mut self.pending_compaction_observation, &record);
         if let Some((sample, source)) = record.event.usage_sample() {
             if !matches!(source, UsageSource::Compaction(_)) {
-                self.usage_snapshot.record(sample.clone());
+                if matches!(source, UsageSource::Ordinary) {
+                    self.usage_snapshot.record(sample.clone());
+                } else {
+                    self.usage_snapshot.record_auxiliary(sample.clone());
+                }
             }
             self.usage_samples
                 .insert(usage_key.expect("usage record has a validated identity"));
@@ -1453,7 +1457,11 @@ fn restore_usage(
                 return Err(ThreadStoreError::InvalidRecord);
             }
             if !matches!(source, UsageSource::Compaction(_)) {
-                snapshot.record(sample.clone());
+                if matches!(source, UsageSource::Ordinary) {
+                    snapshot.record(sample.clone());
+                } else {
+                    snapshot.record_auxiliary(sample.clone());
+                }
             }
         }
     }

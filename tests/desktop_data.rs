@@ -506,13 +506,20 @@ fn usage_projects_existing_main_thread_facts_without_mutating_or_joining_session
     let mut f = fs::OpenOptions::new().append(true).open(path).unwrap();
     let mut seq = 1;
     for (session, cache) in [("first", Some(40)), ("after-resume", None)] {
-        let sample = json!({
+        let mut sample = json!({
             "model": {"model": session, "service":"fixture"},
             "input_tokens":100,
             "cached_input_tokens":cache,
             "cache_write_input_tokens":10,
             "output_tokens": 5,
         });
+        if session == "after-resume" {
+            sample["context"] = json!({
+                "estimate": {"rules": 10, "tools": 20, "images": 30, "history": 40},
+                "prefix": {"rules":"opaque-rules", "tools":"opaque-tools", "skills":"opaque-skills", "route":null,"checkpoint":"opaque-checkpoint"},
+                "changes": ["tools", "checkpoint"]
+            });
+        }
         for (mut row, step) in [
             (json!({"event":"turn_started"}), None),
             (
@@ -547,9 +554,15 @@ fn usage_projects_existing_main_thread_facts_without_mutating_or_joining_session
         json!({
             "requests":"2","input":"200","cached":null,"cacheWrite":"20","output":"10",
             "last":{"model":"after-resume","input":"100","cached":null,"cacheWrite":"10","output":"5"},
-            "historyIncomplete":false,"partialTail":true
+            "historyIncomplete":false,"partialTail":true,
+            "recent":[
+              {"input":"100","cached":"40","cacheWrite":"10","output":"5","changes":null},
+              {"input":"100","cached":null,"cacheWrite":"10","output":"5","changes":["tools","checkpoint"]}
+            ],
+            "context":{"rules":"10","tools":"20","images":"30","history":"40"}
         })
     );
+    assert!(!stats.to_string().contains("opaque-"));
     assert_eq!(fs::read(path).unwrap(), original);
     assert_eq!(
         c.call(

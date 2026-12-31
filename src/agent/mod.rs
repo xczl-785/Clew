@@ -583,6 +583,7 @@ pub struct Agent<M, T = NoTools, C = NoCompactor> {
     identity: SessionIdentity,
     cache_root_thread_id: Option<String>,
     usage_model_identity: Option<crate::usage::UsageModelIdentity>,
+    last_usage_context: Option<crate::usage::UsageSample>,
     next_turn_id: u64,
     next_event_sequence: u64,
     trace_records: Vec<TraceRecord>,
@@ -623,6 +624,7 @@ where
             identity,
             cache_root_thread_id: None,
             usage_model_identity: None,
+            last_usage_context: None,
             next_turn_id: 1,
             next_event_sequence: 1,
             trace_records: Vec::new(),
@@ -673,6 +675,7 @@ where
             identity,
             cache_root_thread_id: None,
             usage_model_identity: None,
+            last_usage_context: None,
             next_turn_id: 1,
             next_event_sequence: 1,
             trace_records: Vec::new(),
@@ -710,6 +713,7 @@ where
             identity: self.identity,
             cache_root_thread_id: self.cache_root_thread_id,
             usage_model_identity: self.usage_model_identity,
+            last_usage_context: self.last_usage_context,
             next_turn_id: self.next_turn_id,
             next_event_sequence: self.next_event_sequence,
             trace_records: self.trace_records,
@@ -803,6 +807,7 @@ where
             identity: self.identity,
             cache_root_thread_id: self.cache_root_thread_id,
             usage_model_identity: self.usage_model_identity,
+            last_usage_context: self.last_usage_context,
             next_turn_id: self.next_turn_id,
             next_event_sequence: self.next_event_sequence,
             trace_records: self.trace_records,
@@ -3394,6 +3399,8 @@ mod tests {
             .filter_map(|record| match record.event() {
                 TraceEvent::ModelUsageMeasured {
                     model: _,
+                    context: _,
+                    ordinary: _,
                     input_tokens,
                     cached_input_tokens,
                     cache_write_input_tokens,
@@ -3429,6 +3436,7 @@ mod tests {
         .unwrap();
         agent.run_turn("question").await.unwrap();
         assert_eq!(usage_events(&agent).len(), 1);
+        assert!(agent.last_usage_context.as_ref().unwrap().context.is_some());
         drop(agent);
         let contents = std::fs::read_to_string(&path).unwrap();
         let usage: Vec<_> = contents
@@ -3445,6 +3453,7 @@ mod tests {
         assert_eq!(store.restored_history().entries().len(), 2);
         let first = store.usage_snapshot().clone();
         assert_eq!(first.requests, 1);
+        assert!(first.recent.back().unwrap().context.is_some());
         assert_eq!(first.cached_total(), Some(40));
         assert_eq!(
             first.last.as_ref().unwrap().model.as_ref().unwrap().model,
@@ -3894,6 +3903,7 @@ mod tests {
             identity: SessionIdentity::new("test-thread", "test-session").unwrap(),
             cache_root_thread_id: None,
             usage_model_identity: None,
+            last_usage_context: None,
             next_turn_id: 1,
             next_event_sequence: 1,
             trace_records: Vec::new(),
@@ -3963,6 +3973,7 @@ mod tests {
             identity: SessionIdentity::new("test-thread", "test-session").unwrap(),
             cache_root_thread_id: None,
             usage_model_identity: None,
+            last_usage_context: None,
             next_turn_id: 1,
             next_event_sequence: 1,
             trace_records: Vec::new(),

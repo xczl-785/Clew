@@ -145,6 +145,8 @@ impl RunObserver for ReviewObserver {
     fn observe(&mut self, observation: &RunObservation) -> Result<(), ObservationDeliveryError> {
         if let RunObservation::Trace(record) = observation
             && let TraceEvent::ModelUsageMeasured {
+                context,
+                ordinary,
                 model,
                 input_tokens,
                 cached_input_tokens,
@@ -152,13 +154,19 @@ impl RunObserver for ReviewObserver {
                 output_tokens,
             } = record.event()
         {
-            self.0.lock().unwrap().usage.record(UsageSample {
+            let sample = UsageSample {
+                context: context.clone(),
                 model: model.clone(),
                 input_tokens: *input_tokens,
                 cached_input_tokens: *cached_input_tokens,
                 cache_write_input_tokens: *cache_write_input_tokens,
                 output_tokens: *output_tokens,
-            });
+            };
+            if *ordinary {
+                self.0.lock().unwrap().usage.record(sample);
+            } else {
+                self.0.lock().unwrap().usage.record_auxiliary(sample);
+            }
         }
         Ok(())
     }

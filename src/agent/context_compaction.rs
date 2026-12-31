@@ -430,6 +430,8 @@ where
                         turn_id,
                         None,
                         TraceEvent::ModelUsageMeasured {
+                            context: None,
+                            ordinary: false,
                             model: sample.model,
                             input_tokens: sample.input_tokens,
                             cached_input_tokens: sample.cached_input_tokens,
@@ -1092,6 +1094,7 @@ fn reproject_images(
 
 fn compaction_usage_sample(model: Option<UsageModelIdentity>, usage: TokenUsage) -> UsageSample {
     UsageSample {
+        context: None,
         model,
         input_tokens: usage.input_tokens(),
         cached_input_tokens: usage.cached_input_tokens(),

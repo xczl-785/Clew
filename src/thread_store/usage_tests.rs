@@ -22,6 +22,7 @@ fn new_thread_declares_usage_tracking_without_an_extra_record() {
 
 fn sample(cached: Option<u64>, write: Option<u64>) -> UsageSample {
     UsageSample {
+        context: None,
         model: Some(crate::usage::UsageModelIdentity {
             service: "sdk".into(),
             model: "test-model".into(),
@@ -357,6 +358,12 @@ fn compaction_receipts_dedupe_by_trigger_without_replacing_ordinary_usage() {
     drop(store);
     let cold = JsonlThreadStore::open(&path).unwrap();
     assert_eq!(cold.usage_snapshot(), &snapshot);
+    assert!(
+        cold.usage_snapshot()
+            .recent
+            .iter()
+            .all(|s| s.context.is_none())
+    );
     drop(cold);
     drop(dir);
 }

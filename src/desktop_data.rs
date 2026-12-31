@@ -1063,6 +1063,23 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                     "output": sample.output_tokens.to_string(),
                 })
             });
+            let recent = usage
+                .recent
+                .iter()
+                .map(|sample| {
+                    json!({
+                        "input": sample.billed_input_tokens().to_string(),
+                        "cached": sample.cached_input_tokens.map(|v|v.to_string()),
+                        "cacheWrite": sample.cache_write_input_tokens.map(|v|v.to_string()),
+                        "output": sample.output_tokens.to_string(),
+                        "changes": sample.context.as_ref().and_then(|c|c.changes.as_ref()),
+                    })
+                })
+                .collect::<Vec<_>>();
+            let context = usage.recent.back().and_then(|s|s.context.as_ref()).map(|c| json!({
+                "rules": c.estimate.rules.to_string(), "tools": c.estimate.tools.to_string(),
+                "images": c.estimate.images.to_string(), "history": c.estimate.history.to_string(),
+            }));
             // Use decimal strings so even native u64 totals arrive losslessly.
             Ok(json!({
                 "requests": usage.requests.to_string(),
@@ -1071,6 +1088,8 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                 "cacheWrite": usage.cache_write_input_tokens.to_string(),
                 "output": usage.output_tokens.to_string(),
                 "last": last,
+                "recent": recent,
+                "context": context,
                 "historyIncomplete": usage.history_incomplete,
                 "partialTail": snapshot.partial_tail,
             }))

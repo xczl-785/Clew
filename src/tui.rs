@@ -1910,6 +1910,17 @@ struct ContextGauge {
 
 /// Localized inputs for one usage line. `ratio` is the sentinel `"none"` when
 /// no percentage should be shown. The ratio denominator is billed input.
+fn prefix_change_text(change: clew::usage::PrefixChange) -> Text {
+    use clew::usage::PrefixChange;
+    match change {
+        PrefixChange::Rules => messages::ui_usage_prefix_rules().into(),
+        PrefixChange::Tools => messages::ui_usage_prefix_tools().into(),
+        PrefixChange::Skills => messages::ui_usage_prefix_skills().into(),
+        PrefixChange::ModelProtocol => messages::ui_usage_prefix_model().into(),
+        PrefixChange::Checkpoint => messages::ui_usage_prefix_checkpoint().into(),
+    }
+}
+
 fn usage_ratio(input: u64, cached: Option<u64>, cache_write: Option<u64>) -> Text {
     let Some(cache_read) = cached else {
         return messages::ui_usage_unreported().into();
@@ -4162,6 +4173,72 @@ impl TuiState {
             )
             .into(),
         ];
+        lines.push(messages::ui_usage_trend_title().into());
+        for (index, sample) in self.usage.recent.iter().enumerate() {
+            let changes: Text = match sample.context.as_ref().and_then(|c| c.changes.as_ref()) {
+                None => messages::ui_usage_prefix_unknown().into(),
+                Some(changes) if changes.is_empty() => messages::ui_usage_prefix_stable().into(),
+                Some(changes) => Text::Literal(
+                    changes
+                        .iter()
+                        .map(|change| self.locale.text(&prefix_change_text(*change)))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                ),
+            };
+            lines.push(
+                messages::ui_usage_trend_row(
+                    changes,
+                    index as u64 + 1,
+                    sample.billed_input_tokens(),
+                    usage_ratio(
+                        sample.input_tokens,
+                        sample.cached_input_tokens,
+                        sample.cache_write_input_tokens,
+                    ),
+                    sample.cached_input_tokens.map_or_else(
+                        || messages::ui_usage_unreported().into(),
+                        |v| Text::Literal(v.to_string()),
+                    ),
+                    sample.cache_write_input_tokens.map_or_else(
+                        || messages::ui_usage_unreported().into(),
+                        |v| Text::Literal(v.to_string()),
+                    ),
+                )
+                .into(),
+            );
+        }
+        if let Some(context) = self.usage.recent.back().and_then(|s| s.context.as_ref()) {
+            lines.push(messages::ui_usage_context_title().into());
+            let total = context.estimate.total();
+            for (category, tokens) in [
+                (
+                    Text::from(messages::ui_usage_prefix_rules()),
+                    context.estimate.rules,
+                ),
+                (
+                    Text::from(messages::ui_usage_prefix_tools()),
+                    context.estimate.tools,
+                ),
+                (
+                    Text::from(messages::ui_usage_category_images()),
+                    context.estimate.images,
+                ),
+                (
+                    Text::from(messages::ui_usage_category_history()),
+                    context.estimate.history,
+                ),
+            ] {
+                let share = if total == 0 {
+                    "—".into()
+                } else {
+                    format!("{:.1}%", tokens as f64 / total as f64 * 100.0)
+                };
+                lines.push(messages::ui_usage_context_row(category, share, tokens).into());
+            }
+        } else {
+            lines.push(messages::ui_usage_context_unavailable().into());
+        }
         if self.usage.history_incomplete {
             lines.push(messages::ui_usage_history_incomplete().into());
         }
@@ -4171,18 +4248,28 @@ impl TuiState {
     fn observe_context(&mut self, event: &TraceEvent) {
         match event {
             TraceEvent::ModelUsageMeasured {
+                context,
+                ordinary,
                 model,
                 input_tokens,
                 cached_input_tokens,
                 cache_write_input_tokens,
                 output_tokens,
-            } => self.usage.record(UsageSample {
-                model: model.clone(),
-                input_tokens: *input_tokens,
-                cached_input_tokens: *cached_input_tokens,
-                cache_write_input_tokens: *cache_write_input_tokens,
-                output_tokens: *output_tokens,
-            }),
+            } => {
+                let sample = UsageSample {
+                    context: context.clone(),
+                    model: model.clone(),
+                    input_tokens: *input_tokens,
+                    cached_input_tokens: *cached_input_tokens,
+                    cache_write_input_tokens: *cache_write_input_tokens,
+                    output_tokens: *output_tokens,
+                };
+                if *ordinary {
+                    self.usage.record(sample);
+                } else {
+                    self.usage.record_auxiliary(sample);
+                }
+            }
             TraceEvent::ContextTokensMeasured {
                 tokens,
                 input_capacity_tokens,
@@ -7960,6 +8047,8 @@ mod tests {
         for &(input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens) in samples
         {
             state.observe_context(&clew::TraceEvent::ModelUsageMeasured {
+                context: None,
+                ordinary: true,
                 model: None,
                 input_tokens,
                 cached_input_tokens,
@@ -7980,6 +8069,7 @@ mod tests {
         use clew::usage::{UsageModelIdentity, UsageSample, UsageSnapshot};
         let mut saved = UsageSnapshot::default();
         saved.record(UsageSample {
+            context: None,
             model: Some(UsageModelIdentity {
                 service: "first-service".into(),
                 model: "previous-model".into(),
@@ -8012,6 +8102,8 @@ mod tests {
         });
         let mut state = TuiState::new(metadata);
         state.observe_context(&clew::TraceEvent::ModelUsageMeasured {
+            context: None,
+            ordinary: true,
             model: Some(UsageModelIdentity {
                 service: "second-service".into(),
                 model: "new-model".into(),
@@ -8033,6 +8125,7 @@ mod tests {
     fn model_switch_uses_restored_usage_instead_of_the_previous_view() {
         use clew::usage::{UsageSample, UsageSnapshot};
         let sample = |input_tokens| UsageSample {
+            context: None,
             model: None,
             input_tokens,
             cached_input_tokens: Some(0),
@@ -8070,6 +8163,8 @@ mod tests {
             state.usage.history_incomplete = true;
             assert!(state.locale.text(&state.usage_notice()).contains(marker));
             state.observe_context(&clew::TraceEvent::ModelUsageMeasured {
+                context: None,
+                ordinary: true,
                 model: None,
                 input_tokens: 100,
                 cached_input_tokens: None,
@@ -8083,12 +8178,65 @@ mod tests {
     }
 
     #[test]
+    fn usage_health_uses_real_notice_with_all_rows_and_localized_unknowns() {
+        for locale in ["en", "zh-Hans", "zh-Hant"] {
+            let mut state = TuiState::new(metadata());
+            state.locale = clew::i18n::LocaleSnapshot::new(locale).unwrap();
+            for index in 0..40 {
+                state.observe_context(&clew::TraceEvent::ModelUsageMeasured {
+                    model: None,
+                    input_tokens: 100,
+                    cached_input_tokens: if index == 39 { None } else { Some(50) },
+                    cache_write_input_tokens: Some(0),
+                    output_tokens: 10,
+                    ordinary: true,
+                    context: Some(clew::usage::ContextObservation {
+                        estimate: clew::usage::ContextEstimate {
+                            rules: 10,
+                            tools: 20,
+                            images: 30,
+                            history: 40,
+                        },
+                        prefix: clew::usage::PrefixFingerprints {
+                            rules: "digest".into(),
+                            tools: "digest".into(),
+                            skills: "digest".into(),
+                            route: None,
+                            checkpoint: "digest".into(),
+                        },
+                        changes: Some(vec![clew::usage::PrefixChange::Tools]),
+                    }),
+                });
+            }
+            let text = state.locale.text(&state.usage_notice());
+            assert_eq!(state.usage.recent.len(), 32);
+            assert!(text.contains("10.0%") && text.contains("40.0%"));
+            assert!(text.contains(&state.locale.format(&messages::ui_usage_unreported())));
+            assert!(text.contains(&state.locale.format(&messages::ui_usage_prefix_tools())));
+            assert!(!text.contains("digest"));
+            if locale == "en" {
+                assert!(text.contains("1: hit 50.0%"));
+                assert!(text.contains("billed input 100"));
+            }
+        }
+    }
+
+    #[test]
     fn usage_notice_labels_conversation_totals() {
         assert!(usage_text("zh-Hans", &[(100, Some(40), None, 10)]).contains("本对话累计"));
     }
 
     #[test]
     fn usage_notice_renders_totals_last_request_unknown_and_anomaly_in_three_locales() {
+        // This regression guards the unchanged cumulative/last formulas;
+        // trends have their own per-sample assertions above.
+        let summary_text = |locale: &str, samples: &[(u64, Option<u64>, Option<u64>, u64)]| {
+            usage_text(locale, samples)
+                .lines()
+                .take(2)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
         for (
             locale,
             unreported,
@@ -8130,9 +8278,9 @@ mod tests {
                 "快取寫入",
             ),
         ] {
-            assert_eq!(usage_text(locale, &[]), no_sample);
+            assert_eq!(summary_text(locale, &[]), no_sample);
 
-            let known = usage_text(locale, &[(100, Some(40), None, 10)]);
+            let known = summary_text(locale, &[(100, Some(40), None, 10)]);
             assert!(known.contains("test-model"), "{locale}: {known}");
             assert!(known.contains(main_thread), "{locale}: {known}");
             assert!(known.contains(diagnostic), "{locale}: {known}");
@@ -8141,7 +8289,7 @@ mod tests {
             assert!(known.contains("100"), "{locale}: {known}");
             assert!(!known.contains(cache_write_label), "{locale}: {known}");
 
-            let with_write = usage_text(locale, &[(100, Some(40), Some(10), 5)]);
+            let with_write = summary_text(locale, &[(100, Some(40), Some(10), 5)]);
             assert!(
                 with_write.contains(&format!("{cache_write_label} 10")),
                 "{locale}: {with_write}"
@@ -8152,19 +8300,19 @@ mod tests {
                 "{locale}: {with_write}"
             );
 
-            let zero_write = usage_text(locale, &[(100, Some(40), Some(0), 5)]);
+            let zero_write = summary_text(locale, &[(100, Some(40), Some(0), 5)]);
             assert!(
                 !zero_write.contains(cache_write_label),
                 "{locale}: {zero_write}"
             );
 
-            let mixed = usage_text(locale, &[(100, Some(40), None, 10), (50, None, None, 5)]);
+            let mixed = summary_text(locale, &[(100, Some(40), None, 10), (50, None, None, 5)]);
             assert_eq!(mixed.matches(unreported).count(), 2, "{locale}: {mixed}");
             assert!(mixed.contains("150"), "{locale}: {mixed}");
             assert!(!mixed.contains('%'), "{locale}: {mixed}");
 
             // Missing cache-write is zero and must not block the session ratio.
-            let missing_write = usage_text(
+            let missing_write = summary_text(
                 locale,
                 &[(100, Some(40), None, 10), (50, Some(10), None, 5)],
             );
@@ -8174,11 +8322,11 @@ mod tests {
                 "{locale}: {missing_write}"
             );
 
-            let anomalous = usage_text(locale, &[(10, Some(20), None, 5)]);
+            let anomalous = summary_text(locale, &[(10, Some(20), None, 5)]);
             assert!(anomalous.contains(anomaly), "{locale}: {anomalous}");
             assert!(!anomalous.contains('%'), "{locale}: {anomalous}");
 
-            let zero_input = usage_text(locale, &[(0, Some(0), None, 0)]);
+            let zero_input = summary_text(locale, &[(0, Some(0), None, 0)]);
             assert!(!zero_input.contains('%'), "{locale}: {zero_input}");
         }
     }
