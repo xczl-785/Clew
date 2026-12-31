@@ -39,16 +39,26 @@ export function CommandPolicySettings() {
     setBusy(true);
     setError("");
     try {
-      const result = await window.clew.savePolicyFile(file.name, file.revision, draft);
+      const result = await window.clew.savePolicyFile(
+        file.name,
+        file.revision,
+        draft,
+      );
       if ("problem" in result) throw Error(result.problem);
       setSnapshot(result.snapshot);
       setFile(undefined);
       setDraft("");
       setLatest(undefined);
     } catch (e) {
-      setError(String(e).includes("invalid_data_query")
-        ? t("正文超出桌面管理请求大小（64 KiB 含封装）。草稿仍在。", "Text exceeds the desktop management request size (64 KiB including framing). Draft kept.", "正文超出桌面管理請求大小（64 KiB 含封裝）。草稿仍在。")
-        : String(e));
+      setError(
+        String(e).includes("invalid_data_query")
+          ? t(
+              "正文超出桌面管理请求大小（64 KiB 含封装）。草稿仍在。",
+              "Text exceeds the desktop management request size (64 KiB including framing). Draft kept.",
+              "正文超出桌面管理請求大小（64 KiB 含封裝）。草稿仍在。",
+            )
+          : String(e),
+      );
     } finally {
       setBusy(false);
     }
@@ -106,47 +116,143 @@ export function CommandPolicySettings() {
       <Card className="grid min-w-0 gap-3 p-3">
         <h4>{t("编辑规则文件", "Edit rule files", "編輯規則檔案")}</h4>
         <div className="flex flex-wrap gap-2">
-          {snapshot?.files?.map(name => (
-            <Button key={name} variant="secondary" className="max-w-full whitespace-normal wrap-anywhere" disabled={busy || dirty} onClick={() => void open(name)}>
+          {snapshot?.files?.map((name) => (
+            <Button
+              key={name}
+              variant="secondary"
+              className="max-w-full whitespace-normal wrap-anywhere"
+              disabled={busy || dirty}
+              onClick={() => void open(name)}
+            >
               {name}
             </Button>
           ))}
         </div>
         <label className="grid min-w-0 gap-1 text-sm">
-          {t("规则文件名（.rules）", "Rule filename (.rules)", "規則檔案名稱（.rules）")}
-          <Input value={filename} disabled={busy || dirty} onChange={e => setFilename(e.target.value)} />
+          {t(
+            "规则文件名（.rules）",
+            "Rule filename (.rules)",
+            "規則檔案名稱（.rules）",
+          )}
+          <Input
+            value={filename}
+            disabled={busy || dirty}
+            onChange={(e) => setFilename(e.target.value)}
+          />
         </label>
-        <Button variant="secondary" disabled={busy || dirty || !filename.trim()} onClick={() => void open(filename)}>
+        <Button
+          variant="secondary"
+          disabled={busy || dirty || !filename.trim()}
+          onClick={() => void open(filename)}
+        >
           {t("打开 / 新建", "Open / create", "開啟 / 新建")}
         </Button>
-        {file && <>
-          <p className="text-sm text-muted wrap-anywhere">{file.name} · {dirty ? t("未保存", "Unsaved", "未儲存") : t("完整原文", "Full source", "完整原文")}</p>
-          <p className="text-sm text-muted">
-            {t("手工编写 Starlark 前缀规则，可用 allow、prompt、forbidden。保存后影响后续命令。", "Author Starlark prefix rules with allow, prompt or forbidden. Saved changes apply to subsequent commands.", "手工編寫 Starlark 前綴規則，可用 allow、prompt、forbidden。儲存後影響後續命令。")}
-          </p>
-          <Textarea aria-label={t("规则原文", "Rule source", "規則原文")} className="font-mono min-w-0" rows={12} spellCheck={false}
-            placeholder={'prefix_rule(pattern=["git", "status"], decision="allow")'}
-            value={draft} disabled={busy || Boolean(latest)} onChange={e => setDraft(e.target.value)} />
-          {latest && <>
-            <p className="text-sm text-warn">{t("磁盘最新版如下。核对后可保留草稿并针对新版保存。", "Latest saved source below. Review it before keeping the draft against the new version.", "磁碟最新版如下。核對後可保留草稿並針對新版儲存。")}</p>
-            <Textarea aria-label={t("磁盘最新版", "Latest saved source", "磁碟最新版")} rows={8} readOnly value={latest.content} className="font-mono min-w-0"/>
+        {file && (
+          <>
+            <p className="text-sm text-muted wrap-anywhere">
+              {file.name} ·{" "}
+              {dirty
+                ? t("未保存", "Unsaved", "未儲存")
+                : t("完整原文", "Full source", "完整原文")}
+            </p>
+            <p className="text-sm text-muted">
+              {t(
+                "手工编写 Starlark 前缀规则，可用 allow、prompt、forbidden。保存后影响后续命令。",
+                "Author Starlark prefix rules with allow, prompt or forbidden. Saved changes apply to subsequent commands.",
+                "手工編寫 Starlark 前綴規則，可用 allow、prompt、forbidden。儲存後影響後續命令。",
+              )}
+            </p>
+            <Textarea
+              aria-label={t("规则原文", "Rule source", "規則原文")}
+              className="font-mono min-w-0"
+              rows={12}
+              spellCheck={false}
+              placeholder={
+                'prefix_rule(pattern=["git", "status"], decision="allow")'
+              }
+              value={draft}
+              disabled={busy || Boolean(latest)}
+              onChange={(e) => setDraft(e.target.value)}
+            />
+            {latest && (
+              <>
+                <p className="text-sm text-warn">
+                  {t(
+                    "磁盘最新版如下。核对后可保留草稿并针对新版保存。",
+                    "Latest saved source below. Review it before keeping the draft against the new version.",
+                    "磁碟最新版如下。核對後可保留草稿並針對新版儲存。",
+                  )}
+                </p>
+                <Textarea
+                  aria-label={t(
+                    "磁盘最新版",
+                    "Latest saved source",
+                    "磁碟最新版",
+                  )}
+                  rows={8}
+                  readOnly
+                  value={latest.content}
+                  className="font-mono min-w-0"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() => {
+                      setFile(latest);
+                      setLatest(undefined);
+                      setError("");
+                    }}
+                  >
+                    {t(
+                      "保留草稿，使用新版基准",
+                      "Keep draft, use latest revision",
+                      "保留草稿，使用新版基準",
+                    )}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() => {
+                      setLatest(undefined);
+                    }}
+                  >
+                    {t("返回草稿", "Return to draft", "返回草稿")}
+                  </Button>
+                </div>
+              </>
+            )}
             <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" disabled={busy} onClick={() => {setFile(latest); setLatest(undefined); setError("");}}>
-                {t("保留草稿，使用新版基准", "Keep draft, use latest revision", "保留草稿，使用新版基準")}
+              <Button
+                disabled={!dirty || busy || Boolean(latest)}
+                onClick={() => void save()}
+              >
+                {t("保存规则文件", "Save rule file", "儲存規則檔案")}
               </Button>
-              <Button variant="secondary" disabled={busy} onClick={() => {setLatest(undefined);}}>
-                {t("返回草稿", "Return to draft", "返回草稿")}
+              <Button
+                variant="secondary"
+                disabled={busy || Boolean(latest)}
+                onClick={() => void open(file.name, dirty)}
+              >
+                {t("重新读取", "Reload source", "重新讀取")}
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={busy}
+                onClick={() => {
+                  setFile(undefined);
+                  setDraft("");
+                  setLatest(undefined);
+                  setError("");
+                }}
+              >
+                {dirty
+                  ? t("丢弃草稿", "Discard draft", "捨棄草稿")
+                  : t("关闭原文", "Close source", "關閉原文")}
               </Button>
             </div>
-          </>}
-          <div className="flex flex-wrap gap-2">
-            <Button disabled={!dirty || busy || Boolean(latest)} onClick={() => void save()}>{t("保存规则文件", "Save rule file", "儲存規則檔案")}</Button>
-            <Button variant="secondary" disabled={busy || Boolean(latest)} onClick={() => void open(file.name, dirty)}>{t("重新读取", "Reload source", "重新讀取")}</Button>
-            <Button variant="secondary" disabled={busy} onClick={() => {setFile(undefined); setDraft(""); setLatest(undefined); setError("");}}>
-              {dirty ? t("丢弃草稿", "Discard draft", "捨棄草稿") : t("关闭原文", "Close source", "關閉原文")}
-            </Button>
-          </div>
-        </>}
+          </>
+        )}
       </Card>
       {snapshot?.diagnostics.map((message, i) => (
         <p className="text-warn text-sm" key={i}>

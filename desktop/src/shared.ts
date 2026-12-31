@@ -465,7 +465,8 @@ export type PolicySnapshot = {
 };
 export type PolicyFile = { name: string; revision: string; content: string };
 export type PolicyFileReply = { file: PolicyFile } | { problem: string };
-export type PolicySaveReply = { snapshot: PolicySnapshot } | { problem: string };
+export type PolicySaveReply =
+  { snapshot: PolicySnapshot } | { problem: string };
 export type PermissionMode = "ask" | "auto" | "full_access";
 export type PermissionState = {
   mode: PermissionMode;
@@ -1092,7 +1093,11 @@ export interface DesktopAPI {
 
   policySnapshot(): Promise<PolicySnapshot>;
   readPolicyFile(name: string): Promise<PolicyFileReply>;
-  savePolicyFile(name: string, revision: string, content: string): Promise<PolicySaveReply>;
+  savePolicyFile(
+    name: string,
+    revision: string,
+    content: string,
+  ): Promise<PolicySaveReply>;
   setPolicyRule(id: string, enabled: boolean): Promise<PolicySnapshot>;
   removePolicyRule(id: string): Promise<PolicySnapshot>;
   globalRules(): Promise<GlobalRuleFile>;

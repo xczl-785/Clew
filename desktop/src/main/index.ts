@@ -2196,11 +2196,21 @@ function routes() {
       query(bin, { op: "hooks", repo: project(k).path, change }),
 
     policySnapshot: () => query(bin, { op: "policySnapshot" }),
-    readPolicyFile: (name) => query(bin, { op: "readPolicyFile", name: text(name, 1024) }),
+    readPolicyFile: (name) =>
+      query(bin, { op: "readPolicyFile", name: text(name, 1024) }),
     savePolicyFile: (name, revision, content) => {
-      if (typeof content !== "string" || typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision))
+      if (
+        typeof content !== "string" ||
+        typeof revision !== "string" ||
+        !/^[a-f0-9]{64}$/.test(revision)
+      )
         throw Error("invalid_policy_action");
-      return query(bin, { op: "savePolicyFile", name: text(name, 1024), revision, content });
+      return query(bin, {
+        op: "savePolicyFile",
+        name: text(name, 1024),
+        revision,
+        content,
+      });
     },
     setPolicyRule: (id, enabled) => {
       if (typeof enabled !== "boolean") throw Error("invalid_policy_action");
