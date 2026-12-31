@@ -168,3 +168,7 @@ Rust 用真实目录与来源写者已同步的日志边界；脱机读取必须
 运行中确认需先核对已选输入和所需附件，沿普通取消底层边界停止原运行，不绕过待审批。原轮真实终态及记录回执完毕后再次核对锚点；若另外一条已成功落盘成为最新输入，不替用户编辑它。编辑停止不触发普通取消后的自动补发，但保留未送达副本及队列的身份/次序。新模型仍走既有准备和权限。保留图像按原附件内容复验；新增图像沿用普通附件规定，不换模型，不把少图或纯文字当成提交成功。
 
 “接纳了操作”、“新输入已持久提交”和“新模型成功返回”互不替代。结果未知时按同次操作 ID 对账；不会自动重发。回执已存在即使该模型随后失败，历史仍已切到新输入；未提交也不会出现截掉旧对话却没有替换输入的版本。支持该功能的新版可以读此前的现有日志；已含编辑提交的日志需要支持该格式的版本读取。
+
+## Verification evidence and trust
+
+`verify.json` stores owner-configured check commands. Project verification content is trusted by SHA-256 through local `verify-state.json`; session choices are scoped by workspace and thread. Configuration writes use a closed temporary handle before atomic replacement. Check output is not a model tool parameter: host-only file sinks retain stdout/stderr beside uniquely-created attempt JSON. A new process reusing turn/attempt numbers cannot overwrite old evidence. These files are evidence, not executable authorization or transcript success facts; read failures, cancellation and unavailable review must not become a passing result. The model receives bounded feedback, while local evidence remains readable.

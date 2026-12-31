@@ -249,3 +249,20 @@ Windows 内部受限进程接入通过 `MxcExecutionAdapter` 和资源拥有型 
 生产会话通过 `SessionFactory` 绑定 `HookManager`；四事件、三来源、用户全局默认可信、项目内容哈希信任与热生效见 [Hooks 指南](../docs/guides/lifecycle-hooks.md)。PreToolUse 仅能收紧，阻断产出 not_started，正常 Call/Output 因果不变；Stop 可驱动有界多轮模型续修。异步钩子有界且不控制主流程。普通 Hook 故障不变成会话故障。
 
 Evidence: `src/hooks/`、`src/agent/lifecycle_hooks.rs`、`tests/lifecycle_hooks.rs`。
+
+## 交付前验证门禁
+
+默认关闭。用户全局 `verify.json`（本地 Clew 数据根）与项目 `.clew/verify.json` 配置确定性检查；项目文件须按当前 SHA-256 内容显式信任，修改后失效。会话开关只改变是否检查，不扩大命令资源权限。常见 Cargo/npm/Python 命令仅作为候选，采纳保存后才成为配置。
+
+只在本轮工作区有净文件改动、模型提出最终答复时执行。检查复用现有 `run_command` 授权、宿主 shell、沙箱、取消与进程回收边界，默认每命令 300 秒，可单独配置。失败输出以有界预览反馈模型，完整检查结果保存在本地验证证据目录。默认最多自动修正 2 次，配置 `maxRetries` 最低为 1；耗尽后保留代码并明确报告未通过，不自动回滚。
+
+可选 `review` 使用独立模型上下文，只提供原始用户目标、本轮净 diff 与只读仓库工具。明确 `blocking_defect` 默认最多打回 1 次，`non_blocking_note` 不阻塞交付；无法完成审查会明确标为未验证，不冒称通过。此项会增加模型请求，不替代人工审查。
+
+执行顺序是确定性检查 → 可选只读审查 → 用户 Stop Hook。检查和审查分别维护本轮预算，Stop Hook 继续使用既有独立预算；同一回合不会因重入重置。用户 Stop 取消正在进行的检查/审查。未开启、没有净变更的回合不增加命令或模型调用。
+
+配置示例：
+```json
+{"enabled":false,"commands":[{"command":"cargo check --locked","timeout":300}],"maxRetries":2,"review":false,"reviewMaxRetries":1}
+```
+
+验证命令的 stdout/stderr 在现有受限执行读取通道中同步写入独立本地日志，不通过 shell 重定向或修改原命令。通常模型工具响应仍保留既有 2KiB 预览界限；验证证据额外给出完整日志路径。落盘/读取失败会保留失败事实，不冒称完整。用户可随时 Stop，已有进程组/Job Object 负责回收；验证本身不增加资源授权。纯问答或仅仓库读取工具的回合，即使同时出现外部文件变化，也不会因此触发检查。

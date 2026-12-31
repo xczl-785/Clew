@@ -356,3 +356,7 @@ TUI投影最近一次`ContextTokensMeasured`：输入框上方状态行右侧显
 命令审批只在宿主提供可持久化候选时增加「持久允许此前缀」，摘要展示确切token数组及后续不同参数会复用的含义。此选择原子保存成功后才批准当前动作；失败保留待审状态，不宣称成功。普通允许规则仅免命令审批，不扩大文件/网络沙箱资源，显式prompt/forbidden仍优先。管理视图、审批界面和其按键不向模型提供授权入口。
 
 `/policy` also lists every editable `.rules` source, including invalid/empty sources: E opens the selected rule's source or file; N opens/creates a named source. Edit full Starlark with ordinary multiline keys/paste, Ctrl+A select all and Ctrl+S explicit save. On parse or revision failure the source editor retains the draft. Ctrl+R shows the latest saved source (scrollable), Enter accepts its revision without clearing the draft, Esc returns unchanged. Esc in the editor discards the draft; no edit or paste changes the live policy until successful explicit save. Authored prefixes are not restricted by the host's stricter approval-candidate filter.
+
+### 交付验证 `/verify`
+
+`/verify` 查看配置、内容信任与近期证据；`/verify on|off` 切换当前会话，`/verify review on|off` 切换独立只读审查。`/verify trust project <SHA-256>` 明确确认当前项目内容，`/verify revoke project` 撤回；`/verify adopt <序号>` 保存显示过的建议检查命令。默认不执行未确认的项目配置，采纳命令不会隐式扩大权限。运行、通过、打回、超限通过现有宿主通知展示。

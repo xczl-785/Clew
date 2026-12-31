@@ -304,3 +304,7 @@ macOS 开发入口与本机目录包、真实 TUI/Rust、合成模型和原生�
 隔离实际组件回归入口：`desktop/test/e2e/command-policy-ui-check.mjs`，需要显式设置临时目录与浏览器；使用假宿主处理器，无账号/模型/日常数据写入。原生控制面回归为`production_policy_stdio_persistent_prefix_hot_reload_and_compound_forbidden`（生产准入+合成Model+假执行端）；不能把浏览器组件验证当作Windows或完整Electron验收。
 
 The command-rule settings also list all user `.rules` files (including empty, invalid and fully revoked sources). Open a listed source or type a new `.rules` basename; edit the full Starlark source, with arbitrary valid prefixes and all three decisions. Save is a separate human action: invalid or concurrently changed input does not replace the file or discard the in-memory draft. Reload shows the latest source for explicit review before the user may keep the draft against that revision; successful save refreshes the rule list and subsequent command admission reads the new state. Existing desktop-data 64 KiB request framing still bounds saved serialized text; a rejected oversized request retains the draft and gives an error. Direct source editing is not restricted to host-generated approval candidates.
+
+### 交付验证设置与会话开关
+
+设置中的「交付验证」可查看/编辑全局和项目 JSON 配置、审阅并信任精确项目内容或撤回信任，并展开近期本地检查证据。对话顶栏盾牌入口提供当前会话开关及独立只读 Diff 审查开关（明确提示会调用模型）。建议命令只填入待保存草稿，不静默执行；默认关闭。状态通知沿用已有宿主通知展示，失败保留工作区现场。

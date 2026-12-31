@@ -45,3 +45,13 @@ Windows 和 macOS 分别记录以下体验。反馈注明平台、客户端、�
 | 工具、命令、运行、规则与会话恢复 | [运行时能力](../capabilities/agent-runtime.md)、[子 Agent](../capabilities/subagents.md)、[项目规则](../capabilities/project-instructions.md#行为规则) |
 
 暂缓项和重启条件由 [DEFERRED.md](DEFERRED.md) 维护。原实施方案与固定证据见[归档索引](archive/README.md)与 Git 历史，不在本页重复维护逐批流水账。
+
+## Turn 恢复、受管并行与交付验证
+
+第三批三项接入默认生产入口，按实际影响面验证，不要求用户把工作区清空再使用：
+
+- Turn 级 Rewind：Git 独立影子快照与非 Git 编辑前像；TUI `/rewind`、空输入双 Esc、Desktop 消息恢复入口提供代码/对话/两者三模式，先预览、冲突确认并保留保护快照。
+- 受管 worktree：显式子代理隔离及新建/分叉入口，绑定范围随子目录保留；无改动自动清理，有成果保留并显式合入，冲突不污染目标。仅处理 Clew 标记的目录，不动用户自建 worktree。
+- [交付前验证](guides/delivery-verification.md)：默认关闭、项目配置哈希信任、会话开关、检查失败默认两次纠正与可选只读审查。最终未通过仍保留代码与完整本地输出证据；Stop Hook 不重置验证预算。
+
+Mac 隔离数据的定向软件与实际组件验证记录随交付提供；Windows 原生工作树/Job Object、真实供应商审查质量、日常安装及 LC 主观体验仍待确认。交叉编译、合成模型与浏览器组件验证不代表这些场景通过。不替换日常应用。
