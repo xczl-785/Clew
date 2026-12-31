@@ -188,6 +188,11 @@ enum Query {
         repo: PathBuf,
         request: clew::project_memory::MemoryRequest,
     },
+    Verification {
+        repo: PathBuf,
+        thread: String,
+        change: Option<clew::verification::VerifyAction>,
+    },
     Hooks {
         repo: PathBuf,
         change: Option<clew::hooks::HookAction>,
@@ -1213,6 +1218,23 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
         Query::Settings { repo } => settings(root, Some(&repo), None),
         Query::ProjectMemory { repo, request } => {
             clew::project_memory::MemoryStore::new(root, &repo)?.execute(request, false)
+        }
+        Query::Verification {
+            repo,
+            thread,
+            change,
+        } => {
+            let repository = binding(&repo)?;
+            let manager =
+                clew::verification::Verification::new(root.clone(), repository.root(), thread);
+            Ok(json!(match change {
+                Some(action) => manager.change(action).map_err(|e| match e.as_str() {
+                    "version_conflict" => "version_conflict",
+                    "busy" => "busy",
+                    _ => "verification_configuration_invalid",
+                })?,
+                None => manager.view(),
+            }))
         }
         Query::Hooks { repo, change } => {
             let repository = binding(&repo)?;

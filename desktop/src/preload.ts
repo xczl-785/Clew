@@ -79,6 +79,7 @@ const api: DesktopAPI = {
   deleteArchivedThread: (...a) => call("deleteArchivedThread", ...a),
   language: () => call("language"),
   projectMemory: (key, request) => call("projectMemory", key, request),
+  verification: (...a) => call("verification", ...a),
   hooks: (...a) => call("hooks", ...a),
 
   policySnapshot: () => call("policySnapshot"),

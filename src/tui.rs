@@ -1,4 +1,5 @@
 mod hooks;
+mod verification;
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -375,6 +376,7 @@ impl SlashCommand {
         self.name == input
             || self.aliases.contains(&input)
             || (self.name == "/hooks" && input.starts_with("/hooks "))
+            || (self.name == "/verify" && input.starts_with("/verify "))
     }
     fn matches_prefix(&self, input: &str) -> bool {
         self.name.starts_with(input) || self.aliases.iter().any(|alias| alias.starts_with(input))
@@ -401,6 +403,14 @@ impl SlashCommand {
         }
     }
     fn description_localized(&self, input: &str, locale: &LocaleSnapshot) -> String {
+        if self.name == "/verify" {
+            return match locale.id() {
+                "en" => "Configure delivery verification and inspect evidence",
+                "zh-Hant" => "設定交付驗證及查看證據",
+                _ => "配置交付验证并查看证据",
+            }
+            .into();
+        }
         if self.name == "/hooks" {
             return match locale.id() {
                 "en" => "Review, trust, enable or disable lifecycle Hooks",
@@ -480,6 +490,10 @@ const SLASH_COMMANDS: &[SlashCommand] = &[
     },
     SlashCommand {
         name: "/policy",
+        aliases: &[],
+    },
+    SlashCommand {
+        name: "/verify",
         aliases: &[],
     },
     SlashCommand {
@@ -695,7 +709,7 @@ where
         }
         let queued_start = if state.permissions_modal_open()
             || state.mcp_panel.is_some()
-            || state.memory_panel.is_some()
+            || (state.memory_panel.is_some() || state.verification_panel.is_some())
             || state.edit_query.is_some()
         {
             None
@@ -706,7 +720,7 @@ where
             && state.edit_query.is_none()
             && !state.permissions_modal_open()
             && state.mcp_panel.is_none()
-            && state.memory_panel.is_none()
+            && (state.memory_panel.is_none() && state.verification_panel.is_none())
             && !state.skill_initialization_pending();
         let mut background_request = if !background_ready {
             None
@@ -731,7 +745,7 @@ where
             && state.edit_query.is_none()
             && !state.permissions_modal_open()
             && state.mcp_panel.is_none()
-            && state.memory_panel.is_none()
+            && (state.memory_panel.is_none() && state.verification_panel.is_none())
             && let Some(question) = initial_question.take()
         {
             UiAction::Submit(question)
@@ -755,7 +769,8 @@ where
         };
         let action = settings_action(action, &mut state, language.as_ref(), managed);
         match action {
-            UiAction::Hooks(_)
+            UiAction::Verification(_)
+            | UiAction::Hooks(_)
             | UiAction::ChangeLanguage(_)
             | UiAction::ReloadLanguage
             | UiAction::ChangeGlobalPermission(_) => {
@@ -1137,6 +1152,10 @@ fn settings_action(
     language: Option<&SharedLanguage>,
     managed: Option<&ManagedTuiContext>,
 ) -> UiAction {
+    if let UiAction::Verification(command) = action {
+        verification::manage(state, &command, managed);
+        return UiAction::Continue;
+    }
     if let UiAction::Hooks(command) = action {
         hooks::manage(state, &command, managed);
         return UiAction::Continue;
@@ -1381,7 +1400,8 @@ async fn run_blank_loop(
         let action = state.handle_event(event);
         let action = settings_action(action, &mut state, language.as_ref(), Some(managed));
         match action {
-            UiAction::Hooks(_)
+            UiAction::Verification(_)
+            | UiAction::Hooks(_)
             | UiAction::ChangeLanguage(_)
             | UiAction::ReloadLanguage
             | UiAction::ChangeGlobalPermission(_) => {
@@ -1821,6 +1841,7 @@ enum UiAction {
     Skills(String),
     OpenMcpCatalog,
     OpenMemory,
+    Verification(String),
     Hooks(String),
     ChangeLanguage(String),
     ReloadLanguage,
@@ -2110,6 +2131,7 @@ struct TuiState {
     language_source: LanguageSource,
     app_settings: Option<settings_panel::SettingsPanel>,
     mcp_panel: Option<mcp_panel::Panel>,
+    verification_panel: Option<verification::Panel>,
     memory_panel: Option<memory_panel::Panel>,
     approval_broker: Option<ApprovalPort>,
     permission_approval: Option<permission_approval::PermissionApprovalPanel>,
@@ -2368,7 +2390,7 @@ impl TuiState {
         self.sync_permissions();
         !self.permissions_modal_open()
             && self.mcp_panel.is_none()
-            && self.memory_panel.is_none()
+            && (self.memory_panel.is_none() && self.verification_panel.is_none())
             && self.app_settings.is_none()
             && !self.paste_burst.is_active()
             && self.management.is_none()
@@ -2405,7 +2427,7 @@ impl TuiState {
             || self.fork_picker.is_some()
             || self.app_settings.is_some()
             || self.mcp_panel.is_some()
-            || self.memory_panel.is_some()
+            || (self.memory_panel.is_some() || self.verification_panel.is_some())
             || self.skill_management_open
             || content.width == 0
             || content.height == 0
@@ -2560,6 +2582,7 @@ impl TuiState {
             language_source: LanguageSource::Selection,
             app_settings: None,
             mcp_panel: None,
+            verification_panel: None,
             memory_panel: None,
             approval_broker: None,
             permission_approval: None,
@@ -2712,6 +2735,7 @@ impl TuiState {
             || matches!(
                 name,
                 "/models"
+                    | "/verify"
                     | "/hooks"
                     | "/settings"
                     | "/language"
@@ -2747,6 +2771,7 @@ impl TuiState {
             && !matches!(
                 name,
                 "/settings"
+                    | "/verify"
                     | "/hooks"
                     | "/language"
                     | "/usage"
@@ -2818,6 +2843,7 @@ impl TuiState {
                 } else {
                     fork_picker::Request::Latest
                 }),
+                "/verify" => UiAction::Verification(question.clone()),
                 "/hooks" => UiAction::Hooks(question.clone()),
                 "/mcp" => UiAction::OpenMcpCatalog,
                 "/memory" => UiAction::OpenMemory,
@@ -2969,6 +2995,14 @@ impl TuiState {
             return UiAction::Continue;
         }
         if !is_exit_key(key) && self.handle_permission_key(key) {
+            return UiAction::Continue;
+        }
+        if !is_exit_key(key)
+            && let Some(panel) = &mut self.verification_panel
+        {
+            if panel.key(key) {
+                self.verification_panel = None;
+            }
             return UiAction::Continue;
         }
         if !is_exit_key(key)
@@ -3310,6 +3344,12 @@ impl TuiState {
                     }
                     UiAction::Continue
                 }
+                _ => UiAction::Continue,
+            };
+        }
+        if self.verification_panel.is_some() {
+            return match event {
+                Event::Key(key) => self.handle_key(key),
                 _ => UiAction::Continue,
             };
         }
@@ -5005,7 +5045,7 @@ mod tests {
         state.input = "/hooks disable global".to_owned().into();
         assert!(matches!(
             state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
-            UiAction::Hooks(_)
+            UiAction::Verification(_) | UiAction::Hooks(_)
         ));
         let count = state.conversation.messages.len();
         state.observe(clew::RunObservation::HookNotice {

@@ -2225,6 +2225,7 @@ function routes() {
       }
       return query(bin, { op: "projectMemory", repo, request });
     },
+    verification: (k, thread, change) => query(bin, {op:"verification",repo:project(k).path,thread:text(thread,1024),change}),
     hooks: async (k, change) => {
       const reply = (await query(bin, {
         op: "hooks",

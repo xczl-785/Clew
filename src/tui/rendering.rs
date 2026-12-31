@@ -147,6 +147,9 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         if let Some(panel) = &mut state.mcp_panel {
             panel.draw(frame, &state.locale);
         }
+        if let Some(panel) = &mut state.verification_panel {
+            panel.draw(frame, &state.locale);
+        }
         if let Some(panel) = &mut state.memory_panel {
             panel.draw(frame, &state.locale);
         }
@@ -273,6 +276,9 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     }
     if state.collaboration.is_open() {
         state.draw_collaboration(frame);
+    }
+    if let Some(panel) = &mut state.verification_panel {
+        panel.draw(frame, &state.locale);
     }
     if let Some(panel) = &mut state.memory_panel {
         panel.draw(frame, &state.locale);

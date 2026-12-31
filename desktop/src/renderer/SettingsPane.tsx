@@ -1,3 +1,4 @@
+import { VerificationSettings } from "./VerificationSettings";
 import { tr, useI18n } from "./i18n";
 import { CommandPolicySettings } from "./CommandPolicySettings";
 import { settingsText as st } from "./settings-locales";
@@ -83,6 +84,7 @@ const sections = [
   { id: "display", title: "外观", icon: "sun" },
   { id: "rules", title: "全局指令", icon: "rules" },
   { id: "memory", title: "工作区记忆", icon: "rules" },
+  { id: "verification", title: "交付验证", icon: "rules" },
   { id: "hooks", title: "Hooks", icon: "rules" },
   { id: "models", title: "模型与接入", icon: "layers" },
   { id: "mcp", title: "扩展与插件", icon: "plug" },
@@ -732,6 +734,7 @@ export function SettingsPane({
               <ConfigurationSources />
             </>,
           )}
+          {panel("verification", section === "verification" ? <VerificationSettings projectId={project?.id} /> : null)}
           {panel(
             "hooks",
             section === "hooks" ? (

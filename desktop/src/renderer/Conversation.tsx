@@ -1,3 +1,4 @@
+import { VerificationControl } from "./VerificationSettings";
 import { Button, IconButton, Textarea, cn } from "./ui";
 import {
   Pencil,
@@ -875,7 +876,7 @@ export function Conversation({
             </span>
           )}
           {project ? (
-            <ConversationTitle title={title} />
+            <><ConversationTitle title={title} />{v?.tid && <VerificationControl projectId={project.id} thread={v.tid} />}</>
           ) : (
             <h1
               title={title}
