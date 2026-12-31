@@ -33,7 +33,7 @@
 - **架构设计**：[总览](architecture/ARCHITECTURE.md) · [桌面与应用宿主](architecture/desktop.md) · [模型接入](architecture/model-access.md) · [模型协议](architecture/model-protocols.md) · [交互展示](architecture/interaction.md) · [共享消息生命周期](architecture/shared-message-lifecycle.md)
 - **操作与维护指南**：[本地数据与维护](guides/local-data.md) · [日志使用](guides/LOGGING.md) · [权限审批指南](guides/permission-approval.md) · [文案与国际化规范](guides/LOCALIZATION_STANDARD.md) · [模型接入检查](guides/model-service-testing.md) · [编码检查](guides/coding-edits-testing.md) · [会话检查](guides/conversation-testing.md) · [Subagent 检查](guides/subagent-testing.md) · [TUI 性能基准](guides/tui-performance.md)
 
-- **专项验证**：[多 Agent 编码与集成](guides/multi-agent-coding-testing.md) · [受限命令试用](guides/permission-command-checklist.md) · [Windows MXC 接入](guides/mxc/codebase-agent-integration.md) · [只读卷快照](guides/mxc/readonly-volume-snapshot.md)
+- **专项验证**：[浏览器边界审计与复跑](archive/deliveries/2026-12-31-browser-boundary-audit.md) · [多 Agent 编码与集成](guides/multi-agent-coding-testing.md) · [受限命令试用](guides/permission-command-checklist.md) · [Windows MXC 接入](guides/mxc/codebase-agent-integration.md) · [只读卷快照](guides/mxc/readonly-volume-snapshot.md)
 
 ## 随模块维护的材料
 

@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | GPT 账号（SIWC）偶发 Responses 未知事件 / 服务端 error 拒绝 | 曾两次复现（切回账号第二条消息及 `spawn` 后父方请求）：一次为未记录事件名的未知事件拒绝，一次为服务端 `error` 流事件未命中专用分类。公共 `responses_diagnostics` 已正式化（见 [日志规则](../capabilities/local-diagnostics.md#行为规则) 与 [日志指南](guides/LOGGING.md)），但真实服务端根因仍未定论。 | 再次复现时记录时间、切换顺序与第几条消息，先运行 `clew logs` 确认位置，再只读检查日志目录中的 `responses_diagnostics` 及对应 Thread 历史（必要时开 DEBUG），依据明确分支做最小复现并修源头；未定位前不关闭。 |
 | 模型适配器丢失原因与原始故障定位 | “你能干什么”截图仅能确认用户看不到失败原因。Desktop 和 TUI 已使用 Chat / Responses / SIWC / Messages / Gemini 的已知失败原因。未知或缺乏结构化依据的响应仍提示核对协议并查阅 `clew logs`，不展示供应商正文或工具参数。 | 取得时间、Thread/Turn 及脱敏协议日志后定位原请求。以该请求的脱敏样本回放核对具体失败。只在样本证实仍丢失可区分信号时扩充分类；不得从截图推断故障原因。 |
-| 桌面内置浏览器安全边界复核 | 复核桌面内置浏览器对公开 HTTPS、回环地址、同 origin、顶层跳转/重定向、子资源/WebSocket 以及账号凭据/表单与桌面应用隔离的实际执行层（Electron 主进程、Rust 还是 Chromium），以及「停止网页操作（Stop）」的生效边界（现行约定见 [桌面规则](../capabilities/desktop-local.md#行为规则)）。 | 启动专项审计时固定最新可验证版本，逐项以实测而非预期行为核实约束层与缺口。 |
+| 桌面浏览器与 Fake-IP 网络环境的契约取舍 | [边界审计](archive/deliveries/2026-12-31-browser-boundary-audit.md)已完成Mac隔离复核，并修复Agent新Guest初载结束后的origin缺口。当前Mac系统DNS返回198.18，按既有公网校验拒绝；提供真实公网DNS的隔离进程通过HTTPS/CDN。宿主Rust代理契约明确不管理浏览器分区。 | 等LC选择保持公网DNS边界、调整网络环境，或另行重定浏览器信任/路由契约；不自行放行Fake-IP网段、加代理品牌白名单或改用户系统代理。Windows/日常体验见STATUS。 |
 | MiMo 思考探针 120s 未决验证 | MiMo 默认思考探针曾在 120 秒观察预算后超时停止，未确认是模型耗时还是服务端异常。 | 原场景复现并持续失败时，按新日志继续定位。 |
 
 ## 架构约束与性能债

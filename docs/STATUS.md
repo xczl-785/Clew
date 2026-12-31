@@ -6,6 +6,10 @@
 
 已排入但尚未启动的工作见[计划清单](planned/README.md)。
 
+## 浏览器边界待确认
+
+[浏览器原生边界审计](archive/deliveries/2026-12-31-browser-boundary-audit.md)已在Mac隔离环境完成：本机开发页、HMR、Stop保留手工状态及Agent新Guest origin生命周期回归通过。当前Mac默认Fake-IP DNS下公网预览仍被既有契约拒绝；仅提供真实公网DNS的隔离进程通过公开HTTPS/CDN，不能视作默认通过。网络取舍保留在[Deferred](DEFERRED.md)，Windows、整套可见UI/用户日常体验仍待确认。
+
 ## 插件与 MCP 待实机确认
 
 Windows 和 macOS 分别记录以下体验。反馈注明平台、客户端、版本及实际结果，诊断只保留脱敏错误码。

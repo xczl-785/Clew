@@ -75,6 +75,9 @@ type Guest = {
   mainDocument?: DocumentLoad;
   privateTraffic?: boolean;
   initialAgentOpen?: { origin: string; signal: AbortSignal };
+  // The initial open lease ends at load completion, not the Guest's origin
+  // boundary. Only an explicit manual navigation takes this page over.
+  agentOpenOrigin?: string;
   captureSource?: { task: DesktopTaskSource; origin: string };
 };
 
@@ -376,7 +379,11 @@ export class BrowserPreviews {
     const outsideControlOrigin = (url: string) => {
       const read = guest.readNavigation;
       const initial = guest.initialAgentOpen;
-      const origin = initial?.origin ?? read?.origin ?? captureControlOrigin();
+      const origin =
+        initial?.origin ??
+        read?.origin ??
+        guest.agentOpenOrigin ??
+        captureControlOrigin();
       if (!origin) return false;
       if (initial?.signal.aborted || (read?.current && !read.current()))
         return true;
@@ -1075,6 +1082,7 @@ export class BrowserPreviews {
         return null;
       const pin = { origin: address.url.origin, signal: grant.signal };
       guest.initialAgentOpen = pin;
+      guest.agentOpenOrigin = pin.origin;
       // Native capture provenance is issued only for a newly allocated,
       // isolated guest dispatched by this task. Exact URL/tab reuse does not
       // adopt the existing document or any user-owned browsing state.
@@ -1842,6 +1850,7 @@ export class BrowserPreviews {
         tab.guest.navigationOrigin = undefined;
         tab.guest.readNavigation = undefined;
         tab.guest.initialAgentOpen = undefined;
+        tab.guest.agentOpenOrigin = undefined;
         tab.guest.captureSource = undefined;
       }
     }
