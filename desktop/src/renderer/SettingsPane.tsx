@@ -729,7 +729,12 @@ export function SettingsPane({
               <ConfigurationSources />
             </>,
           )}
-          {panel("hooks", section === "hooks" ? <HooksSettings key={project?.id} projectId={project?.id} /> : null)}
+          {panel(
+            "hooks",
+            section === "hooks" ? (
+              <HooksSettings key={project?.id} projectId={project?.id} />
+            ) : null,
+          )}
           {panel("rules", section === "rules" ? <GlobalRulesSettings /> : null)}
           {panel(
             "memory",

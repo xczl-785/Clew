@@ -2192,7 +2192,8 @@ function routes() {
       }
       return query(bin, { op: "projectMemory", repo, request });
     },
-    hooks: (k, change) => query(bin, {op:"hooks", repo:project(k).path, change}),
+    hooks: (k, change) =>
+      query(bin, { op: "hooks", repo: project(k).path, change }),
     globalRules: () => query(bin, { op: "globalRules" }),
     saveGlobalRules: (version: unknown, content: unknown) => {
       if (
