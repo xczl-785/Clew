@@ -89,7 +89,7 @@ fn glm_minimax_replay_keeps_exact_reasoning_even_without_tools_or_with_thinking_
 }
 
 #[test]
-fn glm_minimax_effort_validation_is_dialect_specific() {
+fn glm_minimax_effort_validation_preserves_tokens() {
     for (dialect, levels) in [
         (ReasoningDialect::Glm, vec!["low", "high", "max"]),
         (
@@ -117,7 +117,7 @@ fn glm_minimax_effort_validation_is_dialect_specific() {
             ReasoningOptions {
                 dialect: Some(dialect),
                 policy: ReasoningPolicy::Enabled {
-                    effort: Some("none".into())
+                    effort: Some("bad level".into())
                 }
             }
             .validate()

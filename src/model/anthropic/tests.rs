@@ -801,3 +801,21 @@ fn project_memory_is_a_user_message_not_system_authority() {
         .unwrap();
     assert_eq!(message["role"], "user");
 }
+
+#[test]
+fn adaptive_effort_preserves_forward_compatible_token_on_wire() {
+    let config = config("http://127.0.0.1:1/v1")
+        .with_thinking(AnthropicThinking::Adaptive {
+            effort: AnthropicEffort::from_token("ultra-fast_v2"),
+        })
+        .unwrap();
+    let body = config
+        .request_body(&ModelRequest::new(
+            "fixture".into(),
+            vec![HistoryEntry::UserMessage("hello".into())],
+            vec![],
+        ))
+        .unwrap();
+    assert_eq!(body["output_config"]["effort"], "ultra-fast_v2");
+    assert!(AnthropicEffort::from_token("bad level").is_none());
+}

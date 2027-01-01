@@ -94,10 +94,12 @@ impl GeminiModelConfig {
         if let Some(thinking) = &self.thinking {
             match thinking {
                 GeminiThinkingConfig::Level(level) => {
-                    if !matches!(
-                        level.as_str(),
-                        "minimal" | "low" | "medium" | "high" | "xhigh"
-                    ) {
+                    if level.is_empty()
+                        || level.len() > 32
+                        || !level
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                    {
                         return Err(rejected("invalid Gemini thinking level"));
                     }
                 }

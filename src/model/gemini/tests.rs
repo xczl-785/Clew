@@ -101,11 +101,11 @@ fn google_thinking_config_serializes_frozen_controls_without_rewriting_budget() 
         Vec::new(),
     );
     let mut level_cfg = config();
-    level_cfg.thinking = Some(GeminiThinkingConfig::Level("xhigh".into()));
+    level_cfg.thinking = Some(GeminiThinkingConfig::Level("ultra-fast_v2".into()));
     let body = level_cfg.request_body(&request).unwrap();
     assert_eq!(
         body["generationConfig"]["thinkingConfig"],
-        json!({"thinkingLevel": "xhigh", "includeThoughts": true})
+        json!({"thinkingLevel": "ultra-fast_v2", "includeThoughts": true})
     );
 
     let mut off_cfg = config();
@@ -127,7 +127,7 @@ fn google_thinking_config_serializes_frozen_controls_without_rewriting_budget() 
     });
     assert!(oversize.request_body(&request).is_err());
     let mut not_an_enum = config();
-    not_an_enum.thinking = Some(GeminiThinkingConfig::Level("none".into()));
+    not_an_enum.thinking = Some(GeminiThinkingConfig::Level("bad level".into()));
     assert!(not_an_enum.request_body(&request).is_err());
 
     let mut low_cfg = config();

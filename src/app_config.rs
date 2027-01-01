@@ -1277,9 +1277,10 @@ impl AppConfig {
                     backend,
                     ServiceBackend::AnthropicSdk | ServiceBackend::Custom
                 ) || profile.model.chars().any(char::is_control)
-                    || profile.reasoning.effort().is_some_and(|effort| {
-                        !matches!(effort, "low" | "medium" | "high" | "xhigh" | "max")
-                    }))
+                    || profile
+                        .reasoning
+                        .effort()
+                        .is_some_and(|effort| !crate::models_dev::valid_effort_token(effort)))
             {
                 return Err(Text::from(messages::config_protocol_mismatch(name)));
             }
@@ -1289,7 +1290,9 @@ impl AppConfig {
                         || profile.reasoning.effort().is_some_and(|e| {
                             e.is_empty()
                                 || e.len() > 32
-                                || !e.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                                || !e
+                                    .bytes()
+                                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
                         }))
             {
                 return Err(Text::from(messages::config_protocol_mismatch(name)));
@@ -1322,11 +1325,11 @@ impl AppConfig {
                 if !service.backend.is_custom()
                     || protocol_label != "responses"
                     || profile.responses_reasoning_levels.iter().any(|level| {
-                        !RESPONSES_REASONING_LEVELS.contains(&level.as_str()) || !seen.insert(level)
+                        !crate::models_dev::valid_effort_token(level) || !seen.insert(level)
                     })
                 {
                     return Err(Text::from(messages::config_profile_error(
-                        "responses_reasoning_levels requires distinct standard efforts on a custom Responses model",
+                        "responses_reasoning_levels requires distinct valid effort tokens on a custom Responses model",
                         name,
                     )));
                 }
@@ -1336,7 +1339,9 @@ impl AppConfig {
                     || profile.reasoning.effort().is_some_and(|e| {
                         e.is_empty()
                             || e.len() > 32
-                            || !e.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                            || !e
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
                     })
                 {
                     return Err(Text::from(messages::config_profile_siwc(name)));
@@ -1846,7 +1851,7 @@ mod tests {
         }
         for policy in [
             json!({"mode":"off"}),
-            json!({"mode":"enabled","effort":"medium"}),
+            json!({"mode":"enabled","effort":"bad level"}),
         ] {
             document["models"]["profiles"]["kimi"]["reasoning"] = policy;
             assert!(AppConfig::parse(&document.to_string()).is_err());
@@ -1892,7 +1897,7 @@ mod tests {
     }
 
     #[test]
-    fn mimo_responses_profiles_use_toggle_policies_and_keep_product_identity() {
+    fn mimo_responses_profiles_preserve_declared_efforts_and_product_identity() {
         for backend in ["mimo_api_sdk", "mimo_token_plan_sdk"] {
             let mut document: Value =
                 serde_json::from_str(include_str!("../config.example.json")).unwrap();
@@ -1925,10 +1930,10 @@ mod tests {
                             }
                     );
                 }
-                for effort in ["low", "medium", "high", "max"] {
+                for effort in ["low", "medium", "high", "max", "ultra-fast", "adaptive_v2"] {
                     document["models"]["profiles"]["deepseek"]["reasoning"] =
                         json!({"mode":"enabled","effort":effort});
-                    assert!(AppConfig::parse(&document.to_string()).is_err());
+                    assert!(AppConfig::parse(&document.to_string()).is_ok());
                 }
             }
             document["models"]["profiles"]["deepseek"]["reasoning"] = json!({"mode":"off"});
@@ -1959,10 +1964,10 @@ mod tests {
                 let resolved = parsed.resolve_model(Some("deepseek")).unwrap();
                 assert_eq!(resolved.reasoning_options().dialect, None);
             }
-            for effort in ["medium", "xhigh", "minimal"] {
+            for effort in ["medium", "xhigh", "minimal", "ultra-fast", "adaptive_v2"] {
                 document["models"]["profiles"]["deepseek"]["reasoning"] =
                     json!({"mode":"enabled","effort":effort});
-                assert!(AppConfig::parse(&document.to_string()).is_err());
+                assert!(AppConfig::parse(&document.to_string()).is_ok());
             }
         }
         document["models"]["profiles"]["deepseek"]["reasoning"] = json!({"mode":"off"});
@@ -2161,7 +2166,7 @@ mod tests {
                 clew::ProductionModelConfig::Custom(_)
             ));
         }
-        for levels in [json!(["low", "low"]), json!(["unsupported"])] {
+        for levels in [json!(["low", "low"]), json!(["bad level"])] {
             document["models"]["profiles"]["strata-responses"]["responses_reasoning_levels"] =
                 levels;
             assert!(AppConfig::parse(&document.to_string()).is_err());

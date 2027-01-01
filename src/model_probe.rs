@@ -84,7 +84,7 @@ mod tests {
     }
     #[tokio::test]
     async fn probe_question_and_tool_roundtrip_use_the_real_wire_without_research_tools() {
-        let (url, handle) = server(vec![answer("391")], Duration::ZERO);
+        let (url, handle) = server(vec![answer("The answer is **391**.")], Duration::ZERO);
         assert!(
             run(snapshot(&url), ProbeKind::Text, TurnCancellation::new())
                 .await
@@ -161,7 +161,7 @@ mod tests {
     }
     #[tokio::test]
     async fn probe_cancellation_and_outer_deadline_discard_delayed_wire_answers() {
-        assert_eq!(PROBE_DEADLINE, Duration::from_secs(45));
+        assert_eq!(PROBE_DEADLINE, Duration::from_secs(180));
         for cancel in [true, false] {
             let (url, server) = server(vec![answer("391")], Duration::from_millis(180));
             let cancellation = TurnCancellation::new();
@@ -335,7 +335,7 @@ pub(crate) async fn run_desktop(
     run_with_transport(snapshot, kind, cancellation, PROBE_DEADLINE, true).await
 }
 
-const PROBE_DEADLINE: Duration = Duration::from_secs(45);
+const PROBE_DEADLINE: Duration = Duration::from_secs(180);
 
 async fn run_with_deadline(
     snapshot: ModelSnapshot,
@@ -413,7 +413,7 @@ async fn run_with_transport(
     match result {
         Ok(answer) => {
             let passed = match kind {
-                ProbeKind::Text => answer.content().trim() == "391",
+                ProbeKind::Text => text_probe_passed(answer.content()),
                 ProbeKind::Tools => {
                     called.load(Ordering::SeqCst) && answer.content().contains("probe-ok")
                 }
@@ -451,5 +451,56 @@ async fn run_with_transport(
             TurnError::ContextTokenLimitExceeded { .. } | TurnError::ContextLimitExceeded { .. },
         ) => Err(messages::diagnostics_probe_capacity().into()),
         Err(_) => Err(messages::diagnostics_probe_failed().into()),
+    }
+}
+
+fn text_probe_passed(answer: &str) -> bool {
+    // Accept normal prose, punctuation and Markdown; not a digit sequence inside
+    // another word/number. A period followed by a digit is a decimal, not prose.
+    answer.match_indices("391").any(|(offset, token)| {
+        let before = &answer[..offset];
+        let after = &answer[offset + token.len()..];
+        let left = before.chars().next_back();
+        let right = after.chars().next();
+        !left.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+'))
+            && !right.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+            && !(left == Some('.')
+                && before[..before.len() - 1]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_ascii_digit()))
+            && !(right == Some('.')
+                && after[1..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_digit()))
+    })
+}
+
+#[cfg(test)]
+mod answer_tests {
+    #[test]
+    fn accepts_independent_answer_in_short_prose() {
+        for answer in [
+            "391",
+            "391.",
+            "The answer is **391**.",
+            "17 × 23 = 391",
+            "答案是391。",
+        ] {
+            assert!(super::text_probe_passed(answer), "{answer}");
+        }
+        for answer in [
+            "1391",
+            "3910",
+            "x391",
+            "391abc",
+            "-391",
+            "391.5",
+            "1.391",
+            "No answer",
+        ] {
+            assert!(!super::text_probe_passed(answer), "{answer}");
+        }
     }
 }

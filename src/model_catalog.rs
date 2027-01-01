@@ -118,9 +118,13 @@ fn parse_compatible(
     let mut seen = std::collections::HashSet::new();
     let mut models = Vec::new();
     for item in data {
-        let id = catalog_id(&item["id"]).ok_or_else(messages::catalog_invalid_id)?;
+        let Some(id) = catalog_id(&item["id"]) else {
+            tracing::warn!(event = "catalog_row_skipped", reason = "invalid_id");
+            continue;
+        };
         if !seen.insert(id) {
-            return Err(messages::catalog_duplicate_id().into());
+            tracing::warn!(event = "catalog_row_skipped", reason = "duplicate_id");
+            continue;
         }
         let mut issues = Vec::new();
         let (context, context_source) = number(
@@ -179,10 +183,10 @@ fn parse_compatible(
             metadata: crate::model_facts::ModelMetadata {
                 text_input,
                 // Routers such as OpenRouter report this under architecture.
-                // A present top-level declaration (including null or invalid)
-                // keeps its existing precedence over any nested declaration.
+                // Null is absent; a meaningful top-level declaration takes precedence.
                 image_input: item
                     .get("input_modalities")
+                    .filter(|value| !value.is_null())
                     .or_else(|| {
                         custom_router_modalities
                             .then(|| item.pointer("/architecture/input_modalities"))
@@ -205,7 +209,11 @@ fn parse_kimi(body: &Value) -> Result<Vec<CatalogModel>, Text> {
         .or_else(|| body.get("models"))
         .and_then(Value::as_array)
         .expect("validated catalog");
-    for (model, item) in models.iter_mut().zip(items) {
+    let mut source_rows = items.iter();
+    for model in &mut models {
+        let item = source_rows
+            .find(|item| item["id"].as_str() == Some(model.id.as_str()))
+            .expect("accepted model has source row");
         model.metadata.thinking = catalog_support(item, "/supports_reasoning");
     }
     Ok(models)
@@ -259,7 +267,11 @@ pub(crate) fn parse_go(body: &Value) -> Result<Vec<CatalogModel>, Text> {
         })
         .collect::<Vec<_>>();
     let mut models = parse(&serde_json::json!({"data":labels}))?;
-    for (model, item) in models.iter_mut().zip(items) {
+    let mut source_rows = items.iter();
+    for model in &mut models {
+        let item = source_rows
+            .find(|item| item["id"].as_str() == Some(model.id.as_str()))
+            .expect("accepted model has source row");
         (model.context, model.context_source) = number(
             item,
             &["/limit/context"],
@@ -746,11 +758,14 @@ fn parse_google_models(body: &Value) -> Result<Vec<CatalogModel>, Text> {
         {
             continue;
         }
-        let id = item["name"]
+        let Some(id) = item["name"]
             .as_str()
             .and_then(|name| name.strip_prefix("models/"))
             .filter(|id| crate::app_config::valid_google_resource(id))
-            .ok_or_else(messages::catalog_invalid_id)?;
+        else {
+            tracing::warn!(event = "google_catalog_row_skipped", reason = "invalid_id");
+            continue;
+        };
         mapped.push(serde_json::json!({"id":id,"display_name":item["displayName"],"context_window_tokens":item["inputTokenLimit"],"max_output_tokens":item["outputTokenLimit"]}));
     }
     let mut result = parse(&serde_json::json!({"data":mapped}))?;
@@ -891,7 +906,11 @@ async fn fetch_google_pages(
         })?;
         for model in parse_page(&body).map_err(RequestFailure::from)? {
             if !names.insert(model.id.clone()) {
-                return Err(messages::catalog_duplicate_id().into());
+                tracing::warn!(
+                    event = "google_catalog_row_skipped",
+                    reason = "duplicate_id"
+                );
+                continue;
             }
             models.push(model);
         }
@@ -940,7 +959,7 @@ mod tests {
             crate::model_facts::Support::Unknown
         );
         assert!(models[0].metadata.image_input.is_none());
-        assert!(parse_google_models(&serde_json::json!({"models":[{"name":"models/../bad","supportedGenerationMethods":["generateContent"]}]})).is_err());
+        assert!(parse_google_models(&serde_json::json!({"models":[{"name":"models/../bad","supportedGenerationMethods":["generateContent"]}]})).unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -972,7 +991,7 @@ mod tests {
                     serde_json::json!({"models":[{"name":"models/first","supportedGenerationMethods":["generateContent"]}],"nextPageToken":"page + two"})
                 } else {
                     assert!(request.contains("pagetoken=page+%2b+two"));
-                    serde_json::json!({"models":[{"name":"models/second","supportedGenerationMethods":["generateContent"]}]})
+                    serde_json::json!({"models":[{"name":"models/first","displayName":"duplicate","supportedGenerationMethods":["generateContent"]},{"name":"models/../bad","supportedGenerationMethods":["generateContent"]},{"name":"models/second","supportedGenerationMethods":["generateContent"]}]})
                 }.to_string();
                 write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
             }
@@ -1214,7 +1233,7 @@ mod tests {
         assert_eq!(models[0].effort.as_ref().unwrap().levels, ["low", "high"]);
         assert!(models[1].effort.is_none());
         assert!(parse_siwc(&serde_json::json!({"data":[{"id":"api-model"}]})).is_err());
-        assert!(parse_siwc(&serde_json::json!({"models":[{"slug":"m","visibility":"list"},{"slug":"m","visibility":"list"}]})).is_err());
+        assert_eq!(parse_siwc(&serde_json::json!({"models":[{"slug":"m","visibility":"list"},{"slug":"m","visibility":"list"}]})).unwrap().len(), 1);
     }
     #[test]
     fn optional_catalog_damage_does_not_discard_valid_members_or_fields() {
@@ -1381,7 +1400,7 @@ mod tests {
                 Some(no),
                 Some(yes),
                 Some(no),
-                Some(no),
+                Some(yes),
                 Some(no),
                 Some(no),
                 None,
@@ -1395,20 +1414,29 @@ mod tests {
     }
 
     #[test]
-    fn identity_and_array_failures_still_reject_whole_directory() {
+    fn array_failures_reject_but_invalid_and_duplicate_rows_are_skipped() {
         for body in [
             serde_json::json!({}),
             serde_json::json!({"data":{}}),
-            serde_json::json!({"data":[{"name":"display-only"}]}),
-            serde_json::json!({"data":[{"id":""}]}),
-            serde_json::json!({"data":[{"id":3}]}),
-            serde_json::json!({"data":[{"id":"bad\nidentity"}]}),
-            serde_json::json!({"data":[{"id":"duplicate"},{"id":"duplicate"}]}),
-            serde_json::json!({"data":[{"id":"x".repeat(513)}]}),
             serde_json::json!({"data":vec![serde_json::json!({"id":"m"});10001]}),
         ] {
             assert!(parse(&body).is_err());
         }
+        let rows = parse(&serde_json::json!({"data":[{"name":"no-id"},{"id":""},{"id":3},
+            {"id":"bad\nidentity"},{"id":"ok","display_name":"First"},{"id":"ok","display_name":"Second"},{"id":"next"}]})).unwrap();
+        assert_eq!(
+            rows.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["ok", "next"]
+        );
+        assert_eq!(rows[0].label, "First");
+        let kimi = parse_kimi(
+            &serde_json::json!({"data":[{"id":null},{"id":"valid","supports_reasoning":true}]}),
+        )
+        .unwrap();
+        assert_eq!(
+            kimi[0].metadata.thinking.state,
+            crate::model_facts::Support::Supported
+        );
     }
     #[test]
     fn catalog_display_name_does_not_replace_execution_id() {
@@ -1417,7 +1445,11 @@ mod tests {
                 .unwrap();
         assert_eq!(models[0].id, "deepseek-flash");
         assert_eq!(models[0].label, "DeepSeek Flash");
-        assert!(parse(&serde_json::json!({"data":[{"name":"DeepSeek Flash"}]})).is_err());
+        assert!(
+            parse(&serde_json::json!({"data":[{"name":"DeepSeek Flash"}]}))
+                .unwrap()
+                .is_empty()
+        );
     }
     #[tokio::test]
     async fn catalog_http_failure_preserves_status_and_safe_repair_guidance() {

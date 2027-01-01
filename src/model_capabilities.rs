@@ -366,8 +366,6 @@ pub(crate) fn effective_reasoning(
         && encoding == ReasoningEncoding::ResponsesEffort
         && view.available
     {
-        view.levels
-            .retain(|level| matches!(level.as_str(), "none" | "low" | "high" | "max"));
         if crate::access_diagnostics::AccessContext::new(service.backend, service.effective_url())
             == crate::access_diagnostics::AccessContext::Deepseek
             && !view.levels.iter().any(|level| level == "none")
@@ -381,17 +379,6 @@ pub(crate) fn effective_reasoning(
         {
             view.default_level = None;
         }
-    }
-    if encoding == ReasoningEncoding::ResponsesEffort
-        && matches!(
-            service.backend,
-            crate::app_config::ServiceBackend::MimoApiSdk
-                | crate::app_config::ServiceBackend::MimoTokenPlanSdk
-        )
-    {
-        // MiMo accepts non-none efforts as the same on switch, not strengths.
-        view.levels.clear();
-        view.default_level = None;
     }
     if service.backend == crate::app_config::ServiceBackend::Custom
         && encoding == ReasoningEncoding::ResponsesEffort
@@ -462,14 +449,7 @@ impl CapabilityView {
                 let effort = match effort.as_deref() {
                     None => None,
                     Some(value) if self.levels.iter().any(|level| level == value) => {
-                        Some(match value {
-                            "low" => Effort::Low,
-                            "medium" => Effort::Medium,
-                            "high" => Effort::High,
-                            "xhigh" => Effort::XHigh,
-                            "max" => Effort::Max,
-                            _ => return None,
-                        })
+                        Some(Effort::from_token(value)?)
                     }
                     _ => return None,
                 };
@@ -509,10 +489,8 @@ impl CapabilityView {
             return match policy {
                 Policy::Enabled {
                     effort: Some(level),
-                } if matches!(
-                    level.as_str(),
-                    "minimal" | "low" | "medium" | "high" | "xhigh"
-                ) && wants(level)
+                } if crate::models_dev::valid_effort_token(level)
+                    && wants(level)
                     && cap.effort.contains(level) =>
                 {
                     Ok(Some(Config::Level(level.clone())))
@@ -611,7 +589,7 @@ pub(crate) fn parse(body: &Value, model: &str) -> Result<CapabilityMetadata, Str
                     && level.len() <= 32
                     && level
                         .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
             })
             .ok_or("effort档位格式无效")?;
         if !unique.insert(level) {
@@ -702,7 +680,7 @@ fn valid_level(level: &str) -> bool {
         && level.len() <= 32
         && level
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 #[cfg(test)]
 pub(crate) async fn fetch(
@@ -759,6 +737,61 @@ async fn fetch_with_deadline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn actual_catalog_efforts_survive_provider_projection_and_native_encoding() {
+        use crate::app_config::{AppConfig, ServiceBackend};
+        let config = AppConfig::parse(include_str!("../config.example.json")).unwrap();
+        let mut service = config.models().services["deepseek"].clone();
+        let row = crate::model_catalog::parse(&serde_json::json!({"data":[{
+            "id":"fixture", "effort":{"supported_levels":["ultra-fast", "adaptive_v2"]}
+        }]}))
+        .unwrap()
+        .remove(0);
+        for backend in [
+            ServiceBackend::DeepseekSdk,
+            ServiceBackend::MimoApiSdk,
+            ServiceBackend::MimoTokenPlanSdk,
+        ] {
+            service.backend = backend;
+            service.base_url.clear();
+            let cap = effective_reasoning(
+                &service,
+                "fixture",
+                Some(clew::ModelProtocol::Responses),
+                &[],
+                Some(&row),
+                None,
+            );
+            assert!(cap.levels.contains(&"ultra-fast".into()));
+            assert!(cap.levels.contains(&"adaptive_v2".into()));
+        }
+        let cap = CapabilityView {
+            available: true,
+            levels: vec!["ultra-fast".into()],
+            anthropic_thinking: Some(crate::model_facts::AnthropicThinkingModes {
+                adaptive: Some(true),
+                enabled: Some(false),
+                disabled: Some(true),
+            }),
+            default_level: None,
+            source: "fixture".into(),
+            note: None,
+            google_thinking: None,
+            catalog_denies_thinking: false,
+        };
+        assert_eq!(
+            cap.native_anthropic_thinking(
+                &clew::ReasoningPolicy::Enabled {
+                    effort: Some("ultra-fast".into())
+                },
+                1024
+            ),
+            Some(clew::AnthropicThinking::Adaptive {
+                effort: clew::AnthropicEffort::from_token("ultra-fast")
+            })
+        );
+    }
 
     fn snapshot(url: String) -> ModelSnapshot {
         let mut document: Value =

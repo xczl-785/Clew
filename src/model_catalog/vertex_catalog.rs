@@ -6,19 +6,14 @@
 use super::{CatalogModel, CatalogScope, RequestFailure, fetch_google_pages, parse};
 use crate::model_facts::{Evidence, EvidenceOrigin, Support};
 use clew::{
-    ModelErrorKind, ModelFailureFacts, ModelTransportKind, VertexAdcCredentials,
+    VertexAdcCredentials,
     i18n::{Text, messages},
 };
-use flate2::read::GzDecoder;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::io::Read;
-use std::time::Duration;
 
 const RESOURCE_PREFIX: &str = "publishers/google/models/";
 const MODELS_DEV_CATALOG_URL: &str = crate::models_dev::MODELS_DEV_V2_URL;
-const MAX_MODELS_DEV_COMPRESSED_BYTES: usize = 16 * 1024 * 1024;
-const MAX_MODELS_DEV_JSON_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct Reference {
@@ -114,7 +109,7 @@ impl Reference {
         let mut selected: Vec<(String, String, Option<&NativeModel>)> = Vec::new();
         for id in advertised {
             let known = by_id.get(id).copied();
-            if known.is_none() && !is_vertex_generative_gemini(id) {
+            if known.is_none() && !is_vertex_chat_candidate(id) {
                 continue;
             }
             if !seen_across_pages.insert(id.to_owned()) {
@@ -148,13 +143,18 @@ impl Reference {
                 ("Vertex AI publisherModels", catalog_origin.clone())
             };
             model.membership_origin = Some(catalog_origin.clone());
-            for field in [
-                &mut model.metadata.gemini,
-                &mut model.metadata.text_input,
-                &mut model.metadata.text_output,
-                &mut model.metadata.tools,
-            ] {
-                *field = Evidence::new(Support::Supported, source).with_origin(cap_origin.clone());
+            // Discovery is not proof of a new model's generation/tool protocol.
+            // Only our exact reviewed reference carries positive capabilities.
+            if known.is_some() {
+                for field in [
+                    &mut model.metadata.gemini,
+                    &mut model.metadata.text_input,
+                    &mut model.metadata.text_output,
+                    &mut model.metadata.tools,
+                ] {
+                    *field =
+                        Evidence::new(Support::Supported, source).with_origin(cap_origin.clone());
+                }
             }
         }
         Ok(models)
@@ -193,10 +193,9 @@ pub(crate) fn capacity(id: &str) -> Option<(u64, u64, &'static str, &'static str
     ))
 }
 
-fn is_vertex_generative_gemini(id: &str) -> bool {
+fn is_vertex_chat_candidate(id: &str) -> bool {
     let lower = id.to_ascii_lowercase();
-    lower.starts_with("gemini-")
-        && !lower.contains("embedding")
+    !lower.contains("embedding")
         && !lower.contains("-tts")
         && !lower.contains("-live")
         && !lower.contains("-image")
@@ -245,16 +244,10 @@ fn publisher_members(body: &Value) -> Result<Vec<&str>, Text> {
     let mut result = Vec::new();
     for id in entries
         .iter()
-        .filter(|entry| {
-            !matches!(
-                entry["launchStage"].as_str(),
-                Some("EXPERIMENTAL" | "PRIVATE_PREVIEW")
-            )
-        })
         .filter_map(|entry| {
             let name = entry["name"].as_str()?.strip_prefix(RESOURCE_PREFIX)?;
             if let Some((id, version)) = name.split_once('@') {
-                return (!version.is_empty() && version.bytes().all(|b| b.is_ascii_digit()))
+                return (!version.is_empty() && crate::app_config::valid_google_resource(version))
                     .then_some(id);
             }
             Some(name)
@@ -268,88 +261,29 @@ fn publisher_members(body: &Value) -> Result<Vec<&str>, Text> {
     Ok(result)
 }
 
-fn parse_models_dev_vertex(body: &Value) -> Result<Vec<CatalogModel>, Text> {
-    let provider = body
+fn models_dev_vertex(
+    snapshot: &crate::models_dev::ModelsDevSnapshot,
+) -> Result<Vec<CatalogModel>, Text> {
+    let entries = snapshot
+        .providers
         .get("google-vertex")
-        .and_then(Value::as_object)
         .ok_or_else(messages::catalog_missing_models)?;
-    let raw_models = provider
-        .get("models")
-        .ok_or_else(messages::catalog_missing_models)?;
-    let mut entries: Vec<(&str, &Value)> = Vec::new();
-    match raw_models {
-        Value::Object(map) => {
-            if map.len() > 10000 {
-                return Err(messages::catalog_too_many().into());
-            }
-            for (key, value) in map {
-                let id = value["id"].as_str().unwrap_or(key.as_str());
-                entries.push((id, value));
-            }
-        }
-        Value::Array(list) => {
-            if list.len() > 10000 {
-                return Err(messages::catalog_too_many().into());
-            }
-            for value in list {
-                let Some(id) = value["id"].as_str() else {
-                    continue;
-                };
-                entries.push((id, value));
-            }
-        }
-        _ => return Err(messages::catalog_missing_models().into()),
-    }
-
-    let mut seen = std::collections::HashSet::new();
-    let mut items = Vec::new();
-    for (id, entry) in entries {
-        if !crate::app_config::valid_google_resource(id) || !is_vertex_generative_gemini(id) {
-            continue;
-        }
-        if entry["status"].as_str() == Some("deprecated") {
-            continue;
-        }
-        if entry["tool_call"].as_bool() == Some(false)
-            || entry["capabilities"]["tools"]["supported"].as_bool() == Some(false)
-        {
-            continue;
-        }
-        if let Some(inputs) = entry["modalities"]["input"].as_array()
-            && !inputs.iter().any(|m| m.as_str() == Some("text"))
-        {
-            continue;
-        }
-        if let Some(outputs) = entry["modalities"]["output"].as_array()
-            && !outputs.iter().any(|m| m.as_str() == Some("text"))
-        {
-            continue;
-        }
-        if !seen.insert(id) {
-            continue;
-        }
-        let display_name = entry["name"]
-            .as_str()
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| format_gemini_display_name(id));
-        let mut row = json!({
-            "id": id,
-            "display_name": display_name,
-        });
-        if let Some(context) = entry["limit"]["context"].as_u64().filter(|&n| n > 0) {
-            row["context_window_tokens"] = json!(context);
-        }
-        if let Some(output) = entry["limit"]["output"].as_u64().filter(|&n| n > 0) {
-            row["max_output_tokens"] = json!(output);
-        }
-        items.push(row);
-    }
-
-    let mut models = parse(&json!({"data": items}))?;
+    let mut models = Vec::new();
     let origin = membership_reference();
-    for model in &mut models {
+    for entry in entries.values() {
+        if !crate::app_config::valid_google_resource(&entry.id)
+            || !is_vertex_chat_candidate(&entry.id)
+            || entry.status.as_deref() == Some("deprecated")
+            || entry.tools == Some(false)
+            || entry.text_input == Some(false)
+            || entry.text_output == Some(false)
+        {
+            continue;
+        }
+        let mut model = parse(&json!({"data":[{"id":entry.id,"display_name":entry.name,
+            "context_window_tokens":entry.context,"max_output_tokens":entry.output}]}))?
+        .pop()
+        .expect("valid public catalog row");
         model.membership_origin = Some(origin.clone());
         if model.context.is_some() {
             model.context_source = "models.dev/google-vertex/limit/context".into();
@@ -357,10 +291,9 @@ fn parse_models_dev_vertex(body: &Value) -> Result<Vec<CatalogModel>, Text> {
         if model.output.is_some() {
             model.output_source = "models.dev/google-vertex/limit/output".into();
         }
-        // It is a reference to the native transport, not account capability.
-        // Do not claim missing modalities or tool support were reported.
-        model.metadata.gemini = Evidence::new(Support::Supported, "models.dev google-vertex")
-            .with_origin(origin.clone());
+        // Provider membership is reference data, not a Gemini wire guarantee.
+        // Native route selection and an explicit probe remain separate.
+        models.push(model);
     }
     Ok(models)
 }
@@ -370,112 +303,36 @@ async fn fetch_models_dev_vertex(
     store: Option<&crate::config_store::ConfigStore>,
 ) -> Result<Vec<CatalogModel>, RequestFailure> {
     let expected = store.and_then(|store| store.model_reference_bytes());
-    let parsed = reqwest::Url::parse(url).map_err(|_| messages::catalog_invalid_url())?;
-    let builder = clew::http_client_builder()
-        .no_redirects()
-        .connect_timeout(Duration::from_secs(5))
-        .read_timeout(Duration::from_secs(15));
-    let client = builder
-        .build()
-        .map_err(|_| messages::catalog_http_initialization())?;
-    let request = client
-        .get(parsed)
-        .header(reqwest::header::ACCEPT, "application/json")
-        .header(reqwest::header::ACCEPT_ENCODING, "gzip");
-    let mut response = client.send(request).await.map_err(|error| {
-        let facts = Some(ModelFailureFacts::Transport(ModelTransportKind::from_http(
-            &error,
-        )));
-        RequestFailure::model(
-            messages::catalog_failure_retained(super::failure_message(
-                ModelErrorKind::Unavailable,
-                facts,
-                super::AccessContext::Generic,
-                super::Operation::Catalog,
-            )),
-            ModelErrorKind::Unavailable,
-            facts,
-        )
-    })?;
-    if !response.status().is_success() {
-        let status = response.status().as_u16();
-        let kind = match status {
-            429 => ModelErrorKind::RateLimited,
-            400..=499 => ModelErrorKind::RequestRejected,
-            _ => ModelErrorKind::Unavailable,
-        };
-        return Err(RequestFailure::model(
-            "Vertex model catalog request to models.dev failed; existing models are retained",
-            kind,
-            Some(ModelFailureFacts::HttpStatus(status)),
-        ));
-    }
-    let etag = response
-        .headers()
-        .get(reqwest::header::ETAG)
-        .and_then(|v| v.to_str().ok())
-        .map(ToOwned::to_owned);
-    let is_gzip = response
-        .headers()
-        .get(reqwest::header::CONTENT_ENCODING)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.eq_ignore_ascii_case("gzip"));
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| {
+    let previous = expected
+        .as_deref()
+        .and_then(crate::models_dev::decode_reference);
+    let fetched = crate::models_dev::fetch_v2_catalog(
+        url,
+        previous.as_ref().and_then(|s| s.etag.as_deref()),
+    )
+    .await
+    .map_err(|error| {
+        tracing::warn!(event = "vertex_reference_fetch_failed", reason = %error);
         RequestFailure::new(
-            "Vertex model catalog could not be read from models.dev",
+            "Vertex public model reference could not be refreshed; existing models are retained",
             "model_access_network",
         )
-    })? {
-        if bytes.len() + chunk.len() > MAX_MODELS_DEV_COMPRESSED_BYTES {
-            return Err(messages::catalog_too_many().into());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    let json_bytes = if is_gzip {
-        let mut decoder = GzDecoder::new(bytes.as_slice()).take(MAX_MODELS_DEV_JSON_BYTES + 1);
-        let mut decoded = Vec::new();
-        decoder.read_to_end(&mut decoded).map_err(|_| {
-            RequestFailure::new(
-                "Vertex model catalog response from models.dev could not be decoded",
-                "model_access_invalid_response",
-            )
-        })?;
-        if decoded.len() as u64 > MAX_MODELS_DEV_JSON_BYTES {
-            return Err(messages::catalog_too_many().into());
-        }
-        decoded
-    } else {
-        bytes
-    };
-    let body: Value = serde_json::from_slice(&json_bytes).map_err(|_| {
+    })?;
+    let mut snapshot = fetched.or(previous).ok_or_else(|| {
         RequestFailure::new(
-            "Vertex model catalog from models.dev is invalid JSON",
+            "Public model reference returned 304 without a cached snapshot",
             "model_access_invalid_response",
         )
     })?;
-    let models = parse_models_dev_vertex(&body).map_err(RequestFailure::from)?;
-    if let Some(store) = store {
-        let now = std::time::SystemTime::now()
+    snapshot.updated_at_unix_seconds = Some(
+        std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let snapshot = crate::models_dev::parse_v2_catalog(&body, etag, now).map_err(|_| {
-            RequestFailure::new(
-                "Public model reference was not updated",
-                "model_access_invalid_response",
-            )
-        })?;
-        // Publish before constructing any usable capability from this data.
-        // A concurrent writer's accepted version always wins a CAS conflict.
-        if !crate::models_dev::publish_reference(store, expected.as_deref(), snapshot)
-            && crate::models_dev::read_reference(store.path()).is_none()
-        {
-            return Err(RequestFailure::new(
-                "Public model reference was not accepted; previous results are kept",
-                "model_access_invalid_response",
-            ));
-        }
+            .unwrap_or(0),
+    );
+    let models = models_dev_vertex(&snapshot).map_err(RequestFailure::from)?;
+    if let Some(store) = store {
+        crate::models_dev::publish_reference(store, expected.as_deref(), snapshot);
     }
     Ok(models)
 }
@@ -554,6 +411,19 @@ mod tests {
         let serialized = serde_json::to_string(&second).unwrap();
         assert!(!serialized.contains("invalid.example/forbidden"));
         assert!(!serialized.contains("ignore fixture"));
+    }
+
+    #[test]
+    fn publisher_members_keep_preview_and_named_versions_without_prefix_guesses() {
+        let body = json!({"publisherModels":[
+            {"name":"publishers/google/models/future-chat@preview-2027", "launchStage":"EXPERIMENTAL"},
+            {"name":"publishers/google/models/future-chat@next", "launchStage":"PRIVATE_PREVIEW"},
+            {"name":"publishers/google/models/gemini-new@001"}
+        ]});
+        assert_eq!(
+            publisher_members(&body).unwrap(),
+            ["future-chat", "gemini-new"]
+        );
     }
 
     #[tokio::test]
@@ -658,7 +528,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn vertex_key_catalog_fetches_models_dev_gzip_filters_non_gemini_and_deprecated() {
+    async fn vertex_key_catalog_fetches_models_dev_gzip_keeps_new_names_and_filters_denials() {
         use flate2::{Compression, write::GzEncoder};
         use std::io::{Read, Write};
 
@@ -722,11 +592,23 @@ mod tests {
             assert!(!request.contains("authorization:"));
             write!(
                 stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nETag: fixture-etag\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 compressed.len()
             )
             .unwrap();
             stream.write_all(&compressed).unwrap();
+            drop(stream);
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut bytes = [0; 4096];
+            let n = stream.read(&mut bytes).unwrap();
+            let request = String::from_utf8_lossy(&bytes[..n]).to_ascii_lowercase();
+            assert!(request.contains("if-none-match: fixture-etag"));
+            assert!(!request.contains("authorization:"));
+            stream
+                .write_all(
+                    b"HTTP/1.1 304 Not Modified\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
         });
 
         let fixture = tempfile::tempdir().unwrap();
@@ -735,12 +617,28 @@ mod tests {
         let models = fetch_models_dev_vertex(&endpoint, Some(&store))
             .await
             .unwrap();
+        let cached = fetch_models_dev_vertex(&endpoint, Some(&store))
+            .await
+            .unwrap();
+        assert_eq!(
+            models.iter().map(|m| &m.id).collect::<Vec<_>>(),
+            cached.iter().map(|m| &m.id).collect::<Vec<_>>()
+        );
         worker.join().unwrap();
         let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, vec!["gemini-4-neon", "gemini-3.8-flash"]);
-        assert_eq!(models[0].label, "Gemini 4 Neon");
-        assert_eq!(models[0].context, Some(1_048_576));
-        assert_eq!(models[0].output, Some(65_536));
+        assert_eq!(
+            ids,
+            vec!["claude-opus-5", "gemini-3.8-flash", "gemini-4-neon"]
+        );
+        let neon = models.iter().find(|m| m.id == "gemini-4-neon").unwrap();
+        assert_eq!(neon.label, "Gemini 4 Neon");
+        assert_eq!(neon.context, Some(1_048_576));
+        assert_eq!(neon.output, Some(65_536));
+        assert!(
+            models
+                .iter()
+                .all(|m| m.metadata.gemini.state == Support::Unknown)
+        );
         assert!(matches!(
             models[0].membership_origin,
             Some(EvidenceOrigin::OfficialReference { .. })

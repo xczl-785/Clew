@@ -205,11 +205,9 @@ async fn ordinary_custom_discovery_still_uses_the_compatible_models_contract() {
 #[tokio::test]
 async fn a_bad_later_page_rejects_the_entire_snapshot() {
     for second in [
-        page(vec![row("a")], false, Some("a")), // repeated member/cursor
-        page(vec![row("b")], true, Some("a")),  // nonadvancing / wrong cursor
+        page(vec![row("b")], true, Some("a")), // nonadvancing / wrong cursor
         page(vec![row("b")], true, None),
         page(vec![], true, None),
-        json!({"data":[row("b")]}).to_string(), // no fallback to generic format
     ] {
         let (endpoint, worker) = loopback(vec![
             (200, String::new(), page(vec![row("a")], true, Some("a"))),
@@ -267,4 +265,50 @@ async fn official_scope_rejects_an_endpoint_override_without_sending_a_key() {
         listener.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
     );
+}
+
+#[test]
+fn tolerant_pages_preserve_valid_rows_and_new_effort_tokens() {
+    let page = parse_page(&json!({"data":[{"id":null,"type":"model"},{"id":"meta","type":"metadata"},
+        {"id":"m","type":"model","capabilities":{"effort":{"supported":true,"ultra-fast":{"supported":true}}}}],
+        "first_id":"not-the-first", "last_id":"not-the-last"})).unwrap();
+    assert_eq!(page.models.len(), 1);
+    assert_eq!(
+        page.models[0].effort.as_ref().unwrap().levels,
+        ["ultra-fast"]
+    );
+    assert!(page.after.is_none());
+    assert_eq!(
+        parse_page(&json!({"data":vec![row("m");1001]}))
+            .unwrap()
+            .models
+            .len(),
+        1001
+    );
+}
+#[tokio::test]
+async fn duplicate_members_across_pages_keep_first_and_optional_has_more_finishes() {
+    let (endpoint, worker) = loopback(vec![
+        (
+            200,
+            String::new(),
+            page(vec![row("a")], true, Some("cursor")),
+        ),
+        (
+            200,
+            String::new(),
+            json!({"data":[row("a"),row("b")]}).to_string(),
+        ),
+    ]);
+    let models = fetch_catalog(
+        scope(endpoint, Some(ModelProtocol::AnthropicMessages)),
+        TurnCancellation::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+    worker.join().unwrap();
 }

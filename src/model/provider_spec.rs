@@ -35,23 +35,6 @@ impl ModelSet {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Effort {
-    Adapter,
-    Toggle,
-    Levels(&'static [&'static str], ModelSet),
-}
-
-impl Effort {
-    fn admits(self, model: &str, effort: &str) -> bool {
-        match self {
-            Self::Adapter => true,
-            Self::Toggle => false,
-            Self::Levels(levels, excluded) => !excluded.contains(model) && levels.contains(&effort),
-        }
-    }
-}
-
 struct ProviderSpec {
     endpoint: &'static str,
     // Overrides keep the known compatibility default; official destinations
@@ -64,8 +47,6 @@ struct ProviderSpec {
     responses_path: &'static str,
     responses_origin_at_root: Option<&'static str>,
     chat_reasoning: Option<ReasoningDialect>,
-    chat_effort: Effort,
-    responses_effort: Effort,
     thinking_required: ModelSet,
     legacy_thinking_option: bool,
     canonical_backend: &'static str,
@@ -75,7 +56,6 @@ struct ProviderSpec {
 const RESPONSES_ONLY: &[ModelProtocol] = &[Responses];
 const CHAT_ONLY: &[ModelProtocol] = &[ChatCompletions];
 const PREFER_RESPONSES: &[ModelProtocol] = &[Responses, ChatCompletions];
-const STANDARD_LEVELS: Effort = Effort::Levels(&["low", "high", "max"], ModelSet::None);
 const MIMO_RESPONSES: ModelSet = ModelSet::Exact(&[
     "mimo-v2.6-flash",
     "mimo-v2.6-pro",
@@ -89,8 +69,6 @@ const STANDARD_RESPONSES: ProviderSpec = ProviderSpec {
     responses_path: "responses",
     responses_origin_at_root: None,
     chat_reasoning: None,
-    chat_effort: Effort::Adapter,
-    responses_effort: Effort::Adapter,
     thinking_required: ModelSet::None,
     legacy_thinking_option: false,
     canonical_backend: "",
@@ -106,8 +84,6 @@ const MIMO: ProviderSpec = ProviderSpec {
     priority: PREFER_RESPONSES,
     responses_models: MIMO_RESPONSES,
     chat_reasoning: Some(ReasoningDialect::Mimo),
-    chat_effort: Effort::Toggle,
-    responses_effort: Effort::Toggle,
     legacy_thinking_option: true,
     ..STANDARD_CHAT
 };
@@ -124,7 +100,6 @@ static SPECS: [ProviderSpec; 9] = [
         responses_models: ModelSet::Exact(&["deepseek-flash", "deepseek-v4-pro"]),
         responses_origin_at_root: Some("https://api.deepseek.com/"),
         chat_reasoning: Some(ReasoningDialect::Deepseek),
-        responses_effort: STANDARD_LEVELS,
         legacy_thinking_option: true,
         ..STANDARD_CHAT
     },
@@ -152,7 +127,6 @@ static SPECS: [ProviderSpec; 9] = [
         canonical_backend: "kimi",
         replay_tag: Some("kimi"),
         responses_models: ModelSet::Exact(&["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k3"]),
-        responses_effort: STANDARD_LEVELS,
         thinking_required: ModelSet::All,
         ..STANDARD_RESPONSES
     },
@@ -160,7 +134,6 @@ static SPECS: [ProviderSpec; 9] = [
         endpoint: "https://open.bigmodel.cn/api/paas/v4/",
         canonical_backend: "glm",
         chat_reasoning: Some(ReasoningDialect::Glm),
-        chat_effort: STANDARD_LEVELS,
         thinking_required: ModelSet::Exact(&["glm-5.3", "glm-5.3-flash", "glm-5.3-flashx"]),
         ..STANDARD_CHAT
     },
@@ -168,10 +141,6 @@ static SPECS: [ProviderSpec; 9] = [
         endpoint: "https://api.minimax.cn/v1/",
         canonical_backend: "minimax",
         chat_reasoning: Some(ReasoningDialect::Minimax),
-        chat_effort: Effort::Levels(
-            &["low", "medium", "high", "xhigh", "max"],
-            ModelSet::Exact(&["MiniMax-M3"]),
-        ),
         thinking_required: ModelSet::Exact(&["MiniMax-M3.1-Flash"]),
         ..STANDARD_CHAT
     },
@@ -283,27 +252,14 @@ impl SdkProvider {
         if self.spec().thinking_required.contains(model) && matches!(policy, ReasoningPolicy::Off) {
             return Err("this model requires thinking; off is not supported");
         }
-        let rule = if protocol == Responses {
-            self.spec().responses_effort
-        } else {
-            self.spec().chat_effort
-        };
-        if policy
-            .effort()
-            .is_some_and(|effort| !rule.admits(model, effort))
-        {
-            return Err(match rule {
-                Effort::Toggle => "MiMo reasoning is a toggle, not effort levels",
-                Effort::Levels(_, ModelSet::Exact(_)) => {
-                    "MiniMax effort levels are not supported for this model"
-                }
-                Effort::Levels(_, _)
-                    if protocol == Responses && self.spec().responses_origin_at_root.is_some() =>
-                {
-                    "DeepSeek supports low/high/max reasoning effort"
-                }
-                _ => "this model supports low/high/max reasoning effort",
-            });
+        if policy.effort().is_some_and(|effort| {
+            effort.is_empty()
+                || effort.len() > 32
+                || !effort
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        }) {
+            return Err("invalid reasoning effort token");
         }
         Ok(())
     }

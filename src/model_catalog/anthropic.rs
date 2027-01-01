@@ -19,7 +19,7 @@ use reqwest::{Url, header::HeaderValue};
 use serde_json::Value;
 use std::{collections::HashSet, time::Duration};
 
-const PAGE_SIZE: usize = 100;
+const PAGE_SIZE: usize = 1000;
 const MAX_PAGES: usize = 100;
 const MAX_MODELS: usize = 10_000;
 const MAX_PAGE_BYTES: usize = 4 * 1024 * 1024;
@@ -109,7 +109,11 @@ pub(super) async fn fetch(scope: &CatalogScope) -> Result<Vec<CatalogModel>, Req
         // valid and a final has_more=false is reached.
         for model in page {
             if !seen.insert(model.id.clone()) {
-                return Err(invalid_response());
+                tracing::warn!(
+                    event = "anthropic_catalog_row_skipped",
+                    reason = "duplicate_id"
+                );
+                continue;
             }
             models.push(model);
         }
@@ -145,27 +149,30 @@ fn parse_page(body: &Value) -> Result<Page, RequestFailure> {
     let rows = body
         .get("data")
         .and_then(Value::as_array)
-        .filter(|rows| rows.len() <= PAGE_SIZE)
         .ok_or_else(invalid_response)?;
-    let has_more = body
-        .get("has_more")
-        .and_then(Value::as_bool)
-        .ok_or_else(invalid_response)?;
-    let models = rows.iter().map(parse_row).collect::<Result<Vec<_>, _>>()?;
-    let edge =
-        |name: &str, actual: Option<&CatalogModel>| -> Result<Option<String>, RequestFailure> {
-            let Some(value) = body.get(name).filter(|value| !value.is_null()) else {
-                return Ok(None);
-            };
-            let id = catalog_id(value)
-                .filter(|id| actual.is_some_and(|model| *id == model.id))
-                .ok_or_else(invalid_response)?;
-            Ok(Some(id.to_owned()))
-        };
-    edge("first_id", models.first())?;
-    let last = edge("last_id", models.last())?;
+    let has_more = match body.get("has_more") {
+        None | Some(Value::Null) => false,
+        Some(value) => value.as_bool().ok_or_else(invalid_response)?,
+    };
+    let models = rows
+        .iter()
+        .filter_map(|row| match parse_row(row) {
+            Ok(model) => Some(model),
+            Err(_) => {
+                tracing::warn!(
+                    event = "anthropic_catalog_row_skipped",
+                    reason = "invalid_row"
+                );
+                None
+            }
+        })
+        .collect();
     let after = if has_more {
-        Some(last.ok_or_else(invalid_response)?)
+        Some(
+            catalog_id(&body["last_id"])
+                .ok_or_else(invalid_response)?
+                .to_owned(),
+        )
     } else {
         None
     };
@@ -324,14 +331,27 @@ fn effort(field: Option<&Value>, issues: &mut Vec<FieldIssue>) -> Option<Capabil
         invalid(issues);
     }
     let mut levels = Vec::new();
-    let mut denied = 0;
-    let tiers = ["low", "medium", "high", "xhigh", "max"];
-    for tier in tiers {
-        match supported(field.get(tier)) {
-            Ok(Some(true)) => levels.push(tier.to_owned()),
-            Ok(Some(false)) => denied += 1,
-            Ok(None) => {}
-            Err(()) => invalid(issues),
+    let mut reported = false;
+    if let Some(fields) = field.as_object() {
+        for (tier, value) in fields {
+            if tier == "supported" {
+                continue;
+            }
+            if !crate::models_dev::valid_effort_token(tier) {
+                invalid(issues);
+                continue;
+            }
+            match supported(Some(value)) {
+                Ok(Some(true)) => {
+                    levels.push(tier.clone());
+                    reported = true;
+                }
+                Ok(Some(false)) => {
+                    reported = true;
+                }
+                Ok(None) => {}
+                Err(()) => invalid(issues),
+            }
         }
     }
     if overall == Ok(Some(false)) {
@@ -339,8 +359,8 @@ fn effort(field: Option<&Value>, issues: &mut Vec<FieldIssue>) -> Option<Capabil
             invalid(issues);
         }
         levels.clear();
-    } else if levels.is_empty() && denied != tiers.len() {
-        return None; // A parent yes or an omitted tier does not name an allowed effort.
+    } else if !reported {
+        return None;
     }
     Some(CapabilityMetadata {
         levels,

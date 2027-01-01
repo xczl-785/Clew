@@ -21,8 +21,8 @@ pub(crate) const MODELS_DEV_V2_URL: &str =
     "https://models.dev/experimental/v2.0/api.json?type=chat";
 const EFFECTIVE_SNAPSHOT_FORMAT: u8 = 3;
 pub(crate) const REFRESH_TTL_SECONDS: u64 = 24 * 60 * 60;
-const MAX_COMPRESSED_BYTES: usize = 16 * 1024 * 1024;
-const MAX_JSON_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_COMPRESSED_BYTES: usize = 64 * 1024 * 1024;
+const MAX_JSON_BYTES: u64 = 128 * 1024 * 1024;
 
 pub(crate) const KNOWN_PROVIDERS: &[&str] = &[
     "deepseek",
@@ -104,7 +104,7 @@ pub(crate) fn read_reference(config_path: &Path) -> Option<ModelsDevSnapshot> {
     decode_reference(&store.model_reference_bytes()?)
 }
 
-fn decode_reference(bytes: &[u8]) -> Option<ModelsDevSnapshot> {
+pub(crate) fn decode_reference(bytes: &[u8]) -> Option<ModelsDevSnapshot> {
     let snapshot: ModelsDevSnapshot = serde_json::from_slice(bytes).ok()?;
     (snapshot.version == EFFECTIVE_SNAPSHOT_FORMAT && !snapshot.providers.is_empty())
         .then_some(snapshot)
@@ -205,10 +205,9 @@ fn strip_date_suffix(id: &str) -> Option<&str> {
 pub(crate) fn valid_effort_token(level: &str) -> bool {
     !level.is_empty()
         && level.len() <= 32
-        && level != "default"
         && level
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
 /// Parses a `models.dev` v2 JSON payload, retaining only the known Clew providers and bounded fields.
@@ -304,6 +303,11 @@ fn parse_v2_model(key: &str, value: &Value) -> Option<ModelsDevModel> {
         text_input,
         image_input: value
             .pointer("/modalities/input")
+            .filter(|value| {
+                value
+                    .as_array()
+                    .is_some_and(|arr| arr.iter().all(Value::is_string))
+            })
             .map(clew::ImageInputFormats::from_modalities),
         text_output,
         tools,
@@ -367,9 +371,20 @@ pub(crate) async fn fetch_v2_catalog(
 ) -> Result<Option<ModelsDevSnapshot>, String> {
     let parsed = reqwest::Url::parse(url).map_err(|_| "invalid models.dev URL".to_owned())?;
     let builder = clew::http_client_builder()
-        .no_redirects()
-        .connect_timeout(Duration::from_secs(5))
-        .read_timeout(Duration::from_secs(15));
+        .catalog_redirects()
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(60));
+    // Local fake servers exercise the same parser without needing a TLS fixture.
+    #[cfg(test)]
+    let builder = if parsed.scheme() == "http"
+        && parsed
+            .host_str()
+            .is_some_and(|host| host == "127.0.0.1" || host == "localhost")
+    {
+        builder.no_redirects().https_only(false)
+    } else {
+        builder
+    };
     let client = builder
         .build()
         .map_err(|_| "models.dev HTTP client init failed".to_owned())?;
@@ -438,7 +453,7 @@ pub(crate) async fn fetch_v2_catalog(
         .map_err(ToOwned::to_owned)
 }
 
-/// Silently refreshes the `models.dev` v2 cache in the background if older than 24h.
+/// Refreshes the `models.dev` v2 cache in the background if older than 24h.
 pub(crate) async fn refresh_if_stale(store: crate::config_store::ConfigStore) {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -454,8 +469,12 @@ pub(crate) async fn refresh_if_stale(store: crate::config_store::ConfigStore) {
         return;
     }
     let etag = accepted.as_ref().and_then(|s| s.etag.as_deref());
-    let Ok(fetched) = fetch_v2_catalog(MODELS_DEV_V2_URL, etag).await else {
-        return;
+    let fetched = match fetch_v2_catalog(MODELS_DEV_V2_URL, etag).await {
+        Ok(fetched) => fetched,
+        Err(error) => {
+            tracing::warn!(event = "models_dev_refresh_failed", reason = %error);
+            return;
+        }
     };
     let snapshot = match (fetched, accepted) {
         (Some(fresh), _) => fresh,
@@ -510,10 +529,7 @@ mod tests {
                 json!({"input":["text"]}),
                 Some(clew::ImageInputFormats::default()),
             ),
-            (
-                json!({"input":["image", 3]}),
-                Some(clew::ImageInputFormats::default()),
-            ),
+            (json!({"input":["image", 3]}), None),
             (json!({}), None),
         ] {
             assert_eq!(
@@ -835,7 +851,10 @@ mod tests {
         let snap = parse_v2_catalog(&body, Some("\"abc\"".into()), 12345).unwrap();
         assert_eq!(snap.providers.len(), 1);
         let neon = &snap.providers["google-vertex"]["gemini-4-neon"];
-        assert_eq!(neon.reasoning.effort, ["low", "medium", "high", "xhigh"]);
+        assert_eq!(
+            neon.reasoning.effort,
+            ["default", "low", "medium", "high", "xhigh"]
+        );
         assert_eq!(neon.reasoning.default_effort.as_deref(), Some("high"));
         assert!(!snap.providers["google-vertex"].contains_key("bad\u{0000}id"));
     }

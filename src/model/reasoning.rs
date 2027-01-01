@@ -38,7 +38,7 @@ mod tests {
         );
     }
     #[test]
-    fn policy_replaces_old_disabled_parameters_and_mimo_rejects_fake_levels() {
+    fn policy_replaces_old_disabled_parameters_and_preserves_declared_levels() {
         let mut body =
             json!({"thinking":{"type":"disabled"},"reasoning_effort":"none","model":"m"});
         let options = ReasoningOptions {
@@ -64,7 +64,7 @@ mod tests {
                 }
             }
             .validate()
-            .is_err()
+            .is_ok()
         );
     }
     #[tokio::test]
@@ -129,9 +129,6 @@ pub struct ReasoningDeclaration {
 }
 impl ReasoningDeclaration {
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.dialect == ReasoningDialect::Mimo && !self.supported_levels.is_empty() {
-            return Err("MiMo reasoning is a toggle, not effort levels");
-        }
         let mut seen = std::collections::HashSet::new();
         if self
             .supported_levels
@@ -178,12 +175,11 @@ impl ReasoningOptions {
         if self.dialect.is_some() {
             return Err("Responses does not use a Chat reasoning dialect");
         }
-        if self.policy.effort().is_some_and(|effort| {
-            !matches!(
-                effort,
-                "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
-            )
-        }) {
+        if self
+            .policy
+            .effort()
+            .is_some_and(|effort| !valid_effort_token(effort))
+        {
             return Err("unsupported Responses reasoning effort");
         }
         Ok(())
@@ -259,14 +255,16 @@ impl ReasoningOptions {
         Ok(())
     }
 }
-fn supports_effort(dialect: ReasoningDialect, effort: &str) -> bool {
-    match dialect {
-        ReasoningDialect::Deepseek | ReasoningDialect::Glm => {
-            matches!(effort, "low" | "high" | "max")
-        }
-        ReasoningDialect::Minimax => matches!(effort, "low" | "medium" | "high" | "xhigh" | "max"),
-        ReasoningDialect::Mimo => false,
-    }
+pub fn valid_effort_token(effort: &str) -> bool {
+    !effort.is_empty()
+        && effort.len() <= 32
+        && effort
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+fn supports_effort(_dialect: ReasoningDialect, effort: &str) -> bool {
+    valid_effort_token(effort)
 }
 
 fn received_error(message: &'static str) -> ModelError {

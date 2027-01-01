@@ -19,27 +19,47 @@ pub(super) const BASE: &str = "https://api.anthropic.com/v1/";
 const IMAGE_WIRE_LIMIT: usize = 16 * 1024 * 1024;
 const IMAGE_BLOCK_LIMIT: usize = 20;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AnthropicEffort {
     Low,
     Medium,
     High,
     XHigh,
     Max,
+    Other(String),
 }
 impl AnthropicEffort {
-    fn as_str(self) -> &'static str {
+    pub fn from_token(value: &str) -> Option<Self> {
+        if value.is_empty()
+            || value.len() > 32
+            || !value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
+            return None;
+        }
+        Some(match value {
+            "low" => Self::Low,
+            "medium" => Self::Medium,
+            "high" => Self::High,
+            "xhigh" => Self::XHigh,
+            "max" => Self::Max,
+            _ => Self::Other(value.to_owned()),
+        })
+    }
+    fn as_str(&self) -> &str {
         match self {
             Self::Low => "low",
             Self::Medium => "medium",
             Self::High => "high",
             Self::XHigh => "xhigh",
             Self::Max => "max",
+            Self::Other(value) => value,
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum AnthropicThinking {
     #[default]
     ServiceDefault,
@@ -208,6 +228,13 @@ impl AnthropicModelConfig {
         {
             return Err("Anthropic thinking budget must be at least 1024 and less than max_tokens");
         }
+        if let AnthropicThinking::Adaptive {
+            effort: Some(effort),
+        } = &thinking
+            && AnthropicEffort::from_token(effort.as_str()).is_none()
+        {
+            return Err("invalid Anthropic effort token");
+        }
         self.thinking = thinking;
         Ok(self)
     }
@@ -276,7 +303,7 @@ impl AnthropicModelConfig {
             }
             body["tools"] = Value::Array(tools);
         }
-        match self.thinking {
+        match &self.thinking {
             AnthropicThinking::ServiceDefault => {}
             AnthropicThinking::Disabled => {
                 body["thinking"] = json!({"type":"disabled"});
