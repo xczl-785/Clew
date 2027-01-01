@@ -1440,6 +1440,7 @@ impl AppConfig {
     }
 
     /// Revalidate an effective policy against the current service without changing disk config.
+    #[cfg(test)]
     pub(crate) fn resolve_model_with_reasoning(
         &self,
         profile: &str,

@@ -94,6 +94,7 @@ fn fresh_reference() -> String {
 
 #[cfg(target_os = "macos")]
 mod macos {
+    #[cfg(test)]
     use super::*;
     #[cfg(not(test))]
     use security_framework::os::macos::keychain::SecPreferencesDomain;
