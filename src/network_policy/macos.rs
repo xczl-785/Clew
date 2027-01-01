@@ -190,9 +190,17 @@ fn resolve_with_pac(target: &str, override_pac: Option<&str>) -> Result<Option<U
             context: *mut Context,
         ) -> CFRunLoopSourceRef;
     }
+    fn proxy_dictionary(value: &CFType) -> Option<CFDictionary<CFString, CFType>> {
+        // Core Foundation's runtime type ID covers only the dictionary, not
+        // its generic parameters. CFNetwork documents every proxy entry as a
+        // CFDictionary with CFString keys and CFType values. Check the runtime
+        // dictionary type, then retain it under that documented signature.
+        let dict = value.downcast::<CFDictionary>()?;
+        Some(unsafe { CFDictionary::wrap_under_get_rule(dict.as_concrete_TypeRef()) })
+    }
     fn parse_proxies(proxies: &CFArray<CFType>) -> Result<Option<Url>, RouteError> {
         for value in proxies.iter() {
-            let Some(dict) = value.downcast::<CFDictionary<CFString, CFType>>() else {
+            let Some(dict) = proxy_dictionary(&value) else {
                 continue;
             };
             let key = |raw| unsafe { CFString::wrap_under_get_rule(raw) };
@@ -282,7 +290,7 @@ fn resolve_with_pac(target: &str, override_pac: Option<&str>) -> Result<Option<U
             CFArray::<CFType>::wrap_under_create_rule(raw)
         };
         for value in proxies.iter() {
-            let Some(dict) = value.downcast::<CFDictionary<CFString, CFType>>() else {
+            let Some(dict) = proxy_dictionary(&value) else {
                 continue;
             };
             let Some(pac) = dict
