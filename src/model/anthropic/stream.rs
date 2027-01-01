@@ -38,11 +38,7 @@ async fn receive(
             if received > MAX_STREAM_BYTES {
                 return Err(invalid("Anthropic stream exceeds the response limit"));
             }
-            for event in decoder.push(&chunk)? {
-                if let Some(update) = turn.push(&event)? {
-                    publisher.publish(update);
-                }
-            }
+            turn.push_chunk(&mut decoder, &chunk, publisher)?;
             if turn.phase == Phase::Done {
                 return Ok(());
             }
@@ -273,6 +269,28 @@ enum StopReason {
 }
 
 impl Turn {
+    fn push_chunk(
+        &mut self,
+        decoder: &mut SseDecoder,
+        chunk: &[u8],
+        publisher: &mut ContentPublisher<'_>,
+    ) -> Result<(), ModelError> {
+        let mut events = Vec::new();
+        let decoded = decoder.push_into(chunk, &mut events);
+        // Consume only complete events already decoded before a bad byte, so
+        // reported usage is preserved. A detected decode error must still win
+        // over a successful message_stop earlier in the same transport chunk.
+        let applied = events.into_iter().try_for_each(|event| {
+            if let Some(update) = self.push(&event)? {
+                publisher.publish(update);
+            }
+            Ok(())
+        });
+        decoded
+            .and(applied)
+            .map_err(|error| error.with_usage(self.usage.finish()))
+    }
+
     fn push(&mut self, data: &str) -> Result<Option<ModelContentUpdate>, ModelError> {
         self.push_event(data)
             .map_err(|error| error.with_usage(self.usage.finish()))

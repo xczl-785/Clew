@@ -403,3 +403,60 @@ fn explicit_refusal_block_keeps_terminal_usage_and_never_accepts_local_tools() {
         assert!(turn.phase != Phase::Done, "no tool batch can be returned");
     }
 }
+
+#[test]
+fn complete_usage_prefix_survives_same_chunk_bad_utf8_but_never_authorizes_tools() {
+    for terminal in [false, true] {
+        let mut frames = vec![
+            start(),
+            begin(
+                0,
+                json!({"type":"tool_use","id":"local","name":"read","input":{}}),
+            ),
+            close(0),
+            stop("tool_use"),
+        ];
+        if terminal {
+            frames.push(complete());
+        }
+        let mut chunk = frames
+            .into_iter()
+            .map(|frame| format!("data: {frame}\n\n"))
+            .collect::<String>()
+            .into_bytes();
+        chunk.extend_from_slice(b"data: \xff\n\n");
+        let mut turn = Turn::default();
+        let mut decoder = SseDecoder::default();
+        let mut observer = crate::model::IgnoreModelContent;
+        let mut publisher = ContentPublisher::new(&mut observer);
+        let error = turn
+            .push_chunk(&mut decoder, &chunk, &mut publisher)
+            .unwrap_err();
+        assert_eq!(error.kind(), ModelErrorKind::InvalidResponse);
+        assert_eq!(
+            error.reason(),
+            Some(ModelErrorReason::ProviderResponseParse)
+        );
+        assert_eq!(
+            error.usage(),
+            Some(&TokenUsage::with_cached_and_write(11, Some(0), Some(7), 3))
+        );
+    }
+
+    // An incomplete frame's usage is not provider-reported yet. Keep only
+    // actual metered receipts from complete SSE events before the corrupt line.
+    let mut chunk = format!("data: {}\n\ndata: {}\n", start(), stop("end_turn")).into_bytes();
+    chunk.extend_from_slice(b"data: \xff\n\n");
+    let mut turn = Turn::default();
+    let mut decoder = SseDecoder::default();
+    let mut observer = crate::model::IgnoreModelContent;
+    let mut publisher = ContentPublisher::new(&mut observer);
+    let error = turn
+        .push_chunk(&mut decoder, &chunk, &mut publisher)
+        .unwrap_err();
+    assert_eq!(error.kind(), ModelErrorKind::InvalidResponse);
+    assert_eq!(
+        error.usage(),
+        Some(&TokenUsage::with_cached_and_write(11, Some(0), Some(7), 1))
+    );
+}
