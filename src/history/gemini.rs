@@ -11,7 +11,6 @@ pub struct GeminiReplyState {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct StoredReply {
     scope: String,
     parts: Vec<Value>,

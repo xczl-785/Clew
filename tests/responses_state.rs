@@ -76,10 +76,10 @@ fn unknown_native_phase_does_not_hide_final_text_or_pollute_replay() {
     let replay = replay_responses_history(&scope(), &history).unwrap();
     assert_eq!(replay[1]["content"][0]["text"], "answer");
     assert!(replay[1].get("phase").is_none());
-    for invalid in [json!(""), json!(7)] {
-        saved["responses"]["output"][1]["phase"] = invalid;
-        assert!(serde_json::from_value::<AssistantState>(saved.clone()).is_err());
-    }
+    saved["responses"]["output"][1]["phase"] = json!("");
+    assert!(serde_json::from_value::<AssistantState>(saved.clone()).is_ok());
+    saved["responses"]["output"][1]["phase"] = json!(7);
+    assert!(serde_json::from_value::<AssistantState>(saved.clone()).is_err());
 }
 
 fn native_reply() -> serde_json::Value {
@@ -471,10 +471,30 @@ async fn recovery_rejects_snapshot_call_mismatch_but_ignores_unknown_native_fiel
     }
 }
 
-struct NeverCompact;
-impl Compactor for NeverCompact {
-    async fn compact(&mut self, _request: &ModelRequest) -> Result<String, CompactionError> {
-        panic!("opaque state must be rejected before compactor invocation")
+struct PortableSummary;
+impl Model for PortableSummary {
+    async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+        assert!(request.tools().is_empty());
+        assert!(request.history().iter().all(|entry| {
+            entry
+                .assistant_state()
+                .is_none_or(|state| state.responses.is_none())
+        }));
+        assert_eq!(
+            request
+                .history()
+                .iter()
+                .filter(|entry| matches!(entry, HistoryEntry::FunctionCallOutput(_)))
+                .count(),
+            2
+        );
+        Ok(ModelResponse::final_text("local summary"))
+    }
+}
+struct PortableReset(ResetModel);
+impl Model for PortableReset {
+    async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+        self.0.sample(request).await
     }
 }
 
@@ -578,35 +598,38 @@ async fn local_summary_explicitly_starts_new_context_and_continues_the_same_turn
     assert_eq!(log.matches("turn_started").count(), 1);
 }
 #[tokio::test]
-async fn automatic_threshold_preserves_native_state_and_writes_no_checkpoint() {
+async fn automatic_threshold_downgrades_native_history_to_portable_summary() {
     let (case, repository, store) = Case::new();
     let mut agent = Agent::with_tool_executor(
-        OfflineModel {
-            response: Some(accept_responses_reply(scope(), native_reply()).unwrap()),
-        },
+        PortableReset(ResetModel {
+            reply: Some(accept_responses_reply(scope(), native_reply()).unwrap()),
+        }),
         ToolRegistry::new(repository),
         limits(),
         identity(),
     )
     .with_thread_store(store)
     .unwrap()
-    .with_auto_compactor(NeverCompact, 1)
+    .with_auto_compactor(ModelCompactor::new(PortableSummary), 1)
     .unwrap();
-    assert!(matches!(
-        agent.run_turn("read both").await,
-        Err(TurnError::CompactionFailed { .. })
-    ));
+    assert_eq!(
+        agent.run_turn("read both").await.unwrap().content(),
+        "continued"
+    );
     drop(agent);
     let recovered = JsonlThreadStore::open(case.0.join("thread.jsonl")).unwrap();
-    let replay =
-        replay_responses_history(&scope(), recovered.restored_history().entries()).unwrap();
-    assert_native_cycle_prefix(&replay);
-    assert_eq!(replay.len(), 9);
     assert!(
-        !std::fs::read_to_string(case.0.join("thread.jsonl"))
-            .unwrap()
-            .contains("compaction_checkpoint")
+        matches!(&recovered.restored_history().entries()[0], HistoryEntry::CompactionSummary(text) if text == "local summary")
     );
+    let log = std::fs::read_to_string(case.0.join("thread.jsonl")).unwrap();
+    assert!(log.contains("opaque-secret"));
+    assert_eq!(log.matches("function_call_output").count(), 2);
+    let checkpoint = log
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|record| record["event"] == "input_compaction_checkpoint")
+        .unwrap();
+    assert_eq!(checkpoint["model_context"], "new_context");
 }
 
 struct RejectedNativeModel(serde_json::Value);

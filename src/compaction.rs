@@ -20,6 +20,12 @@ pub struct CompactionSample {
 }
 
 pub trait Compactor {
+    /// Capacity of the selected summary route; custom compactors may own their budget.
+    fn set_input_budget(&mut self, _input_capacity: Option<u64>, _max_bytes: usize) {}
+    /// A completed overflow attempt may precede cancellation of its smaller retry.
+    fn take_pending_usage(&mut self) -> Option<TokenUsage> {
+        None
+    }
     fn establishes_new_model_context(&self) -> bool {
         false
     }
@@ -57,6 +63,9 @@ impl Compactor for NoCompactor {
 pub struct ModelCompactor<M> {
     model: M,
     usage_model_identity: Option<crate::usage::UsageModelIdentity>,
+    input_capacity: Option<u64>,
+    max_bytes: usize,
+    pending_usage: Option<TokenUsage>,
 }
 
 impl<M> ModelCompactor<M> {
@@ -64,6 +73,9 @@ impl<M> ModelCompactor<M> {
         Self {
             model,
             usage_model_identity: None,
+            input_capacity: None,
+            max_bytes: usize::MAX,
+            pending_usage: None,
         }
     }
 
@@ -79,21 +91,30 @@ impl<M> ModelCompactor<M> {
 
 impl<M: Model + Send> ModelCompactor<M> {
     fn summary_request(&self, request: &ModelRequest) -> Result<ModelRequest, CompactionError> {
-        if request.history().iter().any(|entry| {
-            entry
-                .assistant_state()
-                .is_some_and(|state| state.responses.is_some())
-        }) && !self.establishes_new_model_context()
-        {
-            return Err(CompactionError::Failed(
-                "ordered Responses state requires explicit new-context compaction".to_owned(),
-            ));
-        }
-        // Validate source facts and causality. The selected model, not the first
-        // historical source scope, owns the actual summary request projection.
-        crate::model::history_projection::validate_source(request.history())
-            .map_err(CompactionError::Model)?;
+        // Native opaque state is useful only on a compatible summary route.
+        // Portable public text and the actual call/output facts remain intact.
         let mut history = request.history().to_vec();
+        if !self.model.supports_new_context_compaction() {
+            for entry in &mut history {
+                match entry {
+                    HistoryEntry::AssistantMessageWithState { state, .. }
+                        if state.responses.is_some() =>
+                    {
+                        *state = state.public_transcript(false);
+                    }
+                    HistoryEntry::FunctionCallBatch(batch)
+                        if batch.assistant_state().responses.is_some() =>
+                    {
+                        *batch = batch
+                            .clone()
+                            .with_state(batch.assistant_state().public_transcript(true));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        crate::model::history_projection::validate_source(&history)
+            .map_err(CompactionError::Model)?;
         history.push(HistoryEntry::UserMessage(
             CODEX_COMPACTION_PROMPT.trim().to_owned(),
         ));
@@ -113,50 +134,91 @@ impl<M: Model + Send> ModelCompactor<M> {
         input_capacity: u64,
         max_bytes: usize,
     ) -> Result<(Result<String, CompactionError>, Option<TokenUsage>), CompactionError> {
-        let request = self.summary_request(source)?;
-        if request.encoded_size_bytes() > max_bytes
-            || self
-                .model
-                .estimate_request_tokens(&request)
-                .is_none_or(|count| count > input_capacity)
-        {
-            return Err(CompactionError::Failed(
-                "the previous model cannot fit the summary request within its proven budget"
-                    .to_owned(),
-            ));
+        self.input_capacity = Some(input_capacity);
+        self.max_bytes = max_bytes;
+        let request = self.fit_summary_request(self.summary_request(source)?)?;
+        match self.sample_summary(request).await {
+            Ok(result) => Ok((result.summary, result.usage)),
+            Err(CompactionError::Model(error)) if error.usage().is_some() => {
+                let usage = error.usage().copied();
+                Ok((Err(CompactionError::Model(error)), usage))
+            }
+            Err(error) => Err(error),
         }
-        let result = self.sample_summary(request).await?;
-        Ok((result.summary, result.usage))
+    }
+
+    fn fit_summary_request(
+        &self,
+        mut request: ModelRequest,
+    ) -> Result<ModelRequest, CompactionError> {
+        while request.encoded_size_bytes() > self.max_bytes
+            || self.input_capacity.is_some_and(|capacity| {
+                self.model
+                    .estimate_request_tokens(&request)
+                    .is_none_or(|count| count > capacity)
+            })
+        {
+            request = shrink_summary_source(&request).ok_or_else(|| CompactionError::Failed(
+                "the summary request cannot fit after reducing historical output and oldest turns".into()
+            ))?;
+        }
+        Ok(request)
     }
 
     async fn sample_summary(
         &mut self,
-        request: ModelRequest,
+        mut request: ModelRequest,
     ) -> Result<CompactionSample, CompactionError> {
-        let (response, usage) = match self.model.sample_with_usage(request).await {
-            Ok(sample) => sample.into_parts(),
-            Err(error) if !error.is_retryable() && error.usage().is_some() => {
-                // A provider-reported terminal receipt is spending even when
-                // no replacement summary can be accepted. Preserve the outer
-                // error path for retryable failures so retry policy is unchanged.
-                let usage = error.usage().copied();
-                return Ok(CompactionSample {
-                    summary: Err(CompactionError::Model(error)),
-                    usage,
-                    model: self.usage_model_identity.clone(),
-                });
+        // One explicit overflow reduction, separate from transient transport retries.
+        for reduction in 0..=1 {
+            match self.model.sample_with_usage(request.clone()).await {
+                Ok(sample) => {
+                    let (response, usage) = sample.into_parts();
+                    return Ok(CompactionSample {
+                        summary: summary_text(response),
+                        usage: add_usage(self.pending_usage.take(), usage),
+                        model: self.usage_model_identity.clone(),
+                    });
+                }
+                Err(error) if reduction == 0 && error.can_compact_input() => {
+                    self.pending_usage =
+                        add_usage(self.pending_usage.take(), error.usage().copied());
+                    if let Some(smaller) = shrink_summary_source(&request) {
+                        request = smaller;
+                        continue;
+                    }
+                    return Ok(CompactionSample {
+                        summary: Err(CompactionError::Model(error)),
+                        usage: self.pending_usage.take(),
+                        model: self.usage_model_identity.clone(),
+                    });
+                }
+                Err(error) => {
+                    let usage = add_usage(self.pending_usage.take(), error.usage().copied());
+                    let error = error.with_usage(usage);
+                    if error.is_retryable() || usage.is_none() {
+                        return Err(CompactionError::Model(error));
+                    }
+                    return Ok(CompactionSample {
+                        summary: Err(CompactionError::Model(error)),
+                        usage,
+                        model: self.usage_model_identity.clone(),
+                    });
+                }
             }
-            Err(error) => return Err(CompactionError::Model(error)),
-        };
-        Ok(CompactionSample {
-            summary: summary_text(response),
-            usage,
-            model: self.usage_model_identity.clone(),
-        })
+        }
+        unreachable!("one bounded overflow reduction")
     }
 }
 
 impl<M: Model + Send> Compactor for ModelCompactor<M> {
+    fn take_pending_usage(&mut self) -> Option<TokenUsage> {
+        self.pending_usage.take()
+    }
+    fn set_input_budget(&mut self, input_capacity: Option<u64>, max_bytes: usize) {
+        self.input_capacity = input_capacity;
+        self.max_bytes = max_bytes;
+    }
     fn establishes_new_model_context(&self) -> bool {
         self.model.supports_new_context_compaction()
     }
@@ -168,9 +230,87 @@ impl<M: Model + Send> Compactor for ModelCompactor<M> {
         &mut self,
         request: &ModelRequest,
     ) -> Result<CompactionSample, CompactionError> {
-        let request = self.summary_request(request)?;
+        let request = self.fit_summary_request(self.summary_request(request)?)?;
         self.sample_summary(request).await
     }
+}
+
+fn add_usage(a: Option<TokenUsage>, b: Option<TokenUsage>) -> Option<TokenUsage> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(TokenUsage::with_cached_and_write(
+            a.input_tokens().saturating_add(b.input_tokens()),
+            a.cached_input_tokens()
+                .zip(b.cached_input_tokens())
+                .map(|(a, b)| a.saturating_add(b)),
+            a.cache_write_input_tokens()
+                .zip(b.cache_write_input_tokens())
+                .map(|(a, b)| a.saturating_add(b)),
+            a.output_tokens().saturating_add(b.output_tokens()),
+        )),
+        (a, b) => a.or(b),
+    }
+}
+
+/// Reduce only the summary request. Durable facts and the later exact input pins
+/// are not edited. Every call group is removed as a whole.
+fn shrink_summary_source(request: &ModelRequest) -> Option<ModelRequest> {
+    let mut history = request.history().to_vec();
+    let mut removed = 0;
+    let longest = history
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| {
+            if let HistoryEntry::FunctionCallOutput(output) = entry {
+                (output.content().len() > 1024).then_some((index, output.content().len()))
+            } else {
+                None
+            }
+        })
+        .max_by_key(|(_, size)| *size);
+    if let Some((index, size)) = longest {
+        let HistoryEntry::FunctionCallOutput(output) = &history[index] else {
+            return None;
+        };
+        let shortened = output.portable(output.call_id(), output.excerpt_at_most(size / 2))?;
+        if shortened.content().len() >= size {
+            return None;
+        }
+        history[index] = HistoryEntry::FunctionCallOutput(shortened);
+    } else {
+        // The final item is the compaction prompt; keep at least one source item.
+        if history.len() <= 2 {
+            return None;
+        }
+        removed = 1;
+        if matches!(history.first(), Some(HistoryEntry::FunctionCallBatch(_))) {
+            while matches!(
+                history.get(removed),
+                Some(HistoryEntry::FunctionCallOutput(_))
+            ) {
+                removed += 1;
+            }
+        }
+        if history.len().saturating_sub(removed) < 2 {
+            return None;
+        }
+        history.drain(..removed);
+    }
+    Some(
+        ModelRequest::new(request.instructions().to_owned(), history, Vec::new())
+            .with_project_rule_messages(
+                request
+                    .project_rule_messages()
+                    .iter()
+                    .filter_map(|(index, message)| {
+                        index
+                            .checked_sub(removed)
+                            .map(|index| (index, message.clone()))
+                    })
+                    .collect(),
+            )
+            .with_cache_root_thread_id(request.cache_root_thread_id().map(str::to_owned))
+            .with_conversation_thread_id(request.conversation_thread_id().map(str::to_owned)),
+    )
 }
 
 fn summary_text(response: ModelResponse) -> Result<String, CompactionError> {
@@ -300,5 +440,192 @@ mod tests {
         assert_eq!(sent.conversation_thread_id(), Some("child"));
         assert_eq!(sent.history().len(), 3);
         assert!(sent.tools().is_empty());
+    }
+
+    #[tokio::test]
+    async fn cross_protocol_summary_strips_opaque_state_but_keeps_public_text() {
+        let state = crate::ResponsesReplyState::new(crate::ResponsesReplayScope {
+            connection:"old".into(), endpoint:"https://fixture.invalid".into(), model:"old".into(),
+        }, "r".into(), vec![
+            serde_json::json!({"type":"reasoning","id":"r1","summary":[],"encrypted_content":"OPAQUE_SECRET"}),
+            serde_json::json!({"type":"message","id":"m","role":"assistant","content":[{"type":"output_text","text":"previous public answer"}]}),
+        ]).unwrap();
+        let request = ModelRequest::new(
+            String::new(),
+            vec![HistoryEntry::AssistantMessageWithState {
+                content: "previous public answer".into(),
+                state: crate::AssistantState {
+                    responses: Some(state),
+                    ..Default::default()
+                },
+            }],
+            vec![],
+        );
+        let original = request.history().to_vec();
+        let mut compactor = ModelCompactor::new(CaptureModel(None));
+        compactor.compact(&request).await.unwrap();
+        let sent = compactor.into_model().0.unwrap();
+        assert!(sent.history().iter().all(|entry| {
+            entry
+                .assistant_state()
+                .is_none_or(|state| state.responses.is_none())
+        }));
+        assert!(
+            matches!(&sent.history()[0], HistoryEntry::AssistantMessageWithState{content,..} if content == "previous public answer")
+        );
+        assert_eq!(request.history(), original);
+    }
+
+    fn output_source() -> ModelRequest {
+        use crate::{CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, ProviderCallId};
+        ModelRequest::new(
+            String::new(),
+            vec![
+                HistoryEntry::UserMessage("old question".repeat(40)),
+                HistoryEntry::FunctionCallBatch(FunctionCallBatch::new(vec![FunctionCall::new(
+                    CallId::new(1),
+                    ProviderCallId::new("c"),
+                    "read_file",
+                    "{}",
+                )])),
+                HistoryEntry::FunctionCallOutput(FunctionCallOutput::success(
+                    CallId::new(1),
+                    "界".repeat(20_000),
+                )),
+                HistoryEntry::UserMessage("latest task".into()),
+            ],
+            vec![],
+        )
+    }
+
+    struct SizedModel {
+        requests: Vec<ModelRequest>,
+        overflow_once: bool,
+    }
+    impl Model for SizedModel {
+        async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
+            unreachable!()
+        }
+        fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {
+            Some(request.encoded_size_bytes() as u64)
+        }
+        async fn sample_with_usage(
+            &mut self,
+            request: ModelRequest,
+        ) -> Result<crate::ModelSample, ModelError> {
+            self.requests.push(request);
+            if self.overflow_once && self.requests.len() == 1 {
+                return Err(ModelError::input_overflow().with_usage(Some(TokenUsage::new(10, 2))));
+            }
+            Ok(crate::ModelSample::new(
+                ModelResponse::final_text("summary"),
+                Some(TokenUsage::new(20, 3)),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn oversized_summary_source_is_reduced_before_sampling_without_breaking_pairs() {
+        let source = output_source();
+        let original = source.history().to_vec();
+        let mut compactor = ModelCompactor::new(SizedModel {
+            requests: vec![],
+            overflow_once: false,
+        });
+        compactor.set_input_budget(Some(4000), 4000);
+        assert_eq!(compactor.compact(&source).await.unwrap(), "summary");
+        let model = compactor.into_model();
+        assert_eq!(model.requests.len(), 1);
+        let sent = &model.requests[0];
+        assert!(sent.encoded_size_bytes() <= 4000);
+        crate::model::history_projection::validate_source(sent.history()).unwrap();
+        assert!(sent.history().iter().any(|entry| matches!(entry, HistoryEntry::FunctionCallOutput(output) if output.is_historical_excerpt())));
+        assert_eq!(source.history(), original);
+    }
+
+    #[tokio::test]
+    async fn explicit_summary_overflow_reduces_source_once_and_keeps_both_usage_receipts() {
+        let mut compactor = ModelCompactor::new(SizedModel {
+            requests: vec![],
+            overflow_once: true,
+        });
+        let sample = compactor
+            .compact_with_usage(&output_source())
+            .await
+            .unwrap();
+        assert_eq!(sample.summary.unwrap(), "summary");
+        assert_eq!(sample.usage, Some(TokenUsage::new(30, 5)));
+        let requests = compactor.into_model().requests;
+        assert_eq!(requests.len(), 2);
+        assert!(requests[1].encoded_size_bytes() < requests[0].encoded_size_bytes());
+    }
+
+    #[test]
+    fn source_trimming_drops_complete_call_groups_and_rebases_rule_indices() {
+        let request = ModelRequest::new(
+            String::new(),
+            vec![
+                HistoryEntry::FunctionCallBatch(crate::FunctionCallBatch::new(vec![
+                    crate::FunctionCall::new(
+                        crate::CallId::new(1),
+                        crate::ProviderCallId::new("c"),
+                        "read_file",
+                        "{}",
+                    ),
+                ])),
+                HistoryEntry::FunctionCallOutput(crate::FunctionCallOutput::success(
+                    crate::CallId::new(1),
+                    "small",
+                )),
+                HistoryEntry::UserMessage("latest".into()),
+                HistoryEntry::UserMessage(CODEX_COMPACTION_PROMPT.into()),
+            ],
+            vec![],
+        )
+        .with_project_rule_messages(std::collections::BTreeMap::from([(
+            2,
+            crate::model::ProjectRuleMessage::new("rule"),
+        )]));
+        let reduced = shrink_summary_source(&request).unwrap();
+        assert_eq!(reduced.history().len(), 2);
+        assert_eq!(reduced.project_rule_messages()[&0].text(), "rule");
+        assert!(
+            reduced
+                .history()
+                .iter()
+                .all(|entry| !matches!(entry, HistoryEntry::FunctionCallOutput(_)))
+        );
+    }
+    #[tokio::test(start_paused = true)]
+    async fn cancelled_overflow_retry_keeps_the_observed_usage_receipt() {
+        struct OverflowThenPending(bool);
+        impl Model for OverflowThenPending {
+            async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
+                unreachable!()
+            }
+            async fn sample_with_usage(
+                &mut self,
+                _: ModelRequest,
+            ) -> Result<crate::ModelSample, ModelError> {
+                if !self.0 {
+                    self.0 = true;
+                    return Err(
+                        ModelError::input_overflow().with_usage(Some(TokenUsage::new(19, 4)))
+                    );
+                }
+                std::future::pending().await
+            }
+        }
+        let mut compactor = ModelCompactor::new(OverflowThenPending(false));
+        assert!(
+            tokio::time::timeout(
+                std::time::Duration::from_secs(1),
+                compactor.compact_with_usage(&output_source())
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(compactor.take_pending_usage(), Some(TokenUsage::new(19, 4)));
+        assert_eq!(compactor.take_pending_usage(), None);
     }
 }

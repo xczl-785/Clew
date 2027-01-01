@@ -88,9 +88,9 @@ fn project_with_rules(
             .and_then(|state| state.responses.as_ref())
         {
             for item in saved.output() {
-                *item_counts
-                    .entry(item["id"].as_str().unwrap().to_owned())
-                    .or_default() += 1;
+                if let Some(id) = item["id"].as_str() {
+                    *item_counts.entry(id.to_owned()).or_default() += 1;
+                }
             }
         }
     }
@@ -101,9 +101,7 @@ fn project_with_rules(
     let mut summary_seen = false;
     for (index, entry) in history.iter().enumerate() {
         if !pending.is_empty() && !matches!(entry, HistoryEntry::FunctionCallOutput(_)) {
-            return Err(invalid(
-                "Call batch crossed a History boundary before all Outputs",
-            ));
+            finish_interrupted_calls(&mut pending, &mut projected);
         }
         let saved = if let Some(state) = entry.assistant_state() {
             match entry {
@@ -121,17 +119,24 @@ fn project_with_rules(
                 }
                 _ => Err("native state on unsupported History entry"),
             }
-            .map_err(invalid)?;
-            state.responses.as_ref()
+            .inspect_err(|_| {
+                tracing::debug!("historical native state unavailable; using portable facts")
+            })
+            .ok()
+            .and(state.responses.as_ref())
         } else {
             None
         };
         let native = saved.is_some_and(|saved| {
             native_scope == Some(saved.scope())
                 && saved.output().iter().all(|item| {
-                    item_counts.get(item["id"].as_str().unwrap()) == Some(&1)
+                    item["id"]
+                        .as_str()
+                        .is_some_and(|id| item_counts.get(id) == Some(&1))
                         && (item["type"] != "function_call"
-                            || wire_counts.get(item["call_id"].as_str().unwrap()) == Some(&1))
+                            || item["call_id"]
+                                .as_str()
+                                .is_some_and(|id| wire_counts.get(id) == Some(&1)))
                 })
         });
         let mut ids = HashMap::new();
@@ -146,8 +151,8 @@ fn project_with_rules(
                 if !seen.insert(call.id()) {
                     return Err(invalid("duplicate History Call identity"));
                 }
-                let _: Value = serde_json::from_str(call.arguments())
-                    .map_err(|_| invalid("stored tool arguments are not JSON"))?;
+                // This is read-only replay, not executable tool admission. Invalid
+                // historical arguments use an empty object in object-only protocols.
                 // Ordinary Chat may have accepted non-object JSON and recorded a
                 // real argument-validation failure. Preserve that call/result pair.
                 if call.tool_name().trim().is_empty()
@@ -170,20 +175,23 @@ fn project_with_rules(
                 pending.insert(call.id(), (id, call.tool_name().to_owned()));
             }
         }
-        if native {
-            projected.push(Entry::Native(saved.unwrap().output().to_vec()));
+        if let Some(saved) = saved.filter(|_| native) {
+            projected.push(Entry::Native(saved.output().to_vec()));
             continue;
         }
         if let Some(saved) = saved {
             let mut parts = Vec::new();
             for item in saved.output() {
-                match item["type"].as_str().unwrap() {
+                match item["type"].as_str().unwrap_or_default() {
                     "message" => {
-                        let content = item["content"].as_array().unwrap();
+                        let content = item["content"]
+                            .as_array()
+                            .map(Vec::as_slice)
+                            .unwrap_or_default();
                         if let Some(phase) = item["phase"].as_str() {
                             let text = content
                                 .iter()
-                                .map(|part| part["text"].as_str().unwrap())
+                                .map(|part| part["text"].as_str().unwrap_or_default())
                                 .collect();
                             parts.push(Part::PhasedText {
                                 phase: phase.to_owned(),
@@ -191,7 +199,9 @@ fn project_with_rules(
                             });
                         } else {
                             for text in content {
-                                parts.push(Part::Text(text["text"].as_str().unwrap().to_owned()));
+                                parts.push(Part::Text(
+                                    text["text"].as_str().unwrap_or_default().to_owned(),
+                                ));
                             }
                         }
                     }
@@ -199,17 +209,23 @@ fn project_with_rules(
                         for field in ["summary", "content"] {
                             for text in item[field].as_array().into_iter().flatten() {
                                 parts.push(Part::Reasoning(
-                                    text["text"].as_str().unwrap().to_owned(),
+                                    text["text"].as_str().unwrap_or_default().to_owned(),
                                 ));
                             }
                         }
                     }
-                    "function_call" => parts.push(Part::Call {
-                        id: ids[item["call_id"].as_str().unwrap()].clone(),
-                        name: item["name"].as_str().unwrap().to_owned(),
-                        arguments: item["arguments"].as_str().unwrap().to_owned(),
-                    }),
-                    _ => return Err(invalid("unsupported native item")),
+                    "function_call" => {
+                        if let Some(id) = item["call_id"].as_str().and_then(|id| ids.get(id)) {
+                            parts.push(Part::Call {
+                                id: id.clone(),
+                                name: item["name"].as_str().unwrap_or_default().to_owned(),
+                                arguments: portable_arguments(
+                                    item["arguments"].as_str().unwrap_or_default(),
+                                ),
+                            });
+                        }
+                    }
+                    _ => tracing::debug!("ignored unsupported native history item"),
                 }
             }
             projected.push(Entry::Assistant(parts));
@@ -370,7 +386,7 @@ fn project_with_rules(
                     parts.push(Part::Call {
                         id: ids[call.provider_call_id().as_str()].clone(),
                         name: call.tool_name().to_owned(),
-                        arguments: call.arguments().to_owned(),
+                        arguments: portable_arguments(call.arguments()),
                     });
                 }
                 projected.push(Entry::Assistant(parts));
@@ -393,14 +409,39 @@ fn project_with_rules(
             }
         }
     }
-    if !pending.is_empty() {
-        return Err(invalid("History has unfinished Calls"));
-    }
+    finish_interrupted_calls(&mut pending, &mut projected);
     if let Some(text) = request.and_then(ModelRequest::memory_context) {
         let index = usize::from(matches!(projected.first(), Some(Entry::Summary(_))));
         projected.insert(index, Entry::User(text.to_owned()));
     }
     Ok(projected)
+}
+
+// Synthesize only a failed/unknown result in the request view. Never write it
+// as successful execution evidence or mutate the durable transcript.
+fn finish_interrupted_calls(
+    pending: &mut HashMap<CallId, (String, String)>,
+    projected: &mut Vec<Entry>,
+) {
+    let mut calls: Vec<_> = pending.drain().collect();
+    calls.sort_by_key(|(id, _)| id.value());
+    for (_, (id, name)) in calls {
+        projected.push(Entry::Output {
+            id,
+            name,
+            content: "[Host tool result: status=error, execution=unknown; execution interrupted; check target or receipt before retrying]".into(),
+            successful_call_id: None,
+        });
+    }
+}
+
+fn portable_arguments(arguments: &str) -> String {
+    if serde_json::from_str::<Value>(arguments).is_ok() {
+        arguments.to_owned()
+    } else {
+        tracing::debug!("invalid historical tool arguments projected as empty object");
+        "{}".to_owned()
+    }
 }
 
 /// Only host metadata is evidence. Keep the durable body untouched and
@@ -478,13 +519,14 @@ pub(super) fn check_wire_size(
         .encoded_size_bytes()
         .saturating_mul(8)
         .saturating_add(64 * 1024);
-    if request.has_user_images() && body.to_string().len() > 16 * 1024 * 1024 {
+    let encoded_bytes = body.to_string().len();
+    if request.has_user_images() && encoded_bytes > 16 * 1024 * 1024 {
         return Err(ModelError::new(
             crate::ModelErrorKind::RequestRejected,
             "image request exceeds the 16 MiB wire limit",
         ));
     }
-    if body.to_string().len() > limit {
+    if encoded_bytes > limit {
         return Err(invalid(
             "target request exceeds bounded projection expansion",
         ));

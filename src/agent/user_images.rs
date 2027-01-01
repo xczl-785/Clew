@@ -33,13 +33,11 @@ impl UserTurnImages {
         }
     }
 
-    pub(super) fn input_id(&self, index: usize) -> &str {
-        &self
-            .inputs
+    pub(super) fn input_id(&self, index: usize) -> Option<&str> {
+        self.inputs
             .iter()
             .find(|input| input.history_index == index)
-            .expect("live image occurrence")
-            .input_id
+            .map(|input| input.input_id.as_str())
     }
 
     pub(super) fn attach(&self, request: ModelRequest) -> ModelRequest {
@@ -63,7 +61,7 @@ impl UserTurnImages {
                 let HistoryEntry::UserMessageWithImages {
                     content,
                     attachments,
-                } = &request.history()[index]
+                } = request.history().get(index)?
                 else {
                     return None;
                 };
@@ -79,13 +77,14 @@ impl UserTurnImages {
     }
 
     pub(super) fn rebase(&mut self, moved: &[(usize, usize)]) {
-        for input in &mut self.inputs {
-            input.history_index = moved
-                .iter()
-                .find(|(old, _)| *old == input.history_index)
-                .expect("all live image occurrences retained")
-                .1;
-        }
+        self.inputs.retain_mut(|input| {
+            let Some((_, new)) = moved.iter().find(|(old, _)| *old == input.history_index) else {
+                tracing::debug!("image pixels dropped after history occurrence changed");
+                return false;
+            };
+            input.history_index = *new;
+            true
+        });
     }
 }
 
@@ -100,21 +99,22 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         estimate: Option<u64>,
         images: &UserTurnImages,
     ) -> Result<PreparedModelRequest, TurnError> {
+        self.user_image_request_with_estimate(plain, estimate, images)
+            .map(|(request, _)| request)
+    }
+
+    pub(super) fn user_image_request_with_estimate(
+        &self,
+        plain: PreparedModelRequest,
+        estimate: Option<u64>,
+        images: &UserTurnImages,
+    ) -> Result<(PreparedModelRequest, Option<u64>), TurnError> {
         if images.inputs.is_empty() {
-            return Ok(plain);
+            return Ok((plain, estimate));
         }
         let request = images.attach(plain.request);
-        if images
-            .inputs
-            .iter()
-            .any(|input| request.user_images_at(input.history_index).is_none())
-        {
-            return Err(ModelError::new(
-                ModelErrorKind::RequestRejected,
-                "current image input no longer matches its history occurrence",
-            )
-            .into());
-        }
+        // A stale pixel companion is optional during historical projection. The
+        // durable attachment metadata still renders an unavailable-image marker.
         let media_estimate = self.model.estimate_request_tokens(&request);
         let estimated_tokens = match (media_estimate, estimate, plain.estimated_tokens) {
             (Some(with_images), Some(text), Some(hybrid)) => {
@@ -122,11 +122,38 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
             }
             (value, _, _) => value,
         };
-        Ok(PreparedModelRequest {
-            encoded_bytes: request.encoded_size_bytes(),
-            request,
-            world_state: plain.world_state,
-            estimated_tokens,
-        })
+        Ok((
+            PreparedModelRequest {
+                encoded_bytes: request.encoded_size_bytes(),
+                request,
+                world_state: plain.world_state,
+                estimated_tokens,
+            },
+            media_estimate,
+        ))
+    }
+}
+
+#[cfg(test)]
+mod compatibility_tests {
+    use super::*;
+    #[test]
+    fn stale_image_occurrences_are_dropped_without_panicking() {
+        let mut images = UserTurnImages {
+            inputs: vec![LiveImageInput {
+                history_index: 999,
+                input_id: "old".into(),
+                images: vec![],
+            }],
+        };
+        assert_eq!(images.input_id(2), None);
+        let request = ModelRequest::new(
+            String::new(),
+            vec![HistoryEntry::UserMessage("text".into())],
+            vec![],
+        );
+        assert!(images.preserved(&request).is_empty());
+        images.rebase(&[]);
+        assert!(images.inputs.is_empty());
     }
 }

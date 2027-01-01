@@ -20,6 +20,7 @@ struct ReplacementInput<'a> {
     before_tokens: Option<u64>,
     efficacy_before_tokens: Option<u64>,
     establishes_new_context: bool,
+    accept_within_capacity: bool,
     pending_collaboration: Vec<crate::collaboration_input::CollaborationMessage>,
     initial_input_range: Option<std::ops::Range<usize>>,
     staged_skill_contexts: &'a [crate::skills::SkillContext],
@@ -64,9 +65,9 @@ where
                 .assistant_state()
                 .is_some_and(|state| state.responses.is_some())
         });
-        let establishes_new_context = has_native_history
-            && self.model.supports_new_context_compaction()
-            && self.compactor.establishes_new_model_context();
+        // A portable text summary explicitly starts a new context too, even
+        // when the destination cannot replay Responses-owned opaque state.
+        let establishes_new_context = has_native_history;
         // A fresh context has no usage anchor. Compare like-for-like wire capacity
         // proxies, not the old hybrid usage against the fresh conservative estimate.
         let efficacy_before_tokens = if establishes_new_context || self.token_anchor.is_some() {
@@ -81,11 +82,6 @@ where
         } else {
             request_tokens
         };
-        if has_native_history && !establishes_new_context {
-            return Err(TurnError::CompactionFailed {
-                error: CompactionError::Failed("ordered Responses state requires chain-preserving compaction; no checkpoint written".to_owned()),
-            });
-        }
         self.record_trace(
             turn_id,
             None,
@@ -99,10 +95,9 @@ where
         // message with identical text is not the same admitted input.
         let preserved_images = user_images.preserved(request);
         let (users, source) = match &self.thread_store {
-            Some(store) => store.compaction_inputs_and_source().map_err(|error| {
-                self.persistence_failed = true;
-                TurnError::ThreadStore(error)
-            })?,
+            Some(store) => store
+                .compaction_inputs_and_source()
+                .map_err(TurnError::ThreadStore)?,
             None => (
                 CompactionUserInputs {
                     references: Vec::new(),
@@ -148,13 +143,9 @@ where
                     && !preserved_images
                         .iter()
                         .any(|(preserved, _)| preserved == index)
-                    && tool_window.as_ref().is_none_or(|(_, indices)| {
-                        indices.binary_search(index).is_err()
-                            && source
-                                .as_ref()
-                                .and_then(|source| source.marker(*index))
-                                .is_none_or(|sequence| !exact_pins.contains(&sequence))
-                    })
+                // Include the optional recent tool tail in the summary too:
+                // if retaining it proves ineffective, summary-only is lossless
+                // with respect to the compactor's source, not an unseen tail drop.
             })
             .map(|(_, entry)| entry.clone())
             .collect();
@@ -165,12 +156,19 @@ where
         let compaction_source = ModelRequest::new(
             request.instructions().to_owned(),
             summarized_history,
-            self.tool_executor.specifications(),
+            Vec::new(),
         )
         .with_project_rule_messages(project_rules)
         .with_memory_context(request.memory_context().map(str::to_owned))
         .with_cache_root_thread_id(request.cache_root_thread_id().map(str::to_owned))
         .with_conversation_thread_id(request.conversation_thread_id().map(str::to_owned));
+        self.compactor.set_input_budget(
+            self.limits
+                .token_context
+                .map(TokenContextPolicy::input_capacity),
+            self.limits.max_model_request_bytes(),
+        );
+        let mut retry_usage = Vec::new();
         let identity = &self.identity;
         let next_event_sequence = &mut self.next_event_sequence;
         let trace_records = &mut self.trace_records;
@@ -180,22 +178,61 @@ where
             &compaction_source,
             self.model_request_timing,
             self.model_retry_policy,
-            |event| {
-                record_trace_into(
-                    identity,
-                    next_event_sequence,
-                    trace_records,
-                    run_observer,
-                    turn_id,
-                    None,
-                    event,
-                );
+            |event| match event {
+                super::sampling_attempts::CompactorSamplingEvent::Trace(event) => {
+                    record_trace_into(
+                        identity,
+                        next_event_sequence,
+                        trace_records,
+                        run_observer,
+                        turn_id,
+                        None,
+                        event,
+                    )
+                }
+                super::sampling_attempts::CompactorSamplingEvent::AttemptUsage {
+                    attempt,
+                    usage,
+                } => {
+                    retry_usage.push((attempt, usage));
+                }
             },
         );
         let summary_result = tokio::select! {
             biased;
-            () = cancellation.cancelled() => return Err(TurnError::Cancelled),
-            result = compaction_request => result,
+            () = cancellation.cancelled() => None,
+            result = compaction_request => Some(result),
+        };
+        if let Some(usage) = self.compactor.take_pending_usage() {
+            // The smaller overflow retry was cancelled/timed out after an observed
+            // provider receipt. It must still reach durable spending accounting.
+            retry_usage.push((
+                retry_usage
+                    .last()
+                    .map_or(1, |(attempt, _)| attempt.saturating_add(1)),
+                usage,
+            ));
+        }
+        let purpose = if after_step.is_some() {
+            CompactionPurpose::Automatic
+        } else {
+            CompactionPurpose::Manual
+        };
+        for (attempt, usage) in retry_usage {
+            let context =
+                self.compaction_usage_context(prepared, purpose, attempt, after_step, None);
+            self.persist_event(
+                turn_id,
+                None,
+                ThreadEvent::CompactionUsageRecorded {
+                    sample: compaction_usage_sample(self.usage_model_identity.clone(), usage),
+                    context,
+                },
+            )
+            .await?;
+        }
+        let Some(summary_result) = summary_result else {
+            return Err(TurnError::Cancelled);
         };
         let summary_result = match summary_result {
             Ok((attempt, sample)) => {
@@ -232,6 +269,7 @@ where
                 before_tokens: request_tokens,
                 efficacy_before_tokens,
                 establishes_new_context,
+                accept_within_capacity: matches!(trigger, CompactionTrigger::InputRejected(_)),
                 pending_collaboration,
                 initial_input_range: None,
                 staged_skill_contexts: &[],
@@ -364,20 +402,6 @@ where
         if source.input_capacity <= capacity {
             return Ok(false);
         }
-        if prefix.iter().any(|entry| {
-            entry
-                .assistant_state()
-                .is_some_and(|state| state.responses.is_some())
-        }) && (!self.model.supports_new_context_compaction()
-            || !source.model.supports_new_context_compaction())
-        {
-            return Err(TurnError::CompactionFailed {
-                error: CompactionError::Failed(
-                    "ordered Responses history requires chain-preserving compaction on both models"
-                        .into(),
-                ),
-            });
-        }
         if prefix.is_empty() {
             return Ok(false);
         }
@@ -397,18 +421,25 @@ where
             },
         );
         let mut compactor = crate::ModelCompactor::new(source.model);
-        let operation = compactor.compact_downshift_once(
-            &request,
-            source.input_capacity,
-            self.limits.context_limit.limit_bytes(),
-        );
-        let timed = tokio::time::timeout(source.deadline, operation);
-        tokio::pin!(timed);
-        let result = tokio::select! {
-            biased;
-            () = cancellation.cancelled() => return Err(TurnError::Cancelled),
-            result = &mut timed => result.unwrap_or(Err(CompactionError::DeadlineExceeded)),
+        let result = {
+            let operation = compactor.compact_downshift_once(
+                &request,
+                source.input_capacity,
+                self.limits.context_limit.limit_bytes(),
+            );
+            let timed = tokio::time::timeout(source.deadline, operation);
+            tokio::pin!(timed);
+            tokio::select! {
+                biased;
+                () = cancellation.cancelled() => None,
+                result = &mut timed => Some(result.unwrap_or(Err(CompactionError::DeadlineExceeded))),
+            }
         };
+        let cancelled = result.is_none();
+        let mut result = result.unwrap_or(Err(CompactionError::DeadlineExceeded));
+        if let Some(usage) = compactor.take_pending_usage() {
+            result = Ok((Err(CompactionError::DeadlineExceeded), Some(usage)));
+        }
         let summary_result = match result {
             Ok((summary, usage)) => {
                 if let Some(usage) = usage {
@@ -447,7 +478,7 @@ where
             }
             Err(error) => Err(error),
         };
-        if cancellation.is_cancelled() {
+        if cancelled || cancellation.is_cancelled() {
             return Err(TurnError::Cancelled);
         }
         self.commit_compaction_summary(
@@ -458,6 +489,7 @@ where
                 before_tokens: Some(estimated),
                 efficacy_before_tokens: Some(estimated),
                 establishes_new_context: true,
+                accept_within_capacity: true,
                 pending_collaboration,
                 initial_input_range: Some(initial_input_range),
                 staged_skill_contexts,
@@ -708,6 +740,7 @@ where
             before_tokens: request_tokens,
             efficacy_before_tokens,
             establishes_new_context,
+            accept_within_capacity,
             pending_collaboration,
             initial_input_range,
             staged_skill_contexts,
@@ -747,6 +780,7 @@ where
                 return Err(TurnError::CompactionFailed { error });
             }
         };
+        let raw_summary = summary.clone();
         if let Some(store) = &self.thread_store {
             store
                 .append_execution_handoff(&mut summary, tool_window.as_ref())
@@ -806,31 +840,36 @@ where
         if let Some(inputs) = &retained_user_inputs {
             let retained = compaction_window::merge_entries(inputs, tool_window.as_ref());
             for (old_index, _) in &preserved_images {
-                let sequence = inputs
+                let Some(input_id) = user_images.input_id(*old_index) else {
+                    continue;
+                };
+                let Some(sequence) = inputs
                     .references
                     .iter()
-                    .rfind(|reference| {
-                        reference.input_id.as_deref() == Some(user_images.input_id(*old_index))
-                    })
+                    .rfind(|reference| reference.input_id.as_deref() == Some(input_id))
                     .map(|reference| reference.sequence)
-                    .ok_or(TurnError::ThreadStore(ThreadStoreError::InvalidRecord))?;
-                let index = retained
-                    .iter()
-                    .position(|(source, _)| *source == sequence)
-                    .ok_or(TurnError::ThreadStore(ThreadStoreError::InvalidRecord))?;
+                else {
+                    tracing::debug!("image source unavailable; keeping metadata without pixels");
+                    continue;
+                };
+                let Some(index) = retained.iter().position(|(source, _)| *source == sequence)
+                else {
+                    tracing::debug!("image occurrence not retained; keeping text fallback");
+                    continue;
+                };
                 moved_image.push((*old_index, replacement.len() + index));
             }
             replacement.extend(retained.into_iter().map(|(_, entry)| entry));
         }
-        let retained_initial_input = initial_input_range.as_ref().map(|range| {
+        let retained_initial_input = initial_input_range.as_ref().and_then(|range| {
+            let retained = request.history().get(range.clone())?.to_vec();
             for (old_index, _) in &preserved_images {
                 if range.contains(old_index) {
                     moved_image.push((*old_index, replacement.len() + *old_index - range.start));
                 }
             }
-            let retained = request.history()[range.clone()].to_vec();
             replacement.extend(retained.iter().cloned());
-            retained
+            Some(retained)
         });
         replacement.extend(
             pending_collaboration
@@ -879,9 +918,46 @@ where
                 ),
             });
         }
+        let within_capacity = self
+            .limits
+            .context_limit
+            .exceeded_by(&compacted_request)
+            .is_none()
+            && self.limits.token_context.is_some_and(|policy| {
+                compacted_tokens.is_some_and(|count| count <= policy.input_capacity())
+            });
+        let ineffective = efficacy_before_tokens
+            .zip(compacted_tokens)
+            .is_some_and(|(before, after)| after >= before)
+            || self.limits.token_context.is_none() && compacted_bytes >= request_bytes;
+        if ineffective && tool_window.is_some() {
+            // Retry replacement construction, not model sampling. Exact user pins
+            // and execution handoff survive; only the optional recent tool tail goes.
+            return Box::pin(self.commit_compaction_summary(
+                ReplacementInput {
+                    turn_id,
+                    request,
+                    before_bytes: request_bytes,
+                    before_tokens: request_tokens,
+                    efficacy_before_tokens,
+                    establishes_new_context,
+                    accept_within_capacity,
+                    pending_collaboration,
+                    initial_input_range,
+                    staged_skill_contexts,
+                    retained_user_inputs,
+                    tool_window: None,
+                },
+                Ok(raw_summary),
+                cancellation,
+                user_images,
+            ))
+            .await;
+        }
         if let (Some(before_tokens), Some(after_tokens)) =
             (efficacy_before_tokens, compacted_tokens)
             && after_tokens >= before_tokens
+            && !(accept_within_capacity && within_capacity)
         {
             self.record_compaction_failed(
                 turn_id,
@@ -896,7 +972,10 @@ where
                 after_bytes: compacted_bytes,
             });
         }
-        if self.limits.token_context.is_none() && compacted_bytes >= request_bytes {
+        if self.limits.token_context.is_none()
+            && compacted_bytes >= request_bytes
+            && !(accept_within_capacity && within_capacity)
+        {
             self.record_compaction_failed(
                 turn_id,
                 CompactionFailureReason::IneffectiveReplacement,
@@ -968,24 +1047,24 @@ where
             "summary_compaction"
         };
         let uses_provenance = retained_user_inputs.is_some();
-        let commit = match &retained_initial_input {
-            Some(input) => thread_store.compact_downshift(
+        let commit = match (&retained_initial_input, retained_user_inputs.take()) {
+            (Some(input), _) => thread_store.compact_downshift(
                 summary.clone(),
                 pending_collaboration.clone(),
                 skill_usage.clone(),
                 world_state.clone(),
                 input.clone(),
             ),
-            None if uses_provenance => thread_store.compact_with_user_inputs(
+            (None, Some(inputs)) => thread_store.compact_with_user_inputs(
                 summary.clone(),
                 establishes_new_context,
                 pending_collaboration.clone(),
                 skill_usage.clone(),
                 world_state.clone(),
-                retained_user_inputs.take().expect("provenance replacement"),
+                inputs,
                 tool_window,
             ),
-            None => thread_store.compact_with_skills_world_state_and_images(
+            (None, None) => thread_store.compact_with_skills_world_state_and_images(
                 summary.clone(),
                 establishes_new_context,
                 pending_collaboration.clone(),
@@ -1082,14 +1161,10 @@ fn reproject_images(
     target.with_user_images(
         moved_images
             .into_iter()
-            .map(|(old_index, new_index)| {
-                (
-                    new_index,
-                    source
-                        .user_images_at(old_index)
-                        .expect("verified source image")
-                        .to_vec(),
-                )
+            .filter_map(|(old_index, new_index)| {
+                source
+                    .user_images_at(old_index)
+                    .map(|images| (new_index, images.to_vec()))
             })
             .collect(),
     )

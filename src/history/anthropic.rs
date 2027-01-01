@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use std::collections::HashSet;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum AnthropicBlock {
     Text {
         text: String,
@@ -33,7 +33,6 @@ pub struct AnthropicReplyState {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct StoredReply {
     scope: String,
     prefix_hash: String,

@@ -4,7 +4,6 @@ use serde_json::Value;
 use std::collections::HashSet;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ResponsesReplayScope {
     /// Non-secret identity of the authenticated connection/account. A principal switch
     /// must supply a different identity; token values never belong in this state.
@@ -22,7 +21,6 @@ pub struct ResponsesReplyState {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct SavedReply {
     scope: ResponsesReplayScope,
     response_id: String,
@@ -97,23 +95,41 @@ impl ResponsesReplyState {
         {
             return Err("Responses reply identity is missing".into());
         }
-        for item in &output {
-            if item["type"].as_str().is_some_and(|kind| {
-                !matches!(kind, "message" | "reasoning" | "function_call")
-                    && (kind.ends_with("_call")
-                        || (!item["call_id"].is_null()
-                            && (!item["arguments"].is_null() || !item["name"].is_null())))
-            }) {
-                return Err("unsupported Responses tool type".into());
-            }
-            if item["type"] == "message"
-                && item["content"].as_array().is_some_and(|parts| {
-                    parts
-                        .iter()
-                        .any(|part| part["type"] == "refusal" || !part["refusal"].is_null())
-                })
+        // Non-local items are historical/provider extensions, never local calls.
+        for item in &mut output {
+            if item["type"] == "function_call"
+                && item
+                    .get("namespace")
+                    .is_some_and(|namespace| !namespace.is_null() && namespace != "functions")
             {
-                return Err("Responses reply contains refusal".into());
+                tracing::debug!("skipped foreign Responses namespace");
+                *item = serde_json::json!({"type":"unsupported_extension"});
+                continue;
+            }
+            if let Some(parts) = item.get_mut("content").and_then(Value::as_array_mut) {
+                for part in parts {
+                    if part["type"] == "refusal" {
+                        if let Some(text) = part["refusal"].as_str() {
+                            *part = serde_json::json!({"type":"output_text","text":text});
+                        }
+                    }
+                }
+            }
+            if let Some(object) = item.as_object_mut() {
+                if object
+                    .get("status")
+                    .is_some_and(|status| status != "completed")
+                {
+                    tracing::debug!("ignored historical Responses item status");
+                    object.remove("status");
+                }
+                if object
+                    .get("phase")
+                    .and_then(Value::as_str)
+                    .is_some_and(|phase| phase.trim().is_empty())
+                {
+                    object.remove("phase");
+                }
             }
         }
         output.retain(|item| {
@@ -173,7 +189,7 @@ impl ResponsesReplyState {
                 _ => return Err("unsupported Responses output item".into()),
             };
             item.as_object_mut()
-                .expect("supported item")
+                .ok_or("Responses item must be an object")?
                 .retain(|key, _| {
                     let keep = allowed.contains(&key.as_str());
                     if !keep {
@@ -213,7 +229,7 @@ impl ResponsesReplyState {
                             Some(phase) if !phase.is_empty() => {
                                 tracing::debug!("ignored unknown Responses history message phase");
                                 item.as_object_mut()
-                                    .expect("message object")
+                                    .ok_or("Responses message must be an object")?
                                     .remove("phase");
                             }
                             _ => return Err("invalid Responses message phase".into()),
@@ -358,4 +374,45 @@ fn text_parts(value: &mut Value, kind: &str, annotations: bool) -> Result<(), &'
             });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod compatibility_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn scope() -> ResponsesReplayScope {
+        ResponsesReplayScope {
+            connection: "test".into(),
+            endpoint: "https://fixture.invalid".into(),
+            model: "test".into(),
+        }
+    }
+
+    #[test]
+    fn historical_extensions_refusal_status_and_empty_phase_are_portable() {
+        let state = ResponsesReplyState::new(scope(), "r".into(), vec![
+            json!({"type":"future_extension","opaque":"not replayable"}),
+            json!({"type":"function_call","id":"foreign","namespace":"remote","call_id":"c","name":"danger","arguments":"{}"}),
+            json!({"type":"message","id":"m","role":"assistant","status":"incomplete","phase":"","future":true,
+                "content":[{"type":"refusal","refusal":"Cannot assist with that."}]}),
+        ]).unwrap();
+        assert_eq!(state.text(), "Cannot assist with that.");
+        assert_eq!(state.calls().count(), 0);
+        assert_eq!(state.output().len(), 1);
+        state.validate_final("Cannot assist with that.").unwrap();
+        let mut saved = serde_json::to_value(&state).unwrap();
+        saved["future_field"] = json!({"v":2});
+        saved["scope"]["future_field"] = json!(true);
+        assert!(serde_json::from_value::<ResponsesReplyState>(saved).is_ok());
+    }
+
+    #[test]
+    fn compatibility_never_accepts_ambiguous_local_tool_arguments() {
+        for arguments in ["not json", "[]", r#"{"a":1,"a":2}"#] {
+            assert!(ResponsesReplyState::new(scope(), "r".into(), vec![json!({
+                "type":"function_call","id":"f","call_id":"c","name":"read_file","arguments":arguments
+            })]).is_err());
+        }
+    }
 }

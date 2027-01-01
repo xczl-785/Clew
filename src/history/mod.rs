@@ -22,7 +22,6 @@ pub enum ReasoningDialect {
     Minimax,
 }
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ReasoningState {
     pub dialect: ReasoningDialect,
     pub content: String,
@@ -36,7 +35,6 @@ impl std::fmt::Debug for ReasoningState {
     }
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct AssistantState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<ChatReplyState>,

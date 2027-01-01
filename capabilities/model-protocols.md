@@ -162,7 +162,7 @@ ResponsesOff 以完整终态为准，增量可以省略 item ID，不接受 SIWC
 
 ### MS-015: Responses有序状态与显式新上下文摘要
 
-显式摘要从完整合法输入生成。仅明确支持的新上下文模型或 Compactor 可安装 `model_context=new_context` 并在原 Turn 继续。保留可审计旧状态与工具事实，不重放工具。持久恢复及摘要准入见[持久恢复契约](../docs/contracts/PERSISTENCE_CONTRACT.md)。
+显式摘要使用无工具请求；Responses 历史切换到不支持原生状态的模型时，以公开历史和原调用/结果事实生成通用摘要，剥离不透明状态，并安装 `model_context=new_context` 在原 Turn 继续。摘要源超过已知预算时先缩短长工具输出、按完整调用组裁掉最早历史；服务明确报输入超限时至多再缩源尝试一次，用量累计但不作为上下文锚点。可选近期尾部导致替换无效时退到纯摘要，准确用户输入与执行交接仍保留。保留可审计旧状态，不重放工具。持久恢复及摘要准入见[持久恢复契约](../docs/contracts/PERSISTENCE_CONTRACT.md)。
 
 #### Responses有序状态基础
 
@@ -172,7 +172,9 @@ ResponsesOff 以完整终态为准，增量可以省略 item ID，不接受 SIWC
 - 调用批次与回复状态整体校验；嵌套状态不能遮蔽内层原生状态。没有工具调用时，带 phase 的 commentary 与 partial_answer 不成为最终回答；若已有明确 final_answer，则优先以它为最终正文；无明确 final_answer 时，合法完成的普通无 phase 消息可交付，明确 commentary/partial_answer 仍不成为最终回答。null phase 等同未标注但原值保留，未知非空字符串 phase 等同未标注且不进入回放原生状态；不让未知 phase 或另一条 process 消息遮蔽普通最终正文。空最终正文拒绝。output_text 可保留已有空展示数组用于兼容回放，非空 annotations/citations/logprobs 不进入已支持的原生状态或界面，不改变正文。
 - 原生回放仅在连接、端点和精确模型scope相同，且原生item/call编号无跨历史冲突时复用已校验的原生状态。其他段保留全部受支持message（含commentary）、summary/content和真实工具事实，密文和原生item身份留在原件而不送给异源。Chat文字reasoning作为标注资料，不能冒充Responses原生状态。普通工具批次可编码成function_call/function_call_output，无须伪造原生item。
 - 领域CallId及实际Output各自唯一并成对，ProviderCallId仅批内唯一。跨批编号碰撞时生成确定性wire ID并同步映射调用和结果；受冲突影响的原生段降为可移植表示，不改变其他无冲突原生段，不改持久编号。
-- 请求投影不得跨过未收口调用追加用户/助手消息，不得接受重复/未知Output、重复领域Call或未完成调用链；不制造工具执行结果。目标投影不修改原始历史，切回或重启仍重新按目标判断原生复用。
+- 请求投影遇到旧历史未收口调用时，先补只在请求视图存在的“执行中断、结果未知”失败占位，保持调用/结果配对；非 JSON 历史参数降级为空对象。仍拒绝重复/未知 Output 和重复领域 Call，不伪造执行成功，不修改原始历史。
+- 持久状态读取忽略新增字段；Responses 历史扩展项与外来 namespace 不转成本地工具，refusal 可降为正文，非 completed 展示状态与空 phase 不阻断冷读。真实响应终态、拒答、工具身份/参数准入维持协议边界，不因回放宽容而放宽。
+- 工具图片每 Turn 最高 16 张、2 MiB PNG 累计预算，单输出原有格式/体积限制和模型请求预算仍独立生效；压缩不重置本轮已用图片配额。历史图片来源无法对应时只保留附件文字占位，不猜测新的像素归属。
 - Chat及Responses-Off的本地token启发式基于目标实际请求表示，SIWC继续使用wire字节代理；两者都不冒充精确tokenizer。规范ModelRequest字节硬限保留；目标编码另限制为规范字节数的8倍加64KiB固定余量，防止意外超线性膨胀。
 - 规范字节门禁含原状态；token估算不把密文字节解释为实际推理token。SIWC沿用Provider usage锚点及保守的本地估算，线上计量与实际账号资格仍由人工验证。
 

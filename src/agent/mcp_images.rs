@@ -3,8 +3,8 @@ use super::*;
 use crate::mcp::image::{MAX_OUTPUT_PNG_BYTES, VerifiedMcpImage};
 use std::collections::HashMap;
 
-const MAX_TURN_IMAGES: usize = 4;
-const MAX_TURN_PNG_BYTES: usize = 384 * 1024;
+const MAX_TURN_IMAGES: usize = 16;
+const MAX_TURN_PNG_BYTES: usize = 2 * 1024 * 1024;
 
 pub(super) struct McpTurnImages {
     enabled: bool,
@@ -497,10 +497,12 @@ mod tests {
         images.admit_committed(CallId::new(1), &excessive);
         assert_eq!(images.images[&CallId::new(1)].len(), 2);
         images.discard_attachments();
-        images.admit_committed(CallId::new(2), &excessive);
-        images.admit_committed(CallId::new(3), &[image]);
-        assert_eq!(images.admitted, 4);
-        assert_eq!(images.images.len(), 1);
+        for id in 2..=9 {
+            images.admit_committed(CallId::new(id), &excessive);
+        }
+        assert_eq!(images.admitted, MAX_TURN_IMAGES);
+        assert_eq!(images.images.len(), (MAX_TURN_IMAGES - 2) / 2);
         assert_eq!(images.images[&CallId::new(2)].len(), 2);
+        assert!(!images.images.contains_key(&CallId::new(9)));
     }
 }

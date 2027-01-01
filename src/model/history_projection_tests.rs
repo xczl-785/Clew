@@ -1155,3 +1155,45 @@ fn skill_context_and_usage_are_visible_as_method_text_in_both_protocols() {
     assert!(text.contains("Re-read the current Skill"));
     assert!(!text.contains("function_call_output"));
 }
+
+#[test]
+fn cold_projection_completes_unclosed_calls_with_unknown_failure() {
+    let call = HistoryEntry::FunctionCallBatch(FunctionCallBatch::new(vec![FunctionCall::new(
+        CallId::new(77),
+        ProviderCallId::new("original-call"),
+        "read_file",
+        "not-json",
+    )]));
+    for history in [
+        vec![call.clone()],
+        vec![call.clone(), HistoryEntry::UserMessage("continue".into())],
+    ] {
+        let original = history.clone();
+        let projected = project(&history, None).unwrap();
+        assert!(
+            matches!(&projected[0], Entry::Assistant(parts) if matches!(&parts[0], Part::Call {arguments,..} if arguments == "{}"))
+        );
+        assert!(
+            matches!(&projected[1], Entry::Output {id,content,successful_call_id:None,..}
+            if id == "original-call" && content.contains("execution=unknown") && content.contains("interrupted"))
+        );
+        assert_eq!(history, original);
+    }
+}
+
+#[test]
+fn projection_partial_batch_keeps_real_result_and_fills_only_missing_output() {
+    let history = vec![
+        HistoryEntry::FunctionCallBatch(FunctionCallBatch::new(vec![
+            FunctionCall::new(CallId::new(1), ProviderCallId::new("a"), "read_file", "{}"),
+            FunctionCall::new(CallId::new(2), ProviderCallId::new("b"), "read_file", "{}"),
+        ])),
+        HistoryEntry::FunctionCallOutput(FunctionCallOutput::success(CallId::new(1), "real")),
+    ];
+    let projected = project(&history, None).unwrap();
+    assert_eq!(projected.len(), 3);
+    assert!(
+        matches!(&projected[1], Entry::Output{content,successful_call_id:Some(_),..} if content == "real")
+    );
+    assert!(matches!(&projected[2], Entry::Output{id,successful_call_id:None,..} if id == "b"));
+}

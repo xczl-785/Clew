@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 /// Signatures stay attached to their original Chat turn, including through a
 /// cold read. Portable projections and public transcripts omit this state.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ChatReplyState {
     pub(crate) scope: ResponsesReplayScope,
     pub(crate) message: Option<String>,
