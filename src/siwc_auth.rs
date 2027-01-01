@@ -50,9 +50,13 @@ pub enum AuthErrorKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SiwcAuthError {
     pub kind: AuthErrorKind,
+    pub(crate) storage_detail: Option<String>,
 }
 impl std::fmt::Display for SiwcAuthError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(detail) = &self.storage_detail {
+            return write!(f, "本机凭据保护存储失败：{detail}");
+        }
         if let AuthErrorKind::HttpStatus(status) = self.kind {
             return write!(
                 f,
@@ -80,7 +84,7 @@ impl std::fmt::Display for SiwcAuthError {
             AuthErrorKind::SignedOut => "这份 ChatGPT 连接已断开，请先登录",
             AuthErrorKind::PlanNotEnabled => "身份已登录，但尚未授权使用 ChatGPT 计划，请重新授权",
             AuthErrorKind::NeedsLogin => "这份 ChatGPT 连接需要重新登录",
-            AuthErrorKind::RefreshUncertain => "凭据刷新结果尚未确认，请重新登录",
+            AuthErrorKind::RefreshUncertain => "凭据刷新暂未完成，请检查网络后重试",
             AuthErrorKind::Superseded => "这次登录结果已失效或连接已断开，请重新发起登录",
             AuthErrorKind::Protocol => "ChatGPT 授权响应暂不兼容，请重新登录或检查接入设置",
             AuthErrorKind::UnsupportedPlatform => "账号保护存储当前仅支持 Windows",
@@ -89,7 +93,10 @@ impl std::fmt::Display for SiwcAuthError {
 }
 impl std::error::Error for SiwcAuthError {}
 fn error(kind: AuthErrorKind) -> SiwcAuthError {
-    SiwcAuthError { kind }
+    SiwcAuthError {
+        kind,
+        storage_detail: None,
+    }
 }
 
 fn auth_reason(kind: AuthErrorKind) -> &'static str {
@@ -205,8 +212,7 @@ struct HttpResponse {
 type AuthResponseFuture<'a> = futures::future::BoxFuture<'a, Result<HttpResponse, SiwcAuthError>>;
 trait AuthHttp: Send + Sync {
     fn send(&self, request: HttpRequest) -> AuthResponseFuture<'_>;
-    // The refresh request must be prepared (including host route) before we
-    // record a rotating-token exchange as uncertain. Preparing never sends.
+    // Resolve the host route before exchanging a rotating token. Preparing never sends.
     fn prepare(
         &self,
         request: HttpRequest,
@@ -298,6 +304,7 @@ pub struct SiwcConnection {
     host_id: String,
     scope_id: String,
     http: Arc<dyn AuthHttp>,
+    jwks: Arc<tokio::sync::Mutex<Option<(std::time::Instant, Value)>>>,
 }
 impl std::fmt::Debug for SiwcConnection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -331,9 +338,6 @@ fn now() -> u64 {
 }
 impl SiwcConnection {
     pub fn new(root: PathBuf, registration_id: String) -> Result<Self, SiwcAuthError> {
-        if !cfg!(windows) {
-            return Err(error(AuthErrorKind::UnsupportedPlatform));
-        }
         if !valid_id(&registration_id) {
             return Err(error(AuthErrorKind::Storage));
         }
@@ -351,6 +355,7 @@ impl SiwcConnection {
             host_id,
             scope_id,
             http: Arc::new(NetworkHttp(client)),
+            jwks: Arc::default(),
         })
     }
     pub fn scope_id(&self) -> &str {
@@ -359,7 +364,7 @@ impl SiwcConnection {
     pub fn registration_id(&self) -> &str {
         &self.registration_id
     }
-    #[cfg(all(test, windows))]
+    #[cfg(test)]
     pub(crate) fn test_connection(
         root: PathBuf,
         registration_id: &str,
@@ -395,9 +400,6 @@ impl SiwcConnection {
         root: &Path,
         registration: &str,
     ) -> Result<ConnectionStatus, SiwcAuthError> {
-        if !cfg!(windows) {
-            return Err(error(AuthErrorKind::UnsupportedPlatform));
-        }
         if !valid_id(registration) {
             return Err(error(AuthErrorKind::Storage));
         }
@@ -438,19 +440,10 @@ impl SiwcConnection {
         tokio::spawn(
             async move {
                 tracing::debug!(event = "credential_access_started");
-                let mut claimed = false;
-                let result = tokio::time::timeout(
-                    Duration::from_secs(65),
-                    connection.access_token_owned(&mut claimed),
-                )
-                .await
-                .unwrap_or_else(|_| {
-                    Err(error(if claimed {
-                        AuthErrorKind::RefreshUncertain
-                    } else {
-                        AuthErrorKind::Network
-                    }))
-                });
+                let result =
+                    tokio::time::timeout(Duration::from_secs(65), connection.access_token_owned())
+                        .await
+                        .unwrap_or_else(|_| Err(error(AuthErrorKind::Network)));
                 if let Err(error) = &result {
                     tracing::error!(
                         event = "credential_access_failed",
@@ -464,19 +457,22 @@ impl SiwcConnection {
             .instrument(span),
         )
         .await
-        .map_err(|_| error(AuthErrorKind::RefreshUncertain))?
+        .map_err(|_| error(AuthErrorKind::Network))?
     }
-    async fn access_token_owned(&self, claimed: &mut bool) -> Result<String, SiwcAuthError> {
+    async fn access_token_owned(&self) -> Result<String, SiwcAuthError> {
         let _lock = self.acquire().await?;
-        let r = storage::read(&self.root, &self.registration_id)?;
+        let mut r = storage::read(&self.root, &self.registration_id)?;
         match r.status {
             ConnectionStatus::SignedOut => return Err(error(AuthErrorKind::SignedOut)),
             ConnectionStatus::IdentityOnly => return Err(error(AuthErrorKind::PlanNotEnabled)),
             ConnectionStatus::NeedsLogin => return Err(error(AuthErrorKind::NeedsLogin)),
-            ConnectionStatus::RefreshUncertain => {
-                return Err(error(AuthErrorKind::RefreshUncertain));
-            }
-            ConnectionStatus::Ready => {}
+            // Older versions persisted uncertainty before sending. It is retryable,
+            // not evidence of revoked authorization.
+            ConnectionStatus::RefreshUncertain | ConnectionStatus::Ready => {}
+        }
+        if r.pending_identity_validation {
+            let discovery = self.discovery().await?;
+            self.finish_pending_identity(&mut r, &discovery).await?;
         }
         let old = r
             .tokens
@@ -486,7 +482,7 @@ impl SiwcConnection {
             return Err(error(AuthErrorKind::PlanNotEnabled));
         }
         let current = now();
-        if old.expires_at > current + 120
+        if old.expires_at > current + 300
             || (old.earliest_refresh_at > current && old.expires_at > current + 5)
         {
             tracing::debug!(
@@ -499,7 +495,7 @@ impl SiwcConnection {
             return Err(error(AuthErrorKind::Network));
         }
         tracing::info!(event = "credential_refresh_started");
-        let result = self.refresh_token(r, old, claimed).await;
+        let result = self.refresh_token(r, old).await;
         match &result {
             Ok(_) => tracing::info!(event = "credential_refresh_finished", result = "success"),
             Err(error) => tracing::error!(
@@ -511,12 +507,7 @@ impl SiwcConnection {
         result
     }
 
-    async fn refresh_token(
-        &self,
-        mut r: Record,
-        old: Tokens,
-        claimed: &mut bool,
-    ) -> Result<String, SiwcAuthError> {
+    async fn refresh_token(&self, mut r: Record, old: Tokens) -> Result<String, SiwcAuthError> {
         let Some(refresh) = &old.refresh else {
             r.status = ConnectionStatus::NeedsLogin;
             storage::save(&self.root, &self.registration_id, &r)?;
@@ -527,7 +518,7 @@ impl SiwcConnection {
             .as_deref()
             .ok_or_else(|| error(AuthErrorKind::Protocol))?;
         let discovery = self.discovery().await?;
-        let send = self
+        let response = self
             .http
             .prepare(HttpRequest {
                 url: discovery.token_endpoint.clone(),
@@ -538,18 +529,14 @@ impl SiwcConnection {
                     ("resource", RESOURCE),
                 ])),
             })
+            .await?
             .await?;
-        // Persist BEFORE sending: a killed future/process cannot blindly reuse a potentially rotated token.
-        r.status = ConnectionStatus::RefreshUncertain;
-        storage::save(&self.root, &self.registration_id, &r)?;
-        *claimed = true;
-        let response = send
-            .await
-            .map_err(|_| error(AuthErrorKind::RefreshUncertain))?;
-        let body: Value = serde_json::from_slice(&response.body)
-            .map_err(|_| error(AuthErrorKind::RefreshUncertain))?;
+        // A transport/server failure is not proof of revocation. Keep the last
+        // durable bundle available for the next ordinary request to retry.
+        let body: Value =
+            serde_json::from_slice(&response.body).map_err(|_| error(AuthErrorKind::Network))?;
         if response.status != 200 {
-            let terminal = matches!(
+            if matches!(
                 body["error"].as_str(),
                 Some(
                     "invalid_grant"
@@ -559,53 +546,82 @@ impl SiwcConnection {
                         | "refresh_token_invalidated"
                         | "refresh_token_reused"
                 )
-            );
-            r.status = if terminal {
-                r.tokens = None;
-                r.generation += 1;
-                ConnectionStatus::NeedsLogin
-            } else {
-                // A server error is not proof that the rotating token was not consumed.
-                ConnectionStatus::RefreshUncertain
-            };
-            storage::save(&self.root, &self.registration_id, &r)?;
-            return Err(error(if terminal {
-                AuthErrorKind::NeedsLogin
-            } else {
-                AuthErrorKind::RefreshUncertain
-            }));
-        }
-        let next =
-            parse_tokens(&body, Some(&old)).map_err(|_| error(AuthErrorKind::RefreshUncertain))?;
-        if next.refresh.is_none() {
-            return Err(error(AuthErrorKind::RefreshUncertain));
-        }
-        if let Some(id) = body["id_token"].as_str() {
-            let identity = self
-                .validate_id(&discovery, id, client, None)
-                .await
-                .map_err(|_| error(AuthErrorKind::RefreshUncertain))?;
-            if r.identity
-                .as_ref()
-                .is_none_or(|old| old.issuer != identity.issuer || old.subject != identity.subject)
-            {
-                return Err(error(AuthErrorKind::RefreshUncertain));
+            ) {
+                self.require_login(&mut r)?;
+                return Err(error(AuthErrorKind::NeedsLogin));
             }
-            r.identity = Some(identity);
+            return Err(error(AuthErrorKind::HttpStatus(response.status)));
         }
-        if next.scopes != old.scopes {
+        // Rotation is durable before parsing optional metadata or fetching JWKS.
+        // Do not lose the only usable refresh token if those later steps fail.
+        if let Some(refresh) = body["refresh_token"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+        {
+            r.tokens
+                .as_mut()
+                .ok_or_else(|| error(AuthErrorKind::Protocol))?
+                .refresh = Some(refresh.to_owned());
+            storage::save(&self.root, &self.registration_id, &r)?;
+        }
+        let next = parse_tokens(&body, Some(&old))?;
+        if !same_scopes(&next.scopes, &old.scopes) {
             r.generation += 1;
         }
+        r.pending_identity_validation = body["id_token"].as_str().is_some();
         r.status = token_status(&next);
-        let result = next.access.clone();
         r.tokens = Some(next);
-        storage::save(&self.root, &self.registration_id, &r)
-            .map_err(|_| error(AuthErrorKind::RefreshUncertain))?;
+        storage::save(&self.root, &self.registration_id, &r)?;
+        if r.pending_identity_validation {
+            self.finish_pending_identity(&mut r, &discovery).await?;
+        }
         if r.status == ConnectionStatus::Ready {
-            Ok(result)
+            Ok(r.tokens.as_ref().unwrap().access.clone())
         } else {
             Err(error(AuthErrorKind::PlanNotEnabled))
         }
+    }
+
+    fn require_login(&self, r: &mut Record) -> Result<(), SiwcAuthError> {
+        r.status = ConnectionStatus::NeedsLogin;
+        r.tokens = None;
+        r.pending_identity_validation = false;
+        r.generation += 1;
+        storage::save(&self.root, &self.registration_id, r)
+    }
+
+    async fn finish_pending_identity(
+        &self,
+        r: &mut Record,
+        d: &Discovery,
+    ) -> Result<(), SiwcAuthError> {
+        let id = r
+            .tokens
+            .as_ref()
+            .and_then(|t| t.id.as_deref())
+            .ok_or_else(|| error(AuthErrorKind::Protocol))?;
+        let client = r
+            .client_id
+            .as_deref()
+            .ok_or_else(|| error(AuthErrorKind::Protocol))?;
+        let identity = match self.validate_id(d, id, client, None).await {
+            Ok(identity) => identity,
+            Err(e) if e.kind == AuthErrorKind::Oidc => {
+                self.require_login(r)?;
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        };
+        if r.identity
+            .as_ref()
+            .is_none_or(|old| old.issuer != identity.issuer || old.subject != identity.subject)
+        {
+            self.require_login(r)?;
+            return Err(error(AuthErrorKind::AccountMismatch));
+        }
+        r.identity = Some(identity);
+        r.pending_identity_validation = false;
+        storage::save(&self.root, &self.registration_id, r)
     }
     pub async fn begin_login(
         &self,
@@ -632,10 +648,7 @@ impl SiwcConnection {
     ) -> Result<ConnectionStatus, SiwcAuthError> {
         let mut original = {
             let _lock = self.acquire().await?;
-            let mut r = storage::read(&self.root, &self.registration_id)?;
-            r.generation += 1;
-            storage::save(&self.root, &self.registration_id, &r)?;
-            r
+            storage::read(&self.root, &self.registration_id)?
         };
         let discovery = self.discovery().await?;
         let callback =
@@ -687,6 +700,8 @@ impl SiwcConnection {
         if current.generation != original.generation {
             return Err(error(AuthErrorKind::Superseded));
         }
+        original.generation += 1;
+        original.pending_identity_validation = false;
         original.client_id = Some(callback.client_id);
         original.identity = Some(identity);
         original.status = token_status(&tokens);
@@ -825,6 +840,29 @@ impl SiwcConnection {
         client: &str,
         nonce: Option<&str>,
     ) -> Result<oidc::Identity, SiwcAuthError> {
+        let mut cache = self.jwks.lock().await;
+        let cached = cache
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < Duration::from_secs(300))
+            .map(|(_, keys)| keys.clone());
+        let was_cached = cached.is_some();
+        let mut keys = match cached {
+            Some(keys) => keys,
+            None => self.fetch_jwks(d).await?,
+        };
+        // Key rotation: a missing kid gets one fresh fetch, not a permanent failure
+        // based on a previously cached key set.
+        let missing_key = !oidc::has_key(token, &keys);
+        if missing_key {
+            keys = self.fetch_jwks(d).await?;
+        }
+        if !was_cached || missing_key {
+            *cache = Some((std::time::Instant::now(), keys.clone()));
+        }
+        oidc::verify(token, &keys, client, nonce, now())
+    }
+
+    async fn fetch_jwks(&self, d: &Discovery) -> Result<Value, SiwcAuthError> {
         let response = self
             .http
             .send(HttpRequest {
@@ -833,11 +871,14 @@ impl SiwcConnection {
             })
             .await?;
         if response.status != 200 {
-            return Err(error(AuthErrorKind::Oidc));
+            return Err(error(AuthErrorKind::HttpStatus(response.status)));
         }
-        let jwks: Value =
-            serde_json::from_slice(&response.body).map_err(|_| error(AuthErrorKind::Oidc))?;
-        oidc::verify(token, &jwks, client, nonce, now())
+        let keys: Value =
+            serde_json::from_slice(&response.body).map_err(|_| error(AuthErrorKind::Network))?;
+        if !keys["keys"].is_array() {
+            return Err(error(AuthErrorKind::Network));
+        }
+        Ok(keys)
     }
 }
 fn form(values: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -845,6 +886,10 @@ fn form(values: &[(&str, &str)]) -> Vec<(String, String)> {
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect()
+}
+fn same_scopes(a: &[String], b: &[String]) -> bool {
+    a.iter().collect::<std::collections::BTreeSet<_>>()
+        == b.iter().collect::<std::collections::BTreeSet<_>>()
 }
 fn token_status(tokens: &Tokens) -> ConnectionStatus {
     if tokens
@@ -886,7 +931,7 @@ fn parse_tokens(value: &Value, old: Option<&Tokens>) -> Result<Tokens, SiwcAuthE
             _ => Err(error(AuthErrorKind::Protocol)),
         }
     };
-    let refresh = optional("refresh_token")?;
+    let refresh = optional("refresh_token")?.or_else(|| old.and_then(|t| t.refresh.clone()));
     let id = optional("id_token")?.or_else(|| old.and_then(|t| t.id.clone()));
     let earliest_refresh_at = match value.get("earliest_refresh_at") {
         None | Some(Value::Null) => 0,
@@ -974,8 +1019,7 @@ impl Drop for CandidateRevoke {
     }
 }
 fn saved(id: &str, r: &Record) -> Option<SavedConnection> {
-    // Initial attempts retain their generation for late-result rejection, but
-    // become selectable accounts only after client issuance and OIDC validation.
+    // Attempts become selectable accounts only after client issuance and OIDC validation.
     if r.client_id.as_deref().is_none_or(str::is_empty) || r.identity.is_none() {
         return None;
     }
@@ -996,19 +1040,48 @@ pub fn list_connections(root: &Path) -> Result<Vec<SavedConnection>, SiwcAuthErr
     };
     let mut rows = vec![];
     for entry in entries {
-        let entry = entry.map_err(|_| error(AuthErrorKind::Storage))?;
+        let Ok(entry) = entry else {
+            tracing::warn!(event = "account_listing_entry_unreadable");
+            continue;
+        };
         let p = entry.path();
         if p.extension().is_some_and(|v| v == "siwc") {
-            let id = p
+            let Some(id) = p
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .filter(|s| valid_id(s))
-                .ok_or_else(|| error(AuthErrorKind::Storage))?;
-            if let Some(connection) = saved(id, &storage::read(root, id)?) {
-                rows.push(connection);
+            else {
+                tracing::warn!(event = "account_listing_invalid_filename");
+                continue;
+            };
+            match storage::read(root, id) {
+                Ok(record) => {
+                    if let Some(connection) = saved(id, &record) {
+                        rows.push(connection);
+                    }
+                }
+                Err(_) => tracing::warn!(event = "account_listing_record_unreadable"),
             }
         }
     }
     rows.sort_by(|a, b| a.registration_id.cmp(&b.registration_id));
     Ok(rows)
+}
+
+/// Open the account page using the platform browser. Shared by login and management.
+pub fn open_browser(url: &str) -> std::io::Result<()> {
+    #[cfg(windows)]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        let mut command = std::process::Command::new("rundll32.exe");
+        command
+            .arg("url.dll,FileProtocolHandler")
+            .creation_flags(0x0800_0000);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = std::process::Command::new("xdg-open");
+    command.arg(url).spawn().map(|_| ())
 }

@@ -318,10 +318,10 @@ fn auth_failure(kind: AuthErrorKind) -> ModelError {
             let kind = match status {
                 401 | 403 => ModelErrorKind::Authentication,
                 429 => ModelErrorKind::RateLimited,
-                500..=599 => ModelErrorKind::Unavailable,
+                408 | 500..=599 => ModelErrorKind::Unavailable,
                 _ => ModelErrorKind::RequestRejected,
             };
-            let error = if status >= 500 {
+            let error = if status == 408 || status == 429 || status >= 500 {
                 ModelError::transient(kind, "SIWC authentication service failed")
             } else {
                 ModelError::new(kind, "SIWC authentication service rejected the request")
@@ -571,6 +571,7 @@ mod tests {
     fn authentication_http_status_keeps_service_failures_distinct_from_login_failures() {
         for (status, kind, retryable) in [
             (403, super::ModelErrorKind::Authentication, false),
+            (408, super::ModelErrorKind::Unavailable, true),
             (503, super::ModelErrorKind::Unavailable, true),
             (429, super::ModelErrorKind::RateLimited, true),
         ] {

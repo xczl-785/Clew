@@ -13,7 +13,7 @@
 | 模型目录缓存 | `<配置文件>.model-cache.json`，保存目录和作用域证据；缺失/损坏可重新发现，不丢工作状态 |
 | 配置恢复副本 | `<配置文件>.bak`与`.rejected`分别保留有效配置和修复前坏内容；不是脱敏导出，也不是完整账号/会话备份 |
 | API key | Windows Credential Manager、macOS 用户 Keychain，或显式环境变量；配置只保存引用，复制配置不等于复制密钥 |
-| ChatGPT账号 | `<配置文件>.siwc/`内DPAPI保护记录，不属于可丢弃目录缓存 |
+| ChatGPT账号 | `<配置文件>.siwc/`账号记录：Windows DPAPI；macOS Keychain优先或统一策略的0600属主文件，不属于可丢弃目录缓存 |
 | 全局设置、会话、日志 | 应用根下`settings.json`、`threads/`、`logs/`；会话搬移须保留sidecar，不改写JSONL |
 | 技能、全局规则 | 应用根下`skills/`、`AGENTS.md`及`AGENTS.override.md`，作者内容不可当作缓存删除 |
 | 系统内置技能缓存 | `skills/.system/`，由内嵌包和所有权marker管理；程序升级或文件缺失时恢复，不在这里编辑用户技能。失败仅诊断隔离系统来源，见[Skills规则](../../capabilities/skills-local-packages.md#系统内置包) |

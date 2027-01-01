@@ -1,4 +1,4 @@
-//! One encrypted bundle and one operating-system lock per registration.
+//! One protected bundle and one operating-system lock per registration.
 use super::*;
 use std::{
     fs::{self, File, OpenOptions},
@@ -7,7 +7,6 @@ use std::{
 };
 
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct Tokens {
     pub access: String,
     pub refresh: Option<String>,
@@ -17,7 +16,6 @@ pub(super) struct Tokens {
     pub earliest_refresh_at: u64,
 }
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct Record {
     pub version: u32,
     pub generation: u64,
@@ -26,6 +24,8 @@ pub(super) struct Record {
     pub status: ConnectionStatus,
     pub tokens: Option<Tokens>,
     pub usage_notice_seen: bool,
+    #[serde(default)]
+    pub pending_identity_validation: bool,
 }
 impl Default for Record {
     fn default() -> Self {
@@ -37,6 +37,7 @@ impl Default for Record {
             status: ConnectionStatus::SignedOut,
             tokens: None,
             usage_notice_seen: false,
+            pending_identity_validation: false,
         }
     }
 }
@@ -49,7 +50,6 @@ fn safe_path(path: &Path) -> Result<(), SiwcAuthError> {
     }
 }
 pub(super) fn prepare_root(root: &Path) -> Result<(), SiwcAuthError> {
-    safe_path(root)?;
     fs::create_dir_all(root).map_err(|_| error(AuthErrorKind::Storage))
 }
 pub(super) fn lock(root: &Path, id: &str) -> Result<File, SiwcAuthError> {
@@ -79,7 +79,18 @@ pub(super) fn read(root: &Path, id: &str) -> Result<Record, SiwcAuthError> {
     if bytes.len() > 2 * 1024 * 1024 {
         return Err(error(AuthErrorKind::Storage));
     }
+    #[cfg(windows)]
     let mut plain = unprotect(&bytes)?;
+    #[cfg(not(windows))]
+    let mut plain = {
+        if bytes != b"protected-store-v1" {
+            return Err(error(AuthErrorKind::Storage));
+        }
+        protected_store(root)?
+            .read("siwc-v1", id)
+            .map_err(storage_error)?
+            .ok_or_else(|| error(AuthErrorKind::Storage))?
+    };
     bytes.fill(0);
     let result: Result<Record, _> = serde_json::from_slice(&plain);
     plain.fill(0);
@@ -90,14 +101,23 @@ pub(super) fn read(root: &Path, id: &str) -> Result<Record, SiwcAuthError> {
     Ok(value)
 }
 pub(super) fn read_status(root: &Path, id: &str) -> Result<ConnectionStatus, SiwcAuthError> {
-    safe_path(root)?;
     Ok(read(root, id)?.status)
 }
 pub(super) fn save(root: &Path, id: &str, record: &Record) -> Result<(), SiwcAuthError> {
     let mut plain = serde_json::to_vec(record).map_err(|_| error(AuthErrorKind::Storage))?;
-    let encrypted = protect(&plain);
+    #[cfg(windows)]
+    let result = protect(&plain)
+        .and_then(|encrypted| atomic_write(&root.join(format!("{id}.siwc")), &encrypted));
+    #[cfg(not(windows))]
+    let result = (|| {
+        safe_path(&root.join(format!("{id}.siwc")))?;
+        protected_store(root)?
+            .write("siwc-v1", id, &plain)
+            .map_err(storage_error)?;
+        atomic_write(&root.join(format!("{id}.siwc")), b"protected-store-v1")
+    })();
     plain.fill(0);
-    atomic_write(&root.join(format!("{id}.siwc")), &encrypted?)
+    result
 }
 pub(super) fn host_id(root: &Path) -> Result<String, SiwcAuthError> {
     let _lock = lock(root, "installation-host")?;
@@ -140,9 +160,14 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), SiwcAuthError> {
     let suffix = super::new_registration_id()?;
     let tmp = path.with_extension(format!("{suffix}.tmp"));
     let result = (|| {
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options
             .open(&tmp)
             .map_err(|_| error(AuthErrorKind::Storage))?;
         file.write_all(bytes)
@@ -168,18 +193,25 @@ fn replace(source: &Path, destination: &Path) -> Result<(), SiwcAuthError> {
         .encode_wide()
         .chain(Some(0))
         .collect();
-    if unsafe {
-        MoveFileExW(
-            a.as_ptr(),
-            b.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    } == 0
-    {
-        Err(error(AuthErrorKind::Storage))
-    } else {
-        Ok(())
+    for attempt in 0..5 {
+        if unsafe {
+            MoveFileExW(
+                a.as_ptr(),
+                b.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        } != 0
+        {
+            return Ok(());
+        }
+        let code = std::io::Error::last_os_error().raw_os_error();
+        if !matches!(code, Some(5 | 32 | 33)) || attempt == 4 {
+            tracing::warn!(event = "account_atomic_replace_failed", os_error = code);
+            return Err(error(AuthErrorKind::Storage));
+        }
+        std::thread::sleep(Duration::from_millis(20 * (attempt + 1)));
     }
+    unreachable!()
 }
 #[cfg(not(windows))]
 fn replace(source: &Path, destination: &Path) -> Result<(), SiwcAuthError> {
@@ -244,10 +276,26 @@ fn unprotect(bytes: &[u8]) -> Result<Vec<u8>, SiwcAuthError> {
     crypt(bytes, false)
 }
 #[cfg(not(windows))]
-fn protect(_: &[u8]) -> Result<Vec<u8>, SiwcAuthError> {
-    Err(error(AuthErrorKind::UnsupportedPlatform))
+fn protected_store(root: &Path) -> Result<crate::protected_store::ProtectedStore, SiwcAuthError> {
+    #[cfg(test)]
+    {
+        Ok(crate::protected_store::ProtectedStore::new(
+            root.to_path_buf(),
+            crate::protected_store::StorageMode::File,
+        ))
+    }
+    #[cfg(not(test))]
+    {
+        crate::protected_store::ProtectedStore::from_environment(root.to_path_buf())
+            .map_err(storage_error)
+    }
 }
 #[cfg(not(windows))]
-fn unprotect(_: &[u8]) -> Result<Vec<u8>, SiwcAuthError> {
-    Err(error(AuthErrorKind::UnsupportedPlatform))
+fn storage_error(reason: String) -> SiwcAuthError {
+    // ProtectedStore diagnostics contain only the storage operation and OS code.
+    tracing::warn!(event="account_protected_storage_failed", %reason);
+    SiwcAuthError {
+        kind: AuthErrorKind::Storage,
+        storage_detail: Some(reason),
+    }
 }

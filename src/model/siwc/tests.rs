@@ -781,12 +781,15 @@ async fn native_preview_separates_process_messages_and_hides_reasoning() {
 
 #[cfg(not(windows))]
 #[test]
-fn production_connection_reports_platform_unsupported_without_persisting() {
+fn production_connection_supports_local_protected_storage() {
     let case = Case::new();
     let root = case.0.join("production-account");
-    let err = SiwcConnection::new(root.clone(), "registration".into()).unwrap_err();
-    assert_eq!(err.kind, AuthErrorKind::UnsupportedPlatform);
-    assert!(!root.exists());
+    let connection = SiwcConnection::new(root.clone(), "registration".into()).unwrap();
+    assert_eq!(
+        connection.status().unwrap(),
+        crate::siwc_auth::ConnectionStatus::SignedOut
+    );
+    assert!(root.join("installation-host.json").exists());
 }
 
 #[tokio::test]

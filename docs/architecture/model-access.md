@@ -8,7 +8,7 @@
 
 `config_store`在配置提交和恢复的真实失败点生成`ConfigStoreError`，保持原锁、版本、备份与凭据回滚顺序，附加清理失败标记。`model_management`将其映射为`ManagementError`；共享确认以独立variant表达本次提交被确认前置条件拒绝，其他失败携带可信类别与安全消息，不用字符串反推类型。Provider及文件页按各自操作追加修复提示，Provider用草稿revision管理保存失败的展示优先级和页内反馈滚动。`provider_configuration::Form`统一登记实际编辑，同步清除共享确认并推进revision；影响模型计算与配置版本检查仍归管理owner。只读load/path及可重建资料边界按需保留原String接口，不为形式统一重写全部存储层。
 
-账号授权仍由`src/siwc_auth.rs`拥有OAuth/OIDC、注册身份、DPAPI记录和串行轮换；应用`siwc_management`拥有异步账号任务与低敏感UI投影，`model_management`接纳配置绑定和目录资料。配置只传注册引用，运行快照冻结账号绑定但不冻结短期access token；网络不放入渲染循环。
+账号授权仍由`src/siwc_auth.rs`拥有OAuth/OIDC、注册身份、平台保护记录和串行轮换（Windows DPAPI，macOS/Unix复用protected_store）；应用`siwc_management`拥有异步账号任务与低敏感UI投影，`model_management`接纳配置绑定和目录资料。配置只传注册引用，运行快照冻结账号绑定但不冻结短期access token；网络不放入渲染循环。
 
 ## Selection, presentation and probes
 

@@ -66,13 +66,15 @@ pub(super) fn verify(
             .is_some_and(|a| a.iter().any(|v| v == client) && a.iter().all(Value::is_string));
     if claims["iss"] != ISSUER
         || !audience
-        || claims["exp"].as_u64().is_none_or(|exp| exp <= now)
+        || claims["exp"]
+            .as_u64()
+            .is_none_or(|exp| exp.saturating_add(60) <= now)
         || claims
             .get("nbf")
-            .is_some_and(|v| v.as_u64().is_none_or(|n| n > now + 30))
+            .is_some_and(|v| v.as_u64().is_none_or(|n| n > now.saturating_add(180)))
         || claims
             .get("iat")
-            .is_some_and(|v| v.as_u64().is_none_or(|n| n > now + 30))
+            .is_some_and(|v| v.as_u64().is_none_or(|n| n > now.saturating_add(180)))
         || nonce.is_some_and(|n| claims["nonce"] != n)
         || claims.get("azp").is_some_and(|v| v != client)
         || claims["aud"]
@@ -91,4 +93,19 @@ pub(super) fn verify(
         subject,
         email: claims["email"].as_str().map(str::to_owned),
     })
+}
+
+// This is only a cache lookup hint. `verify` still checks the signed token fully.
+pub(super) fn has_key(token: &str, jwks: &Value) -> bool {
+    let header = token
+        .split('.')
+        .next()
+        .and_then(|part| B64.decode(part).ok())
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let Some(kid) = header.as_ref().and_then(|h| h["kid"].as_str()) else {
+        return false;
+    };
+    jwks["keys"]
+        .as_array()
+        .is_some_and(|keys| keys.iter().any(|key| key["kid"] == kid))
 }

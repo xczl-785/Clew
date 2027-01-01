@@ -214,7 +214,7 @@ impl Accounts {
         );
         self.view.loading = show_loading;
         self.listing = Some((self.revision, receiver));
-        self.next_refresh = Instant::now() + Duration::from_secs(2);
+        self.next_refresh = Instant::now() + Duration::from_secs(60);
     }
 
     pub fn login(&mut self, registration: Option<String>) -> Result<(), Text> {
@@ -481,6 +481,9 @@ impl Drop for Accounts {
 
 pub(crate) fn auth_error_message(error: clew::siwc_auth::SiwcAuthError) -> Text {
     use clew::siwc_auth::AuthErrorKind;
+    if error.kind == AuthErrorKind::Storage {
+        return error.to_string().into();
+    }
     match error.kind {
         AuthErrorKind::Cancelled => messages::accounts_auth_cancelled(),
         AuthErrorKind::Busy => messages::accounts_auth_busy(),
@@ -545,23 +548,7 @@ pub(crate) fn status_labels(status: &ConnectionStatus) -> (&'static str, &'stati
 }
 
 pub(crate) fn open_url(url: &str) -> Result<(), Text> {
-    #[cfg(windows)]
-    let mut command = {
-        let mut command = std::process::Command::new("rundll32.exe");
-        command.arg("url.dll,FileProtocolHandler");
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-        command
-    };
-    #[cfg(target_os = "macos")]
-    let mut command = std::process::Command::new("open");
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let mut command = std::process::Command::new("xdg-open");
-    command
-        .arg(url)
-        .spawn()
-        .map(|_| ())
-        .map_err(|_| messages::accounts_browser_failed().into())
+    clew::siwc_auth::open_browser(url).map_err(|_| messages::accounts_browser_failed().into())
 }
 
 #[cfg(test)]

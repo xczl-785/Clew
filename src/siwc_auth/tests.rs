@@ -35,7 +35,7 @@ fn siwc_oidc_verifies_signature_and_bound_identity() {
     for (client, nonce, now) in [
         ("different-client", "attempt", 1000),
         ("issued-client", "other-attempt", 1000),
-        ("issued-client", "attempt", 5001),
+        ("issued-client", "attempt", 5061),
     ] {
         assert_eq!(
             oidc::verify(&token, &jwks(), client, Some(nonce), now)
@@ -58,9 +58,7 @@ fn siwc_oidc_verifies_signature_and_bound_identity() {
         .is_err()
     );
 }
-#[cfg(windows)]
 struct Directory(std::path::PathBuf);
-#[cfg(windows)]
 impl Directory {
     fn new() -> Self {
         let p = std::env::temp_dir().join(format!(
@@ -71,13 +69,11 @@ impl Directory {
         Self(p)
     }
 }
-#[cfg(windows)]
 impl Drop for Directory {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
-#[cfg(windows)]
 #[test]
 fn siwc_stored_status_reads_only_the_bound_registration() {
     let dir = Directory::new();
@@ -100,7 +96,6 @@ fn siwc_stored_status_reads_only_the_bound_registration() {
     assert_eq!(std::fs::read(path).unwrap(), original);
     assert!(SiwcConnection::stored_status(&dir.0, "unrelated").is_err());
 }
-#[cfg(windows)]
 #[tokio::test]
 async fn siwc_ready_record_is_protected_and_leases_same_account_token() {
     let dir = Directory::new();
@@ -167,21 +162,18 @@ impl AuthHttp for FakeHttp {
         })
     }
 }
-#[cfg(windows)]
 fn response(status: u16, body: Value) -> Result<HttpResponse, SiwcAuthError> {
     Ok(HttpResponse {
         status,
         body: serde_json::to_vec(&body).unwrap(),
     })
 }
-#[cfg(windows)]
 fn discovery() -> Value {
     json!({"issuer":ISSUER,"authorization_endpoint":format!("{ISSUER}/api/accounts/authorize"),"token_endpoint":format!("{ISSUER}/api/accounts/oauth/token"),"revocation_endpoint":format!("{ISSUER}/api/accounts/oauth/revoke"),"jwks_uri":format!("{ISSUER}/.well-known/jwks.json")})
 }
 
-#[cfg(windows)]
 #[tokio::test]
-async fn siwc_failed_discovery_keeps_attempt_generation_without_listing_an_account() {
+async fn siwc_failed_discovery_does_not_mutate_account() {
     let dir = Directory::new();
     let mut connection =
         SiwcConnection::new(dir.0.clone(), "failed-initial-attempt".to_owned()).unwrap();
@@ -200,22 +192,14 @@ async fn siwc_failed_discovery_keeps_attempt_generation_without_listing_an_accou
     assert_eq!(http.requests.lock().unwrap().len(), 1);
     let record = storage::read(&dir.0, "failed-initial-attempt").unwrap();
     assert_eq!(record.status, ConnectionStatus::SignedOut);
-    assert!(record.generation > 0);
-    let before = std::fs::read(dir.0.join("failed-initial-attempt.siwc")).unwrap();
-    assert!(
-        list_connections(&dir.0).unwrap().is_empty(),
-        "an attempted OAuth registration is not a verified account"
-    );
+    assert_eq!(record.generation, 0);
+    assert!(list_connections(&dir.0).unwrap().is_empty());
     assert!(connection.saved_connection().is_err());
-    assert_eq!(
-        std::fs::read(dir.0.join("failed-initial-attempt.siwc")).unwrap(),
-        before
-    );
+    assert!(!dir.0.join("failed-initial-attempt.siwc").exists());
 }
 
-#[cfg(windows)]
 #[tokio::test]
-async fn siwc_cancelled_initial_attempt_is_hidden_but_its_generation_remains() {
+async fn siwc_cancelled_initial_attempt_does_not_persist() {
     let dir = Directory::new();
     let mut connection =
         SiwcConnection::new(dir.0.clone(), "cancelled-initial-attempt".to_owned()).unwrap();
@@ -230,17 +214,16 @@ async fn siwc_cancelled_initial_attempt_is_hidden_but_its_generation_remains() {
             .kind,
         AuthErrorKind::Cancelled
     );
-    assert!(
+    assert_eq!(
         storage::read(&dir.0, "cancelled-initial-attempt")
             .unwrap()
-            .generation
-            > 0
+            .generation,
+        0
     );
     assert!(list_connections(&dir.0).unwrap().is_empty());
-    assert!(dir.0.join("cancelled-initial-attempt.siwc").exists());
+    assert!(!dir.0.join("cancelled-initial-attempt.siwc").exists());
 }
 
-#[cfg(windows)]
 #[test]
 fn siwc_account_listing_requires_issued_client_and_verified_identity_but_keeps_disconnected_accounts()
  {
@@ -305,7 +288,6 @@ fn siwc_account_listing_requires_issued_client_and_verified_identity_but_keeps_d
     ));
     assert!(dir.0.join("empty-attempt.siwc").exists());
 }
-#[cfg(windows)]
 fn expired_connection(dir: &Directory, http: Arc<FakeHttp>) -> SiwcConnection {
     let mut conn =
         SiwcConnection::test_connection(dir.0.clone(), "offline", "fake-old-access").unwrap();
@@ -317,7 +299,6 @@ fn expired_connection(dir: &Directory, http: Arc<FakeHttp>) -> SiwcConnection {
     storage::save(&dir.0, "offline", &r).unwrap();
     conn
 }
-#[cfg(windows)]
 #[tokio::test]
 async fn siwc_rotation_is_atomic_and_second_connection_reloads_latest_bundle() {
     let dir = Directory::new();
@@ -347,33 +328,54 @@ async fn siwc_rotation_is_atomic_and_second_connection_reloads_latest_bundle() {
     );
     assert!(!form.iter().any(|(k, _)| k == "scope"));
 }
-#[cfg(windows)]
 #[tokio::test]
-async fn siwc_refresh_unknown_pauses_and_terminal_refresh_clears_unusable_tokens() {
+async fn siwc_transient_refresh_retries_and_terminal_refresh_requires_login() {
     for terminal in [false, true] {
         let dir = Directory::new();
-        let http = FakeHttp::new(vec![
+        let mut responses = vec![
             response(200, discovery()),
             if terminal {
                 response(400, json!({"error":"invalid_grant"}))
             } else {
                 Err(error(AuthErrorKind::Network))
             },
-        ]);
+        ];
+        if !terminal {
+            responses.extend([
+                response(200, discovery()),
+                response(
+                    200,
+                    json!({
+                        "access_token":"recovered", "token_type":"Bearer", "expires_in":3600
+                    }),
+                ),
+            ]);
+        }
+        let http = FakeHttp::new(responses);
         let conn = expired_connection(&dir, http.clone());
-        let expected = if terminal {
-            AuthErrorKind::NeedsLogin
+        assert_eq!(
+            conn.access_token().await.unwrap_err().kind,
+            if terminal {
+                AuthErrorKind::NeedsLogin
+            } else {
+                AuthErrorKind::Network
+            }
+        );
+        if terminal {
+            assert_eq!(
+                conn.access_token().await.unwrap_err().kind,
+                AuthErrorKind::NeedsLogin
+            );
         } else {
-            AuthErrorKind::RefreshUncertain
-        };
-        assert_eq!(conn.access_token().await.unwrap_err().kind, expected);
-        assert_eq!(conn.access_token().await.unwrap_err().kind, expected);
-        assert_eq!(http.requests.lock().unwrap().len(), 2);
-        let r = storage::read(&dir.0, "offline").unwrap();
-        assert_eq!(r.tokens.is_none(), terminal);
+            assert_eq!(conn.access_token().await.unwrap(), "recovered");
+        }
+        assert_eq!(
+            storage::read(&dir.0, "offline").unwrap().tokens.is_none(),
+            terminal
+        );
     }
 }
-#[cfg(windows)]
+
 #[tokio::test]
 async fn siwc_disconnect_preserves_registration_and_blocks_late_generations() {
     let dir = Directory::new();
@@ -408,7 +410,6 @@ async fn siwc_disconnect_preserves_registration_and_blocks_late_generations() {
     );
 }
 
-#[cfg(windows)]
 #[tokio::test]
 async fn siwc_disconnect_revokes_access_when_no_refresh_token_exists() {
     let dir = Directory::new();
@@ -450,7 +451,6 @@ fn siwc_valid_identity_without_plan_scope_is_not_inference_permission() {
         .contains("SECRET")
     );
 }
-#[cfg(windows)]
 struct LoginHttp {
     nonce: std::sync::Mutex<String>,
     challenge: std::sync::Mutex<String>,
@@ -461,7 +461,6 @@ struct LoginHttp {
     release: tokio::sync::Notify,
     requests: std::sync::Mutex<Vec<HttpRequest>>,
 }
-#[cfg(windows)]
 impl LoginHttp {
     fn new(subject: &str, scope: &str, block: bool) -> Arc<Self> {
         Arc::new(Self {
@@ -476,7 +475,6 @@ impl LoginHttp {
         })
     }
 }
-#[cfg(windows)]
 impl AuthHttp for LoginHttp {
     fn send(
         &self,
@@ -524,7 +522,6 @@ impl AuthHttp for LoginHttp {
         })
     }
 }
-#[cfg(windows)]
 async fn call_callback(uri: &str, state: &str, client: Option<&str>) -> String {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut u = url::Url::parse(uri).unwrap();
@@ -557,7 +554,6 @@ async fn call_callback(uri: &str, state: &str, client: Option<&str>) -> String {
         .unwrap();
     text
 }
-#[cfg(windows)]
 fn progress(http: Arc<LoginHttp>, include_client: bool) -> impl Fn(LoginProgress) + Send + Sync {
     move |p| {
         assert!(
@@ -592,7 +588,6 @@ fn progress(http: Arc<LoginHttp>, include_client: bool) -> impl Fn(LoginProgress
         });
     }
 }
-#[cfg(windows)]
 #[tokio::test]
 async fn siwc_login_real_loopback_validates_identity_scope_and_reuses_registration() {
     for plan in [false, true] {
@@ -650,7 +645,6 @@ async fn siwc_login_real_loopback_validates_identity_scope_and_reuses_registrati
         assert!(!q.contains_key("agent_name_hint"));
     }
 }
-#[cfg(windows)]
 #[tokio::test]
 async fn siwc_cancel_closes_only_owned_callback_and_old_result_cannot_reactivate() {
     let dir = Directory::new();
@@ -717,7 +711,6 @@ async fn siwc_cancel_closes_only_owned_callback_and_old_result_cannot_reactivate
         .unwrap();
     assert_eq!(peer, client.local_addr().unwrap());
 }
-#[cfg(windows)]
 #[tokio::test]
 async fn siwc_reauthorization_wrong_subject_does_not_replace_working_identity() {
     let dir = Directory::new();
@@ -742,13 +735,11 @@ async fn siwc_reauthorization_wrong_subject_does_not_replace_working_identity() 
         "offline-fixture-subject"
     );
 }
-#[cfg(windows)]
 struct RefreshDuringCancel {
     entered: tokio::sync::Notify,
     release: tokio::sync::Notify,
     refreshes: std::sync::atomic::AtomicUsize,
 }
-#[cfg(windows)]
 impl AuthHttp for RefreshDuringCancel {
     fn send(
         &self,
@@ -775,7 +766,6 @@ impl AuthHttp for RefreshDuringCancel {
         })
     }
 }
-#[cfg(windows)]
 #[tokio::test]
 async fn siwc_cancelled_lease_wait_keeps_completed_rotation_and_serializes_other_connection() {
     let dir = Directory::new();
@@ -831,10 +821,10 @@ impl AuthHttp for SaveFailureHttp {
         })
     }
 }
-#[cfg(windows)]
 #[tokio::test]
+#[cfg(windows)]
 #[allow(clippy::permissions_set_readonly_false)] // Windows readonly attribute, not Unix permissions.
-async fn siwc_successful_rotation_save_failure_keeps_durable_uncertain_state() {
+async fn siwc_successful_rotation_save_failure_reports_storage_without_issuing_token() {
     let dir = Directory::new();
     let http = FakeHttp::new(vec![
         response(200, discovery()),
@@ -851,38 +841,51 @@ async fn siwc_successful_rotation_save_failure_keeps_durable_uncertain_state() {
     });
     assert_eq!(
         conn.access_token().await.unwrap_err().kind,
-        AuthErrorKind::RefreshUncertain
+        AuthErrorKind::Storage
     );
     let mut permissions = std::fs::metadata(&path).unwrap().permissions();
     permissions.set_readonly(false);
     std::fs::set_permissions(path, permissions).unwrap();
-    assert_eq!(conn.status().unwrap(), ConnectionStatus::RefreshUncertain);
-    assert_eq!(
-        conn.access_token().await.unwrap_err().kind,
-        AuthErrorKind::RefreshUncertain
-    );
+    assert_eq!(conn.status().unwrap(), ConnectionStatus::Ready);
     assert_eq!(http.requests.lock().unwrap().len(), 2);
 }
-#[cfg(windows)]
 #[tokio::test]
-async fn siwc_refresh_500_cannot_prove_old_rotating_token_is_safe_to_repeat() {
-    let dir = Directory::new();
-    let http = FakeHttp::new(vec![
-        response(200, discovery()),
-        response(500, json!({"error":"server_error"})),
-    ]);
-    let conn = expired_connection(&dir, http.clone());
-    assert_eq!(
-        conn.access_token().await.unwrap_err().kind,
-        AuthErrorKind::RefreshUncertain
-    );
-    assert_eq!(conn.status().unwrap(), ConnectionStatus::RefreshUncertain);
-    assert_eq!(
-        conn.access_token().await.unwrap_err().kind,
-        AuthErrorKind::RefreshUncertain
-    );
-    assert_eq!(http.requests.lock().unwrap().len(), 2);
+async fn siwc_refresh_http_and_non_json_failures_remain_retryable() {
+    for failed in [
+        response(408, json!({})),
+        response(429, json!({})),
+        response(500, json!({})),
+        Ok(HttpResponse {
+            status: 200,
+            body: b"not json".to_vec(),
+        }),
+    ] {
+        let dir = Directory::new();
+        let http = FakeHttp::new(vec![
+            response(200, discovery()),
+            failed,
+            response(200, discovery()),
+            response(
+                200,
+                json!({"access_token":"recovered", "token_type":"Bearer", "expires_in":3600}),
+            ),
+        ]);
+        let conn = expired_connection(&dir, http);
+        assert!(conn.access_token().await.is_err());
+        assert_eq!(conn.status().unwrap(), ConnectionStatus::Ready);
+        assert_eq!(conn.access_token().await.unwrap(), "recovered");
+        assert_eq!(
+            storage::read(&dir.0, "offline")
+                .unwrap()
+                .tokens
+                .unwrap()
+                .refresh
+                .as_deref(),
+            Some("fake-old-refresh")
+        );
+    }
 }
+
 #[tokio::test]
 async fn siwc_unadopted_access_only_candidate_revoke_has_no_secret_diagnostic() {
     let http = FakeHttp::new(vec![Ok(HttpResponse {
@@ -985,7 +988,6 @@ async fn siwc_prepare_resolves_route_without_http_and_pins_the_send() {
     );
 }
 
-#[cfg(windows)]
 #[tokio::test]
 async fn siwc_refresh_prepare_failure_keeps_protected_ready_record() {
     struct FailingPrepare(Arc<FakeHttp>);
@@ -1018,4 +1020,179 @@ async fn siwc_refresh_prepare_failure_keeps_protected_ready_record() {
     let requests = fake.requests.lock().unwrap();
     assert_eq!(requests.len(), 1, "only read-only discovery may dispatch");
     assert!(requests[0].form.is_none());
+}
+
+#[test]
+fn siwc_clock_skew_is_bounded_and_scopes_are_unordered() {
+    let token = signed(json!({"iss":ISSUER,"sub":"s","aud":"c","exp":950,"iat":1180,"nbf":1180}));
+    assert!(oidc::verify(&token, &jwks(), "c", None, 1000).is_ok());
+    assert!(oidc::verify(&token, &jwks(), "c", None, 1010).is_err());
+    let future = signed(json!({"iss":ISSUER,"sub":"s","aud":"c","exp":5000,"iat":1181}));
+    assert!(oidc::verify(&future, &jwks(), "c", None, 1000).is_err());
+    assert!(same_scopes(
+        &["b".into(), "a".into(), "a".into()],
+        &["a".into(), "b".into()]
+    ));
+}
+
+#[tokio::test]
+async fn siwc_rotated_refresh_survives_jwks_outage_and_identity_is_validated_before_use() {
+    let dir = Directory::new();
+    let token = signed(
+        json!({"iss":ISSUER,"sub":"offline-fixture-subject","aud":"offline-issued-client","exp":now()+3600}),
+    );
+    let http = FakeHttp::new(vec![
+        response(200, discovery()),
+        response(
+            200,
+            json!({
+                "access_token":"new-access", "refresh_token":"new-refresh", "id_token":token,
+                "token_type":"Bearer", "expires_in":3600
+            }),
+        ),
+        Err(error(AuthErrorKind::Network)),
+        response(200, discovery()),
+        response(200, jwks()),
+    ]);
+    let conn = expired_connection(&dir, http.clone());
+    assert_eq!(
+        conn.access_token().await.unwrap_err().kind,
+        AuthErrorKind::Network
+    );
+    let record = storage::read(&dir.0, "offline").unwrap();
+    assert!(record.pending_identity_validation);
+    assert_eq!(
+        record.tokens.unwrap().refresh.as_deref(),
+        Some("new-refresh")
+    );
+    assert_eq!(conn.access_token().await.unwrap(), "new-access");
+    assert!(
+        !storage::read(&dir.0, "offline")
+            .unwrap()
+            .pending_identity_validation
+    );
+    assert_eq!(
+        http.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.form.is_some())
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn siwc_invalid_rotated_identity_requires_login_without_leasing_access() {
+    let dir = Directory::new();
+    let token = signed(
+        json!({"iss":ISSUER,"sub":"another-account","aud":"offline-issued-client","exp":now()+3600}),
+    );
+    let http = FakeHttp::new(vec![
+        response(200, discovery()),
+        response(
+            200,
+            json!({
+                "access_token":"untrusted-access","refresh_token":"new-refresh","id_token":token,
+                "token_type":"Bearer","expires_in":3600
+            }),
+        ),
+        response(200, jwks()),
+    ]);
+    let conn = expired_connection(&dir, http);
+    assert_eq!(
+        conn.access_token().await.unwrap_err().kind,
+        AuthErrorKind::AccountMismatch
+    );
+    assert_eq!(conn.status().unwrap(), ConnectionStatus::NeedsLogin);
+    assert!(storage::read(&dir.0, "offline").unwrap().tokens.is_none());
+}
+
+#[tokio::test]
+async fn siwc_jwks_cache_is_short_lived_and_miss_reloads_once() {
+    let dir = Directory::new();
+    let mut conn = SiwcConnection::new(dir.0.clone(), "offline".into()).unwrap();
+    let http = FakeHttp::new(vec![
+        response(200, jwks()),
+        response(200, jwks()),
+        response(200, jwks()),
+    ]);
+    conn.http = http.clone();
+    let token = signed(json!({"iss":ISSUER,"sub":"s","aud":"c","exp":now()+3600}));
+    let d: Discovery = serde_json::from_value(discovery()).unwrap();
+    conn.validate_id(&d, &token, "c", None).await.unwrap();
+    conn.validate_id(&d, &token, "c", None).await.unwrap();
+    assert_eq!(http.requests.lock().unwrap().len(), 1);
+    *conn.jwks.lock().await = Some((std::time::Instant::now(), json!({"keys":[]})));
+    conn.validate_id(&d, &token, "c", None).await.unwrap();
+    assert_eq!(http.requests.lock().unwrap().len(), 2);
+    *conn.jwks.lock().await = Some((std::time::Instant::now() - Duration::from_secs(301), jwks()));
+    conn.validate_id(&d, &token, "c", None).await.unwrap();
+    assert_eq!(http.requests.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn siwc_record_extensions_and_corrupt_neighbor_do_not_hide_valid_account() {
+    let dir = Directory::new();
+    SiwcConnection::test_connection(dir.0.clone(), "offline", "synthetic-access").unwrap();
+    let record = storage::read(&dir.0, "offline").unwrap();
+    let mut value = serde_json::to_value(record).unwrap();
+    value["future"] = json!({"some":"metadata"});
+    value["tokens"]["future"] = json!(true);
+    let record: Record = serde_json::from_value(value).unwrap();
+    storage::save(&dir.0, "offline", &record).unwrap();
+    std::fs::write(dir.0.join("bad.siwc"), b"corrupt").unwrap();
+    assert_eq!(list_connections(&dir.0).unwrap().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn siwc_root_symlink_is_supported_but_record_symlink_is_rejected() {
+    use std::os::unix::{fs::PermissionsExt, fs::symlink};
+    let dir = Directory::new();
+    let real = dir.0.join("real");
+    std::fs::create_dir(&real).unwrap();
+    let linked = dir.0.join("linked");
+    symlink(&real, &linked).unwrap();
+    let conn = SiwcConnection::test_connection(linked.clone(), "offline", "fake").unwrap();
+    assert_eq!(conn.status().unwrap(), ConnectionStatus::Ready);
+    assert_eq!(
+        std::fs::metadata(real.join("offline.siwc"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    symlink(real.join("offline.siwc"), real.join("alias.siwc")).unwrap();
+    assert!(SiwcConnection::stored_status(&linked, "alias").is_err());
+}
+
+#[tokio::test]
+async fn siwc_legacy_uncertainty_recovers_and_scope_order_does_not_change_generation() {
+    let dir = Directory::new();
+    let http = FakeHttp::new(vec![
+        response(200, discovery()),
+        response(
+            200,
+            json!({
+                "access_token":"recovered","token_type":"Bearer","expires_in":3600,
+                "scope":"profile openid chatgpt.tokens.use.direct"
+            }),
+        ),
+    ]);
+    let conn = expired_connection(&dir, http);
+    let mut r = storage::read(&dir.0, "offline").unwrap();
+    r.status = ConnectionStatus::RefreshUncertain;
+    r.generation = 7;
+    r.tokens.as_mut().unwrap().scopes = vec![
+        "openid".into(),
+        "chatgpt.tokens.use.direct".into(),
+        "profile".into(),
+    ];
+    storage::save(&dir.0, "offline", &r).unwrap();
+    assert_eq!(conn.access_token().await.unwrap(), "recovered");
+    let r = storage::read(&dir.0, "offline").unwrap();
+    assert_eq!(r.generation, 7);
+    assert_eq!(r.status, ConnectionStatus::Ready);
 }

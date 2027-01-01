@@ -15,9 +15,14 @@ pub(super) struct Callback {
 async fn bind_callback(preferred_port: u16) -> Result<TcpListener, SiwcAuthError> {
     match TcpListener::bind(("127.0.0.1", preferred_port)).await {
         Ok(listener) => Ok(listener),
-        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => TcpListener::bind("127.0.0.1:0")
-            .await
-            .map_err(|_| error(AuthErrorKind::Busy)),
+        Err(e)
+            if e.kind() == std::io::ErrorKind::AddrInUse
+                || (cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied) =>
+        {
+            TcpListener::bind("127.0.0.1:0")
+                .await
+                .map_err(|_| error(AuthErrorKind::Busy))
+        }
         Err(_) => Err(error(AuthErrorKind::Busy)),
     }
 }
@@ -89,7 +94,7 @@ pub(super) async fn authorize(
             }
         }
     }
-    let opened = open_browser(url.as_str());
+    let opened = !cfg!(test) && super::open_browser(url.as_str()).is_ok();
     progress(LoginProgress {
         url: url.into(),
         browser_opened: opened,
@@ -209,23 +214,6 @@ async fn respond(stream: &mut tokio::net::TcpStream, status: u16) {
         stream.shutdown().await
     })
     .await;
-}
-fn open_browser(url: &str) -> bool {
-    #[cfg(all(windows, not(test)))]
-    {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("rundll32.exe")
-            .arg("url.dll,FileProtocolHandler")
-            .arg(url)
-            .creation_flags(0x08000000)
-            .spawn()
-            .is_ok()
-    }
-    #[cfg(any(not(windows), test))]
-    {
-        let _ = url;
-        false
-    }
 }
 
 #[cfg(test)]
