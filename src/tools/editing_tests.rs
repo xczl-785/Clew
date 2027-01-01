@@ -34,7 +34,7 @@ impl Model for ModelScript {
 }
 
 #[tokio::test]
-async fn patch_obeys_call_before_effect_and_fail_stop_after_output_persistence_failure() {
+async fn patch_obeys_call_before_effect_and_stops_the_failed_turn_before_resampling() {
     // TurnStarted, UserMessage, and WorldState are accepted before the Call.
     // Fail the Call append first, then the Output append after the effect.
     for (successful_appends, expected_file) in [(3, false), (4, true)] {
@@ -66,12 +66,9 @@ async fn patch_obeys_call_before_effect_and_fail_stop_after_output_persistence_f
         .unwrap();
         assert!(agent.run_turn("edit").await.is_err());
         assert_eq!(binding.root().join("marker.txt").exists(), expected_file);
-        assert!(
-            agent
-                .run_turn("do not continue a failed session")
-                .await
-                .is_err()
-        );
+        // The failed turn must not sample again or claim an Output. A later
+        // explicit user turn may recover the journal (block 2, 37d898294), which
+        // is covered by next_explicit_turn_recovers_storage_failure_without_replaying_old_tools.
         let (model, _, history) = agent.into_parts();
         assert!(model.0.is_empty());
         assert_eq!(
