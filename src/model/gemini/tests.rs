@@ -2121,10 +2121,12 @@ async fn output_limit_is_metered_without_tools_or_poisoning_the_next_turn() {
     .await;
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("history.jsonl");
+    let repository = tmp.path().join("repository");
+    std::fs::create_dir(&repository).unwrap();
     let store = JsonlThreadStore::create(
         &path,
         "fixture",
-        &RepositoryBinding::new(tmp.path()).unwrap(),
+        &RepositoryBinding::new(repository).unwrap(),
     )
     .unwrap();
     let model = GeminiModel::developer(config(), "fake")
@@ -2232,4 +2234,60 @@ async fn malformed_utf8_suffix_preserves_only_framed_usage_and_never_admits_call
         );
         worker.await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn explicit_gemini_input_overflow_compacts_once_and_resumes() {
+    use crate::{Agent, AgentLimits, SessionIdentity};
+    struct Summary(Arc<std::sync::atomic::AtomicUsize>);
+    impl crate::compaction::Compactor for Summary {
+        async fn compact(
+            &mut self,
+            _: &ModelRequest,
+        ) -> Result<String, crate::compaction::CompactionError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok("retained prior facts".into())
+        }
+    }
+    let (endpoint, worker) = fixture(vec![
+        (
+            200,
+            String::new(),
+            sse(vec![event(json!([{"text":"old answer"}]), Some("STOP"))]),
+        ),
+        (
+            400,
+            String::new(),
+            json!({"error":{"code":400,"status":"CONTEXT_LENGTH_EXCEEDED"}}).to_string(),
+        ),
+        (
+            200,
+            String::new(),
+            sse(vec![event(json!([{"text":"resumed"}]), Some("STOP"))]),
+        ),
+    ])
+    .await;
+    let model = GeminiModel::developer(config(), "fake")
+        .unwrap()
+        .with_test_endpoint(endpoint);
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut agent = Agent::new(
+        model,
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        SessionIdentity::new("fixture", "overflow").unwrap(),
+    )
+    .with_auto_compactor(Summary(calls.clone()), 512 * 1024)
+    .unwrap();
+    assert_eq!(
+        agent.run_turn("previous turn").await.unwrap().content(),
+        "old answer"
+    );
+    assert_eq!(
+        agent.run_turn("new turn").await.unwrap().content(),
+        "resumed"
+    );
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let requests = worker.await.unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[2].1.to_string().contains("retained prior facts"));
 }
