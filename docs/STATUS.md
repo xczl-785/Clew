@@ -12,6 +12,14 @@
 
 交付验证使用隔离配置、合成目录/OAuth/模型响应与原生本机测试组件，不涉及真实付费模型、账号授权或日常安装替换。仍需分别实机确认：Windows 原生 PAC/WPAD 与凭据管理器、macOS 实际系统代理切换和 Keychain 锁定恢复、真实 SIWC 登录/轮换与各厂商目录/推理档位，以及完整 Desktop/TUI 操作体验。目录缺失的元数据继续显示未知，不代表供应商真实支持或不支持。
 
+## 对话循环、压缩与持久化恢复
+
+[运行时](../capabilities/agent-runtime.md)与[恢复能力](../capabilities/durable-thread-recovery.md)按默认路径收口：每次采样独立超时，实报压缩用量独立落账；重复同一工具三次先纠偏、继续重复则暂停；Stop 耗尽保留正文，PostToolUse 反馈交回模型。瞬时写入失败不再永久锁死会话，下一次用户明确输入可在原租约下恢复，但不自动重放工具。
+
+跨协议压缩按公开文本降级，历史轻度损坏可告警读取及恢复，保留可核实的最新摘要与工具配对；不伪造成功输出、不放松核心身份矛盾。Rewind 增加大文件/差分上限、Git 超时和按需清理；真实软链恢复受操作系统权限约束，缺权限时明确失败并保留原物，不用普通复制冒充软链。Fork 权限仍重置 Ask，手动标题仍优先。
+
+本轮验证为隔离数据、合成模型、本机真实文件/Git/子进程与生产 Agent 循环定向回归，不代表真实供应商、Windows 原生锁占用/OneDrive/软链权限、可见 Desktop/TUI 或 LC 体验验收；不替换日常安装，不自动发版。具体合同见上述能力入口及[持久化契约](contracts/PERSISTENCE_CONTRACT.md)。
+
 ## 浏览器边界待确认
 
 [浏览器原生边界审计](archive/deliveries/2026-12-31-browser-boundary-audit.md)已在Mac隔离环境完成：默认现有TUN Fake-IP下公开HTTPS/CDN/WSS和本机直连开发页/HMR通过；Stop保留手工状态及Agent新Guest origin生命周期回归通过；任务正常结束或Stop后归还页内同区跨源跳转权限。公开分区跟随Chromium系统代理，真实系统HTTP/SOCKS代理、PAC、Windows、整套可见UI/用户日常体验仍待确认。
