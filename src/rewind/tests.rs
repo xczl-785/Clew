@@ -327,3 +327,168 @@ fn restore_notice_is_consumed_once_without_losing_protection_checkpoint() {
     assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "after");
     assert!(store.load().unwrap().last_restore.is_some());
 }
+
+#[test]
+fn oversized_files_are_excluded_without_mistaking_them_for_deletions() {
+    for git in [false, true] {
+        let (_temp, root, store) = fixture(git);
+        fs::write(root.join("small"), "before").unwrap();
+        fs::write(root.join("growing"), "must not be restored over large file").unwrap();
+        let large = fs::File::create(root.join("large")).unwrap();
+        large.set_len(MAX_FILE_BYTES + 1).unwrap();
+        drop(large);
+        let turn = begin(&store, 1);
+        edit(&store, 1, "small", "after");
+        before_edit(
+            &store.dir.display().to_string(),
+            "session",
+            1,
+            &root.join("growing"),
+        )
+        .unwrap();
+        fs::File::create(root.join("growing"))
+            .unwrap()
+            .set_len(MAX_FILE_BYTES + 1)
+            .unwrap();
+        turn.finish().unwrap();
+        drop(turn);
+        let id = store.list().unwrap()[0].id.clone();
+        let preview = store.preview(&id).unwrap();
+        assert_eq!(preview.files.len(), 1);
+        assert_eq!(preview.files[0].path, "small");
+        store.restore(&id, &preview.token, false).unwrap();
+        assert_eq!(fs::read_to_string(root.join("small")).unwrap(), "before");
+        assert_eq!(
+            fs::metadata(root.join("growing")).unwrap().len(),
+            MAX_FILE_BYTES + 1
+        );
+        assert_eq!(
+            fs::metadata(root.join("large")).unwrap().len(),
+            MAX_FILE_BYTES + 1
+        );
+    }
+}
+
+#[test]
+fn large_current_file_cannot_be_overwritten_without_a_protection_image() {
+    let (_temp, root, store) = fixture(false);
+    fs::write(root.join("a"), "before").unwrap();
+    let turn = begin(&store, 1);
+    edit(&store, 1, "a", "after");
+    turn.finish().unwrap();
+    drop(turn);
+    let id = store.list().unwrap()[0].id.clone();
+    let preview = store.preview(&id).unwrap();
+    fs::File::create(root.join("a"))
+        .unwrap()
+        .set_len(MAX_FILE_BYTES + 1)
+        .unwrap();
+    let error = store.restore(&id, &preview.token, true).unwrap_err();
+    assert_eq!(service::error_code(&error), "rewind_file_too_large");
+    assert_eq!(
+        fs::metadata(root.join("a")).unwrap().len(),
+        MAX_FILE_BYTES + 1
+    );
+}
+
+#[test]
+fn malformed_pending_checkpoint_is_preserved_outside_the_active_slot() {
+    let (_temp, _root, store) = fixture(false);
+    fs::create_dir_all(&store.dir).unwrap();
+    fs::write(store.dir.join("pending.json"), b"{broken\n").unwrap();
+    assert!(store.list().unwrap().is_empty());
+    assert!(!store.dir.join("pending.json").exists());
+    let quarantined: Vec<_> = fs::read_dir(&store.dir)
+        .unwrap()
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("pending-corrupt-")
+        })
+        .collect();
+    assert_eq!(quarantined.len(), 1);
+    assert_eq!(fs::read(quarantined[0].path()).unwrap(), b"{broken\n");
+    let turn = begin(&store, 1);
+    turn.finish().unwrap();
+}
+
+#[test]
+fn git_process_timeout_is_bounded_and_classified() {
+    let mut command = Command::new("git");
+    // A Git alias gives a deterministic sleeping child without changing global config.
+    command.args(["-c", "alias.clew-timeout=!sleep 3", "clew-timeout"]);
+    let start = Instant::now();
+    let error = command_output(&mut command, None, Duration::from_millis(30)).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert_eq!(service::error_code(&error), "rewind_git_timeout");
+    assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn large_text_diff_is_bounded_without_losing_restore_bytes() {
+    let (_temp, root, store) = fixture(false);
+    let original = "original\n".repeat(MAX_DIFF_INPUT / 8);
+    fs::write(root.join("large-text"), &original).unwrap();
+    let turn = begin(&store, 1);
+    edit(&store, 1, "large-text", &"new\n".repeat(MAX_DIFF_INPUT / 3));
+    turn.finish().unwrap();
+    drop(turn);
+    let id = store.list().unwrap()[0].id.clone();
+    let preview = store.preview(&id).unwrap();
+    assert!(preview.diff.len() <= MAX_DIFF_BYTES + 100);
+    assert!(preview.diff.contains("large text"));
+    store.restore(&id, &preview.token, false).unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join("large-text")).unwrap(),
+        original
+    );
+}
+
+#[test]
+fn unchanged_turn_does_not_scan_and_remove_objects() {
+    let (_temp, _root, store) = fixture(true);
+    let turn = begin(&store, 1);
+    let orphan = store.dir.join("objects/ab/orphan");
+    fs::create_dir_all(orphan.parent().unwrap()).unwrap();
+    fs::write(&orphan, b"gc sentinel").unwrap();
+    turn.finish().unwrap();
+    assert!(orphan.exists());
+    drop(turn);
+    store.set_retention(1).unwrap();
+    assert!(!orphan.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_directory_symlink_restore_uses_directory_kind_or_preserves_original() {
+    let (_temp, root, store) = fixture(false);
+    fs::create_dir(root.join("target")).unwrap();
+    let target = root.join("link");
+    fs::write(&target, "original").unwrap();
+    let bytes = b"target";
+    fs::create_dir_all(store.dir.join("blobs")).unwrap();
+    let key = hash(bytes);
+    fs::write(store.dir.join("blobs").join(&key), bytes).unwrap();
+    let image = Image {
+        blob: format!("raw:{key}"),
+        mode: 0o120000,
+        directory_link: true,
+    };
+    match store.write_image(Path::new("link"), Some(&image)) {
+        Ok(()) => {
+            assert!(target.is_dir());
+            assert!(
+                fs::symlink_metadata(&target)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+        }
+        Err(e) => {
+            assert_eq!(service::error_code(&e), "rewind_symlink_privilege_required");
+            assert_eq!(fs::read_to_string(&target).unwrap(), "original");
+        }
+    }
+}

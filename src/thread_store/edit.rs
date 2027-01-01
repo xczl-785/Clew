@@ -289,8 +289,6 @@ pub(crate) struct PreparedEdit {
     history: InMemoryHistory,
 }
 
-const MAX_EDIT_BYTES: u64 = 64 * 1024 * 1024;
-
 fn input_parts(
     record: &ThreadRecord,
 ) -> Result<
@@ -324,10 +322,18 @@ pub(super) fn draft_from_bytes(
     expected: Option<&EditInputAnchor>,
 ) -> Result<Option<EditInputDraft>, EditError> {
     let (raw, _) = parse_records(bytes).map_err(|_| EditError::Storage)?;
-    if header_origin(&raw).is_some() {
+    draft_from_records(path, &raw, expected)
+}
+
+pub(super) fn draft_from_records(
+    path: &Path,
+    raw: &[ThreadRecord],
+    expected: Option<&EditInputAnchor>,
+) -> Result<Option<EditInputDraft>, EditError> {
+    if header_origin(raw).is_some() {
         return Err(EditError::InvalidSource);
     }
-    let records = effective_records(&raw).map_err(|_| EditError::Storage)?;
+    let records = effective_records(raw).map_err(|_| EditError::Storage)?;
     let Some(anchor) = last_anchor(&records) else {
         return if expected.is_some() {
             Err(EditError::TargetChanged)
@@ -367,7 +373,18 @@ pub(super) fn receipt_from_bytes(
         return Err(EditError::InvalidInput);
     }
     let (raw, _) = parse_records(bytes).map_err(|_| EditError::Storage)?;
-    receipt_in(&raw, operation_id, input_id)
+    receipt_from_records(&raw, operation_id, input_id)
+}
+
+pub(super) fn receipt_from_records(
+    records: &[ThreadRecord],
+    operation_id: &str,
+    input_id: &str,
+) -> Result<Option<EditReceipt>, EditError> {
+    if !valid_operation_id(operation_id) || !valid_operation_id(input_id) {
+        return Err(EditError::InvalidInput);
+    }
+    receipt_in(records, operation_id, input_id)
 }
 
 fn receipt_in(
@@ -396,30 +413,26 @@ fn receipt_in(
     Ok(None)
 }
 
-fn read_bounded(path: &Path) -> Result<Vec<u8>, EditError> {
+fn read_records(path: &Path) -> Result<super::record::ParsedRecords, EditError> {
     let file = File::open(path).map_err(|_| EditError::Storage)?;
-    if !file
-        .metadata()
-        .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= MAX_EDIT_BYTES)
-    {
+    if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
         return Err(EditError::Storage);
     }
-    let mut bytes = Vec::new();
-    file.take(MAX_EDIT_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| EditError::Storage)?;
-    if bytes.len() as u64 > MAX_EDIT_BYTES {
-        return Err(EditError::Storage);
-    }
-    Ok(bytes)
+    super::record::parse_reader(std::io::BufReader::new(file)).map_err(|_| EditError::Storage)
 }
 
 fn offline_lease(path: &Path) -> Result<File, EditError> {
     let lock_path = thread_lock_path(path);
-    if !fs::symlink_metadata(&lock_path).is_ok_and(|m| m.file_type().is_file()) {
+    if fs::symlink_metadata(&lock_path).is_ok_and(|m| !m.file_type().is_file()) {
         return Err(EditError::InvalidSource);
     }
-    let lock = File::open(lock_path).map_err(|_| EditError::Storage)?;
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path)
+        .map_err(|_| EditError::Storage)?;
     lock.try_lock_shared().map_err(|error| match error {
         TryLockError::WouldBlock => EditError::PendingTurn,
         TryLockError::Error(_) => EditError::Storage,
@@ -434,8 +447,7 @@ impl JsonlThreadStore {
     }
 
     pub fn effective_initial_input_for_catalog(path: &Path) -> Result<Option<String>, EditError> {
-        let bytes = read_bounded(path)?;
-        let (records, _) = parse_records(&bytes).map_err(|_| EditError::Storage)?;
+        let records = read_records(path)?.records;
         let records = effective_records(&records).map_err(|_| EditError::Storage)?;
         Ok(records.iter().find_map(|record| match &record.event {
             ThreadEvent::UserMessage { content }
@@ -456,7 +468,7 @@ impl JsonlThreadStore {
     ) -> Result<Option<EditInputDraft>, EditError> {
         let _lock = offline_lease(path)?;
         crate::ConversationCatalog::ensure_resumable(path).map_err(|_| EditError::InvalidSource)?;
-        draft_from_bytes(path, &read_bounded(path)?, anchor)
+        draft_from_records(path, &read_records(path)?.records, anchor)
     }
 
     pub fn offline_edit_receipt(
@@ -465,7 +477,10 @@ impl JsonlThreadStore {
         input_id: &str,
     ) -> Result<Option<EditReceipt>, EditError> {
         let _lock = offline_lease(path)?;
-        receipt_from_bytes(&read_bounded(path)?, operation_id, input_id)
+        if !valid_operation_id(operation_id) || !valid_operation_id(input_id) {
+            return Err(EditError::InvalidInput);
+        }
+        receipt_in(&read_records(path)?.records, operation_id, input_id)
     }
 
     pub(crate) fn prepare_edit(&self, request: EditRequest) -> Result<PreparedEdit, EditError> {
@@ -478,9 +493,17 @@ impl JsonlThreadStore {
         {
             return Err(EditError::InvalidInput);
         }
-        let bytes = read_bounded(&self.path)?;
-        let (records, valid_length) = parse_records(&bytes).map_err(|_| EditError::Storage)?;
-        if records.len() as u64 + 1 != self.next_sequence || valid_length != bytes.len() {
+        let parsed = read_records(&self.path)?;
+        let records = parsed.records;
+        if records
+            .iter()
+            .map(|r| r.sequence)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+            != Some(self.next_sequence)
+            || parsed.valid_length != parsed.total_length
+        {
             return Err(EditError::Storage);
         }
         if receipt_in(&records, &request.operation_id, &request.input_id)?.is_some() {
@@ -616,11 +639,16 @@ fn write_catalog_hint(path: &Path) -> Result<(), ThreadStoreError> {
     if fs::symlink_metadata(&hint).is_ok_and(|m| m.file_type().is_file()) {
         return Ok(());
     }
-    let file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&hint)
-        .map_err(|error| ThreadStoreError::Io(error.kind()))?;
+    let file = match OpenOptions::new().create_new(true).write(true).open(&hint) {
+        Ok(file) => file,
+        Err(e)
+            if e.kind() == ErrorKind::AlreadyExists
+                && fs::symlink_metadata(&hint).is_ok_and(|m| m.file_type().is_file()) =>
+        {
+            return Ok(());
+        }
+        Err(e) => return Err(ThreadStoreError::Io(e.kind())),
+    };
     file.sync_all()
         .map_err(|error| ThreadStoreError::Io(error.kind()))?;
     #[cfg(unix)]
@@ -1131,5 +1159,59 @@ mod tests {
         let effective = effective_records(&records).unwrap();
         assert!(matches!(effective[2].event, ThreadEvent::TurnRevised));
         assert_eq!(last_anchor(&effective).unwrap().sequence, 6);
+    }
+    #[test]
+    fn missing_edit_lock_is_created_and_shared_lease_still_blocks_writer() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("thread.jsonl");
+        fs::write(&path, b"unused").unwrap();
+        let lease = offline_lease(&path).unwrap();
+        assert!(thread_lock_path(&path).is_file());
+        assert!(matches!(
+            acquire_thread_lock(&path),
+            Err(ThreadStoreError::ThreadAlreadyActive)
+        ));
+        drop(lease);
+        assert!(acquire_thread_lock(&path).is_ok());
+    }
+
+    #[test]
+    fn concurrent_edit_history_hint_creation_is_idempotent() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("thread.jsonl");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                let path = path.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    write_catalog_hint(&path)
+                })
+            })
+            .collect();
+        for worker in workers {
+            worker.join().unwrap().unwrap();
+        }
+        assert!(path.with_extension("edit-history").is_file());
+    }
+
+    #[test]
+    fn edit_reader_does_not_reject_history_above_64_mib() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        fs::create_dir(&repo).unwrap();
+        let binding = crate::RepositoryBinding::new(&repo).unwrap();
+        let path = temp.path().join("large.jsonl");
+        let store = JsonlThreadStore::create(&path, "large", &binding).unwrap();
+        drop(store);
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        let blank = [b'\n'; 8192];
+        for _ in 0..8193 {
+            file.write_all(&blank).unwrap();
+        }
+        drop(file);
+        assert!(fs::metadata(&path).unwrap().len() > 64 * 1024 * 1024);
+        assert_eq!(read_records(&path).unwrap().records.len(), 1);
     }
 }

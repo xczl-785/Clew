@@ -5,7 +5,6 @@ use crate::{ConversationCatalog, ThreadPermissionStore, approvals::ApprovalMode}
 use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ATTACHMENT_BYTES: usize = 128 * 1024 * 1024;
 const MAX_POINTS: usize = 1_000;
 static STAGING_SEQUENCE: AtomicU64 = AtomicU64::new(1);
@@ -72,12 +71,27 @@ impl ConversationForkError {
     }
 }
 
+fn same_path(a: &Path, b: &Path) -> bool {
+    let a = dunce::simplified(a);
+    let b = dunce::simplified(b);
+    #[cfg(windows)]
+    {
+        a.as_os_str()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
+}
+
 fn root_path(catalog: &ConversationCatalog, id: &str) -> Result<PathBuf, ConversationForkError> {
     if id.len() > 120 || !crate::conversation_catalog::valid_thread_id(id) {
         return Err(ConversationForkError::InvalidSource);
     }
     let dir = catalog.workspace_dir();
-    if fs::canonicalize(dir).ok().as_deref() != Some(dir) || !dir.is_dir() {
+    if !fs::canonicalize(dir).is_ok_and(|canonical| same_path(&canonical, dir)) || !dir.is_dir() {
         return Err(ConversationForkError::SourceUnavailable);
     }
     Ok(dir.join(format!("{id}.jsonl")))
@@ -90,11 +104,10 @@ fn checked_root(
 ) -> Result<ThreadHeaderSnapshot, ConversationForkError> {
     let metadata =
         fs::symlink_metadata(path).map_err(|_| ConversationForkError::SourceUnavailable)?;
-    if !metadata.file_type().is_file() || fs::canonicalize(path).ok().as_deref() != Some(path) {
+    if !metadata.file_type().is_file()
+        || !fs::canonicalize(path).is_ok_and(|canonical| same_path(&canonical, path))
+    {
         return Err(ConversationForkError::InvalidSource);
-    }
-    if metadata.len() > MAX_SOURCE_BYTES {
-        return Err(ConversationForkError::TooLarge);
     }
     let header = JsonlThreadStore::inspect_header(path)
         .map_err(|_| ConversationForkError::SourceUnavailable)?;
@@ -125,16 +138,21 @@ fn capture_source(
     checked_root(path, id, catalog)?;
     ConversationCatalog::ensure_resumable(path)
         .map_err(|_| ConversationForkError::SourceUnavailable)?;
-    let (bytes, lock, held_elsewhere) = if let Some(handle) = live {
-        let (bytes, lock) =
-            handle.fork_source_bytes(path, id, catalog.repository(), MAX_SOURCE_BYTES)?;
-        (bytes, Some(lock), false)
+    let (parsed, lock, held_elsewhere) = if let Some(handle) = live {
+        let (parsed, lock) = handle.fork_source_records(path, id, catalog.repository())?;
+        (parsed, Some(lock), false)
     } else {
         let lock_path = thread_lock_path(path);
-        if !fs::symlink_metadata(&lock_path).is_ok_and(|metadata| metadata.file_type().is_file()) {
+        if fs::symlink_metadata(&lock_path).is_ok_and(|metadata| !metadata.file_type().is_file()) {
             return Err(ConversationForkError::SourceUnavailable);
         }
-        let file = File::open(lock_path).map_err(|_| ConversationForkError::SourceUnavailable)?;
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(lock_path)
+            .map_err(|_| ConversationForkError::SourceUnavailable)?;
         let (lock, held_elsewhere) = match file.try_lock_shared() {
             Ok(()) => (Some(Arc::new(file)), false),
             Err(std::fs::TryLockError::WouldBlock) => (None, true),
@@ -146,17 +164,12 @@ fn capture_source(
         ConversationCatalog::ensure_resumable(path)
             .map_err(|_| ConversationForkError::SourceUnavailable)?;
         let log = File::open(path).map_err(|_| ConversationForkError::SourceUnavailable)?;
-        let mut bytes = Vec::new();
-        log.take(MAX_SOURCE_BYTES + 1)
-            .read_to_end(&mut bytes)
+        let parsed = super::record::parse_reader(std::io::BufReader::new(log))
             .map_err(|_| ConversationForkError::SourceUnavailable)?;
-        (bytes, lock, held_elsewhere)
+        (parsed, lock, held_elsewhere)
     };
-    if bytes.len() as u64 > MAX_SOURCE_BYTES {
-        return Err(ConversationForkError::TooLarge);
-    }
-    let (records, length) =
-        parse_records(&bytes).map_err(|_| ConversationForkError::SourceUnavailable)?;
+    let partial_tail = parsed.valid_length != parsed.total_length;
+    let records = parsed.records;
     let (identity, repo) = validate_thread_header(&records, path)
         .map_err(|_| ConversationForkError::SourceUnavailable)?;
     if identity != id || repo != *catalog.repository() || header_origin(&records).is_some() {
@@ -171,7 +184,7 @@ fn capture_source(
     Ok(Source {
         records,
         active,
-        partial_tail: length != bytes.len(),
+        partial_tail,
         held_elsewhere,
         _source_lock: lock,
     })
@@ -539,7 +552,8 @@ fn portable_records(
                 *fork_origin = Some(origin.clone());
                 *usage_tracking = true;
             }
-            ThreadEvent::WorldState { .. }
+            ThreadEvent::Unknown
+            | ThreadEvent::WorldState { .. }
             | ThreadEvent::ModelUsageRecorded { .. }
             | ThreadEvent::DownshiftUsageRecorded { .. }
             | ThreadEvent::CompactionUsageRecorded { .. }
@@ -2241,5 +2255,33 @@ mod tests {
             catalog.fork_points("../source", Some(&source.read_handle())),
             Err(ConversationForkError::InvalidSource)
         );
+    }
+    #[cfg(windows)]
+    #[test]
+    fn windows_fork_path_comparison_accepts_verbatim_prefix_and_drive_case() {
+        assert!(same_path(
+            Path::new(r"\\?\C:\workspace\thread.jsonl"),
+            Path::new(r"c:\workspace\thread.jsonl")
+        ));
+        assert!(!same_path(
+            Path::new(r"C:\workspace\thread.jsonl"),
+            Path::new(r"D:\workspace\thread.jsonl")
+        ));
+    }
+
+    #[test]
+    fn offline_fork_recreates_missing_lock_and_preserves_source() {
+        let (_root, catalog, mut source) = fixture();
+        start(&mut source, 1, "input");
+        finish(&mut source, 1, "answer");
+        let path = source.path().to_owned();
+        drop(source);
+        fs::remove_file(thread_lock_path(&path)).unwrap();
+        let original = fs::read(&path).unwrap();
+        catalog
+            .fork_conversation("source", "fork-no-lock", None, None)
+            .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(thread_lock_path(&path).is_file());
     }
 }

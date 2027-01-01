@@ -638,7 +638,7 @@ where
         language,
         ..
     } = host;
-    let mut title_eligible =
+    let title_eligible =
         crate::conversation_title::eligible(metadata.restored_session.as_ref());
     let mut initial_question = metadata.initial_question.take();
     let mut state = TuiState::with_preferences(metadata, preferences);
@@ -1140,7 +1140,6 @@ where
                             if let TurnCompletion::Regular(Ok(answer)) = &result
                                 && title_eligible
                                 && edit_identity.is_none() && !background_followup {
-                                title_eligible = false;
                                 if let (Some(context), Some(question)) = (managed, title_question)
                                     && let Some(path) = &context.current_path {
                                     titles.start(context.catalog.clone(), path.clone(), &state.thread_id, &question, answer.content());

@@ -5,7 +5,7 @@ pub mod desktop;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -136,31 +136,54 @@ impl ConversationCatalog {
                 .map_err(|error| ConversationCatalogError::Io(error.kind()))?;
             let mut candidates = Vec::new();
             for entry in entries {
-                let entry = entry.map_err(|error| ConversationCatalogError::Io(error.kind()))?;
-                let kind = entry
-                    .file_type()
-                    .map_err(|error| ConversationCatalogError::Io(error.kind()))?;
+                let entry = match entry {
+                    Ok(entry) => entry,
+                    Err(_) => {
+                        tracing::warn!("unreadable conversation partition skipped");
+                        continue;
+                    }
+                };
+                let kind = match entry.file_type() {
+                    Ok(kind) => kind,
+                    Err(_) => {
+                        tracing::warn!("unreadable conversation partition skipped");
+                        continue;
+                    }
+                };
                 if !kind.is_dir() || kind.is_symlink() {
                     continue;
                 }
-                let partition = fs::canonicalize(entry.path())
-                    .map_err(|error| ConversationCatalogError::Io(error.kind()))?;
+                let partition = match fs::canonicalize(entry.path()) {
+                    Ok(path) => path,
+                    Err(_) => {
+                        tracing::warn!("unreadable conversation partition skipped");
+                        continue;
+                    }
+                };
                 if partition.parent() != Some(threads.as_path()) {
-                    return Err(ConversationCatalogError::InvalidConversationPath);
+                    continue;
                 }
                 let path = partition.join(format!("{thread_id}.jsonl"));
                 let metadata = match fs::symlink_metadata(&path) {
                     Ok(metadata) => metadata,
                     Err(error) if error.kind() == ErrorKind::NotFound => continue,
-                    Err(error) => return Err(ConversationCatalogError::Io(error.kind())),
+                    Err(_) => {
+                        tracing::warn!("unreadable conversation skipped");
+                        continue;
+                    }
                 };
                 if !metadata.is_file() || metadata.file_type().is_symlink() {
                     continue;
                 }
-                let path = fs::canonicalize(path)
-                    .map_err(|error| ConversationCatalogError::Io(error.kind()))?;
+                let path = match fs::canonicalize(path) {
+                    Ok(path) => path,
+                    Err(_) => {
+                        tracing::warn!("unreadable conversation skipped");
+                        continue;
+                    }
+                };
                 if path.parent() != Some(partition.as_path()) {
-                    return Err(ConversationCatalogError::InvalidConversationPath);
+                    continue;
                 }
                 candidates.push(path);
             }
@@ -299,13 +322,15 @@ impl ConversationCatalog {
             .map_err(|error| ConversationCatalogError::Io(error.kind()))?;
         let mut conversations = Vec::new();
         for entry in entries {
-            let entry = entry.map_err(|error| ConversationCatalogError::Io(error.kind()))?;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(_) => {
+                    tracing::warn!("unreadable conversation entry skipped");
+                    continue;
+                }
+            };
             let path = entry.path();
-            if !entry
-                .file_type()
-                .map_err(|error| ConversationCatalogError::Io(error.kind()))?
-                .is_file()
-            {
+            if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
                 continue;
             }
             if path.extension().and_then(|value| value.to_str()) != Some("jsonl") {
@@ -453,31 +478,24 @@ impl ConversationCatalog {
         )
     }
 
-    /// Claim the single automatic attempt before issuing any provider request.
+    /// Auxiliary generation is only completed by a saved title. An old pending
+    /// attempt is retryable; a manual title/reset remains a permanent decision.
     pub fn begin_generated_title(
         &self,
         path: &Path,
-        request: &str,
+        _request: &str,
     ) -> Result<bool, ConversationCatalogError> {
         self.validate_path(path)?;
         let title_path = path.with_extension("title.json");
         let _lock =
             acquire_thread_lock(&title_path).map_err(ConversationCatalogError::ThreadStore)?;
         self.validate_path(path)?;
-        if read_title_metadata(path).is_some() {
-            return Ok(false);
-        }
-        self.write_title(
-            &title_path,
-            &TitleMetadata {
-                title: None,
-                generation_request: Some(request.to_owned()),
-            },
-        )?;
-        Ok(true)
+        Ok(read_title_metadata(path).is_none_or(|metadata| {
+            metadata.title.is_none() && metadata.generation_request.is_some()
+        }))
     }
 
-    /// Commit only to the originating attempt; manual edits and deletion win.
+    /// Save to the originating conversation only; manual edits and deletion win.
     pub fn finish_generated_title(
         &self,
         path: &Path,
@@ -489,18 +507,22 @@ impl ConversationCatalog {
         let _lock =
             acquire_thread_lock(&title_path).map_err(ConversationCatalogError::ThreadStore)?;
         self.validate_path(path)?;
-        let Some(mut metadata) = read_title_metadata(path) else {
-            return Ok(false);
-        };
-        if metadata.generation_request.as_deref() != Some(request) || metadata.title.is_some() {
+        if read_title_metadata(path).is_some_and(|metadata| {
+            metadata.title.is_some() || metadata.generation_request.is_none()
+        }) {
             return Ok(false);
         }
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
         if title.is_empty() {
             return Ok(false);
         }
-        metadata.title = Some(title);
-        self.write_title(&title_path, &metadata)?;
+        self.write_title(
+            &title_path,
+            &TitleMetadata {
+                title: Some(title.chars().take(48).collect()),
+                generation_request: Some(request.into()),
+            },
+        )?;
         Ok(true)
     }
 
@@ -697,7 +719,20 @@ fn read_title_metadata(path: &Path) -> Option<TitleMetadata> {
     if !fs::symlink_metadata(&path).ok()?.file_type().is_file() {
         return None;
     }
-    let bytes = fs::read(path).ok()?;
+    const MAX_TITLE_BYTES: u64 = 16 * 1024;
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(MAX_TITLE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_TITLE_BYTES {
+        // Oversized user metadata is not permission to overwrite a manual title.
+        return Some(TitleMetadata {
+            title: None,
+            generation_request: None,
+        });
+    }
     // Previously saved manual titles were plain JSON strings.
     if let Ok(title) = serde_json::from_slice::<String>(&bytes) {
         return Some(TitleMetadata {

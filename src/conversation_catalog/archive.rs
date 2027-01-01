@@ -11,7 +11,6 @@ use std::{
 const VERSION: u32 = 1;
 const MAX_BYTES: u64 = 4096;
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Marker {
     version: u32,
     thread_id: String,
@@ -29,8 +28,8 @@ pub(super) fn read(record: &Path) -> Result<bool, Error> {
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(false),
         Err(err) => return Err(Error::Io(err.kind())),
     };
-    // Do not follow links/special files or mistake an unknown version for
-    // unarchived. A missing marker is the sole legacy default.
+    // Ignore future fields/version tags, but keep identity and state validation.
+    // A missing marker is the legacy default.
     if !m.is_file() || m.len() > MAX_BYTES {
         return Err(Error::InvalidArchiveState);
     }
@@ -43,9 +42,7 @@ pub(super) fn read(record: &Path) -> Result<bool, Error> {
         return Err(Error::InvalidArchiveState);
     }
     let marker: Marker = serde_json::from_slice(&bytes).map_err(|_| Error::InvalidArchiveState)?;
-    if marker.version != VERSION
-        || record.file_stem().and_then(|id| id.to_str()) != Some(marker.thread_id.as_str())
-    {
+    if record.file_stem().and_then(|id| id.to_str()) != Some(marker.thread_id.as_str()) {
         return Err(Error::InvalidArchiveState);
     }
     Ok(marker.archived)

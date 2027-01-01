@@ -1404,9 +1404,6 @@ where
                         edit,
                     } if title_eligible => {
                         pending_edit = edit;
-                        // Even an ineligible source consumes the first
-                        // successful regular turn. Never title a later turn.
-                        title_eligible = false;
                         if let Some(question) = question {
                             lifecycle.start_title(
                                 port.as_ref().unwrap(),

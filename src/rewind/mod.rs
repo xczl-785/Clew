@@ -5,17 +5,94 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
-    io::{self, Write},
+    io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
     sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
 };
+
+const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
+const MAX_DIFF_BYTES: usize = 1024 * 1024;
+const MAX_DIFF_INPUT: usize = 512 * 1024;
+const GIT_TIMEOUT: Duration = Duration::from_secs(5);
+const SKIPPED_BLOB: &str = "skipped:oversize";
+
+// File-backed stdio avoids pipe deadlocks, including a child that never reads stdin.
+// These Git plumbing commands do not invoke user hooks or external filters.
+fn command_output(
+    cmd: &mut Command,
+    input: Option<&[u8]>,
+    timeout: Duration,
+) -> io::Result<Output> {
+    command_output_bounded(cmd, input, timeout, None)
+}
+fn command_output_bounded(
+    cmd: &mut Command,
+    input: Option<&[u8]>,
+    timeout: Duration,
+    maximum: Option<u64>,
+) -> io::Result<Output> {
+    let mut stdin = tempfile::tempfile()?;
+    if let Some(input) = input {
+        stdin.write_all(input)?;
+    }
+    stdin.rewind()?;
+    let mut stdout = tempfile::tempfile()?;
+    let mut stderr = tempfile::tempfile()?;
+    cmd.stdin(Stdio::from(stdin))
+        .stdout(Stdio::from(stdout.try_clone()?))
+        .stderr(Stdio::from(stderr.try_clone()?));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.spawn()?;
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < timeout => {
+                std::thread::sleep(Duration::from_millis(10))
+            }
+            result => {
+                #[cfg(unix)]
+                unsafe {
+                    libc::kill(-(child.id() as i32), libc::SIGKILL);
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(match result {
+                    Err(e) => e,
+                    _ => io::Error::new(io::ErrorKind::TimedOut, "rewind_git_timeout"),
+                });
+            }
+        }
+    };
+    if maximum.is_some_and(|limit| stdout.metadata().is_ok_and(|m| m.len() > limit)) {
+        return Err(error("rewind_file_too_large"));
+    }
+    stdout.rewind()?;
+    stderr.rewind()?;
+    let mut out = Vec::new();
+    stdout.read_to_end(&mut out)?;
+    let mut err = Vec::new();
+    stderr.take(4096).read_to_end(&mut err)?;
+    Ok(Output {
+        status,
+        stdout: out,
+        stderr: err,
+    })
+}
 
 type Images = BTreeMap<PathBuf, Image>;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Image {
     blob: String,
     mode: u32,
+    #[serde(default)]
+    directory_link: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Checkpoint {
@@ -39,6 +116,8 @@ struct Manifest {
     points: Vec<Checkpoint>,
     #[serde(default)]
     last_restore: Option<String>,
+    #[serde(default)]
+    checkpoints_since_gc: u32,
 }
 #[derive(Clone, Debug)]
 pub struct RewindStore {
@@ -122,10 +201,11 @@ impl RewindStore {
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Manifest {
                 root: self.root.clone(),
-                git: self.is_git(),
+                git: self.is_git()?,
                 retain: 100,
                 points: vec![],
                 last_restore: None,
+                checkpoints_since_gc: 0,
             }),
             Err(e) => Err(e),
         }
@@ -134,13 +214,19 @@ impl RewindStore {
         fs::create_dir_all(&self.dir)?;
         atomic(&self.manifest_path(), &serde_json::to_vec(m)?)
     }
-    fn is_git(&self) -> bool {
-        Command::new("git")
-            .arg("-C")
-            .arg(dunce::simplified(&self.root))
-            .args(["rev-parse", "--show-toplevel"])
-            .output()
-            .is_ok_and(|o| o.status.success())
+    fn is_git(&self) -> io::Result<bool> {
+        match command_output(
+            Command::new("git")
+                .arg("-C")
+                .arg(dunce::simplified(&self.root))
+                .args(["rev-parse", "--show-toplevel"]),
+            None,
+            GIT_TIMEOUT,
+        ) {
+            Ok(o) => Ok(o.status.success()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
     }
     fn git(
         &self,
@@ -162,18 +248,9 @@ impl RewindStore {
         if let Some(index) = index {
             cmd.env("GIT_INDEX_FILE", dunce::simplified(index));
         }
-        cmd.stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-        let mut child = cmd.spawn()?;
-        if let Some(input) = input {
-            child.stdin.take().unwrap().write_all(input)?;
-        }
-        let out = child.wait_with_output()?;
+        let maximum = (args.first() == Some(&"cat-file") && args.get(1) == Some(&"blob"))
+            .then_some(MAX_FILE_BYTES);
+        let out = command_output_bounded(&mut cmd, input, GIT_TIMEOUT, maximum)?;
         if !out.status.success() {
             return Err(error(format!(
                 "rewind_git: {}",
@@ -190,31 +267,40 @@ impl RewindStore {
         // Enumerate with Git's ignore rules, then hash the raw worktree bytes.
         // `git add` alone would run clean/EOL filters and lose an exact CRLF
         // preimage. update-index only touches the private index.
-        let listing = Command::new("git")
-            .arg("-C")
-            .arg(dunce::simplified(&self.root))
-            .args([
-                "ls-files",
-                "--cached",
-                "--others",
-                "--exclude-standard",
-                "-z",
-            ])
-            .output()?;
+        let listing = command_output(
+            Command::new("git")
+                .arg("-C")
+                .arg(dunce::simplified(&self.root))
+                .args([
+                    "ls-files",
+                    "--cached",
+                    "--others",
+                    "--exclude-standard",
+                    "-z",
+                ]),
+            None,
+            GIT_TIMEOUT,
+        )?;
         if !listing.status.success() {
             return Err(error("rewind_git_tracked_files"));
         }
-        let format = Command::new("git")
-            .arg("-C")
-            .arg(dunce::simplified(&self.root))
-            .args(["rev-parse", "--show-object-format"])
-            .output()?;
+        let format = command_output(
+            Command::new("git")
+                .arg("-C")
+                .arg(dunce::simplified(&self.root))
+                .args(["rev-parse", "--show-object-format"]),
+            None,
+            GIT_TIMEOUT,
+        )?;
         let sha256 = format.stdout.starts_with(b"sha256");
-        let prefix_output = Command::new("git")
-            .arg("-C")
-            .arg(dunce::simplified(&self.root))
-            .args(["rev-parse", "--show-prefix"])
-            .output()?;
+        let prefix_output = command_output(
+            Command::new("git")
+                .arg("-C")
+                .arg(dunce::simplified(&self.root))
+                .args(["rev-parse", "--show-prefix"]),
+            None,
+            GIT_TIMEOUT,
+        )?;
         if !prefix_output.status.success() {
             return Err(error("rewind_git_prefix"));
         }
@@ -224,6 +310,8 @@ impl RewindStore {
             .unwrap_or(&prefix_output.stdout);
         let prefix = prefix.strip_suffix(b"\r").unwrap_or(prefix);
         let mut entries = Vec::new();
+        let mut skipped = Images::new();
+        let mut directory_links = BTreeSet::new();
         let paths: BTreeSet<_> = listing
             .stdout
             .split(|b| *b == 0)
@@ -238,8 +326,23 @@ impl RewindStore {
                 Err(e) => return Err(e),
             };
             // Submodules are independent repositories, not ordinary files.
-            if metadata.is_dir() {
+            if metadata.is_dir() && !metadata.file_type().is_symlink() {
                 continue;
+            }
+            if metadata.is_file() && metadata.len() > MAX_FILE_BYTES {
+                tracing::warn!(target: "clew::rewind", "oversized file excluded from workspace checkpoint");
+                skipped.insert(
+                    path,
+                    Image {
+                        blob: SKIPPED_BLOB.into(),
+                        mode: 0,
+                        directory_link: false,
+                    },
+                );
+                continue;
+            }
+            if metadata.file_type().is_symlink() && full.is_dir() {
+                directory_links.insert(path.clone());
             }
             let (bytes, mode) = if metadata.file_type().is_symlink() {
                 (
@@ -258,7 +361,7 @@ impl RewindStore {
                 #[cfg(not(unix))]
                 let executable = false;
                 (
-                    fs::read(&full)?,
+                    read_file(&full)?,
                     if executable { 0o100755 } else { 0o100644 },
                 )
             };
@@ -318,9 +421,16 @@ impl RewindStore {
                 Image {
                     mode: u32::from_str_radix(parts[0], 8).map_err(|_| error("rewind_bad_mode"))?,
                     blob: format!("git:{}", parts[2]),
+                    directory_link: directory_links.contains(
+                        &path_from_bytes(&entry[tab + 1..])
+                            .strip_prefix(path_from_bytes(prefix))
+                            .unwrap_or(Path::new(""))
+                            .to_owned(),
+                    ),
                 },
             );
         }
+        result.extend(skipped);
         Ok(result)
     }
     fn image(&self, path: &Path) -> io::Result<Option<Image>> {
@@ -334,6 +444,14 @@ impl RewindStore {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e),
         };
+        if metadata.is_file() && metadata.len() > MAX_FILE_BYTES {
+            return Ok(Some(Image {
+                blob: SKIPPED_BLOB.into(),
+                mode: 0,
+                directory_link: false,
+            }));
+        }
+        let directory_link = metadata.file_type().is_symlink() && full.is_dir();
         let (bytes, mode) = if metadata.file_type().is_symlink() {
             (
                 fs::read_link(full)?.as_os_str().as_encoded_bytes().to_vec(),
@@ -348,7 +466,7 @@ impl RewindStore {
             #[cfg(not(unix))]
             let executable = false;
             (
-                fs::read(full)?,
+                read_file(&full)?,
                 if executable { 0o100755 } else { 0o100644 },
             )
         } else {
@@ -363,14 +481,18 @@ impl RewindStore {
         Ok(Some(Image {
             blob: format!("raw:{key}"),
             mode,
+            directory_link,
         }))
     }
     fn bytes(&self, image: &Image) -> io::Result<Vec<u8>> {
+        if image.blob == SKIPPED_BLOB {
+            return Err(error("rewind_file_too_large"));
+        }
         if let Some(oid) = image.blob.strip_prefix("git:") {
             self.git(&["cat-file", "blob", oid], None, None)
         } else {
-            fs::read(
-                self.dir.join("blobs").join(
+            read_file(
+                &self.dir.join("blobs").join(
                     image
                         .blob
                         .strip_prefix("raw:")
@@ -461,7 +583,19 @@ impl RewindStore {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e),
         };
-        let mut point: Checkpoint = serde_json::from_slice(&bytes)?;
+        let mut point: Checkpoint = match serde_json::from_slice(&bytes) {
+            Ok(point) => point,
+            Err(_) => {
+                let quarantine = tempfile::Builder::new()
+                    .prefix("pending-corrupt-")
+                    .suffix(".json")
+                    .tempfile_in(&self.dir)?;
+                let (_, destination) = quarantine.keep().map_err(|e| e.error)?;
+                crate::state_files::replace(&self.dir.join("pending.json"), &destination)?;
+                tracing::warn!(target: "clew::rewind", "invalid pending checkpoint quarantined; normal checkpoints remain available");
+                return Ok(());
+            }
+        };
         let mut m = self.load()?;
         if !m.points.iter().any(|p| p.id == point.id) {
             point.after = if m.git {
@@ -518,10 +652,19 @@ impl RewindStore {
         let mut expected = Images::new();
         let mut paths = BTreeSet::new();
         let mut gaps = BTreeSet::new();
+        let excluded: BTreeSet<_> = m.points[at..]
+            .iter()
+            .flat_map(|p| p.before.iter().chain(p.after.iter()))
+            .filter(|(_, image)| image.blob == SKIPPED_BLOB)
+            .map(|(path, _)| path.clone())
+            .collect();
         // Rewind a historical point includes later tool changes, but restores
         // only changed paths. Untouched user files are never swept by reset.
         for point in &m.points[at..] {
             for path in changed_paths(&point.before, &point.after) {
+                if excluded.contains(&path) {
+                    continue;
+                }
                 if point.incomplete {
                     gaps.insert(path.clone());
                 }
@@ -555,6 +698,11 @@ impl RewindStore {
             }
         }
         let current = self.capture_paths(paths.iter().cloned())?;
+        if current.values().any(|image| image.blob == SKIPPED_BLOB) {
+            return Err(error(
+                "rewind_file_too_large: current file cannot be safely protected",
+            ));
+        }
         let mut conflicts = vec![];
         for path in &paths {
             if gaps.contains(path) || !self.same(current.get(path), expected.get(path))? {
@@ -575,14 +723,24 @@ impl RewindStore {
             id: id.into(),
             conflicts,
             coverage: if git {
-                "Git tracked + non-ignored files; ignored caches and submodule contents excluded"
+                "Git tracked + non-ignored files up to 20 MiB; ignored caches, submodules and larger files excluded"
             } else {
-                "Editing-tool files only; shell side effects are not covered"
+                "Editing-tool files up to 20 MiB only; shell side effects and larger files are not covered"
             }
             .into(),
             ..Default::default()
         };
         for path in target.keys().chain(current.keys()).collect::<BTreeSet<_>>() {
+            if target
+                .get(path)
+                .into_iter()
+                .chain(current.get(path))
+                .any(|image| image.blob == SKIPPED_BLOB)
+            {
+                preview.coverage =
+                    "Files exceeding 20 MiB are excluded from checkpoints and restore".into();
+                continue;
+            }
             if self.same(target.get(path), current.get(path))? {
                 continue;
             }
@@ -597,6 +755,9 @@ impl RewindStore {
                 }
                 .into(),
             });
+            if preview.diff.len() >= MAX_DIFF_BYTES {
+                continue;
+            }
             let old = current
                 .get(path)
                 .map(|i| self.bytes(i))
@@ -617,49 +778,76 @@ impl RewindStore {
             } else {
                 "/dev/null".into()
             };
-            preview.diff.push_str(&format!(
-                "diff --git a/{} b/{}\n",
-                path.display(),
-                path.display()
-            ));
+            append_diff(
+                &mut preview.diff,
+                &format!("diff --git a/{} b/{}\n", path.display(), path.display()),
+            );
             let old_mode = current.get(path).map(|i| i.mode).unwrap_or(0);
             let new_mode = target.get(path).map(|i| i.mode).unwrap_or(0);
             if old_mode != new_mode {
-                preview.diff.push_str(&format!(
-                    "old mode {old_mode:06o}\nnew mode {new_mode:06o}\n"
-                ));
+                append_diff(
+                    &mut preview.diff,
+                    &format!("old mode {old_mode:06o}\nnew mode {new_mode:06o}\n"),
+                );
             }
             match (std::str::from_utf8(&old), std::str::from_utf8(&new)) {
-                (Ok(old), Ok(new)) if !old.contains('\0') && !new.contains('\0') => {
-                    preview.diff.push_str(
-                        &similar::TextDiff::from_lines(old, new)
-                            .unified_diff()
-                            .context_radius(3)
-                            .header(&old_name, &new_name)
-                            .to_string(),
-                    );
+                (Ok(old), Ok(new))
+                    if !old.contains('\0')
+                        && !new.contains('\0')
+                        && old.len() + new.len() <= MAX_DIFF_INPUT =>
+                {
+                    let diff = similar::TextDiff::configure()
+                        .timeout(Duration::from_millis(100))
+                        .diff_lines(old, new)
+                        .unified_diff()
+                        .context_radius(3)
+                        .header(&old_name, &new_name)
+                        .to_string();
+                    append_diff(&mut preview.diff, &diff);
                 }
-                _ => preview.diff.push_str("Binary content differs\n"),
+                _ => append_diff(
+                    &mut preview.diff,
+                    "Binary or large text content differs; full bytes remain in checkpoint\n",
+                ),
             }
         }
-        preview.token = hash(&serde_json::to_vec(&(id, target, current))?);
+        if preview.diff.len() >= MAX_DIFF_BYTES {
+            preview
+                .diff
+                .push_str("\n[Diff preview truncated; file list and restore data are complete]\n");
+        }
+        preview.token = plan_token(id, target, current)?;
         Ok(preview)
     }
     pub fn preview(&self, id: &str) -> io::Result<RewindPreview> {
         let (_, target, current, conflicts) = self.plan(id)?;
         self.preview_images(id, &target, &current, conflicts, self.load()?.git)
     }
-    pub fn restore(&self, id: &str, token: &str, overwrite: bool) -> io::Result<String> {
+    fn prepare_restore(&self, id: &str, token: &str, overwrite: bool) -> io::Result<RestorePlan> {
         let (selected, target, current, conflicts) = self.plan(id)?;
-        let preview = self.preview_images(id, &target, &current, conflicts, self.load()?.git)?;
-        if preview.token != token {
+        if plan_token(id, &target, &current)? != token {
             return Err(error("rewind_preview_changed: preview again"));
         }
-        if !preview.conflicts.is_empty() && !overwrite {
+        if !conflicts.is_empty() && !overwrite {
             return Err(error(
                 "rewind_external_conflicts: confirm overwrite or cancel",
             ));
         }
+        Ok(RestorePlan {
+            selected,
+            target,
+            current,
+        })
+    }
+    pub fn restore(&self, id: &str, token: &str, overwrite: bool) -> io::Result<String> {
+        self.restore_prepared(self.prepare_restore(id, token, overwrite)?)
+    }
+    fn restore_prepared(&self, plan: RestorePlan) -> io::Result<String> {
+        let RestorePlan {
+            selected,
+            target,
+            current,
+        } = plan;
         let mut paths = BTreeSet::new();
         for path in target.keys().chain(current.keys()) {
             if !self.same(target.get(path), current.get(path))? {
@@ -667,7 +855,7 @@ impl RewindStore {
             }
         }
         if paths.is_empty() {
-            return Ok(id.to_owned());
+            return Ok(selected.id.clone());
         }
         let target: Images = target
             .into_iter()
@@ -679,6 +867,11 @@ impl RewindStore {
             .collect();
         for path in &paths {
             self.check_path(path)?;
+            // Fork materialization can take time. Recheck current bytes immediately
+            // before protection/write, without rebuilding history or unified diff.
+            if !self.same(self.image(path)?.as_ref(), current.get(path))? {
+                return Err(error("rewind_preview_changed: preview again"));
+            }
         }
         let mut m = self.load()?;
         let protection_id = format!(
@@ -766,18 +959,48 @@ impl RewindStore {
                 full.parent()
                     .ok_or_else(|| error("rewind_missing_parent"))?,
             )?;
-            if fs::symlink_metadata(&full).is_ok_and(|m| m.is_dir()) {
+            if fs::symlink_metadata(&full).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+            {
                 return Err(error("rewind_directory_collision"));
             }
             if image.mode == 0o120000 {
-                let _ = fs::remove_file(&full);
+                // Prepare the replacement before moving the original. Windows without
+                // symlink privilege must never lose the old file on a failed restore.
+                let staging = tempfile::tempdir_in(
+                    full.parent()
+                        .ok_or_else(|| error("rewind_missing_parent"))?,
+                )?;
+                let link = staging.path().join("link");
+                let target = path_from_bytes(&bytes);
                 #[cfg(unix)]
-                {
-                    std::os::unix::fs::symlink(path_from_bytes(&bytes), &full)?;
-                }
+                std::os::unix::fs::symlink(&target, &link)?;
                 #[cfg(windows)]
                 {
-                    std::os::windows::fs::symlink_file(path_from_bytes(&bytes), &full)?;
+                    let directory = image.directory_link
+                        || full.parent().unwrap_or(&self.root).join(&target).is_dir();
+                    let result = if directory {
+                        std::os::windows::fs::symlink_dir(&target, &link)
+                    } else {
+                        std::os::windows::fs::symlink_file(&target, &link)
+                    };
+                    result.map_err(|e| if e.raw_os_error() == Some(1314) {
+                        error("rewind_symlink_privilege_required: enable Windows Developer Mode or restore the link manually; original preserved")
+                    } else { e })?;
+                }
+                let backup = staging.path().join("previous");
+                let existed = fs::symlink_metadata(&full).is_ok();
+                if existed {
+                    fs::rename(&full, &backup)?;
+                }
+                if let Err(e) = fs::rename(&link, &full) {
+                    if existed {
+                        if fs::rename(&backup, &full).is_err() {
+                            let retained = staging.keep();
+                            tracing::warn!(target: "clew::rewind", path = %retained.display(), "link restore backup retained after rollback failure");
+                            return Err(error("rewind_restore_backup_retained"));
+                        }
+                    }
+                    return Err(e);
                 }
             } else {
                 atomic(&full, &bytes)?;
@@ -788,7 +1011,17 @@ impl RewindStore {
                 }
             }
         } else {
-            match fs::remove_file(&full) {
+            #[cfg(windows)]
+            let removal = if fs::symlink_metadata(&full)
+                .is_ok_and(|m| m.file_type().is_symlink() && m.is_dir())
+            {
+                fs::remove_dir(&full)
+            } else {
+                fs::remove_file(&full)
+            };
+            #[cfg(not(windows))]
+            let removal = fs::remove_file(&full);
+            match removal {
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e),
@@ -796,6 +1029,31 @@ impl RewindStore {
         }
         Ok(())
     }
+}
+fn read_file(path: &Path) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(error("rewind_file_too_large"));
+    }
+    Ok(bytes)
+}
+struct RestorePlan {
+    selected: Checkpoint,
+    target: Images,
+    current: Images,
+}
+fn plan_token(id: &str, target: &Images, current: &Images) -> io::Result<String> {
+    Ok(hash(&serde_json::to_vec(&(id, target, current))?))
+}
+fn append_diff(output: &mut String, text: &str) {
+    let mut end = text.len().min(MAX_DIFF_BYTES.saturating_sub(output.len()));
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    output.push_str(&text[..end]);
 }
 fn path_from_bytes(bytes: &[u8]) -> PathBuf {
     #[cfg(unix)]
@@ -811,6 +1069,12 @@ fn path_from_bytes(bytes: &[u8]) -> PathBuf {
 fn changed_paths(a: &Images, b: &Images) -> BTreeSet<PathBuf> {
     a.keys()
         .chain(b.keys())
+        .filter(|p| {
+            a.get(*p)
+                .into_iter()
+                .chain(b.get(*p))
+                .all(|i| i.blob != SKIPPED_BLOB)
+        })
         .filter(|p| a.get(*p) != b.get(*p))
         .cloned()
         .collect()
@@ -899,10 +1163,15 @@ impl TurnCheckpoint {
             if !changed_paths(&a.point.before, &a.point.after).is_empty() {
                 m.points.push(a.point.clone());
                 prune(&mut m);
+                m.checkpoints_since_gc = m.checkpoints_since_gc.saturating_add(1);
                 a.store.save(&m)?;
             }
             let _ = fs::remove_file(a.store.dir.join("pending.json"));
-            a.store.gc(&m)?;
+            if m.checkpoints_since_gc >= 32 {
+                a.store.gc(&m)?;
+                m.checkpoints_since_gc = 0;
+                a.store.save(&m)?;
+            }
         }
         Ok(())
     }

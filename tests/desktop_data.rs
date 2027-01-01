@@ -733,7 +733,7 @@ fn archive_filter_pages_only_selected_headers_and_excludes_invalid_state() {
         if id == "bad-marker" {
             fs::write(
                 path.with_extension("archive.json"),
-                br#"{"version":2,"thread_id":"bad-marker","archived":false}"#,
+                br#"{"version":2,"thread_id":"wrong-thread","archived":false}"#,
             )
             .unwrap();
         }

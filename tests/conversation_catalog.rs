@@ -221,14 +221,15 @@ fn thread_lookup_never_follows_file_partition_or_threads_directory_links() {
 }
 
 #[test]
-fn generated_titles_are_once_only_and_manual_reset_rejects_late_results() {
+fn generated_title_completion_is_once_only_but_failed_attempts_can_retry() {
     let case = Case::new();
     let catalog = ConversationCatalog::at(case.root.join("data"), case.repository("repo")).unwrap();
     let store = catalog.create("automatic-title").unwrap();
     let path = store.path().to_path_buf();
     let original = fs::read(&path).unwrap();
     assert!(catalog.begin_generated_title(&path, "request-1").unwrap());
-    assert!(!catalog.begin_generated_title(&path, "request-2").unwrap());
+    assert!(!path.with_extension("title.json").exists());
+    assert!(catalog.begin_generated_title(&path, "request-2").unwrap());
     assert!(
         catalog
             .finish_generated_title(&path, "request-1", "代码调用分析")
@@ -648,9 +649,7 @@ fn invalid_archive_state_never_becomes_active_or_overwritten() {
     let state = record.with_extension("archive.json");
     for bytes in [
         b"not json".as_slice(),
-        br#"{"version":2,"thread_id":"managed","archived":false}"#,
         br#"{"version":1,"thread_id":"other","archived":false}"#,
-        br#"{"version":1,"thread_id":"managed","archived":true,"extra":"unknown"}"#,
         &[b'a'; 4100],
     ] {
         fs::write(&state, bytes).unwrap();
@@ -1014,5 +1013,53 @@ fn desktop_search_reports_exact_prefix_limit_and_malformed_prompt_as_incomplete(
         !desktop_catalog::search(&root, &repo, "anything", 0, 30)
             .unwrap()
             .2
+    );
+}
+
+#[test]
+fn future_archive_and_title_fields_preserve_known_state() {
+    let case = Case::new();
+    let catalog = ConversationCatalog::at(case.root.join("data"), case.repository("repo")).unwrap();
+    let store = catalog.create("future").unwrap();
+    let path = store.path().to_path_buf();
+    fs::write(
+        path.with_extension("archive.json"),
+        br#"{"version":2,"thread_id":"future","archived":true,"new_flag":true}"#,
+    )
+    .unwrap();
+    assert!(catalog.archived(&path).unwrap());
+    fs::write(
+        path.with_extension("title.json"),
+        br#"{"title":"manual","generation_request":null,"future":true}"#,
+    )
+    .unwrap();
+    assert_eq!(catalog.title(&path).unwrap().as_deref(), Some("manual"));
+    assert!(!catalog.begin_generated_title(&path, "late").unwrap());
+}
+
+#[test]
+fn stale_pending_title_can_retry_but_oversized_manual_metadata_cannot_be_overwritten() {
+    let case = Case::new();
+    let catalog = ConversationCatalog::at(case.root.join("data"), case.repository("repo")).unwrap();
+    let store = catalog.create("retry").unwrap();
+    let path = store.path().to_path_buf();
+    fs::write(
+        path.with_extension("title.json"),
+        br#"{"title":null,"generation_request":"crashed-request"}"#,
+    )
+    .unwrap();
+    assert!(catalog.begin_generated_title(&path, "retry").unwrap());
+    assert!(
+        catalog
+            .finish_generated_title(&path, "retry", &"中".repeat(60))
+            .unwrap()
+    );
+    assert_eq!(catalog.title(&path).unwrap(), Some("中".repeat(48)));
+    catalog.rename(&path, &"manual".repeat(4000)).unwrap();
+    assert!(!catalog.begin_generated_title(&path, "late").unwrap());
+    assert!(
+        !catalog
+            .finish_generated_title(&path, "late", "replace manual")
+            .unwrap()
     );
 }

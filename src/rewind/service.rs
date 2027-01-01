@@ -46,8 +46,9 @@ pub fn handle(
         RewindCommand::List => {
             let mut choices:Vec<serde_json::Value>=saved.iter().filter(|p|p.protection||p.incomplete).map(|p|serde_json::json!({"id":p.id,"label":if p.incomplete {"Recover interrupted Turn (confirmation required)"}else{"Undo last workspace restore"},"files":p.files,"protection":p.protection,"recovery":p.incomplete})).collect();
             choices.extend(points.iter().rev().map(|p|{let saved=saved.iter().find(|s|!s.protection&&!s.incomplete&&s.session==p.session&&s.turn==p.turn);serde_json::json!({"id":saved.map(|s|s.id.clone()).unwrap_or_else(||format!("turn:{}:{}",p.session,p.turn)),"label":p.label,"files":saved.map(|s|s.files),"cutoff":p.cutoff,"protection":false})}));
+            let manifest = store.load()?;
             Ok(
-                serde_json::json!({"threadId":source,"points":choices,"retention":store.load()?.retain,"coverage":if store.load()?.git{"Git: tracked and non-ignored files; ignored caches and submodules excluded"}else{"Non-Git: editing tools only; shell changes are not tracked"}}),
+                serde_json::json!({"threadId":source,"points":choices,"retention":manifest.retain,"coverage":if manifest.git{"Git: tracked and non-ignored files; ignored caches and submodules excluded"}else{"Non-Git: editing tools only; shell changes are not tracked"}}),
             )
         }
         RewindCommand::SetRetention { turns } => {
@@ -104,15 +105,11 @@ pub fn handle(
             if conversation && point.is_some_and(|p| p.protection || p.incomplete) {
                 return Err(error("rewind_protection_is_code_only"));
             }
-            if code {
-                let p = store.preview(&id)?;
-                if p.token != token {
-                    return Err(error("rewind_preview_changed"));
-                }
-                if !p.conflicts.is_empty() && !overwrite {
-                    return Err(error("rewind_external_conflicts"));
-                }
-            }
+            let prepared = if code {
+                Some(store.prepare_restore(&id, &token, overwrite)?)
+            } else {
+                None
+            };
             // Fork first, so a failed materialization never discards code. If
             // the subsequent workspace write fails the original remains intact,
             // and its protection checkpoint is available for explicit recovery.
@@ -126,8 +123,8 @@ pub fn handle(
             } else {
                 None
             };
-            let undo = if code {
-                Some(store.restore(&id, &token, overwrite)?)
+            let undo = if let Some(prepared) = prepared {
+                Some(store.restore_prepared(prepared)?)
             } else {
                 None
             };
@@ -141,6 +138,14 @@ pub fn error_code(e: &io::Error) -> &'static str {
     let message = e.to_string();
     for code in [
         "rewind_preview_changed",
+        "rewind_invalid_diff_offset",
+        "rewind_git_timeout",
+        "rewind_file_too_large",
+        "rewind_symlink_privilege_required",
+        "rewind_restore_backup_retained",
+        "rewind_invalid_path",
+        "rewind_repository_mismatch",
+        "rewind_submodule_requires_manual_restore",
         "rewind_external_conflicts",
         "rewind_checkpoint_unavailable",
         "rewind_protection_is_code_only",
@@ -151,6 +156,11 @@ pub fn error_code(e: &io::Error) -> &'static str {
         "fork_source_busy",
         "fork_source_held",
         "fork_invalid_source",
+        "fork_source_unavailable",
+        "fork_no_completed_turn",
+        "fork_conflicting_operation",
+        "fork_history_too_large",
+        "fork_storage_unavailable",
         "fork_invalid_cutoff",
         "fork_request_in_progress",
     ] {

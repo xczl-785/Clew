@@ -6,22 +6,10 @@ use clew::{
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub(crate) fn eligible(view: Option<&clew::RestoredSessionView>) -> bool {
-    view.is_none_or(|view| {
-        let mut task_kind = clew::TaskKind::Regular;
-        !view.conversation.iter().any(|entry| match entry {
-            clew::RestoredConversationEntry::TurnStarted {
-                task_kind: kind, ..
-            } => {
-                task_kind = *kind;
-                false
-            }
-            clew::RestoredConversationEntry::TurnCompleted { .. } => {
-                task_kind == clew::TaskKind::Regular
-            }
-            _ => false,
-        })
-    })
+pub(crate) fn eligible(_view: Option<&clew::RestoredSessionView>) -> bool {
+    // A failed auxiliary request must be retryable after reopening. Durable
+    // successful titles and manual resets are checked under the catalog lock.
+    true
 }
 
 pub(crate) fn bounded(text: &str) -> &str {
@@ -44,22 +32,28 @@ fn title_request(thread_id: &str, question: &str, answer: &str) -> ModelRequest 
 
 fn parse_title(text: &str) -> Option<String> {
     #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
     struct Title {
         title: String,
     }
-    if text.len() > 2048 {
+    if text.len() > 16 * 1024 {
         return None;
     }
+    let text = text.trim();
+    let text = if let Some(fenced) = text.strip_prefix("```") {
+        let (_, body) = fenced.split_once('\n')?;
+        body.strip_suffix("```")?.trim()
+    } else {
+        text
+    };
     let value: Title = serde_json::from_str(text).ok()?;
     if value.title.chars().any(char::is_control) {
         return None;
     }
     let title = value.title.split_whitespace().collect::<Vec<_>>().join(" ");
-    if title.is_empty() || title.chars().count() > 48 {
+    if title.is_empty() {
         return None;
     }
-    Some(title)
+    Some(title.chars().take(48).collect())
 }
 
 async fn generate<M: Model + Send>(
@@ -87,13 +81,13 @@ async fn generate<M: Model + Send>(
 pub(crate) struct TitleTasks {
     pub model: Option<ProductionModelConfig>,
     pub turn_model: Option<crate::turn_model::TurnModelState>,
-    pending: Vec<tokio::task::JoinHandle<()>>,
+    pending: Vec<(PathBuf, tokio::task::JoinHandle<()>)>,
 }
 
 impl TitleTasks {
     pub fn poll(&mut self) -> bool {
         let count = self.pending.len();
-        self.pending.retain(|task| !task.is_finished());
+        self.pending.retain(|(_, task)| !task.is_finished());
         count != self.pending.len()
     }
 
@@ -108,7 +102,14 @@ impl TitleTasks {
         let Some(config) = self
             .turn_model
             .as_ref()
-            .map(|state| state.snapshot.lock().unwrap().config.clone())
+            .map(|state| {
+                state
+                    .snapshot
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .config
+                    .clone()
+            })
             .or_else(|| self.model.clone())
         else {
             return;
@@ -134,6 +135,13 @@ impl TitleTasks {
         }
         // Bounded across rapidly created conversations. Skipping auxiliary work
         // never prevents submission of the user's next task.
+        if self
+            .pending
+            .iter()
+            .any(|(pending_path, _)| pending_path == &path)
+        {
+            return;
+        }
         if self.pending.len() >= 4 {
             tracing::info!(target: "clew::conversation_title", outcome = "busy", "automatic title skipped");
             return;
@@ -141,7 +149,7 @@ impl TitleTasks {
         let thread_id = thread_id.to_owned();
         let question = bounded(question).to_owned();
         let answer = bounded(answer).to_owned();
-        self.pending.push(tokio::spawn(async move {
+        self.pending.push((path.clone(), tokio::spawn(async move {
             let request = crate::new_runtime_id("title");
             let claim_catalog = catalog.clone();
             let claim_path = path.clone();
@@ -163,13 +171,13 @@ impl TitleTasks {
             let outcome = tokio::task::spawn_blocking(move || catalog.finish_generated_title(&path, &request, &title)).await;
             let outcome = match outcome { Ok(Ok(true)) => "saved", Ok(Ok(false)) => "superseded", _ => "not_saved" };
             tracing::info!(target: "clew::conversation_title", outcome, "automatic title completed");
-        }));
+        })));
     }
 }
 
 impl Drop for TitleTasks {
     fn drop(&mut self) {
-        for task in &self.pending {
+        for (_, task) in &self.pending {
             task.abort();
         }
     }
@@ -203,13 +211,19 @@ mod tests {
         for invalid in [
             "plain answer",
             r#"{"title":""}"#,
-            r#"{"title":"a","extra":true}"#,
             r#"{"title":"x\u001b[31m"}"#,
             r#"{"title":"a\nb"}"#,
         ] {
             assert_eq!(parse_title(invalid), None);
         }
-        assert!(parse_title(&serde_json::json!({"title":"中".repeat(49)}).to_string()).is_none());
+        assert_eq!(
+            parse_title(&serde_json::json!({"title":"中".repeat(49)}).to_string()),
+            Some("中".repeat(48))
+        );
+        assert_eq!(
+            parse_title("```json\n{\"title\":\"a\",\"extra\":true}\n```"),
+            Some("a".into())
+        );
     }
     #[test]
     fn request_is_bounded_unicode_safe_and_has_no_tools_or_research_state() {
@@ -258,7 +272,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_previously_successful_turn_prevents_the_first_automatic_attempt() {
+    fn successful_turn_without_saved_title_remains_retryable() {
         use clew::{RestoredConversationEntry as Entry, RestoredSessionView};
         assert!(eligible(None));
         let mut view = RestoredSessionView {
@@ -270,7 +284,7 @@ mod tests {
         assert!(eligible(Some(&view)));
         view.conversation
             .push(Entry::TurnCompleted { elapsed_ms: None });
-        assert!(!eligible(Some(&view)));
+        assert!(eligible(Some(&view)));
     }
 
     #[test]
@@ -310,7 +324,7 @@ mod tests {
             },
             Entry::TurnCompleted { elapsed_ms: None },
         ]);
-        assert!(!eligible(Some(&view)));
+        assert!(eligible(Some(&view)));
     }
 
     fn mock_server() -> (
