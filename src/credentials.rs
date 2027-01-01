@@ -93,9 +93,11 @@ fn fresh_reference() -> String {
 #[cfg(target_os = "macos")]
 mod macos {
     use super::*;
+    #[cfg(not(test))]
+    use security_framework::os::macos::keychain::SecPreferencesDomain;
     use security_framework::{
         item::{ItemClass, ItemSearchOptions},
-        os::macos::keychain::{SecKeychain, SecPreferencesDomain},
+        os::macos::keychain::SecKeychain,
     };
     use security_framework_sys::base::errSecItemNotFound;
 
