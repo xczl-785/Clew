@@ -497,6 +497,9 @@ pub(crate) fn auth_error_message(error: clew::siwc_auth::SiwcAuthError) -> Text 
         }
         AuthErrorKind::Proxy(_) => messages::diagnostics_proxy_failed(),
         AuthErrorKind::Oidc => messages::accounts_auth_oidc(),
+        AuthErrorKind::IdentityExpired | AuthErrorKind::IdentityNotYetValid => {
+            return error.to_string().into();
+        }
         AuthErrorKind::AccountMismatch => messages::accounts_auth_account(),
         AuthErrorKind::Callback => messages::accounts_auth_callback(),
         AuthErrorKind::SignedOut => messages::accounts_auth_signed_out(),

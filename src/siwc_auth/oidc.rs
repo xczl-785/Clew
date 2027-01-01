@@ -12,6 +12,7 @@ pub(super) fn verify(
     client: &str,
     nonce: Option<&str>,
     now: u64,
+    bound_subject: Option<&str>,
 ) -> Result<Identity, SiwcAuthError> {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
     let fail = || error(AuthErrorKind::Oidc);
@@ -31,7 +32,9 @@ pub(super) fn verify(
     let keys = jwks["keys"].as_array().ok_or_else(fail)?;
     let matches: Vec<_> = keys.iter().filter(|k| k["kid"] == kid).collect();
     if matches.len() != 1 {
-        return Err(fail());
+        // A missing/ambiguous issuer key does not establish an invalid
+        // signature. Retain the grant and retry JWKS on a later request.
+        return Err(error(AuthErrorKind::Network));
     }
     let key = matches[0];
     if key["kty"] != "RSA"
@@ -66,15 +69,6 @@ pub(super) fn verify(
             .is_some_and(|a| a.iter().any(|v| v == client) && a.iter().all(Value::is_string));
     if claims["iss"] != ISSUER
         || !audience
-        || claims["exp"]
-            .as_u64()
-            .is_none_or(|exp| exp.saturating_add(60) <= now)
-        || claims
-            .get("nbf")
-            .is_some_and(|v| v.as_u64().is_none_or(|n| n > now.saturating_add(180)))
-        || claims
-            .get("iat")
-            .is_some_and(|v| v.as_u64().is_none_or(|n| n > now.saturating_add(180)))
         || nonce.is_some_and(|n| claims["nonce"] != n)
         || claims.get("azp").is_some_and(|v| v != client)
         || claims["aud"]
@@ -88,6 +82,25 @@ pub(super) fn verify(
         .filter(|s| !s.is_empty())
         .ok_or_else(fail)?
         .to_owned();
+    if bound_subject.is_some_and(|bound| bound != subject.as_str()) {
+        return Err(error(AuthErrorKind::AccountMismatch));
+    }
+    // Distinguish bad claims from a correctly signed/bound but time-invalid
+    // receipt. The latter must not destroy a newly rotated refresh token.
+    let exp = claims["exp"].as_u64().ok_or_else(fail)?;
+    let mut not_yet_valid = false;
+    for claim in ["nbf", "iat"] {
+        if let Some(value) = claims.get(claim) {
+            let timestamp = value.as_u64().ok_or_else(fail)?;
+            not_yet_valid |= timestamp > now.saturating_add(180);
+        }
+    }
+    if exp.saturating_add(60) <= now {
+        return Err(error(AuthErrorKind::IdentityExpired));
+    }
+    if not_yet_valid {
+        return Err(error(AuthErrorKind::IdentityNotYetValid));
+    }
     Ok(Identity {
         issuer: ISSUER.to_owned(),
         subject,

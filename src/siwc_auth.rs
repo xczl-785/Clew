@@ -37,6 +37,8 @@ pub enum AuthErrorKind {
     Proxy(crate::ModelTransportKind),
     HttpStatus(u16),
     Oidc,
+    IdentityExpired,
+    IdentityNotYetValid,
     AccountMismatch,
     Callback,
     SignedOut,
@@ -77,6 +79,8 @@ impl std::fmt::Display for SiwcAuthError {
             }
             AuthErrorKind::Proxy(_) => "代理发现或连接失败；请检查代理是否可用后重试",
             AuthErrorKind::Oidc => "ChatGPT 身份校验失败，请重新登录",
+            AuthErrorKind::IdentityExpired => "ChatGPT 身份令牌已过期，凭据保留供再次刷新",
+            AuthErrorKind::IdentityNotYetValid => "ChatGPT 身份令牌暂未生效，请检查系统时间后重试",
             AuthErrorKind::AccountMismatch => {
                 "浏览器中选择了其他 ChatGPT 账号，请为它添加另一份连接"
             }
@@ -108,6 +112,8 @@ fn auth_reason(kind: AuthErrorKind) -> &'static str {
         AuthErrorKind::Proxy(_) => "proxy",
         AuthErrorKind::HttpStatus(_) => "http_status",
         AuthErrorKind::Oidc => "identity_validation",
+        AuthErrorKind::IdentityExpired => "identity_expired",
+        AuthErrorKind::IdentityNotYetValid => "identity_not_yet_valid",
         AuthErrorKind::AccountMismatch => "account_mismatch",
         AuthErrorKind::Callback => "callback",
         AuthErrorKind::SignedOut => "signed_out",
@@ -470,9 +476,17 @@ impl SiwcConnection {
             // not evidence of revoked authorization.
             ConnectionStatus::RefreshUncertain | ConnectionStatus::Ready => {}
         }
+        let mut renew_identity = false;
         if r.pending_identity_validation {
             let discovery = self.discovery().await?;
-            self.finish_pending_identity(&mut r, &discovery).await?;
+            match self.finish_pending_identity(&mut r, &discovery).await {
+                Ok(()) => {}
+                // The verified signature and binding were sound, but the ID
+                // receipt has aged out while awaiting JWKS. Refresh the durable
+                // grant instead of clearing it or leasing the pending access.
+                Err(e) if e.kind == AuthErrorKind::IdentityExpired => renew_identity = true,
+                Err(e) => return Err(e),
+            }
         }
         let old = r
             .tokens
@@ -482,8 +496,9 @@ impl SiwcConnection {
             return Err(error(AuthErrorKind::PlanNotEnabled));
         }
         let current = now();
-        if old.expires_at > current + 300
-            || (old.earliest_refresh_at > current && old.expires_at > current + 5)
+        if !renew_identity
+            && (old.expires_at > current + 300
+                || (old.earliest_refresh_at > current && old.expires_at > current + 5))
         {
             tracing::debug!(
                 event = "credential_refresh_decision",
@@ -568,7 +583,9 @@ impl SiwcConnection {
         if !same_scopes(&next.scopes, &old.scopes) {
             r.generation += 1;
         }
-        r.pending_identity_validation = body["id_token"].as_str().is_some();
+        // Omitting an ID token is normal for a previously verified grant. It
+        // cannot implicitly mark an earlier, still-pending ID receipt verified.
+        r.pending_identity_validation |= body["id_token"].as_str().is_some();
         r.status = token_status(&next);
         r.tokens = Some(next);
         storage::save(&self.root, &self.registration_id, &r)?;
@@ -604,21 +621,21 @@ impl SiwcConnection {
             .client_id
             .as_deref()
             .ok_or_else(|| error(AuthErrorKind::Protocol))?;
-        let identity = match self.validate_id(d, id, client, None).await {
+        let Some(bound) = r.identity.as_ref().filter(|i| i.issuer == ISSUER) else {
+            self.require_login(r)?;
+            return Err(error(AuthErrorKind::AccountMismatch));
+        };
+        let identity = match self
+            .validate_id(d, id, client, None, Some(&bound.subject))
+            .await
+        {
             Ok(identity) => identity,
-            Err(e) if e.kind == AuthErrorKind::Oidc => {
+            Err(e) if matches!(e.kind, AuthErrorKind::Oidc | AuthErrorKind::AccountMismatch) => {
                 self.require_login(r)?;
                 return Err(e);
             }
             Err(e) => return Err(e),
         };
-        if r.identity
-            .as_ref()
-            .is_none_or(|old| old.issuer != identity.issuer || old.subject != identity.subject)
-        {
-            self.require_login(r)?;
-            return Err(error(AuthErrorKind::AccountMismatch));
-        }
         r.identity = Some(identity);
         r.pending_identity_validation = false;
         storage::save(&self.root, &self.registration_id, r)
@@ -682,7 +699,13 @@ impl SiwcConnection {
             .as_str()
             .ok_or_else(|| error(AuthErrorKind::Oidc))?;
         let identity = self
-            .validate_id(&discovery, id, &callback.client_id, Some(&callback.nonce))
+            .validate_id(
+                &discovery,
+                id,
+                &callback.client_id,
+                Some(&callback.nonce),
+                None,
+            )
             .await?;
         if original
             .identity
@@ -839,6 +862,7 @@ impl SiwcConnection {
         token: &str,
         client: &str,
         nonce: Option<&str>,
+        bound_subject: Option<&str>,
     ) -> Result<oidc::Identity, SiwcAuthError> {
         let mut cache = self.jwks.lock().await;
         let cached = cache
@@ -859,7 +883,7 @@ impl SiwcConnection {
         if !was_cached || missing_key {
             *cache = Some((std::time::Instant::now(), keys.clone()));
         }
-        oidc::verify(token, &keys, client, nonce, now())
+        oidc::verify(token, &keys, client, nonce, now(), bound_subject)
     }
 
     async fn fetch_jwks(&self, d: &Discovery) -> Result<Value, SiwcAuthError> {

@@ -27,23 +27,48 @@ fn siwc_oidc_verifies_signature_and_bound_identity() {
         json!({"iss":ISSUER,"sub":"offline-subject","aud":"issued-client","exp":5000,"iat":900,"nonce":"attempt","email":"fixture@example.invalid"}),
     );
     assert_eq!(
-        oidc::verify(&token, &jwks(), "issued-client", Some("attempt"), 1000)
-            .unwrap()
-            .subject,
+        oidc::verify(
+            &token,
+            &jwks(),
+            "issued-client",
+            Some("attempt"),
+            1000,
+            None
+        )
+        .unwrap()
+        .subject,
         "offline-subject"
     );
-    for (client, nonce, now) in [
-        ("different-client", "attempt", 1000),
-        ("issued-client", "other-attempt", 1000),
-        ("issued-client", "attempt", 5061),
+    for (client, nonce, now, kind) in [
+        ("different-client", "attempt", 1000, AuthErrorKind::Oidc),
+        ("issued-client", "other-attempt", 1000, AuthErrorKind::Oidc),
+        (
+            "issued-client",
+            "attempt",
+            5061,
+            AuthErrorKind::IdentityExpired,
+        ),
     ] {
         assert_eq!(
-            oidc::verify(&token, &jwks(), client, Some(nonce), now)
+            oidc::verify(&token, &jwks(), client, Some(nonce), now, None)
                 .unwrap_err()
                 .kind,
-            AuthErrorKind::Oidc
+            kind
         );
     }
+    assert_eq!(
+        oidc::verify(
+            &token,
+            &json!({"keys":[]}),
+            "issued-client",
+            Some("attempt"),
+            1000,
+            None
+        )
+        .unwrap_err()
+        .kind,
+        AuthErrorKind::Network
+    );
     let mut altered = token.into_bytes();
     let n = altered.len();
     altered[n - 10] = if altered[n - 10] == b'A' { b'B' } else { b'A' };
@@ -53,7 +78,8 @@ fn siwc_oidc_verifies_signature_and_bound_identity() {
             &jwks(),
             "issued-client",
             Some("attempt"),
-            1000
+            1000,
+            None
         )
         .is_err()
     );
@@ -1025,10 +1051,10 @@ async fn siwc_refresh_prepare_failure_keeps_protected_ready_record() {
 #[test]
 fn siwc_clock_skew_is_bounded_and_scopes_are_unordered() {
     let token = signed(json!({"iss":ISSUER,"sub":"s","aud":"c","exp":950,"iat":1180,"nbf":1180}));
-    assert!(oidc::verify(&token, &jwks(), "c", None, 1000).is_ok());
-    assert!(oidc::verify(&token, &jwks(), "c", None, 1010).is_err());
+    assert!(oidc::verify(&token, &jwks(), "c", None, 1000, None).is_ok());
+    assert!(oidc::verify(&token, &jwks(), "c", None, 1010, None).is_err());
     let future = signed(json!({"iss":ISSUER,"sub":"s","aud":"c","exp":5000,"iat":1181}));
-    assert!(oidc::verify(&future, &jwks(), "c", None, 1000).is_err());
+    assert!(oidc::verify(&future, &jwks(), "c", None, 1000, None).is_err());
     assert!(same_scopes(
         &["b".into(), "a".into(), "a".into()],
         &["a".into(), "b".into()]
@@ -1083,10 +1109,146 @@ async fn siwc_rotated_refresh_survives_jwks_outage_and_identity_is_validated_bef
 }
 
 #[tokio::test]
+async fn siwc_expired_pending_identity_refreshes_durable_grant_after_restart() {
+    let dir = Directory::new();
+    let expired = signed(json!({
+        "iss":ISSUER,"sub":"offline-fixture-subject","aud":"offline-issued-client",
+        "exp":now().saturating_sub(3600)
+    }));
+    let current = signed(json!({
+        "iss":ISSUER,"sub":"offline-fixture-subject","aud":"offline-issued-client",
+        "exp":now()+3600
+    }));
+    let first = FakeHttp::new(vec![
+        response(200, discovery()),
+        response(
+            200,
+            json!({
+                "access_token":"pending-access","refresh_token":"rotated-refresh",
+                "id_token":expired,"token_type":"Bearer","expires_in":3600
+            }),
+        ),
+        Err(error(AuthErrorKind::Network)),
+    ]);
+    let conn = expired_connection(&dir, first);
+    assert_eq!(
+        conn.access_token().await.unwrap_err().kind,
+        AuthErrorKind::Network
+    );
+    drop(conn);
+    let record = storage::read(&dir.0, "offline").unwrap();
+    assert!(record.pending_identity_validation);
+    assert_eq!(
+        record.tokens.unwrap().refresh.as_deref(),
+        Some("rotated-refresh")
+    );
+
+    let resumed = FakeHttp::new(vec![
+        response(200, discovery()),
+        response(200, jwks()),
+        response(200, discovery()),
+        // Optional ID omission must not clear an existing pending receipt;
+        // the newest refresh still remains durable for the next attempt.
+        response(
+            200,
+            json!({
+                "access_token":"still-pending","refresh_token":"rotated-again",
+                "token_type":"Bearer","expires_in":3600
+            }),
+        ),
+        response(200, discovery()),
+        response(200, discovery()),
+        response(
+            200,
+            json!({
+                "access_token":"verified-access","id_token":current,
+                "token_type":"Bearer","expires_in":3600
+            }),
+        ),
+    ]);
+    let mut reopened = SiwcConnection::new(dir.0.clone(), "offline".into()).unwrap();
+    reopened.http = resumed.clone();
+    assert_eq!(
+        reopened.access_token().await.unwrap_err().kind,
+        AuthErrorKind::IdentityExpired
+    );
+    let record = storage::read(&dir.0, "offline").unwrap();
+    assert!(record.pending_identity_validation);
+    assert_eq!(record.status, ConnectionStatus::Ready);
+    assert_eq!(
+        record.tokens.unwrap().refresh.as_deref(),
+        Some("rotated-again")
+    );
+    assert_eq!(reopened.access_token().await.unwrap(), "verified-access");
+    let record = storage::read(&dir.0, "offline").unwrap();
+    assert!(!record.pending_identity_validation);
+    assert_eq!(
+        record.tokens.unwrap().refresh.as_deref(),
+        Some("rotated-again")
+    );
+    let requests = resumed.requests.lock().unwrap();
+    let refresh_tokens: Vec<_> = requests
+        .iter()
+        .filter_map(|r| {
+            r.form
+                .as_ref()?
+                .iter()
+                .find(|(k, _)| k == "refresh_token")
+                .map(|(_, v)| v.as_str())
+        })
+        .collect();
+    assert_eq!(refresh_tokens, ["rotated-refresh", "rotated-again"]);
+}
+
+#[tokio::test]
+async fn siwc_pending_identity_future_clock_keeps_refresh_without_leasing_access() {
+    let dir = Directory::new();
+    let future = signed(json!({
+        "iss":ISSUER,"sub":"offline-fixture-subject","aud":"offline-issued-client",
+        "exp":now()+3600,"nbf":now()+600
+    }));
+    let http = FakeHttp::new(vec![
+        response(200, discovery()),
+        response(
+            200,
+            json!({
+                "access_token":"not-yet-valid","refresh_token":"rotated-refresh",
+                "id_token":future,"token_type":"Bearer","expires_in":3600
+            }),
+        ),
+        response(200, jwks()),
+        response(200, discovery()),
+    ]);
+    let conn = expired_connection(&dir, http.clone());
+    for _ in 0..2 {
+        assert_eq!(
+            conn.access_token().await.unwrap_err().kind,
+            AuthErrorKind::IdentityNotYetValid
+        );
+    }
+    let record = storage::read(&dir.0, "offline").unwrap();
+    assert!(record.pending_identity_validation);
+    assert_eq!(record.status, ConnectionStatus::Ready);
+    assert_eq!(
+        record.tokens.unwrap().refresh.as_deref(),
+        Some("rotated-refresh")
+    );
+    assert_eq!(
+        http.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.form.is_some())
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn siwc_invalid_rotated_identity_requires_login_without_leasing_access() {
     let dir = Directory::new();
     let token = signed(
-        json!({"iss":ISSUER,"sub":"another-account","aud":"offline-issued-client","exp":now()+3600}),
+        json!({"iss":ISSUER,"sub":"another-account","aud":"offline-issued-client","exp":now().saturating_sub(3600)}),
     );
     let http = FakeHttp::new(vec![
         response(200, discovery()),
@@ -1120,14 +1282,14 @@ async fn siwc_jwks_cache_is_short_lived_and_miss_reloads_once() {
     conn.http = http.clone();
     let token = signed(json!({"iss":ISSUER,"sub":"s","aud":"c","exp":now()+3600}));
     let d: Discovery = serde_json::from_value(discovery()).unwrap();
-    conn.validate_id(&d, &token, "c", None).await.unwrap();
-    conn.validate_id(&d, &token, "c", None).await.unwrap();
+    conn.validate_id(&d, &token, "c", None, None).await.unwrap();
+    conn.validate_id(&d, &token, "c", None, None).await.unwrap();
     assert_eq!(http.requests.lock().unwrap().len(), 1);
     *conn.jwks.lock().await = Some((std::time::Instant::now(), json!({"keys":[]})));
-    conn.validate_id(&d, &token, "c", None).await.unwrap();
+    conn.validate_id(&d, &token, "c", None, None).await.unwrap();
     assert_eq!(http.requests.lock().unwrap().len(), 2);
     *conn.jwks.lock().await = Some((std::time::Instant::now() - Duration::from_secs(301), jwks()));
-    conn.validate_id(&d, &token, "c", None).await.unwrap();
+    conn.validate_id(&d, &token, "c", None, None).await.unwrap();
     assert_eq!(http.requests.lock().unwrap().len(), 3);
 }
 

@@ -313,6 +313,12 @@ fn auth_failure(kind: AuthErrorKind) -> ModelError {
             ModelErrorKind::Unavailable,
             "SIWC authentication transport failed",
         ),
+        AuthErrorKind::IdentityExpired | AuthErrorKind::IdentityNotYetValid => {
+            ModelError::transient(
+                ModelErrorKind::Unavailable,
+                "SIWC identity receipt is not current; saved grant retained",
+            )
+        }
         AuthErrorKind::Proxy(fact) => super::chat_wire::transport_failure(fact),
         AuthErrorKind::HttpStatus(status) => {
             let kind = match status {
