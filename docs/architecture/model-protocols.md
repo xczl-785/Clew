@@ -4,7 +4,7 @@
 
 ## Response stream and domain acceptance
 
-`crates/responses-protocol`拥有唯一Responses流状态及两种固定模式：`ResponsesOff`保留完整终态权威、可省略增量item ID及既有指定字段一致性检查；`Native`保留严格原生身份、核心身份与工具事实一致性（reasoning密文以output_item.done为准，非身份展示字段不作全对象深等）及空终态按真实连续done项收尾。公开面为`Session`、`Mode`、`Error`和完整响应校验函数`validate_complete_response`。模式在创建Session时固定，无独立开关组合、回调注册或应用依赖。两种模式共用项记录、参数/正文增量核对、终态和EOF处理；库区分自然完成与已观察的非自然终态，并允许宿主读取终态usage；未知非工具扩展不进入执行事实。库返回响应JSON，不派生领域回答/工具批次，不拥有网络、认证、重试、History或执行。Pi转换基线只保留在独立移植实验，生产无兼容特性、请求转换器、JS JSON、快照、参数修复或费用计算。
+`crates/responses-protocol`拥有唯一Responses流状态及两种固定模式：`ResponsesOff`保留完整终态权威、可省略增量item ID及核心身份一致性检查；`Native`保留严格原生身份、核心身份与工具事实一致性（reasoning密文以output_item.done为准，非身份展示字段不作全对象深等）及空终态按真实连续done项收尾。公开面为`Session`、`Mode`、`Error`和完整响应校验函数`validate_complete_response`。模式在创建Session时固定，无独立开关组合、回调注册或应用依赖。两种模式共用项记录、已闭合参数的严格JSON语义比较、终态正文权威和EOF处理；库区分自然完成与已观察的非自然终态，并允许宿主读取终态usage；未知非工具扩展不进入执行事实。库返回响应JSON，不派生领域回答/工具批次，不拥有网络、认证、重试、History或执行。Pi转换基线只保留在独立移植实验，生产无兼容特性、请求转换器、JS JSON、快照、参数修复或费用计算。
 
 生产模型在`ProductionModel`枚举处按接入方式分流。SIWC的`src/model/siwc.rs`拥有请求策略、HTTP与错误分类，`siwc/stream.rs`选择Native模式并把原始回复交给`responses_state`准入；普通Custom Responses的`model/responses.rs`按思考策略选择ResponsesOff或Native模式，与API共用请求、原生History及密文来源规则。OpenAI固定接入按冻结策略选择ResponsesOff或Native模式；Native复用responses_state及History原生状态准入；固定接入的HTTP请求和错误分类由sdk_stream拥有。固定服务身份保留至请求编码；DeepSeek Responses按真实模型支持校验，使用明文reasoning、system宿主投影及根生成端点，不套OpenAI可选字段。新建推荐协议与旧显式协议合法性分别判断。SDK和SIWC各自保持原错误分类；SSE字节分帧仍由`chat_wire`共享，负责字节边界而不解释协议。
 
@@ -12,11 +12,11 @@
 
 ## Production adapters
 
-`model::production`用直接枚举`ProductionModel`实现统一Model契约，分发到自定义`ConfiguredModel`或专项`SdkModel`；接入类型与协议分开，不按模型名猜厂商。`SdkProvider`限定OpenAI、DeepSeek、MiMo、OpenCode Go、Kimi、GLM与MiniMax，既有SDK配置名称保持兼容，推理HTTP由工程的sdk_stream承接。所有采样入口统一单次原始SSE请求，完整返回入口委托空正文观察者；不再调用genai客户端。共享chat转换仍使用genai消息/工具类型，固定请求映射复用其ModelName、ReasoningEffort与Usage类型；依赖版本不变。冻结认证不读厂商环境回退，Chat选择SdkStrict准入，Custom维持原兼容策略，不增加另一Harness。
+`model::production`用直接枚举`ProductionModel`实现统一Model契约，分发到自定义`ConfiguredModel`或专项`SdkModel`；接入类型与协议分开，不按模型名猜厂商。`SdkProvider`限定OpenAI、DeepSeek、MiMo、OpenCode Go、Kimi、GLM与MiniMax，既有SDK配置名称保持兼容，推理HTTP由工程的sdk_stream承接。普通采样入口统一原始SSE请求（Gemini 保留既有明确CONTINUATION协议），完整返回入口委托空正文观察者；不再调用genai客户端。共享chat转换仍使用genai消息/工具类型，固定请求映射复用其ModelName、ReasoningEffort与Usage类型；依赖版本不变。冻结认证不读厂商环境回退，Chat选择SdkStrict准入，Custom维持原兼容策略，不增加另一Harness。
 
 OpenAI固定接入复用Responses Session与project_response，对原始SSE的完整成功终态及全部output校验，不使用genai规范化视图。工具前助手文字附在同一批次的AssistantState，沿原提交/持久化/恢复路径回传。模型目录投影按profile协议分别检查Chat/Responses证据，旧cache新增字段缺失时保持未知。
 
-`ConfiguredModel`与SDK使用共享`model::history_projection`读取历史，按显式协议选择私有`model::chat_wire`或`model::responses`编码；普通Responses发送不再经过Chat中间消息。自定义Chat保留完整SSE工具批次；Responses 以合法完整终态为执行准入，区别不完整生成与结构错误，保持工具批次在终态后原子执行；终态用量独立于接纳落账。SDK与自定义适配器都只拥有传输、协议转换和错误分类，不拥有执行、重试或历史真相，不引入远端会话状态。应用主模型、压缩与独立验证统一用ProductionModel；通用诊断示例仍直接使用ConfiguredModel。旧DeepSeek包装与CLI不恢复，专项以新接入类型存在。认证、容量和协议规则见模型服务契约。
+`ConfiguredModel`与SDK使用共享`model::history_projection`读取历史，按显式协议选择私有`model::chat_wire`或`model::responses`编码；普通Responses发送不再经过Chat中间消息。Chat、Responses、Anthropic Messages 和 Gemini GenerateContent 均以各自合法明确终态为执行准入，区别不完整生成与结构错误，保持工具批次在成功终态后原子接纳；已报告用量独立于接纳落账。Chat 明确finish_reason后的干净EOF不需要额外[DONE]，其他协议不照搬该收尾规则。未知非工具扩展在各自适配器安全过滤，不修改宿主工具授权。SDK与自定义适配器都只拥有传输、协议转换和错误分类，不拥有执行、重试或历史真相，不引入远端会话状态。应用主模型、压缩与独立验证统一用ProductionModel；通用诊断示例仍直接使用ConfiguredModel。旧DeepSeek包装与CLI不恢复，专项以新接入类型存在。认证、容量和协议规则见模型服务契约。
 
 ## Standard provider extensions
 

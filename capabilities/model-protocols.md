@@ -25,7 +25,7 @@ MS编号沿用原model-services的稳定引用；本页MS-017/018分别拥有Cha
 
 #### 模型失败原因
 
-模型适配器已识别空响应、流缺少完成事件、工具调用格式错误、响应解析失败或会话历史转换失败时，TUI 提示与桌面失败回执应区分相应原因。服务在流中报告的限流和额度耗尽也应分别提示。共享终态分别表达输出触顶、上下文耗尽、显式拒答与真实协议坏流；明确触顶结束本轮，不自动续写、不提交不完整工具或假装成功。已报告的用量独立记账（见 MS-019）。本轮先接通 Responses 栈，Chat/Anthropic/Gemini 各自的终态适配仍按原分批边界推进。原因未知时如实说明，不推测具体故障。对外仅投影固定分类及对应文案，不透传原始响应、凭据或工具参数。
+模型适配器已识别空响应、流缺少完成事件、工具调用格式错误、响应解析失败或会话历史转换失败时，TUI 提示与桌面失败回执应区分相应原因。服务在流中报告的限流和额度耗尽也应分别提示。共享终态分别表达输出触顶、上下文耗尽、显式拒答、服务端暂停、供应商自报函数调用错误与真实协议坏流；明确触顶结束本轮，不自动续写、不提交不完整工具或假装成功。已报告的用量独立记账（见 MS-019）。Chat、Responses、Messages 和 GenerateContent 共享终态分类；已识别的上下文溢出恢复继续受既有单次压缩门槛约束。原因未知时如实说明，不推测具体故障。对外仅投影固定分类及对应文案，不透传原始响应、凭据或工具参数。
 
 #### SDK专项响应
 
@@ -69,14 +69,14 @@ MS编号沿用原model-services的稳定引用；本页MS-017/018分别拥有Cha
 ### Gemini 原生 GenerateContent
 
 - 使用无状态 GenerateContent REST/SSE，不使用供应商云端对话指针。固定基础指令进入 `systemInstruction`，宿主事实与独立规则按原历史位置投影；工具契约使用原生 function declaration。图像角色按上文分开校验；思考政策在回合准备时按有效能力确定为 `generationConfig.thinkingConfig`；适配器验证并序列化，不重查参考或修改数值。`ServiceDefault` 省略该字段；离散档位用 `thinkingLevel` + `includeThoughts: true`，没有通用的 Level Off；预算型用在已声明范围和输出上限内得到的 `thinkingBudget`，明确支持关闭才发送 `thinkingBudget: 0`。
-- 仅接受已闭合的成功样本。截断、拦截、未知终态或未知原生内容不返回成功或部分 Call；本地取消不重试本采样。仅 CONTINUATION 携带新令牌且本段有生成进展时，才在原请求上显式续接。所有段共用同一采样期限、最多 16 次请求和 16 MiB 聚合内容预算。只在最终 STOP 后一次提交，跨段工具归属必须明确。各段分别取最后累积用量，合计实际消耗，首次输入量单独用于上下文校准。缓存读不重复计入输入，缺报不补零。
+- 仅接受已闭合的成功样本。MAX_TOKENS、明确拦截、MALFORMED_FUNCTION_CALL 按实际终态分类并保留已报告用量；无明确成功终态不返回部分 Call。未知非工具 Part 扩展字段安全忽略，不伪造新工具语义；本地取消不重试本采样。仅 CONTINUATION 携带新令牌且本段有生成进展时，才在原请求上显式续接。所有段共用同一采样期限、最多 16 次请求和 16 MiB 聚合内容预算。只在最终 STOP 后一次提交，跨段工具归属必须明确。各段分别取最后累积用量，合计实际已报消耗，部分段缺报不清除其他已报段；缺报段不补零，合计是已报告小计而非已证明的总花费。首次输入量单独用于上下文校准。缓存读不重复计入输入。续段暂时限流及不可用沿既有重试分类，不将其伪装为解析失败。
 - `thoughtSignature` 留在原有序模型 Part；原生状态同已接受批次或最终正文一并持久化。工具结果按来源 Part／CBA Call 身份匹配，以原调用顺序发回，只在供应商确实给出 ID 时回传该 ID。签名不会写入展示或日志。模型、接入、路由和凭据来源等价时才复用；否则由可移植可见正文和真实工具事实继续，不补造签名、参数或历史调用。
 
 ### Anthropic 原生 Messages
 
 官方 Anthropic 和显式 Custom Messages 使用同一个原生适配器。请求目标为该接入的 Messages API（已选基址追加 messages），发送 anthropic-version 和该接入的 x-api-key；Custom 无认证则省略后者。不重定向或降级协议。使用顶层 tools，不创建 Chat MCP 派发入口，不支持 Responses 增量声明或 Anthropic 服务端工具。Anthropic 和 Gemini 仅在切换后仍保留已接纳的 call_mcp_tool 入口时投影对应的宿主目录消息。
 
-只有收到合法终态 message_stop 后才交付本次完整、按 ID 配对的工具调用。思考、签名和私有状态不作为正文；仅同路由且历史前缀未变时原样回放，压缩、编辑或跨路由时退到有标记的公开历史。合法回执图片在原 tool_result 内，不伪装为用户附件；来源、模型能力、大小及格式受既有边界。用量按累计更新，已报输入含缓存读和写；显式缓存断点不代表服务端一定命中。
+只有收到合法终态 message_stop 后才交付本次完整、按 ID 配对的工具调用。max_tokens、model_context_window_exceeded、refusal 和 pause_turn 按实际终态分类并保存已报告的累计用量；pause_turn 不新增自动续发或重试。未知非工具 SSE 事件、服务端块与 citations 可安全忽略并作脱敏debug，不将任何服务端工具映射为本地同名工具。思考、签名和私有状态不作为正文；仅同路由且历史前缀未变时原样回放，压缩、编辑或跨路由时退到有标记的公开历史。合法回执图片在原 tool_result 内，不伪装为用户附件；来源、模型能力、大小及格式受既有边界。用量按累计更新，已报输入含缓存读和写；显式缓存断点不代表服务端一定命中。
 
 ### DeepSeek Responses接入
 
@@ -110,7 +110,7 @@ MS编号沿用原model-services的稳定引用；本页MS-017/018分别拥有Cha
 - Chat SDK采用厂商兼容方言；自定义Chat须明确声明兼容方言及允许的effort列表，支持DeepSeek、MiMo以及GLM/MiniMax的明文状态表示。映射为thinking.type、可选reasoning_effort及reasoning_content，不开放任意字段模板或token预算，未知服务不猜能力。OpenAI API按[OpenAI API 原生路径](#openai-api-接入范围)运行；Custom Responses支持关闭、服务默认及标准effort开启；服务默认不发送effort，也不保证开启思考。关闭采用ResponsesOff，其他策略复用Native状态准入、回放及密文权威规则。SIWC另按下文原生状态边界运行。
 - 明确的模型级策略在请求组装时优先于旧服务thinking/reasoning关闭项；服务默认省略生成强度字段，含义不等于关闭；GLM保留式思考及MiniMax分离思考字段遵循上文。保存不切换活跃实例，须空闲时确认应用；主推理、压缩与独立测试使用同一冻结策略，运行中的Step与重试不混用新设置。
 - 能力资料按backend、端点、模型、协议与解析认证作用域绑定。DeepSeek明确读取/models中的effort.supported_levels/default_level；不得从SDK枚举反推服务档位。资料注明API来源或官方文档回退，MiMo说明仅开关，自定义注明用户声明或未知。缺失、错误或取消不清空已有有效资料，也不变成“不支持”。
-- 同Thread恢复/回切按目标请求投影准入，不因来源协议、明文思考方言或缺少旧思考字段而拒绝整段历史。除上文GLM/MiniMax保留原字段的规则外，声明了Chat思考方言、思考可能启用且本次提供工具时，可读思考映射到reasoning_content；Off、无工具的摘要请求或没有该字段的目标，以明确标注的assistant历史资料保留文字，避免目标忽略字段造成可读信息丢失。开启或服务默认思考时，DeepSeek兼容目标的助手消息及MiMo兼容目标的工具调用消息缺少思考则仅在请求中补空字段；接收侧必需字段校验不放宽，空字段不写回旧记录。实际端点是否接受须专项验证。持久事实、原子接受与容量规则归[持久恢复契约](../docs/contracts/PERSISTENCE_CONTRACT.md)。
+- 同Thread恢复/回切按目标请求投影准入，不因来源协议、明文思考方言或缺少旧思考字段而拒绝整段历史。除上文GLM/MiniMax保留原字段的规则外，声明了Chat思考方言、思考可能启用且本次提供工具时，可读思考映射到reasoning_content；Off、无工具的摘要请求或没有该字段的目标，以明确标注的assistant历史资料保留文字，避免目标忽略字段造成可读信息丢失。开启或服务默认思考时，DeepSeek兼容目标的助手消息及MiMo兼容目标的工具调用消息缺少思考则仅在请求中补空字段；接收侧不因缺少 DeepSeek/MiMo 明文思考字段而阻断合法工具调用，空字段不写回旧记录；接收未知兼容端点的分离思考字段时不猜测厂商方言、不冒充正文或原生回放事实。实际端点是否接受须专项验证。持久事实、原子接受与容量规则归[持久恢复契约](../docs/contracts/PERSISTENCE_CONTRACT.md)。
 - 思考正文可见性不等于实际启用；不将思考正文写入低敏感Trace或协议错误提示。
 
 **Evidence**: `src/model/reasoning.rs::tests` — 策略优先级、目标历史投影、容量包含状态及SSE完整批次；`src/model/production.rs::tests` — SDK明文捕获与缺失字段拒绝；`src/model_runtime.rs::tests::reasoning_history_switches_between_sdk_custom_and_plain_history_without_rewriting_threads`；`src/model_capabilities.rs::tests` — 精确模型元数据及测试专用wire探测；`src/model_catalog.rs::tests` — 目录元数据、认证和期限；`src/model_management.rs::tests::sdk_catalog_effort_drives_selector_and_rejects_obsolete_remembered_levels` — 目录优先级、旧偏好档位与凭据轮换；`src/tui/model_selector.rs::tests` — 实际思考选择与确认应用。全套及云端结果另见STATUS与人工测试记录。
@@ -121,14 +121,14 @@ MS编号沿用原model-services的稳定引用；本页MS-017/018分别拥有Cha
 
 - 发送系统指令、完整本地模型History及ToolSpec，工具结果用原ProviderCallId回传，不发送Agent内部CallId替代供应商身份。
 - SSE按完整响应聚合正文或一个有序工具批次，同一帧的多个调用及跨帧参数碎片都不得丢失；批次整体通过身份/JSON及重复ID校验后才交给Agent。
-- 缺少成功终态、损坏 JSON、未知调用类型、无效身份及重复 ID 形成协议失败。独立统计尾帧仅补充计量，不追加工具或正文。显式拒答归请求拒绝，不向错误消息复制拒答正文。
+- 无明确终态的裸 EOF、损坏 JSON、未知调用类型、无效身份及重复 ID 形成协议失败；已收到明确 finish_reason 且正文或工具调用完整有效后的干净 EOF 正常收束，无须额外 [DONE]。独立统计尾帧只按最后实报字段更新计量，不追加工具或正文、不抹去其他已报字段。显式拒答和 length 各自归共享终态，明确 context_length_exceeded/context_window_exceeded 供既有压缩恢复；流内临时限流与其他协议共享重试分类。
 - 不把thinking等厂商选项发送给无关服务，不假定普通聊天成功即可支持工具调用。真实联调与确定性wire回归分别提供证据。
 
 ### MS-017: Chat nullable 工具增量兼容
 
-- Chat增量的`role:null`与缺省role均表示未更新，保留此前观察的assistant角色；不伪造默认角色，完整流必须曾给出合法assistant。空串、非字符串和其他非空角色仍拒绝。
-- Chat工具调用增量的可选身份、类型及函数字段为 null 时表示本片未更新，不清除已聚合值；参数文本仍按分片追加。该兼容规则不放宽最终准入：调用必须具有完整且稳定的身份和函数名、合法 JSON 参数，SdkStrict 仍要求已观察合法工具类型。稀疏索引按确定的调用归属聚合，不凭位置猜测有歧义的碎片；错误的非 null 类型、身份变化和不完整调用仍拒绝。固定 DeepSeek/MiMo 与 Custom Chat 共用这一聚合规则。
-- 只接受一个完整assistant choice及成功终态；通常 stop 对应文本、tool_calls 对应非空完整工具批次。兼容 Chat 明确请求了工具且收到完整 Google 签名批次、assistant 角色和结束标记时也接受 stop。签名只在同一作用域按原消息和调用回传，重启沿用，切换目标不外发。缺失/失败终态、批次不一致、未知类型、重复ID及畸形参数明确失败，不提交部分调用。
+- Chat增量的`role:null`、缺省role与空字符串均表示未更新，保留此前观察的assistant角色；不伪造默认角色。非字符串和其他非空角色仍拒绝。
+- Chat工具调用增量的可选身份、类型及函数字段为 null 时表示本片未更新，不清除已聚合值；参数文本仍按分片追加。该兼容规则不放宽最终准入：调用必须具有完整且稳定的身份和函数名、严格 JSON 对象参数，SdkStrict 仍要求已观察合法工具类型。稀疏索引按确定的调用归属聚合，不凭位置猜测有歧义的碎片；错误的非 null 类型、身份变化和不完整调用仍拒绝。固定 DeepSeek/MiMo 与 Custom Chat 共用这一聚合规则。
+- 只接受一个完整assistant choice及成功终态。stop 可对应文本或非空完整工具批次，不再以是否携带 Google 签名为必要条件；tool_calls 仍须对应完整非空工具批次。签名只在同一作用域按原消息和调用回传，重启沿用，切换目标不外发。缺失/失败终态、批次不一致、未知类型、重复ID及畸形参数明确失败，不提交部分调用。
 
 **Evidence**: `chat_wire::tests::nullable_tool_deltas_preserve_interleaved_calls_and_arguments`、`nullable_tool_deltas_do_not_relax_invalid_or_incomplete_batch_admission` 覆盖 Custom/SdkStrict 的合法交错和非法批次；`production::tests::fixed_provider_preview_precedes_terminal_and_keeps_every_tool_delta` 经 HTTP 流覆盖 DeepSeek、MiMo API、MiMo Token Plan。
 
