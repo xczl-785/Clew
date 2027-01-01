@@ -318,12 +318,42 @@ mod tests {
     }
 
     #[test]
-    fn native_google_is_not_an_implicit_previous_model_for_downshift() {
+    fn native_google_and_siwc_are_eligible_exact_downshift_sources_without_sampling() {
+        // Isolate ambient ADC lookup, even on a developer machine with a real
+        // login. The child assembles routes only; it never samples or fetches tokens.
+        const CHILD: &str = "CLEW_DOWNSHIFT_OFFLINE_FIXTURE";
         let directory = tempfile::tempdir().unwrap();
+        if std::env::var_os(CHILD).is_none() {
+            let adc = directory.path().join("adc.json");
+            std::fs::write(&adc, json!({
+                "type":"authorized_user", "client_id":"synthetic-client", "client_secret":"synthetic-secret",
+                "refresh_token":"synthetic-refresh"
+            }).to_string()).unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("--exact")
+                .arg("turn_model::tests::native_google_and_siwc_are_eligible_exact_downshift_sources_without_sampling")
+                .env(CHILD, "1")
+                .env("GOOGLE_APPLICATION_CREDENTIALS", &adc)
+                .env("HOME", directory.path())
+                .env("APPDATA", directory.path())
+                .env_remove("GOOGLE_CLOUD_QUOTA_PROJECT")
+                .env_remove("CLOUDSDK_CONFIG")
+                .output().unwrap();
+            assert!(
+                output.status.success(),
+                "offline route fixture: {} {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "child must run the targeted regression"
+            );
+            return;
+        }
         let path = directory.path().join("config.json");
         let keys = Keys(Mutex::new("synthetic-key".to_owned()));
         let mut doc = json!({"models":{"services":{
-            "native":{"backend":"gemini_developer","auth":{"type":"local_credential","reference":"test-key"}},
             "selected":{"base_url":"http://127.0.0.1:9/v1","auth":{"type":"none"}}
         },"profiles":{
             "old":{"service":"native","model":"fixture","protocol":"gemini_generate_content",
@@ -332,33 +362,73 @@ mod tests {
             "new":{"service":"selected","model":"fixture","context_window_tokens":8192,
                 "max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":4096}
         }}});
-        for service in [
-            doc["models"]["services"]["native"].clone(),
-            json!({"backend":"google_vertex","auth":{"type":"google_adc"},
-                "vertex":{"project":"different-project","location":"us-central1"}}),
+        for (service, protocol) in [
+            (
+                json!({"backend":"gemini_developer","auth":{"type":"local_credential","reference":"test-key"}}),
+                "gemini_generate_content",
+            ),
+            (
+                json!({"backend":"google_vertex","auth":{"type":"local_credential","reference":"test-key"}}),
+                "gemini_generate_content",
+            ),
+            (
+                json!({"backend":"google_vertex","auth":{"type":"google_adc"}, "vertex":{"project":"fixture-project","location":"us-central1"}}),
+                "gemini_generate_content",
+            ),
+            (
+                json!({"backend":"chatgpt_siwc","auth":{"type":"siwc_account","registration":"fixture-registration"}}),
+                "responses",
+            ),
         ] {
             doc["models"]["services"]["native"] = service;
+            doc["models"]["profiles"]["old"]["protocol"] = json!(protocol);
             std::fs::write(&path, doc.to_string()).unwrap();
             let settings = read_settings(&path).unwrap();
-            let old = settings.resolve_model(Some("old")).unwrap();
+            let old = ModelSnapshot::prepare_with_credentials(
+                settings
+                    .resolve_model(Some("old"))
+                    .unwrap()
+                    .with_config_source(&path),
+                &keys,
+            )
+            .unwrap();
             let selected = ModelSnapshot::prepare_with_credentials(
-                settings.resolve_model(Some("new")).unwrap(),
+                settings
+                    .resolve_model(Some("new"))
+                    .unwrap()
+                    .with_config_source(&path),
                 &keys,
             )
             .unwrap();
             let previous = clew::SampledModelContext {
-                model: clew::subagent_catalog::SavedModelIdentity {
-                    profile_name: old.profile_name,
-                    service_id: old.service_id,
-                    model: old.model,
-                    protocol: clew::ModelProtocol::GeminiGenerateContent,
-                    reasoning: old.reasoning,
-                },
+                model: old.saved_identity(),
                 input_capacity: 64512,
+            };
+            let resolved = resolve_downshift_source(
+                &path, &previous, &selected, None, &settings, false, &keys,
+            )
+            .expect("the exact saved native route must not be categorically excluded");
+            assert_eq!(resolved.identity.service, "native");
+            assert_eq!(resolved.identity.model, "fixture");
+            assert_eq!(resolved.input_capacity, 64512);
+            if protocol == "responses" {
+                assert!(matches!(resolved.model, ProductionModel::Siwc(_)));
+            } else {
+                assert!(matches!(resolved.model, ProductionModel::Gemini(Ok(_))));
+            }
+            let wrong_capacity = clew::SampledModelContext {
+                input_capacity: 64511,
+                ..previous
             };
             assert!(
                 resolve_downshift_source(
-                    &path, &previous, &selected, None, &settings, false, &keys
+                    &path,
+                    &wrong_capacity,
+                    &selected,
+                    None,
+                    &settings,
+                    false,
+                    &keys
                 )
                 .is_none()
             );

@@ -208,12 +208,47 @@ async fn native_reply_real_tools_and_drop_reopen_replay_keep_order_and_scope() {
         replay_responses_history(&scope(), &invalid).is_err(),
         "duplicate Output must fail"
     );
-    let mut invalid = entries.to_vec();
-    invalid.remove(output_index);
-    assert!(
-        replay_responses_history(&scope(), &invalid).is_err(),
-        "unfinished Call must fail"
-    );
+    let mut incomplete = entries.to_vec();
+    incomplete.remove(output_index);
+    let original = incomplete.clone();
+    for target in [&scope(), &foreign] {
+        let projected = replay_responses_history(target, &incomplete).unwrap();
+        let outputs: Vec<_> = projected
+            .iter()
+            .filter(|item| item["type"] == "function_call_output")
+            .collect();
+        assert_eq!(outputs.len(), 2);
+        // Replaying the surviving actual receipt never reorders it behind a
+        // synthetic output, and both are closed before the next assistant.
+        assert_eq!(outputs[0]["call_id"], "b");
+        assert_eq!(outputs[1]["call_id"], "a");
+        let final_message = projected.last().unwrap();
+        assert_eq!(final_message["role"], "assistant");
+        if target == &scope() {
+            assert_eq!(
+                &projected[2..7],
+                &native_reply()["output"].as_array().unwrap()[..]
+            );
+        }
+        let missing = outputs.iter().find(|item| item["call_id"] == "a").unwrap();
+        let receipt = missing["output"].as_str().unwrap();
+        assert!(receipt.contains("status=error") && receipt.contains("execution=unknown"));
+        assert!(receipt.contains("execution interrupted"));
+        let retained = outputs.iter().find(|item| item["call_id"] == "b").unwrap();
+        assert!(
+            retained["output"]
+                .as_str()
+                .unwrap()
+                .contains("read-only evidence")
+        );
+        assert_eq!(
+            projected
+                .iter()
+                .any(|item| item["encrypted_content"] == "opaque-secret"),
+            target == &scope()
+        );
+    }
+    assert_eq!(incomplete, original);
     let mut invalid = entries.to_vec();
     invalid.insert(
         output_index,
