@@ -76,7 +76,9 @@ impl Command {
             return;
         }
         let mut fact = current.fact.clone();
-        fact.state = if data.terminal {
+        fact.state = if data.quarantined {
+            CommandActivityState::Unknown
+        } else if data.terminal {
             CommandActivityState::Exited
         } else if data.stopping {
             CommandActivityState::Stopping
@@ -104,6 +106,10 @@ impl Command {
                 }
                 .to_owned()
             });
+        if data.quarantined {
+            fact.stop_reason = Some("observation_unconfirmed".into());
+            fact.continuation = CommandContinuation::Notify;
+        }
         // publish coalesces identical facts and never carries captured output.
         self.activity.publish(fact.clone());
         current.fact = fact;
@@ -506,6 +512,9 @@ impl CommandSessions {
         value["resources_reclaimed"] =
             json!(snapshot.is_some_and(|value| value.resources_reclaimed));
         value["reclamation_scope"] = json!(RECLAMATION_SCOPE);
+        if data.quarantined {
+            value["diagnostic"] = json!(QUARANTINED_DIAGNOSTIC);
+        }
         // Inspecting output can succeed independently of the process's exit.
         ToolResult::success(value.to_string())
     }
@@ -594,6 +603,7 @@ impl CommandSessions {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     if data.terminal
+                        || data.quarantined
                         || data.stdout.unread()
                         || data.stderr.unread()
                         || tokio::time::Instant::now() >= deadline
@@ -631,9 +641,11 @@ fn control_cancelled() -> ToolResult {
     )
 }
 
+const QUARANTINED_DIAGNOSTIC: &str = "Observation stopped after repeated failures. Execution capacity remains quarantined; resource reclamation and current process state are unconfirmed. This command no longer has an observation worker; further poll or wait cannot confirm its termination.";
+
 fn command_state(data: &Data) -> &'static str {
     if data.quarantined {
-        "quarantined"
+        "unknown"
     } else if data.terminal {
         "exited"
     } else if data.stopping {
@@ -662,7 +674,10 @@ fn wait_response(id: &str, data: &Data, reason: &str) -> ToolResult {
             "resources_reclaimed":false,"reclamation_scope":RECLAMATION_SCOPE})
         });
     value["process_id"] = json!(id);
-    value["status"] = json!(if data.terminal {
+    // Completed here can mean the observer has ended in quarantine, not
+    // successful process completion. The independent state and reclamation
+    // facts must remain unknown/false and the result is always an error.
+    value["status"] = json!(if data.terminal || data.quarantined {
         "completed"
     } else {
         "running"
@@ -688,6 +703,10 @@ fn wait_response(id: &str, data: &Data, reason: &str) -> ToolResult {
     if let Some(error) = &data.error {
         value["error"] = error.clone();
     }
+    if data.quarantined {
+        value["diagnostic"] = json!(QUARANTINED_DIAGNOSTIC);
+        value["resources_reclaimed"] = json!(false);
+    }
     if data.error.is_some()
         || data.terminal && data.snapshot.as_ref().is_none_or(|s| !outcome_success(s))
     {
@@ -704,7 +723,10 @@ fn response(id: &str, data: &mut Data) -> ToolResult {
         .map(outcome_value)
         .unwrap_or_else(|| json!({"fact":"unknown","exit_code":null,"resources_reclaimed":false,"reclamation_scope":RECLAMATION_SCOPE}));
     value["process_id"] = json!(id);
-    value["status"] = json!(if data.terminal {
+    // Completed here can mean the observer has ended in quarantine, not
+    // successful process completion. The independent state and reclamation
+    // facts must remain unknown/false and the result is always an error.
+    value["status"] = json!(if data.terminal || data.quarantined {
         "completed"
     } else {
         "running"
@@ -731,6 +753,10 @@ fn response(id: &str, data: &mut Data) -> ToolResult {
     value["output_pending"] = json!(data.stdout.unread() || data.stderr.unread());
     if let Some(error) = &data.error {
         value["error"] = error.clone();
+    }
+    if data.quarantined {
+        value["diagnostic"] = json!(QUARANTINED_DIAGNOSTIC);
+        value["resources_reclaimed"] = json!(false);
     }
     let failed = data.error.is_some()
         || data.terminal && data.snapshot.as_ref().is_none_or(|s| !outcome_success(s));
@@ -850,8 +876,8 @@ fn run_session(
                     data.stopping = true;
                     data.quarantined = true;
                     data.error = Some(json!({"code":"RestrictedExecutionObservationUnconfirmed",
-                        "message":"Repeated observation failures; execution capacity is quarantined and reclamation remains unconfirmed."}));
-                    command.publish_activity(&data, true);
+                        "message":QUARANTINED_DIAGNOSTIC}));
+                    command.publish_activity(&data, continued);
                     if !published {
                         publisher.publish(response(id, &mut data));
                     }
@@ -1116,6 +1142,34 @@ mod tests {
             resources_reclaimed: false,
             continuation: CommandContinuation::Resume,
         }
+    }
+
+    #[test]
+    fn quarantined_yielded_activity_reports_unknown_not_stopping_or_exited() {
+        let sessions = CommandSessions::default();
+        let (id, command) = sessions.reserve("owner".into()).unwrap();
+        let mut fact = activity_seed();
+        fact.process_id = id;
+        *command.publication.lock().unwrap() = Some(CommandPublication {
+            fact,
+            yielded: false,
+        });
+        let handle = sessions.activity_handle();
+        let mut data = command.data.lock().unwrap();
+        command.publish_activity(&data, true);
+        data.stopping = true;
+        data.quarantined = true;
+        command.publish_activity(&data, false);
+        let facts = handle.snapshot("thread", "session");
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].state, CommandActivityState::Unknown);
+        assert_eq!(facts[0].continuation, CommandContinuation::Notify);
+        assert_eq!(
+            facts[0].stop_reason.as_deref(),
+            Some("observation_unconfirmed")
+        );
+        assert!(!facts[0].resources_reclaimed);
+        assert!(!facts[0].is_terminal());
     }
 
     #[test]
@@ -1971,7 +2025,26 @@ mod tests {
         assert_eq!(runtime.snapshot().quarantined, 1);
         let data = command.data.lock().unwrap();
         assert!(data.quarantined && !data.terminal);
-        assert_eq!(command_state(&data), "quarantined");
+        assert_eq!(command_state(&data), "unknown");
+        drop(data);
+        let result = tokio::time::timeout(
+            Duration::from_millis(200),
+            sessions.control(
+                &id,
+                "owner",
+                false,
+                Duration::from_secs(30),
+                TurnCancellation::new(),
+            ),
+        )
+        .await
+        .unwrap();
+        let value: Value = serde_json::from_str(result.content()).unwrap();
+        assert!(result.is_error());
+        assert_eq!(value["state"], "unknown");
+        assert_eq!(value["status"], "completed");
+        assert_eq!(value["resources_reclaimed"], false);
+        assert_eq!(value["diagnostic"], QUARANTINED_DIAGNOSTIC);
     }
 
     #[test]

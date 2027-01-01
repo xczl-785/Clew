@@ -11,8 +11,12 @@ use std::{
     io::{self, Write},
     os::windows::io::{AsRawHandle, OwnedHandle},
     path::Path,
+    time::Duration,
 };
-use tokio::{io::AsyncReadExt, net::windows::named_pipe::NamedPipeServer};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt},
+    net::windows::named_pipe::NamedPipeServer,
+};
 use windows_sys::Win32::{
     Foundation::{WAIT_FAILED, WAIT_OBJECT_0},
     System::Threading::WaitForSingleObject,
@@ -94,17 +98,14 @@ impl StdioExecution {
             .await
             .map_err(|_| StartError::Unconfirmed)?;
         let event = protocol::read_event(bytes.as_slice());
-        if !matches!(event, Ok(Some(Event::Started))) {
-            // The helper closes its diagnostics before publishing a terminal
-            // control frame. Diagnostics are never parsed as state or authority.
-            let mut diagnostic = Vec::new();
-            if (&mut self.diagnostics)
-                .take(crate::diagnostics::MAX_DIAGNOSTIC_BYTES as u64)
-                .read_to_end(&mut diagnostic)
-                .await
-                .is_ok()
-                && !diagnostic.is_empty()
-            {
+        if matches!(
+            event,
+            Ok(Some(Event::Rejected(_) | Event::LaunchFailedUnconfirmed))
+        ) {
+            // Inspect diagnostics only for a valid terminal admission frame.
+            // Even a helper that keeps this pipe open cannot delay the already
+            // authoritative result beyond the short best-effort deadline.
+            if let Some(diagnostic) = read_diagnostic(&mut self.diagnostics).await {
                 eprintln!("{}", String::from_utf8_lossy(&diagnostic));
             }
         }
@@ -147,5 +148,53 @@ impl StdioExecution {
             }
         }
         Ok(false)
+    }
+}
+
+async fn read_diagnostic(reader: impl AsyncRead + Unpin) -> Option<Vec<u8>> {
+    let mut diagnostic = Vec::new();
+    let mut bounded = reader.take(crate::diagnostics::MAX_DIAGNOSTIC_BYTES as u64);
+    let read = bounded.read_to_end(&mut diagnostic);
+    if tokio::time::timeout(Duration::from_millis(100), read)
+        .await
+        .is_ok_and(|outcome| outcome.is_ok())
+        && !diagnostic.is_empty()
+    {
+        Some(diagnostic)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    #[test]
+    fn retained_diagnostic_writer_cannot_block_admission_indefinitely() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (mut writer, reader) = tokio::io::duplex(64);
+            writer.write_all(b"partial diagnostic").await.unwrap();
+            // Writer intentionally stays open across the read deadline.
+            assert!(
+                tokio::time::timeout(Duration::from_secs(1), read_diagnostic(reader))
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            drop(writer);
+            let (mut writer, reader) = tokio::io::duplex(64);
+            writer.write_all(b"complete diagnostic").await.unwrap();
+            drop(writer);
+            assert_eq!(
+                read_diagnostic(reader).await.unwrap(),
+                b"complete diagnostic"
+            );
+        });
     }
 }
