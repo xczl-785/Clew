@@ -322,10 +322,10 @@ async fn explicit_image_over_context_limit_fails_without_silent_omission() {
 }
 
 #[tokio::test]
-async fn failed_image_staging_stops_future_writes_without_sampling() {
+async fn failed_image_staging_does_not_sample_and_next_explicit_text_recovers() {
     let fixture = Fixture::new();
     std::fs::write(fixture.0.join("thread.images"), "not a managed directory").unwrap();
-    let model = CaptureModel::new(vec![]);
+    let model = CaptureModel::new(vec![ModelResponse::final_text("recovered text")]);
     let captures = model.requests.clone();
     let mut agent = Agent::new(model, AgentLimits::new(1, 100_000).unwrap(), identity())
         .with_thread_store(fixture.store())
@@ -339,16 +339,23 @@ async fn failed_image_staging_stops_future_writes_without_sampling() {
     assert!(agent.persistence_failed);
     assert!(captures.lock().unwrap().is_empty());
     assert!(agent.history.entries().is_empty());
-    let durable = std::fs::read(fixture.0.join("thread.jsonl")).unwrap();
-    assert!(
-        agent
-            .run_turn("do not append over failed input")
-            .await
-            .is_err()
-    );
     assert_eq!(
-        std::fs::read(fixture.0.join("thread.jsonl")).unwrap(),
-        durable
+        agent
+            .run_turn("continue with text only")
+            .await
+            .unwrap()
+            .content(),
+        "recovered text"
+    );
+    assert!(!agent.persistence_failed);
+    let requests = captures.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(!requests[0].has_user_images());
+    assert!(
+        !requests[0]
+            .history()
+            .iter()
+            .any(|entry| matches!(entry, HistoryEntry::UserMessageWithImages { .. }))
     );
 }
 
