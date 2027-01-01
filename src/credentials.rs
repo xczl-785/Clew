@@ -207,6 +207,7 @@ mod macos {
     }
 
     // Select exactly one per-user keychain, never the machine-wide or global search list.
+    #[cfg(not(test))]
     fn user_keychain() -> Result<SecKeychain, String> {
         SecKeychain::default_for_domain(SecPreferencesDomain::User).map_err(native_error)
     }
