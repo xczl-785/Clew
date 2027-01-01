@@ -124,18 +124,23 @@ impl TurnModelSource {
                 "model configuration unavailable",
             )
         })?;
-        snapshot
-            .config
-            .validate_history(history, true)
-            .map_err(|error| {
-                *self.state.error.lock().unwrap() =
-                    Some(messages::runtime_thread_model_reselect().into());
-                error
-            })?;
-        *self.state.error.lock().unwrap() = None;
         let mut current = self.state.snapshot.lock().unwrap();
         let changed = !snapshot.model.same_runtime_settings(&current.model)
             || snapshot.config != current.config;
+        // Only model replacement needs an extra pre-installation projection.
+        // Ordinary sampling already validates history; do not clone/project the
+        // full transcript again on every unchanged turn.
+        if changed {
+            snapshot
+                .config
+                .validate_history(history, true)
+                .map_err(|error| {
+                    *self.state.error.lock().unwrap() =
+                        Some(messages::runtime_thread_model_reselect().into());
+                    error
+                })?;
+        }
+        *self.state.error.lock().unwrap() = None;
         let usage_identity = clew::usage::UsageModelIdentity {
             service: snapshot.model.service_id.clone(),
             model: snapshot.model.model.clone(),
@@ -436,6 +441,14 @@ mod tests {
         assert!(
             source
                 .prepare_validated(&settings, &keys, &[])
+                .unwrap()
+                .is_none()
+        );
+        // Malformed synthetic history proves the unchanged boundary does not
+        // eagerly run projection again. The production request still checks it.
+        assert!(
+            source
+                .prepare_validated(&settings, &keys, &invalid)
                 .unwrap()
                 .is_none()
         );
