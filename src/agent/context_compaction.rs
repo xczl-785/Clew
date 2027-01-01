@@ -839,8 +839,9 @@ where
         let mut moved_image = Vec::new();
         if let Some(inputs) = &retained_user_inputs {
             let retained = compaction_window::merge_entries(inputs, tool_window.as_ref());
-            for (old_index, _) in &preserved_images {
+            for (old_index, input) in &preserved_images {
                 let Some(input_id) = user_images.input_id(*old_index) else {
+                    append_unavailable_image(&mut summary, &input.content);
                     continue;
                 };
                 let Some(sequence) = inputs
@@ -849,12 +850,14 @@ where
                     .rfind(|reference| reference.input_id.as_deref() == Some(input_id))
                     .map(|reference| reference.sequence)
                 else {
-                    tracing::debug!("image source unavailable; keeping metadata without pixels");
+                    tracing::debug!("image source unavailable; keeping text without pixels");
+                    append_unavailable_image(&mut summary, &input.content);
                     continue;
                 };
                 let Some(index) = retained.iter().position(|(source, _)| *source == sequence)
                 else {
                     tracing::debug!("image occurrence not retained; keeping text fallback");
+                    append_unavailable_image(&mut summary, &input.content);
                     continue;
                 };
                 moved_image.push((*old_index, replacement.len() + index));
@@ -895,6 +898,9 @@ where
                 content: input.content.clone(),
                 attachments: input.attachments.clone(),
             });
+        }
+        if let Some(HistoryEntry::CompactionSummary(text)) = replacement.first_mut() {
+            *text = summary.clone();
         }
         let compacted_request = reproject_images(
             self.model_request_from_history(replacement),
@@ -1153,6 +1159,11 @@ where
     }
 }
 
+fn append_unavailable_image(summary: &mut String, content: &str) {
+    summary.push_str("\n[Earlier image unavailable: original occurrence could not be retained]\n");
+    summary.push_str(content);
+}
+
 fn reproject_images(
     target: ModelRequest,
     source: &ModelRequest,
@@ -1178,5 +1189,161 @@ fn compaction_usage_sample(model: Option<UsageModelIdentity>, usage: TokenUsage)
         cached_input_tokens: usage.cached_input_tokens(),
         cache_write_input_tokens: usage.cache_write_input_tokens(),
         output_tokens: usage.output_tokens(),
+    }
+}
+
+#[cfg(test)]
+mod fallback_tests {
+    use super::*;
+    use crate::tools::{ScriptedTool, ToolResult};
+    use crate::{RepositoryBinding, ToolCallIntent};
+    use std::collections::VecDeque;
+
+    struct Fixture(std::path::PathBuf);
+    impl Fixture {
+        fn new() -> Self {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "clew-compaction-fallback-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(path.join("repo")).unwrap();
+            Self(path)
+        }
+        fn store(&self) -> JsonlThreadStore {
+            JsonlThreadStore::create(
+                self.0.join("thread.jsonl"),
+                "fallback",
+                &RepositoryBinding::new(self.0.join("repo")).unwrap(),
+            )
+            .unwrap()
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    struct Summary;
+    impl Compactor for Summary {
+        async fn compact(&mut self, request: &ModelRequest) -> Result<String, CompactionError> {
+            assert!(request.tools().is_empty());
+            Ok("small summary".into())
+        }
+    }
+    struct EstimatedModel {
+        replies: VecDeque<Result<ModelResponse, ModelError>>,
+        equal_estimate: bool,
+    }
+    impl Model for EstimatedModel {
+        async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
+            self.replies.pop_front().unwrap()
+        }
+        fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {
+            if self.equal_estimate {
+                return Some(50);
+            }
+            let summary = request.history().iter().find_map(|entry| {
+                if let HistoryEntry::CompactionSummary(text) = entry {
+                    Some(text)
+                } else {
+                    None
+                }
+            });
+            Some(match summary {
+                None => 1000,
+                Some(text) if text.is_empty() => 500,
+                Some(_)
+                    if request
+                        .history()
+                        .iter()
+                        .any(|entry| matches!(entry, HistoryEntry::FunctionCallBatch(_))) =>
+                {
+                    1200
+                }
+                Some(_) => 600,
+            })
+        }
+    }
+    fn limits() -> AgentLimits {
+        AgentLimits::new(1, 1024 * 1024)
+            .unwrap()
+            .with_token_context(TokenContextPolicy::new(2100, 100, 1800).unwrap())
+    }
+    fn identity() -> SessionIdentity {
+        SessionIdentity::new("fallback", "session").unwrap()
+    }
+
+    #[tokio::test]
+    async fn ineffective_recent_tail_retries_summary_only_without_another_model_call() {
+        let fixture = Fixture::new();
+        let model = EstimatedModel {
+            equal_estimate: false,
+            replies: VecDeque::from([
+                Ok(ModelResponse::tool_call(ToolCallIntent::new(
+                    ProviderCallId::new("call"),
+                    "fixture_read",
+                    "{}",
+                ))),
+                Ok(ModelResponse::final_text(
+                    "long previous answer ".repeat(50),
+                )),
+            ]),
+        };
+        let mut agent = Agent::with_tool_executor(
+            model,
+            ScriptedTool::respond_with(ToolResult::success("historical tool output ".repeat(50))),
+            limits(),
+            identity(),
+        )
+        .with_thread_store(fixture.store())
+        .unwrap()
+        .with_auto_compactor(Summary, 512 * 1024)
+        .unwrap();
+        agent.run_turn("keep the real user task").await.unwrap();
+        assert!(matches!(
+            agent
+                .run_compaction(&TurnCancellation::new())
+                .await
+                .unwrap(),
+            CompactionOutcome::Compacted(_)
+        ));
+        assert!(
+            agent
+                .history
+                .entries()
+                .iter()
+                .all(|entry| !matches!(entry, HistoryEntry::FunctionCallBatch(_)))
+        );
+        assert!(agent.history.entries().iter().any(|entry| matches!(entry,HistoryEntry::UserMessage(text) if text == "keep the real user task")));
+        assert!(agent.model.replies.is_empty());
+        let log = std::fs::read_to_string(fixture.0.join("thread.jsonl")).unwrap();
+        assert_eq!(log.matches("\"event\":\"function_call_output\"").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn remote_overflow_accepts_same_local_estimate_when_summary_fits_capacity() {
+        let fixture = Fixture::new();
+        let model = EstimatedModel {
+            equal_estimate: true,
+            replies: VecDeque::from([
+                Err(ModelError::input_overflow()),
+                Ok(ModelResponse::final_text("continued")),
+            ]),
+        };
+        let mut agent = Agent::new(model, limits(), identity())
+            .with_thread_store(fixture.store())
+            .unwrap()
+            .with_auto_compactor(Summary, 512 * 1024)
+            .unwrap();
+        assert_eq!(agent.run_turn("task").await.unwrap().content(), "continued");
+        assert!(
+            agent
+                .history
+                .entries()
+                .iter()
+                .any(|entry| matches!(entry, HistoryEntry::CompactionSummary(_)))
+        );
     }
 }

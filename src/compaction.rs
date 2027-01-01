@@ -136,7 +136,13 @@ impl<M: Model + Send> ModelCompactor<M> {
     ) -> Result<(Result<String, CompactionError>, Option<TokenUsage>), CompactionError> {
         self.input_capacity = Some(input_capacity);
         self.max_bytes = max_bytes;
-        let request = self.fit_summary_request(self.summary_request(source)?)?;
+        let request = self.summary_request(source)?;
+        if self.model.estimate_request_tokens(&request).is_none() {
+            return Err(CompactionError::Failed(
+                "the previous model's summary budget is unavailable".into(),
+            ));
+        }
+        let request = self.fit_summary_request(request)?;
         match self.sample_summary(request).await {
             Ok(result) => Ok((result.summary, result.usage)),
             Err(CompactionError::Model(error)) if error.usage().is_some() => {
@@ -155,7 +161,7 @@ impl<M: Model + Send> ModelCompactor<M> {
             || self.input_capacity.is_some_and(|capacity| {
                 self.model
                     .estimate_request_tokens(&request)
-                    .is_none_or(|count| count > capacity)
+                    .is_some_and(|count| count > capacity)
             })
         {
             request = shrink_summary_source(&request).ok_or_else(|| CompactionError::Failed(
