@@ -161,6 +161,23 @@ impl RepositoryEditAccess {
         if same_move_spelling(&source, &destination) {
             return Ok(true);
         }
+        #[cfg(target_os = "macos")]
+        if source
+            .to_str()
+            .zip(destination.to_str())
+            .is_some_and(|(source, destination)| source.eq_ignore_ascii_case(destination))
+        {
+            // A preceding Add can make both names absent during preflight. Ask
+            // the existing ancestor's filesystem, without creating a probe file.
+            use std::os::unix::ffi::OsStrExt;
+            if let Some(ancestor) = source.ancestors().skip(1).find(|path| path.is_dir()) {
+                let ancestor = std::ffi::CString::new(ancestor.as_os_str().as_bytes())
+                    .map_err(|_| RepositoryError::Io(ErrorKind::InvalidInput))?;
+                if unsafe { libc::pathconf(ancestor.as_ptr(), libc::_PC_CASE_SENSITIVE) } == 0 {
+                    return Ok(true);
+                }
+            }
+        }
         match (fs::canonicalize(source), fs::canonicalize(destination)) {
             (Ok(source), Ok(destination)) => Ok(source == destination),
             (Err(error), _) | (_, Err(error)) if error.kind() != ErrorKind::NotFound => {

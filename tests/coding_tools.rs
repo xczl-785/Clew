@@ -884,3 +884,16 @@ fn explicit_directory_does_not_expand_standalone_or_review_read_scope() {
         assert!(!result.content().contains("foreign"));
     }
 }
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn staged_case_alias_move_and_update_preserve_original_file() {
+    let f = Fixture::new();
+    let output = f.apply(&mut f.registry(), "*** Begin Patch\n*** Add File: source.txt\n+old\n*** Update File: source.txt\n*** Move to: SOURCE.txt\n@@\n-old\n+middle\n*** Update File: SOURCE.txt\n@@\n-middle\n+new\n*** End Patch");
+    assert_eq!(output["status"], "applied", "{output}");
+    assert_eq!(
+        std::fs::read_to_string(f.0.join("SOURCE.txt")).unwrap(),
+        "new\n"
+    );
+    assert_eq!(output["changed_count"], 3);
+}
