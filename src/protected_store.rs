@@ -62,15 +62,16 @@ impl ProtectedStore {
         }
         match native::read(namespace, key) {
             Ok(value) => Ok(value),
-            Err(error) if self.mode == StorageMode::Auto => {
-                tracing::warn!(%error, "Credential vault unavailable; using private-file store");
-                Ok(None)
-            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            Err(_) if self.mode == StorageMode::Auto => Ok(None),
             Err(error) => Err(error),
         }
     }
     pub fn write(&self, namespace: &str, key: &str, bytes: &[u8]) -> Result<(), String> {
         let path = self.path(namespace, key)?;
+        if self.mode == StorageMode::Auto && fs::symlink_metadata(&path).is_ok() {
+            return file_write(&path, bytes);
+        }
         if self.mode != StorageMode::File {
             match native::write(namespace, key, bytes) {
                 Ok(()) => {
@@ -189,14 +190,12 @@ mod native {
         )
     }
     fn run<T>(f: impl FnOnce(&SecKeychain) -> Result<T, String>) -> Result<T, String> {
-        static GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _lock = GUARD.lock().unwrap_or_else(|e| e.into_inner());
-        let _no_ui = if SecKeychain::user_interaction_allowed().map_err(native_error)? {
-            Some(SecKeychain::disable_user_interaction().map_err(native_error)?)
-        } else {
-            None
-        };
-        f(&SecKeychain::default_for_domain(SecPreferencesDomain::User).map_err(native_error)?)
+        super::with_keychain_no_prompt(|| {
+            f(
+                &SecKeychain::default_for_domain(SecPreferencesDomain::User)
+                    .map_err(native_error)?,
+            )
+        })
     }
     pub fn read(ns: &str, key: &str) -> Result<Option<Vec<u8>>, String> {
         run(
@@ -428,4 +427,18 @@ mod tests {
         assert!(store.delete("model", "key").is_err());
         assert!(!root.path().join("victim").exists());
     }
+}
+
+/// Serialize Keychain's process-wide interaction flag across model/MCP/SIWC stores.
+#[cfg(target_os = "macos")]
+pub fn with_keychain_no_prompt<T>(run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    use security_framework::os::macos::keychain::SecKeychain;
+    static GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let _no_ui = if SecKeychain::user_interaction_allowed().map_err(native::native_error)? {
+        Some(SecKeychain::disable_user_interaction().map_err(native::native_error)?)
+    } else {
+        None
+    };
+    run()
 }

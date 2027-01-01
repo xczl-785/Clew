@@ -203,16 +203,7 @@ mod macos {
     // Keychain Services' UI permission is process-wide. Scope/serialize the no-prompt
     // guard in this client only. Never unlock the keychain, edit its ACL or change prefs.
     fn without_prompt<T>(run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-        static GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _serial = GUARD
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let _no_ui = if SecKeychain::user_interaction_allowed().map_err(native_error)? {
-            Some(SecKeychain::disable_user_interaction().map_err(native_error)?)
-        } else {
-            None
-        };
-        run()
+        clew::protected_store::with_keychain_no_prompt(run)
     }
 
     // Select exactly one per-user keychain, never the machine-wide or global search list.
