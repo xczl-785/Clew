@@ -492,3 +492,49 @@ fn windows_directory_symlink_restore_uses_directory_kind_or_preserves_original()
         }
     }
 }
+
+#[test]
+fn prepared_restore_rechecks_intervening_workspace_changes_without_replanning() {
+    let (_temp, root, store) = fixture(false);
+    fs::write(root.join("a"), "before").unwrap();
+    let turn = begin(&store, 1);
+    edit(&store, 1, "a", "after");
+    turn.finish().unwrap();
+    drop(turn);
+    let id = store.list().unwrap()[0].id.clone();
+    let preview = store.preview(&id).unwrap();
+    let prepared = store.prepare_restore(&id, &preview.token, false).unwrap();
+    fs::write(root.join("a"), "user change while fork was materialized").unwrap();
+    let error = store.restore_prepared(prepared).unwrap_err();
+    assert_eq!(service::error_code(&error), "rewind_preview_changed");
+    assert_eq!(
+        fs::read_to_string(root.join("a")).unwrap(),
+        "user change while fork was materialized"
+    );
+    assert!(!store.list().unwrap().iter().any(|point| point.protection));
+}
+
+#[test]
+fn aggregate_diff_budget_preserves_full_file_list_and_utf8() {
+    let (_temp, _root, store) = fixture(false);
+    let turn = begin(&store, 1);
+    for n in 0..6 {
+        edit(
+            &store,
+            1,
+            &format!("file-{n}"),
+            &"中文 line\n".repeat(25_000),
+        );
+    }
+    turn.finish().unwrap();
+    drop(turn);
+    let id = store.list().unwrap()[0].id.clone();
+    let preview = store.preview(&id).unwrap();
+    assert_eq!(preview.files.len(), 6);
+    assert!(preview.diff.len() <= MAX_DIFF_BYTES + 100);
+    assert!(
+        preview
+            .diff
+            .ends_with("[Diff preview truncated; file list and restore data are complete]\n")
+    );
+}
