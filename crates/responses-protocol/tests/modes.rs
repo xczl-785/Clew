@@ -54,7 +54,7 @@ fn queued_is_transport_status_and_does_not_enable_reasoning() {
 }
 
 #[test]
-fn done_comparison_preserves_each_modes_metadata_policy() {
+fn provisional_done_metadata_and_arguments_yield_to_terminal() {
     let mut done = call();
     done["status"] = json!("in_progress");
     done["vendor_metadata"] = json!("old");
@@ -69,17 +69,23 @@ fn done_comparison_preserves_each_modes_metadata_policy() {
     assert!(run(Mode::Native, &data).is_ok());
     data[1]["response"]["output"][0]["arguments"] = json!("{\"path\":\"different\"}");
     for mode in [Mode::ResponsesOff, Mode::Native] {
-        assert!(run(mode, &data).is_err());
+        assert_eq!(
+            run(mode, &data).unwrap()["output"],
+            data[1]["response"]["output"]
+        );
     }
 }
 
 #[test]
-fn both_modes_reject_contradictions_duplicates_eof_and_unknown_events() {
+fn both_modes_reject_identity_conflicts_duplicates_and_missing_terminal() {
     let prefix = json!({"type":"response.function_call_arguments.delta","output_index":0,"item_id":"item","delta":"{\"path\":"});
     let done = json!({"type":"response.output_item.done","output_index":0,"item":call()});
     for mode in [Mode::ResponsesOff, Mode::Native] {
+        assert_eq!(
+            run(mode, &[prefix.clone(), terminal(json!([call()]))]).unwrap()["output"],
+            json!([call()])
+        );
         for data in [
-            vec![prefix.clone(), terminal(json!([call()]))],
             vec![done.clone(), done.clone(), terminal(json!([call()]))],
             vec![
                 json!({"type":"response.created","response":{"id":"different"}}),
@@ -155,7 +161,7 @@ fn done(item: Value) -> Value {
 }
 
 #[test]
-fn initial_phase_is_provisional_but_two_finalized_phases_must_agree() {
+fn terminal_phase_wins_and_native_empty_terminal_recovers_done_phase() {
     for mode in [Mode::Native, Mode::ResponsesOff] {
         for (early, confirmed) in [
             ("commentary", "final_answer"),
@@ -194,20 +200,23 @@ fn initial_phase_is_provisional_but_two_finalized_phases_must_agree() {
                 confirmed == "final_answer"
             );
 
-            // A terminal is independent only if it actually carries these items.
+            // Native can recover finished items from the empty terminal.
+            // Off requires a real terminal output array.
             let tool = json!({"type":"response.output_item.done","output_index":1,"item":call()});
-            assert!(
-                run(
-                    mode,
-                    &[
-                        initial.clone(),
-                        finished.clone(),
-                        tool.clone(),
-                        terminal(json!([]))
-                    ]
-                )
-                .is_err()
+            let recovered = run(
+                mode,
+                &[
+                    initial.clone(),
+                    finished.clone(),
+                    tool.clone(),
+                    terminal(json!([])),
+                ],
             );
+            if mode == Mode::Native {
+                assert_eq!(recovered.unwrap()["output"][0]["phase"], confirmed);
+            } else {
+                assert!(recovered.is_err());
+            }
             assert!(
                 run(
                     mode,
@@ -220,7 +229,11 @@ fn initial_phase_is_provisional_but_two_finalized_phases_must_agree() {
                 )
                 .is_ok()
             );
-            assert!(run(mode, &[finished, terminal(json!([message(early), call()]))]).is_err());
+            assert_eq!(
+                run(mode, &[finished, terminal(json!([message(early), call()]))]).unwrap()["output"]
+                    [0]["phase"],
+                early
+            );
         }
     }
 }
@@ -269,7 +282,7 @@ fn omitted_phase_and_null_never_erase_a_known_phase() {
 }
 
 #[test]
-fn refusal_or_contradictory_presentation_never_arms_a_tool_batch() {
+fn refusal_never_arms_a_tool_batch_but_text_may_be_revised() {
     for mode in [Mode::Native, Mode::ResponsesOff] {
         let mut refused = message("final_answer");
         refused["content"] = json!([{"type":"refusal","refusal":"private"}]);
@@ -283,11 +296,15 @@ fn refusal_or_contradictory_presentation_never_arms_a_tool_batch() {
             done(refused.clone()),
             json!({"type":"response.refusal.delta","output_index":0,"content_index":0,"item_id":"m","delta":"private"}),
             json!({"type":"response.content_part.added","output_index":0,"content_index":0,"item_id":"m","part":{"refusal":"private"}}),
-            json!({"type":"response.content_part.done","output_index":0,"content_index":0,"item_id":"m","part":{"type":"output_text","text":"private"}}),
         ] {
             let error = run(mode, &[early, terminal(json!([text, call()]))]).unwrap_err();
             assert!(!format!("{error:?}").contains("private"));
         }
+        let changed = json!({"type":"response.content_part.done","output_index":0,"content_index":0,"item_id":"m","part":{"type":"output_text","text":"earlier"}});
+        assert_eq!(
+            run(mode, &[changed, terminal(json!([text, call()]))]).unwrap()["output"][0],
+            text
+        );
     }
 }
 
@@ -473,5 +490,99 @@ fn completed_with_incomplete_item_is_not_a_claimed_token_limit() {
             run(mode, &data),
             Err(responses_protocol::Error::Invalid(_))
         ));
+    }
+}
+
+#[test]
+fn closed_tool_arguments_compare_parsed_objects_not_serialization() {
+    for mode in [Mode::Native, Mode::ResponsesOff] {
+        let mut original = call();
+        original["arguments"] = json!(r#"{"b":[1,2],"a":{"y":true,"x":"中"}}"#);
+        let mut terminal_item = original.clone();
+        terminal_item["arguments"] =
+            json!(r#" { "a" : { "x":"\u4e2d", "y":true }, "b" : [1,2] } "#);
+        let argument_done = |raw: &Value| json!({"type":"response.function_call_arguments.done","output_index":0,"item_id":"item","arguments":raw});
+        let accepted = [
+            argument_done(&original["arguments"]),
+            done(original.clone()),
+            terminal(json!([terminal_item.clone()])),
+        ];
+        assert_eq!(run(mode, &accepted).unwrap()["output"][0], terminal_item);
+
+        for (bad_arguments, malformed) in [
+            (r#"{"b":[2,1],"a":{"y":true,"x":"中"}}"#, false),
+            (r#"{"a":1,"\u0061":2}"#, true),
+            (r#"{"a":"#, true),
+            ("[]", true),
+        ] {
+            let mut bad = original.clone();
+            bad["arguments"] = json!(bad_arguments);
+            for early in [argument_done(&bad["arguments"]), done(bad)] {
+                let error = run(mode, &[early, terminal(json!([terminal_item]))]).unwrap_err();
+                if malformed {
+                    assert!(matches!(
+                        error,
+                        responses_protocol::Error::MalformedToolArguments(_)
+                    ));
+                } else {
+                    assert!(matches!(error, responses_protocol::Error::Invalid(_)));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn added_and_unclosed_deltas_are_not_closed_tool_arguments() {
+    for mode in [Mode::Native, Mode::ResponsesOff] {
+        let mut provisional = call();
+        provisional["arguments"] = json!(r#"{"old":true}"#);
+        let delta = json!({"type":"response.function_call_arguments.delta","output_index":0,"item_id":"item","delta":"{\"wrong\":"});
+        let mut final_item = call();
+        final_item["arguments"] = json!(r#"{"new":true}"#);
+        let data = [
+            start(provisional),
+            delta,
+            terminal(json!([final_item.clone()])),
+        ];
+        assert_eq!(run(mode, &data).unwrap()["output"][0], final_item);
+        let mut closed_in_wrong_type = message("final_answer");
+        closed_in_wrong_type["id"] = json!("item");
+        assert!(
+            run(
+                mode,
+                &[data[1].clone(), terminal(json!([closed_in_wrong_type]))]
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn terminal_text_and_phase_replace_earlier_display_even_when_closed() {
+    for mode in [Mode::Native, Mode::ResponsesOff] {
+        let mut terminal_item = message("final_answer");
+        terminal_item["content"][0]["text"] = json!("final text");
+        let events = [
+            start(message("commentary")),
+            json!({"type":"response.output_text.delta","output_index":0,"item_id":"m","content_index":0,"delta":"earlier preview"}),
+            json!({"type":"response.content_part.done","output_index":0,"item_id":"m","content_index":0,"part":{"type":"output_text","text":"earlier block"}}),
+            json!({"type":"response.output_text.done","output_index":0,"item_id":"m","content_index":0,"text":"earlier done"}),
+            done(message("commentary")),
+            terminal(json!([terminal_item.clone()])),
+        ];
+        let mut session = Session::new(mode);
+        for early in &events[..5] {
+            assert!(session.push(&early.to_string()).unwrap().is_none());
+        }
+        assert_eq!(
+            session.push(&events[5].to_string()).unwrap().unwrap()["output"][0],
+            terminal_item
+        );
+        assert_eq!(
+            session.content_preview(),
+            responses_protocol::ContentPreview::Text("final text".into())
+        );
+        assert!(session.process_preview().is_empty());
     }
 }

@@ -92,6 +92,9 @@ pub(super) fn code(value: &str) -> &'static str {
             "completed text contradicts streamed prefix"
         }
         "completed text is not text" => "completed text is not text",
+        "completed tool arguments contradict a closed argument object" => {
+            "completed tool arguments contradict a closed argument object"
+        }
         "completed tool arguments contradict arguments.done" => {
             "completed tool arguments contradict arguments.done"
         }

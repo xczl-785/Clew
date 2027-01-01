@@ -5,7 +5,7 @@ use serde_json::Value;
 /// Closed protocol profiles; these are not independently configurable flags.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// Thinking disabled; complete terminal output and legacy field comparison.
+    /// Thinking disabled; complete terminal output.
     ResponsesOff,
     /// Strict identity, lossless native facts and done-item terminal recovery.
     Native,
@@ -84,13 +84,16 @@ impl Mode {
             &["type", "id", "call_id", "name", "role"],
         )
     }
-    pub(crate) fn reconcile_done(self, done: &Value, final_item: &mut Value) -> Result<(), String> {
-        self.check_added(done, final_item)?;
-        if done["type"] == "function_call" {
-            check_fields(done, final_item, &["arguments"])?;
+    pub(crate) fn reconcile_done(self, done: &Value, final_item: &mut Value) -> Result<(), Error> {
+        self.check_added(done, final_item).map_err(Error::Invalid)?;
+        if done["type"] == "function_call"
+            && (done["status"].is_null() || done["status"] == "completed")
+            && let Some(raw) = done.get("arguments").filter(|value| !value.is_null())
+        {
+            check_closed_arguments(raw, &final_item["arguments"])?;
         }
-        // A completed terminal is authoritative for presentation and arguments.
-        // Explicit argument/text deltas are independently checked by Session.
+        // A completed terminal is authoritative for presentation and provisional data.
+        // Compare only independently closed tool argument objects, not SSE prefixes.
         // Keep the native opaque reasoning fact from the done event, not a
         // byte comparison with a separately encrypted terminal snapshot.
         if self == Self::Native && done["type"] == "reasoning" {
@@ -99,7 +102,9 @@ impl Mode {
                     .get("encrypted_content")
                     .is_some_and(|v| !v.is_null() && !v.is_string())
                 {
-                    return Err("invalid finalized Responses encrypted_content".into());
+                    return Err(Error::Invalid(
+                        "invalid finalized Responses encrypted_content".into(),
+                    ));
                 }
             }
             if let Some(value) = done.get("encrypted_content") {
@@ -113,6 +118,29 @@ impl Mode {
         }
         Ok(())
     }
+}
+
+fn closed_arguments(value: &Value) -> Result<Value, Error> {
+    let raw = value
+        .as_str()
+        .ok_or(Error::MalformedToolArguments("missing Responses arguments"))?;
+    let arguments = crate::parse_wire_json(raw)
+        .map_err(|_| Error::MalformedToolArguments("malformed Responses arguments"))?;
+    if !arguments.is_object() {
+        return Err(Error::MalformedToolArguments(
+            "Responses arguments must be an object",
+        ));
+    }
+    Ok(arguments)
+}
+
+pub(crate) fn check_closed_arguments(before: &Value, terminal: &Value) -> Result<(), Error> {
+    if closed_arguments(before)? != closed_arguments(terminal)? {
+        return Err(Error::Invalid(
+            "completed tool arguments contradict a closed argument object".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn check_fields(source: &Value, target: &Value, keys: &[&str]) -> Result<(), String> {
@@ -188,16 +216,7 @@ pub(crate) fn check_sample(mode: Mode, output: &[Value]) -> Result<(), Error> {
                     "missing Responses tool identity",
                 ));
             }
-            let raw = item["arguments"]
-                .as_str()
-                .ok_or(Error::MalformedToolArguments("missing Responses arguments"))?;
-            let arguments = crate::parse_wire_json(raw)
-                .map_err(|_| Error::MalformedToolArguments("malformed Responses arguments"))?;
-            if !arguments.is_object() {
-                return Err(Error::MalformedToolArguments(
-                    "Responses arguments must be an object",
-                ));
-            }
+            closed_arguments(&item["arguments"])?;
         }
         if mode == Mode::ResponsesOff && !item["id"].is_null() {
             let id = item["id"]

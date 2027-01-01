@@ -53,7 +53,6 @@ fn native_mode_rejects_incomplete_duplicate_sparse_or_contradictory_streams() {
         "sparse",
         "duplicate",
         "identity",
-        "arguments",
         "terminal_identity",
         "terminal_content",
         "incomplete",
@@ -69,7 +68,6 @@ fn native_mode_rejects_incomplete_duplicate_sparse_or_contradictory_streams() {
             }
             "duplicate" => data.insert(4, data[3].clone()),
             "identity" => data[3]["item"]["id"] = json!("different"),
-            "arguments" => data[3]["item"]["arguments"] = json!("{}"),
             "terminal_identity" => data[4]["response"]["id"] = json!("different"),
             "terminal_content" => {
                 data[4]["response"]["output"] = json!([item()]);
@@ -97,18 +95,11 @@ fn native_errors_do_not_copy_provider_text_or_unknown_event_names() {
 
 #[test]
 fn finalized_item_mismatch_identifies_only_known_fields_without_values() {
-    for (done, terminal, expected) in [
-        (
-            json!({"type":"reasoning","id":"r","summary":[],"encrypted_content":"same"}),
-            json!({"type":"reasoning","id":"r","summary":[],"encrypted_content":123}),
-            "encrypted_content",
-        ),
-        (
-            json!({"type":"message","id":"m","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"private-before"}]}),
-            json!({"type":"message","id":"m","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"private-before"}]}),
-            "phase_value",
-        ),
-    ] {
+    for (done, terminal, expected) in [(
+        json!({"type":"reasoning","id":"r","summary":[],"encrypted_content":"same"}),
+        json!({"type":"reasoning","id":"r","summary":[],"encrypted_content":123}),
+        "encrypted_content",
+    )] {
         let events = [
             json!({"type":"response.output_item.done","output_index":0,"item":done}),
             json!({"type":"response.completed","response":{"id":"reply","status":"completed","output":[terminal]}}),
@@ -120,7 +111,7 @@ fn finalized_item_mismatch_identifies_only_known_fields_without_values() {
 }
 
 #[test]
-fn streamed_reasoning_uses_done_ciphertext_and_keeps_other_fields_strict() {
+fn streamed_reasoning_uses_done_ciphertext_and_keeps_identity_strict() {
     let done =
         json!({"type":"reasoning","id":"r","summary":[],"encrypted_content":"done-ciphertext"});
     let terminal =
@@ -196,7 +187,7 @@ fn interleaved_native_facts_preserve_text_arguments_ciphertext_phase_and_usage()
     for (index, field) in [(3, "delta"), (4, "delta"), (6, "text"), (7, "text")] {
         let original = data[index][field].clone();
         data[index][field] = json!("contradiction");
-        assert!(run(&data).is_err(), "event {index}");
+        assert_eq!(run(&data).unwrap(), reply, "event {index}");
         data[index][field] = original;
     }
 }
@@ -248,7 +239,7 @@ fn response_metadata_does_not_relax_identity_or_finalized_output_checks() {
 }
 
 #[test]
-fn content_only_reasoning_keeps_stream_and_terminal_facts_strict() {
+fn content_only_reasoning_uses_terminal_text_but_keeps_identity_strict() {
     let reasoning = json!({"type":"reasoning","id":"r","content":[{"type":"reasoning_text","text":"private reasoning"}]});
     let data = vec![
         json!({"type":"response.reasoning_text.delta","output_index":0,"item_id":"r","content_index":0,"delta":"private "}),
@@ -258,12 +249,12 @@ fn content_only_reasoning_keeps_stream_and_terminal_facts_strict() {
     ];
     assert_eq!(run(&data).unwrap()["output"], json!([reasoning]));
     assert!(run(&data[..3]).is_err());
-    for terminal in [
-        json!({"type":"reasoning","id":"r","content":[{"type":"reasoning_text","text":"changed"}]}),
-        json!({"type":"reasoning","id":"different","content":reasoning["content"]}),
-    ] {
-        let mut changed = data.clone();
-        changed[3]["response"]["output"] = json!([terminal]);
-        assert!(run(&changed).is_err());
-    }
+    let mut changed = data.clone();
+    changed[3]["response"]["output"] = json!([{"type":"reasoning","id":"r","content":[{"type":"reasoning_text","text":"changed"}]}]);
+    assert_eq!(
+        run(&changed).unwrap()["output"][0]["content"][0]["text"],
+        "changed"
+    );
+    changed[3]["response"]["output"][0]["id"] = json!("different");
+    assert!(run(&changed).is_err());
 }

@@ -10,17 +10,12 @@ fn invalid(message: impl Into<String>) -> Error {
 struct PartialItem {
     item: Option<Value>,
     done: Option<Value>,
-    arguments: String,
-    done_arguments: Option<String>,
+    arguments_seen: bool,
+    done_arguments: Vec<Value>,
     text: BTreeMap<u64, String>,
     done_text: BTreeMap<u64, String>,
     item_id: Option<String>,
     refused: bool,
-    text_finalized: std::collections::BTreeSet<u64>,
-    summary: BTreeMap<u64, String>,
-    done_summary: BTreeMap<u64, String>,
-    reasoning: BTreeMap<u64, String>,
-    done_reasoning: BTreeMap<u64, String>,
 }
 
 fn progress(phase: Option<&str>) -> bool {
@@ -223,8 +218,8 @@ impl Session {
                 .into_iter()
                 .chain(partial.done.as_ref())
                 .any(|item| item["type"] == "function_call")
-                || !partial.arguments.is_empty()
-                || partial.done_arguments.is_some()
+                || partial.arguments_seen
+                || !partial.done_arguments.is_empty()
         }) {
             return ContentPreview::ToolCalls;
         }
@@ -431,11 +426,12 @@ impl Session {
             }
             "response.function_call_arguments.delta" => {
                 let target = self.items.entry(index(event, "output_index")?).or_default();
-                target
-                    .arguments
-                    .push_str(event["delta"].as_str().ok_or_else(|| {
-                        Error::MalformedToolArguments("function arguments delta is not text")
-                    })?);
+                if !event["delta"].is_string() {
+                    return Err(Error::MalformedToolArguments(
+                        "function arguments delta is not text",
+                    ));
+                }
+                target.arguments_seen = true;
             }
             "response.refusal.delta" | "response.refusal.done" => {
                 let _ = index(event, "content_index")?;
@@ -466,17 +462,14 @@ impl Session {
             }
             "response.function_call_arguments.done" => {
                 let target = self.items.entry(index(event, "output_index")?).or_default();
-                if target.done_arguments.is_some() {
-                    return Err(invalid("duplicate function arguments done"));
+                if !event["arguments"].is_string() {
+                    return Err(Error::MalformedToolArguments(
+                        "completed arguments are not text",
+                    ));
                 }
-                target.done_arguments = Some(
-                    event["arguments"]
-                        .as_str()
-                        .ok_or_else(|| {
-                            Error::MalformedToolArguments("completed arguments are not text")
-                        })?
-                        .to_owned(),
-                );
+                // Defer strict parsing until a successful terminal: on an
+                // incomplete response this closed chunk may itself be truncated.
+                target.done_arguments.push(event["arguments"].clone());
             }
             "response.output_text.done" => {
                 let target = self.items.entry(index(event, "output_index")?).or_default();
@@ -484,45 +477,28 @@ impl Session {
                 let text = event["text"]
                     .as_str()
                     .ok_or_else(|| invalid("completed text is not text"))?;
-                if !target.text_finalized.insert(key)
-                    || target.done_text.get(&key).is_some_and(|s| s != text)
-                {
-                    return Err(invalid("duplicate or contradictory output text done"));
-                }
                 target.done_text.insert(key, text.to_owned());
             }
-            "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
-                let target = self.items.entry(index(event, "output_index")?).or_default();
-                let (map, key) = if kind == "response.reasoning_summary_text.delta" {
-                    (&mut target.summary, "summary_index")
+            "response.reasoning_summary_text.delta"
+            | "response.reasoning_text.delta"
+            | "response.reasoning_summary_text.done"
+            | "response.reasoning_text.done" => {
+                let key = if kind.starts_with("response.reasoning_summary_text") {
+                    "summary_index"
                 } else {
-                    (&mut target.reasoning, "content_index")
+                    "content_index"
                 };
-                map.entry(index(event, key)?).or_default().push_str(
-                    event["delta"]
-                        .as_str()
-                        .ok_or_else(|| invalid("invalid native Responses reasoning delta"))?,
-                );
-            }
-            "response.reasoning_summary_text.done" | "response.reasoning_text.done" => {
-                let target = self.items.entry(index(event, "output_index")?).or_default();
-                let (map, key) = if kind == "response.reasoning_summary_text.done" {
-                    (&mut target.done_summary, "summary_index")
+                let _ = index(event, "output_index")?;
+                let _ = index(event, key)?;
+                let field = if kind.ends_with(".delta") {
+                    "delta"
                 } else {
-                    (&mut target.done_reasoning, "content_index")
+                    "text"
                 };
-                if map
-                    .insert(
-                        index(event, key)?,
-                        event["text"]
-                            .as_str()
-                            .ok_or_else(|| invalid("invalid native Responses finalized reasoning"))?
-                            .to_owned(),
-                    )
-                    .is_some()
-                {
-                    return Err(invalid("duplicate native Responses reasoning finalization"));
+                if !event[field].is_string() {
+                    return Err(invalid("invalid native Responses reasoning text"));
                 }
+                // Reasoning text is not rendered; done/terminal owns the replay fact.
             }
             "response.reasoning_summary_part.added" | "response.reasoning_summary_part.done" => {
                 let part = &event["part"];
@@ -534,19 +510,8 @@ impl Session {
                     return Err(invalid("unsupported native Responses summary part"));
                 }
                 if kind.ends_with(".done") {
-                    let target = self.items.entry(index(event, "output_index")?).or_default();
-                    let key = index(event, "summary_index")?;
-                    let text = part["text"].as_str().unwrap();
-                    if target
-                        .done_summary
-                        .get(&key)
-                        .is_some_and(|previous| previous != text)
-                    {
-                        return Err(invalid(
-                            "contradictory native Responses summary finalization",
-                        ));
-                    }
-                    target.done_summary.insert(key, text.to_owned());
+                    let _ = index(event, "output_index")?;
+                    let _ = index(event, "summary_index")?;
                 }
             }
             "response.completed" => {
@@ -594,10 +559,10 @@ impl Session {
                     target.refused = true;
                     return Ok(None);
                 }
-                let done = match part["type"].as_str() {
-                    Some("output_text") => &mut target.done_text,
-                    Some("reasoning_text") => &mut target.done_reasoning,
-                    None if off && part["type"].is_null() => &mut target.done_text,
+                let display = match part["type"].as_str() {
+                    Some("output_text") => true,
+                    Some("reasoning_text") => false,
+                    None if off && part["type"].is_null() => true,
                     _ => return Err(invalid("unsupported Responses content part")),
                 };
                 if off && part["text"].is_null() {
@@ -606,11 +571,8 @@ impl Session {
                 let text = part["text"]
                     .as_str()
                     .ok_or_else(|| invalid("invalid content text"))?;
-                if kind.ends_with(".done") {
-                    if done.get(&key).is_some_and(|previous| previous != text) {
-                        return Err(invalid("contradictory Responses text finalization"));
-                    }
-                    done.insert(key, text.to_owned());
+                if display && kind.ends_with(".done") {
+                    target.done_text.insert(key, text.to_owned());
                 }
             }
             _ => unreachable!("event kind was classified above"),
@@ -667,8 +629,6 @@ impl Session {
             ));
         }
         self.mode.check_output(output).map_err(Error::Invalid)?;
-        let recovered_batch =
-            recovered && output.iter().any(|item| item["type"] == "function_call");
         for (index, partial) in &self.items {
             let item = usize::try_from(*index)
                 .ok()
@@ -685,16 +645,6 @@ impl Session {
                 let added = partial.item.as_ref().and_then(|i| i["phase"].as_str());
                 let done = partial.done.as_ref().and_then(|i| i["phase"].as_str());
                 let terminal = item["phase"].as_str();
-                if recovered_batch && added.zip(done).is_some_and(|(a, b)| a != b) {
-                    return Err(invalid(
-                        "phase revision requires independent terminal for recovered tool batch",
-                    ));
-                }
-                if done.zip(terminal).is_some_and(|(a, b)| a != b) {
-                    return Err(invalid(
-                        "completed output changed finalized native item: phase_value",
-                    ));
-                }
                 if terminal.is_none()
                     && let Some(phase) = done.or(added)
                 {
@@ -712,96 +662,15 @@ impl Session {
                 self.mode.check_added(added, item).map_err(Error::Invalid)?;
             }
             if let Some(done) = &partial.done {
-                self.mode
-                    .reconcile_done(done, item)
-                    .map_err(Error::Invalid)?;
+                self.mode.reconcile_done(done, item)?;
             }
-            if partial
-                .done_arguments
-                .as_deref()
-                .is_some_and(|arguments| item["arguments"].as_str() != Some(arguments))
+            if (partial.arguments_seen || !partial.done_arguments.is_empty())
+                && item["type"] != "function_call"
             {
-                return Err(invalid(
-                    "completed tool arguments contradict arguments.done",
-                ));
+                return Err(invalid("tool argument event changed output item type"));
             }
-            if !partial.arguments.is_empty()
-                && (item["type"].as_str() != Some("function_call")
-                    || !item["arguments"]
-                        .as_str()
-                        .is_some_and(|arguments| arguments.starts_with(&partial.arguments)))
-            {
-                return Err(invalid(
-                    "completed tool arguments contradict streamed prefix",
-                ));
-            }
-            for (index, text) in &partial.text {
-                let content = usize::try_from(*index)
-                    .ok()
-                    .and_then(|index| item["content"].get(index));
-                if !content.is_some_and(|content| {
-                    content["type"].as_str() == Some("output_text")
-                        && content["text"]
-                            .as_str()
-                            .is_some_and(|final_text| final_text.starts_with(text))
-                }) {
-                    return Err(invalid("completed text contradicts streamed prefix"));
-                }
-            }
-            for (index, text) in &partial.done_text {
-                let content = usize::try_from(*index)
-                    .ok()
-                    .and_then(|index| item["content"].get(index));
-                if !content.is_some_and(|content| {
-                    content["type"].as_str() == Some("output_text")
-                        && content["text"].as_str() == Some(text)
-                }) {
-                    return Err(invalid("completed text contradicts output_text.done"));
-                }
-            }
-            {
-                for (field, kind, prefix, done) in [
-                    (
-                        "summary",
-                        "summary_text",
-                        &partial.summary,
-                        &partial.done_summary,
-                    ),
-                    (
-                        "content",
-                        "reasoning_text",
-                        &partial.reasoning,
-                        &partial.done_reasoning,
-                    ),
-                ] {
-                    for (index, text) in prefix {
-                        let part = usize::try_from(*index)
-                            .ok()
-                            .and_then(|i| item[field].get(i));
-                        if !part.is_some_and(|part| {
-                            part["type"] == kind
-                                && part["text"]
-                                    .as_str()
-                                    .is_some_and(|full| full.starts_with(text))
-                        }) {
-                            return Err(invalid(
-                                "completed native Responses reasoning contradicts streamed prefix",
-                            ));
-                        }
-                    }
-                    for (index, text) in done {
-                        let part = usize::try_from(*index)
-                            .ok()
-                            .and_then(|i| item[field].get(i));
-                        if !part.is_some_and(|part| {
-                            part["type"] == kind && part["text"].as_str() == Some(text)
-                        }) {
-                            return Err(invalid(
-                                "completed native Responses reasoning contradicts finalized text",
-                            ));
-                        }
-                    }
-                }
+            for arguments in &partial.done_arguments {
+                crate::mode::check_closed_arguments(arguments, &item["arguments"])?;
             }
         }
         crate::mode::check_sample(self.mode, output)?;

@@ -157,7 +157,7 @@ async fn responses_fail_closed_on_missing_terminal_bad_json_and_provider_failure
 }
 
 #[tokio::test]
-async fn responses_reject_reasoning_signatures_duplicate_calls_and_contradictory_deltas() {
+async fn responses_reject_reasoning_signatures_duplicate_calls_and_conflicting_closed_arguments() {
     let call = json!({"type":"function_call","id":"item-1","call_id":"call-1","name":"read_file","arguments":"{}"});
     for body in [
         completed(json!([{"type":"reasoning","encrypted_content":"secret-signature"},call])),
@@ -178,16 +178,8 @@ async fn responses_reject_reasoning_signatures_duplicate_calls_and_contradictory
             json!([{"type":"function_call","call_id":"call-1","name":"read_file","arguments":"{bad"}]),
         ),
         sse(
-            json!({"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"path\":\"a"}),
-        ) + &completed(json!([call])),
-        sse(
             json!({"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"different","name":"read_file"}}),
         ) + &completed(json!([call])),
-        sse(
-            json!({"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"wrong"}),
-        ) + &completed(
-            json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}]),
-        ),
     ] {
         let (url, worker) = mock(body, 200);
         assert_eq!(
@@ -1253,5 +1245,62 @@ async fn failed_completed_response_admission_retains_exact_usage_without_returni
             assert!(!error.is_retryable());
             worker.join().unwrap();
         }
+    }
+}
+
+#[tokio::test]
+async fn responses_terminal_reconciles_semantic_arguments_and_revised_text() {
+    for native in [true, false] {
+        let mut earlier = read_call("same-call");
+        earlier["arguments"] = json!(r#"{"path":"main.rs","start_line":1,"end_line":1}"#);
+        let mut terminal = earlier.clone();
+        terminal["arguments"] = json!(r#" { "end_line":1, "start_line":1, "path":"main.rs" } "#);
+        let frames = sse(
+            json!({"type":"response.function_call_arguments.delta","output_index":0,"item_id":"same-call","delta":"{\"wrong\":"}),
+        ) + &sse(
+            json!({"type":"response.function_call_arguments.done","output_index":0,"item_id":"same-call","arguments":earlier["arguments"]}),
+        ) + &sse(
+            json!({"type":"response.output_item.done","output_index":0,"item":earlier}),
+        );
+        let (url, worker) = mock(frames.clone() + &completed(json!([terminal])), 200);
+        let response = ConfiguredModel::new(scoped_config(url, native))
+            .sample(request())
+            .await
+            .unwrap();
+        let (reply, _) = response.into_assistant_parts();
+        let ModelResponse::ToolCalls(batch) = reply else {
+            panic!("expected call")
+        };
+        assert_eq!(batch.intents().len(), 1);
+        assert_eq!(
+            serde_json::from_str::<Value>(batch.intents()[0].arguments()).unwrap(),
+            json!({"path":"main.rs","start_line":1,"end_line":1})
+        );
+        worker.join().unwrap();
+
+        terminal["arguments"] = json!(r#"{"path":"other.rs","start_line":1,"end_line":1}"#);
+        let (url, worker) = mock(frames + &completed(json!([terminal])), 200);
+        let error = ConfiguredModel::new(scoped_config(url, native))
+            .sample(request())
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), crate::ModelErrorKind::InvalidResponse);
+        worker.join().unwrap();
+
+        let body = sse(
+            json!({"type":"response.output_text.delta","output_index":0,"item_id":"m","content_index":0,"delta":"earlier text"}),
+        ) + &sse(
+            json!({"type":"response.output_text.done","output_index":0,"item_id":"m","content_index":0,"text":"earlier closed text"}),
+        ) + &completed(
+            json!([{"type":"message","id":"m","role":"assistant","content":[{"type":"output_text","text":"revised answer"}]}]),
+        );
+        let (url, worker) = mock(body, 200);
+        let response = ConfiguredModel::new(scoped_config(url, native))
+            .sample(request())
+            .await
+            .unwrap();
+        let (reply, _) = response.into_assistant_parts();
+        assert_eq!(reply, ModelResponse::final_text("revised answer"));
+        worker.join().unwrap();
     }
 }
