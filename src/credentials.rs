@@ -1,4 +1,4 @@
-//! Explicit authentication storage; no plaintext fallback and no secret diagnostics.
+//! Credential references using native-vault-first or private-file storage; no secret diagnostics.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -32,21 +32,48 @@ pub(crate) use macos::PrivateMcpTestVault;
 pub(crate) use macos::{mcp_clear, mcp_read, mcp_write};
 
 impl SystemCredentials {
-    /// Support is a platform fact, not an assertion that a vault is unlocked or accessible.
     pub(crate) const fn supported() -> bool {
-        cfg!(any(windows, target_os = "macos"))
+        true
     }
-
+    fn store() -> Result<clew::protected_store::ProtectedStore, String> {
+        let root = clew::local_data_root::LocalDataRoot::resolve().map_err(|e| e.to_string())?;
+        clew::protected_store::ProtectedStore::from_environment(root.path().join("credentials"))
+    }
     pub(crate) fn create_mcp_bearer(&self, secret: &str) -> Result<String, String> {
-        #[cfg(any(windows, target_os = "macos"))]
-        {
-            self.create_with_reference(format!("{BEARER_PREFIX}{}", fresh_reference()), secret)
+        self.create_with_reference(format!("{BEARER_PREFIX}{}", fresh_reference()), secret)
+    }
+    fn create_with_reference(&self, reference: String, secret: &str) -> Result<String, String> {
+        if secret.trim().is_empty() || secret.len() > 2560 {
+            return Err("local credential must be nonempty and fit the platform limit".into());
         }
-        #[cfg(not(any(windows, target_os = "macos")))]
-        {
-            let _ = secret;
-            Err("protected local credentials are not supported".into())
+        Self::store()?.write("model-service", &reference, secret.as_bytes())?;
+        Ok(reference)
+    }
+}
+impl CredentialStore for SystemCredentials {
+    fn read(&self, reference: &str) -> Result<Option<String>, String> {
+        if !valid_native_reference(reference) {
+            return Err("invalid local credential reference".into());
         }
+        Self::store()?
+            .read("model-service", reference)?
+            .map(|mut bytes| {
+                let result = std::str::from_utf8(&bytes)
+                    .map(str::to_owned)
+                    .map_err(|_| "invalid credential encoding".into());
+                bytes.fill(0);
+                result
+            })
+            .transpose()
+    }
+    fn create(&self, secret: &str) -> Result<String, String> {
+        self.create_with_reference(fresh_reference(), secret)
+    }
+    fn delete(&self, reference: &str) -> Result<(), String> {
+        if !valid_native_reference(reference) {
+            return Err("invalid local credential reference".into());
+        }
+        Self::store()?.delete("model-service", reference)
     }
 }
 
@@ -63,103 +90,6 @@ fn fresh_reference() -> String {
     )
 }
 
-#[cfg(windows)]
-mod platform {
-    use super::*;
-    use windows_sys::Win32::Foundation::ERROR_NOT_FOUND;
-    use windows_sys::Win32::Security::Credentials::*;
-
-    fn target(reference: &str) -> Result<Vec<u16>, String> {
-        if !valid_native_reference(reference) {
-            return Err("invalid local credential reference".to_owned());
-        }
-        Ok(format!("Clew/{reference}")
-            .encode_utf16()
-            .chain(Some(0))
-            .collect())
-    }
-
-    impl CredentialStore for SystemCredentials {
-        fn read(&self, reference: &str) -> Result<Option<String>, String> {
-            let target = target(reference)?;
-            let mut raw = std::ptr::null_mut();
-            // CredRead owns the returned allocation until CredFree; copy the blob before releasing it.
-            if unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut raw) } == 0 {
-                return if std::io::Error::last_os_error().raw_os_error()
-                    == Some(ERROR_NOT_FOUND as i32)
-                {
-                    Ok(None)
-                } else {
-                    Err("cannot read protected local credential".to_owned())
-                };
-            }
-            let result = unsafe {
-                let credential = &*raw;
-                let bytes = if credential.CredentialBlobSize == 0 {
-                    &[][..]
-                } else {
-                    std::slice::from_raw_parts(
-                        credential.CredentialBlob,
-                        credential.CredentialBlobSize as usize,
-                    )
-                };
-                String::from_utf8(bytes.to_vec())
-                    .map(Some)
-                    .map_err(|_| "invalid protected local credential encoding".to_owned())
-            };
-            unsafe { CredFree(raw.cast()) };
-            result
-        }
-
-        fn create(&self, secret: &str) -> Result<String, String> {
-            self.create_with_reference(fresh_reference(), secret)
-        }
-
-        fn delete(&self, reference: &str) -> Result<(), String> {
-            let target = target(reference)?;
-            if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) } == 0
-                && std::io::Error::last_os_error().raw_os_error() != Some(ERROR_NOT_FOUND as i32)
-            {
-                return Err("cannot delete protected local credential".to_owned());
-            }
-            Ok(())
-        }
-    }
-
-    impl SystemCredentials {
-        pub(super) fn create_with_reference(
-            &self,
-            reference: String,
-            secret: &str,
-        ) -> Result<String, String> {
-            if secret.trim().is_empty() || secret.len() > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
-                return Err(
-                    "local credential must be nonempty and fit the platform limit".to_owned(),
-                );
-            }
-            if self.read(&reference)?.is_some() {
-                return Err("new local credential reference already exists".to_owned());
-            }
-            let mut target = target(&reference)?;
-            let mut blob = secret.as_bytes().to_vec();
-            let credential = CREDENTIALW {
-                Type: CRED_TYPE_GENERIC,
-                TargetName: target.as_mut_ptr(),
-                CredentialBlobSize: blob.len() as u32,
-                CredentialBlob: blob.as_mut_ptr(),
-                Persist: CRED_PERSIST_LOCAL_MACHINE,
-                ..Default::default()
-            };
-            let success = unsafe { CredWriteW(&credential, 0) } != 0;
-            blob.fill(0);
-            if !success {
-                return Err("cannot save protected local credential".to_owned());
-            }
-            Ok(reference)
-        }
-    }
-}
-
 #[cfg(target_os = "macos")]
 mod macos {
     use super::*;
@@ -169,6 +99,7 @@ mod macos {
     };
     use security_framework_sys::base::errSecItemNotFound;
 
+    #[cfg(test)]
     const SERVICE: &str = "Clew/model-service";
     #[cfg(not(test))]
     const MCP_SERVICE: &str = "Clew/mcp-oauth-v1";
@@ -259,10 +190,14 @@ mod macos {
         Err("use an isolated MCP fixture".into())
     }
     // Match the application credential size limit on Windows.
+    #[cfg(test)]
     const MAX_BYTES: usize = 2560;
 
-    fn native_error(_: security_framework::base::Error) -> String {
-        "macOS Keychain access failed; check that your user keychain is unlocked and this Clew executable has access".to_owned()
+    fn native_error(error: security_framework::base::Error) -> String {
+        format!(
+            "macOS Keychain access failed (OSStatus {}); unlock the user keychain with security unlock-keychain or select CLEW_CREDENTIAL_STORE=file",
+            error.code()
+        )
     }
 
     // Keychain Services' UI permission is process-wide. Scope/serialize the no-prompt
@@ -285,12 +220,7 @@ mod macos {
         SecKeychain::default_for_domain(SecPreferencesDomain::User).map_err(native_error)
     }
 
-    fn validate_ref(reference: &str) -> Result<(), String> {
-        valid_native_reference(reference)
-            .then_some(())
-            .ok_or_else(|| "invalid local credential reference".to_owned())
-    }
-
+    #[cfg(test)]
     fn read_exact(keychain: &SecKeychain, reference: &str) -> Result<Option<String>, String> {
         match keychain.find_generic_password(SERVICE, reference) {
             Ok((secret, _)) => std::str::from_utf8(secret.as_ref())
@@ -301,6 +231,7 @@ mod macos {
         }
     }
 
+    #[cfg(test)]
     fn insert_exact(keychain: &SecKeychain, reference: &str, secret: &str) -> Result<(), String> {
         // Add-only (not set/upsert). A collision must never overwrite even another Clew item.
         keychain
@@ -308,6 +239,7 @@ mod macos {
             .map_err(native_error)
     }
 
+    #[cfg(test)]
     fn delete_exact(keychain: &SecKeychain, reference: &str) -> Result<(), String> {
         match ItemSearchOptions::new()
             .keychains(std::slice::from_ref(keychain))
@@ -319,40 +251,6 @@ mod macos {
             Ok(()) => Ok(()),
             Err(e) if e.code() == errSecItemNotFound => Ok(()),
             Err(e) => Err(native_error(e)),
-        }
-    }
-
-    impl CredentialStore for SystemCredentials {
-        fn read(&self, reference: &str) -> Result<Option<String>, String> {
-            validate_ref(reference)?;
-            without_prompt(|| read_exact(&user_keychain()?, reference))
-        }
-
-        fn create(&self, secret: &str) -> Result<String, String> {
-            self.create_with_reference(fresh_reference(), secret)
-        }
-
-        fn delete(&self, reference: &str) -> Result<(), String> {
-            validate_ref(reference)?;
-            without_prompt(|| delete_exact(&user_keychain()?, reference))
-        }
-    }
-
-    impl SystemCredentials {
-        pub(super) fn create_with_reference(
-            &self,
-            reference: String,
-            secret: &str,
-        ) -> Result<String, String> {
-            if secret.trim().is_empty() || secret.len() > MAX_BYTES {
-                return Err(
-                    "local credential must be nonempty and fit the platform limit".to_owned(),
-                );
-            }
-            without_prompt(|| {
-                insert_exact(&user_keychain()?, &reference, secret)?;
-                Ok(reference)
-            })
         }
     }
 
@@ -486,19 +384,6 @@ mod macos {
             })
             .unwrap();
         }
-    }
-}
-
-#[cfg(not(any(windows, target_os = "macos")))]
-impl CredentialStore for SystemCredentials {
-    fn read(&self, _: &str) -> Result<Option<String>, String> {
-        Err("protected local credentials are currently supported only on macOS and Windows; use environment authentication".to_owned())
-    }
-    fn create(&self, _: &str) -> Result<String, String> {
-        self.read("").map(|_| fresh_reference())
-    }
-    fn delete(&self, _: &str) -> Result<(), String> {
-        self.read("").map(|_| ())
     }
 }
 

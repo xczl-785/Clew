@@ -29,6 +29,7 @@ pub mod permissions;
 pub mod plugins;
 pub mod project_instructions;
 pub mod project_memory;
+pub mod protected_store;
 mod repository;
 #[cfg(any(windows, target_os = "macos"))]
 pub mod restricted_execution;
