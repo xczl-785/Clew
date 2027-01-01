@@ -150,13 +150,13 @@ MS编号沿用原model-services的稳定引用；本页MS-017/018分别拥有Cha
 
 - profile显式选择`responses`，发送完整本地History、instructions和函数工具；function_call_output使用原call_id。除上文标明不发送 store 的厂商外，请求使用`store=false`，不依赖previous_response_id或服务端会话。
 - 只有合法完成终态才交付可执行批次或正式回答。终态 output 是权威结果；核心身份必须一致，added、暂态、非语义字段及正文以终态为准。仅同一个工具调用的两份完整闭合参数在解析为 JSON 后实质性语义矛盾时拒绝；空格和键序差异不构成矛盾。完整终态中的所有受支持工具调用都必须保留，原子验证完成后才允许派发。
-- `response.incomplete` 是已观察到的非自然终态：max_output_tokens 明确归输出触顶，已知上下文耗尽和拒答各自分类，未知原因不猜测。终态报告的用量独立记账；本次不完整内容不成为正式回答，不接纳或重放截断调用。无终态裸 EOF、畸形帧、重复JSON键/调用ID、缺失工具身份及不合法工具参数仍拒绝，不提交部分批次。未知非工具事件、item、内容块与额外展示属性（含 annotations/citations/logprobs）可安全忽略并记录脱敏debug；不因此接受未知工具类型或越过namespace隔离。
+- `response.incomplete` 是已观察到的非自然终态：max_output_tokens 明确归输出触顶；该明确 incomplete 终态报告 context_length_exceeded、context_window_exceeded 或 model_context_window_exceeded 时允许既有的一次自动压缩恢复，拒答独立分类，未知原因不猜测。已生成后的普通 error/response.failed 与明确 incomplete 终态仍按原有不同事实分类。终态报告的用量独立记账；本次不完整内容不成为正式回答，不接纳或重放截断调用。无终态裸 EOF、畸形帧、重复JSON键/调用ID、缺失工具身份及不合法工具参数仍拒绝，不提交部分批次。未知非工具事件、item、内容块与额外展示属性（含 annotations/citations/logprobs）可安全忽略并记录脱敏debug；不因此接受未知工具类型或越过namespace隔离。
 - 普通 SDK/Custom Responses 的 2xx 流内 `error`、`response.failed` 以结构化错误对象识别临时限流、硬配额和身份拒绝。格式正确但无法识别的服务错误非解析失败且不自动重试。坏 JSON、非法结构及无明确终态仍不接受；`response.incomplete` 不是限流。HTTP 429 独立记录状态；若有界 JSON 明确给出硬配额或身份拒绝，不按临时 429 重试。诊断与回执都不传递原始供应商报文。
 - ResponsesOff模式支持关闭思考的assistant/output_text和function_call，发送reasoning.effort=none；refusal、reasoning项、签名及加密状态明确拒绝，不能在当前History中无损保存的状态不隐式丢弃。不请求summary/include等可选能力。
 
 协议选择不自动探测或回退；普通API与Custom Responses的Native思考状态遵循上文接入及下文有序状态准入。
 
-ResponsesOff 以完整终态为准，增量可以省略 item ID，不接受 SIWC 专属的原生收尾。公共 Session 保留早期事件中已确认的 phase。终态省略 phase 时仍将 commentary 作为过程回复保存，不能把它拼进最终回答。离线证据：`responses_wire_tests::process_reply_off_commentary_is_not_part_of_final_answer`、`process_reply_off_preserves_early_commentary_when_terminal_omits_phase`；用户可见投影见 [tui-conversation](tui-conversation.md) 的 CV-009；产出频率取决于供应商，不由离线测试保证。
+ResponsesOff 以完整终态为准，增量可以省略 item ID，不接受 SIWC 专属的原生收尾。公共 Session 保留早期事件中已确认的 phase。终态省略 phase、null 或未知非空字符串时按未标注处理（未知值记录脱敏 debug 并丢弃），仍遵循早期已确认的已知 phase，不把明确 commentary 拼进最终回答。非字符串或空 phase 仍为非法结构。离线证据：`responses_wire_tests::process_reply_off_commentary_is_not_part_of_final_answer`、`process_reply_off_preserves_early_commentary_when_terminal_omits_phase`；用户可见投影见 [tui-conversation](tui-conversation.md) 的 CV-009；产出频率取决于供应商，不由离线测试保证。
 
 明确 commentary 通过公共 Session 的 `process_preview` 提供源消息快照，独立于最终候选；模型适配层在完整响应校验后提供正式过程消息映射，不将应用 History 编号规则放进协议 crate。Custom Responses、固定 OpenAI 接入和 SIWC Native 共用此路径。离线 HTTP gate 证据：`process_stream_off_commentary_arrives_before_terminal_and_survives_tools`、`fixed_openai_process_stream_precedes_completed_response`、`native_preview_separates_process_messages_and_hides_reasoning`；协议多消息、晚 phase、工具并存及终态正文替换由 `session::process_tests` 验证。Chat 保持第一版行为，不能因 Responses 通过就声明所有协议都提供过程流式。
 
@@ -169,7 +169,7 @@ ResponsesOff 以完整终态为准，增量可以省略 item ID，不接受 SIWC
 显式`accept_responses_reply`拥有严格原生响应准入，由SIWC生产适配器复用；`replay_responses_history`通过统一目标投影组装请求。普通Chat、自定义Responses与OpenAI API SDK的接收能力仍按上述范围运行，但可读取已有Responses记录并发送可移植表示；不得将发送侧兼容误当作放宽原生响应接受。
 
 - 仅将完成回复的受支持 reasoning、assistant message 和 function_call 项交付给原生History；保留其顺序、item ID、phase、密文及允许的namespace，未知非工具项/字段和非语义展示元数据在归档投影时忽略，未完成项、不支持的工具类型和坏参数明确拒绝。S0a仅接受缺省/null/`functions`工具namespace，其他名称空间不能落到本地同名工具；扩展映射需独立实现。
-- 调用批次与回复状态整体校验；嵌套状态不能遮蔽内层原生状态。没有工具调用时，带 phase 的 commentary 与 partial_answer 不成为最终回答；有效final_answer或无phase普通最终消息才可交付，null phase等同未标注但原值保留，空最终正文拒绝。output_text 可保留已有空展示数组用于兼容回放，非空 annotations/citations/logprobs 不进入已支持的原生状态或界面，不改变正文。
+- 调用批次与回复状态整体校验；嵌套状态不能遮蔽内层原生状态。没有工具调用时，带 phase 的 commentary 与 partial_answer 不成为最终回答；有效final_answer或无phase普通最终消息才可交付，null phase 等同未标注但原值保留，未知非空字符串 phase 等同未标注且不进入回放原生状态；不让未知 phase 本身遮蔽正文。空最终正文拒绝。output_text 可保留已有空展示数组用于兼容回放，非空 annotations/citations/logprobs 不进入已支持的原生状态或界面，不改变正文。
 - 原生回放仅在连接、端点和精确模型scope相同，且原生item/call编号无跨历史冲突时复用已校验的原生状态。其他段保留全部受支持message（含commentary）、summary/content和真实工具事实，密文和原生item身份留在原件而不送给异源。Chat文字reasoning作为标注资料，不能冒充Responses原生状态。普通工具批次可编码成function_call/function_call_output，无须伪造原生item。
 - 领域CallId及实际Output各自唯一并成对，ProviderCallId仅批内唯一。跨批编号碰撞时生成确定性wire ID并同步映射调用和结果；受冲突影响的原生段降为可移植表示，不改变其他无冲突原生段，不改持久编号。
 - 请求投影不得跨过未收口调用追加用户/助手消息，不得接受重复/未知Output、重复领域Call或未完成调用链；不制造工具执行结果。目标投影不修改原始历史，切回或重启仍重新按目标判断原生复用。

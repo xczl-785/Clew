@@ -1,5 +1,5 @@
 //! One Responses stream state, returning raw facts under an explicit protocol mode.
-use crate::mode::{check_header, refusal};
+use crate::mode::{check_header, message_phase, refusal};
 use crate::{Error, Mode, ServiceFailure};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -27,8 +27,8 @@ impl PartialItem {
     fn phase(&self) -> Option<&str> {
         self.done
             .as_ref()
-            .and_then(|v| v["phase"].as_str())
-            .or_else(|| self.item.as_ref().and_then(|v| v["phase"].as_str()))
+            .and_then(message_phase)
+            .or_else(|| self.item.as_ref().and_then(message_phase))
     }
 }
 
@@ -639,6 +639,16 @@ impl Session {
             ));
         }
         self.mode.check_output(output).map_err(Error::Invalid)?;
+        for item in output.iter_mut() {
+            if item["type"] == "message"
+                && item["phase"].is_string()
+                && message_phase(item).is_none()
+            {
+                item.as_object_mut()
+                    .expect("message object")
+                    .remove("phase");
+            }
+        }
         for (index, partial) in &self.items {
             let item = usize::try_from(*index)
                 .ok()
@@ -652,9 +662,9 @@ impl Session {
                 return Err(invalid("completed native Responses item changed identity"));
             }
             if item["type"] == "message" {
-                let added = partial.item.as_ref().and_then(|i| i["phase"].as_str());
-                let done = partial.done.as_ref().and_then(|i| i["phase"].as_str());
-                let terminal = item["phase"].as_str();
+                let added = partial.item.as_ref().and_then(message_phase);
+                let done = partial.done.as_ref().and_then(message_phase);
+                let terminal = message_phase(item);
                 if terminal.is_none()
                     && let Some(phase) = done.or(added)
                 {
@@ -843,7 +853,7 @@ fn preview_output(output: &[Value], mode: Mode) -> ContentPreview {
     let phased = mode == Mode::Native
         && output
             .iter()
-            .any(|item| item["type"] == "message" && item["phase"].is_string());
+            .any(|item| item["type"] == "message" && message_phase(item).is_some());
     let mut text = String::new();
     for item in output {
         if item["type"] != "message"

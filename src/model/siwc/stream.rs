@@ -267,6 +267,10 @@ mod tests {
                 ModelErrorReason::OutputLimitReached,
             ),
             (
+                json!({"type":"response.incomplete","response":{"id":"r","status":"incomplete","incomplete_details":{"reason":"model_context_window_exceeded"},"usage":usage}}),
+                ModelErrorReason::ContextWindowExceeded,
+            ),
+            (
                 json!({"type":"response.completed","response":{"id":"r","status":"completed","output":[{"type":"message","id":"m","role":"assistant","content":[{"type":"refusal","refusal":"private"}]}],"usage":usage}}),
                 ModelErrorReason::ModelRefusal,
             ),
@@ -282,6 +286,10 @@ mod tests {
             });
             let error = stream.push(&event.to_string()).unwrap_err();
             assert_eq!(error.reason(), Some(reason));
+            assert_eq!(
+                error.can_compact_input(),
+                reason == ModelErrorReason::ContextWindowExceeded
+            );
             assert_eq!(
                 error.usage().copied(),
                 Some(super::super::super::TokenUsage::with_cached_and_write(

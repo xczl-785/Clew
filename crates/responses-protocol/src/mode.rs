@@ -32,14 +32,13 @@ impl Mode {
         {
             return Err("unsupported Responses tool namespace".into());
         }
-        if kind == Some("message")
-            && !item["phase"].is_null()
-            && !matches!(
-                item["phase"].as_str(),
-                Some("commentary" | "partial_answer" | "final_answer")
-            )
-        {
-            return Err("invalid Responses message phase".into());
+        if kind == Some("message") && !item["phase"].is_null() {
+            if item["phase"].as_str().is_none_or(str::is_empty) {
+                return Err("invalid Responses message phase".into());
+            }
+            if message_phase(item).is_none() {
+                tracing::debug!("ignored unknown Responses message phase");
+            }
         }
         if item.get("status").is_some_and(|status| {
             !matches!(
@@ -243,10 +242,18 @@ pub(crate) fn incomplete_error(response: &Value) -> Error {
         Some("content_filter") => Error::Refusal,
         Some(
             "context_length_exceeded" | "context_window_exceeded" | "model_context_window_exceeded",
-        ) => Error::ContextExhausted,
+        ) => Error::InputOverflow,
         Some("max_output_tokens") => Error::OutputLimitReached,
         _ => Error::IncompleteUnknown,
     }
+}
+
+/// Only these labels carry presentation semantics. Other nonempty strings
+/// are extensions, equivalent to an omitted phase for projection.
+pub(crate) fn message_phase(item: &Value) -> Option<&str> {
+    item["phase"]
+        .as_str()
+        .filter(|phase| matches!(*phase, "commentary" | "partial_answer" | "final_answer"))
 }
 
 pub(crate) fn supported_item(item: &Value) -> bool {

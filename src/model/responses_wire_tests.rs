@@ -1137,6 +1137,18 @@ async fn responses_incomplete_terminal_preserves_usage_without_admitting_calls()
                     crate::ModelErrorReason::OutputLimitReached,
                 ),
                 ("content_filter", crate::ModelErrorReason::ModelRefusal),
+                (
+                    "context_length_exceeded",
+                    crate::ModelErrorReason::ContextWindowExceeded,
+                ),
+                (
+                    "context_window_exceeded",
+                    crate::ModelErrorReason::ContextWindowExceeded,
+                ),
+                (
+                    "model_context_window_exceeded",
+                    crate::ModelErrorReason::ContextWindowExceeded,
+                ),
             ] {
                 let body = sse(
                     json!({"type":"response.output_item.done","output_index":0,"item":truncated}),
@@ -1150,6 +1162,10 @@ async fn responses_incomplete_terminal_preserves_usage_without_admitting_calls()
                     .await
                     .unwrap_err();
                 assert_eq!(error.reason(), Some(expected));
+                assert_eq!(
+                    error.can_compact_input(),
+                    expected == crate::ModelErrorReason::ContextWindowExceeded
+                );
                 assert_eq!(
                     error.usage().copied(),
                     Some(crate::TokenUsage::new(42, 16384))
@@ -1301,6 +1317,26 @@ async fn responses_terminal_reconciles_semantic_arguments_and_revised_text() {
             .unwrap();
         let (reply, _) = response.into_assistant_parts();
         assert_eq!(reply, ModelResponse::final_text("revised answer"));
+        worker.join().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn unknown_phase_delivers_answer_in_both_custom_responses_modes() {
+    for native in [false, true] {
+        let body = completed(
+            json!([{"type":"message","id":"m","role":"assistant","phase":"future_display_phase","content":[{"type":"output_text","text":"answer"}]}]),
+        );
+        let (url, worker) = mock(body, 200);
+        let reply = ConfiguredModel::new(scoped_config(url, native))
+            .sample(request())
+            .await
+            .unwrap();
+        let (reply, state) = reply.into_assistant_parts();
+        assert_eq!(reply, ModelResponse::final_text("answer"));
+        if native {
+            assert!(state.responses.unwrap().output()[0].get("phase").is_none());
+        }
         worker.join().unwrap();
     }
 }

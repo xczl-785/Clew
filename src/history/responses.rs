@@ -207,14 +207,17 @@ impl ResponsesReplyState {
                     if item["role"] != "assistant" {
                         return Err("invalid Responses message role".into());
                     }
-                    if item.get("phase").is_some_and(|v| {
-                        !v.is_null()
-                            && !matches!(
-                                v.as_str(),
-                                Some("commentary" | "partial_answer" | "final_answer")
-                            )
-                    }) {
-                        return Err("unsupported Responses message phase".into());
+                    if !item["phase"].is_null() {
+                        match item["phase"].as_str() {
+                            Some("commentary" | "partial_answer" | "final_answer") => {}
+                            Some(phase) if !phase.is_empty() => {
+                                tracing::debug!("ignored unknown Responses history message phase");
+                                item.as_object_mut()
+                                    .expect("message object")
+                                    .remove("phase");
+                            }
+                            _ => return Err("invalid Responses message phase".into()),
+                        }
                     }
                     text_parts(&mut item["content"], "output_text", true)?;
                 }

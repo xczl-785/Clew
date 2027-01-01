@@ -239,6 +239,58 @@ fn terminal_phase_wins_and_native_empty_terminal_recovers_done_phase() {
 }
 
 #[test]
+fn unknown_message_phase_is_ignored_without_losing_text_or_known_progress() {
+    for mode in [Mode::Native, Mode::ResponsesOff] {
+        let future = message("future_display_phase");
+        let mut session = Session::new(mode);
+        let reply = session
+            .push(&terminal(json!([future.clone()])).to_string())
+            .unwrap()
+            .unwrap();
+        assert!(reply["output"][0].get("phase").is_none());
+        assert_eq!(
+            session.content_preview(),
+            responses_protocol::ContentPreview::Text("A".into())
+        );
+
+        let reply = run(
+            mode,
+            &[
+                start(message("commentary")),
+                done(future.clone()),
+                terminal(json!([future.clone()])),
+            ],
+        )
+        .unwrap();
+        assert_eq!(reply["output"][0]["phase"], "commentary");
+        let reply = run(
+            mode,
+            &[
+                start(future.clone()),
+                done(future.clone()),
+                terminal(json!([message("final_answer")])),
+            ],
+        )
+        .unwrap();
+        assert_eq!(reply["output"][0]["phase"], "final_answer");
+
+        for invalid in [json!(""), json!(7), json!({})] {
+            let mut item = future.clone();
+            item["phase"] = invalid;
+            assert!(run(mode, &[terminal(json!([item]))]).is_err());
+        }
+        let direct = terminal(json!([future]));
+        responses_protocol::validate_complete_response(mode, &direct["response"]).unwrap();
+    }
+    let recovered = run(
+        Mode::Native,
+        &[done(message("future_display_phase")), terminal(json!([]))],
+    )
+    .unwrap();
+    assert!(recovered["output"][0].get("phase").is_none());
+}
+
+#[test]
 fn omitted_phase_and_null_never_erase_a_known_phase() {
     for mode in [Mode::Native, Mode::ResponsesOff] {
         let mut absent = message("final_answer");
@@ -415,11 +467,31 @@ fn explicit_context_window_reason_distinguishes_input_rejection_from_generation(
             run(mode, &[partial, failure]),
             Err(responses_protocol::Error::ContextExhausted)
         ));
-        let incomplete = json!({"type":"response.incomplete","response":{"id":"reply","status":"incomplete","incomplete_details":{"reason":"model_context_window_exceeded"}}});
-        assert!(matches!(
-            run(mode, &[incomplete]),
-            Err(responses_protocol::Error::ContextExhausted)
-        ));
+        for reason in [
+            "context_length_exceeded",
+            "context_window_exceeded",
+            "model_context_window_exceeded",
+        ] {
+            let incomplete = json!({"type":"response.incomplete","response":{"id":"reply","status":"incomplete","incomplete_details":{"reason":reason},"usage":{"input_tokens":42,"output_tokens":9}}});
+            // Even an already-generated partial item is discarded at this explicit
+            // incomplete terminal, so the existing recovery path is safe.
+            let mut session = Session::new(mode);
+            session
+                .push(&start(message("final_answer")).to_string())
+                .unwrap();
+            assert!(matches!(
+                session.push(&incomplete.to_string()),
+                Err(responses_protocol::Error::InputOverflow)
+            ));
+            assert_eq!(
+                session.terminal_usage(),
+                Some(&incomplete["response"]["usage"])
+            );
+            assert!(matches!(
+                run(mode, &[incomplete]),
+                Err(responses_protocol::Error::InputOverflow)
+            ));
+        }
     }
 }
 

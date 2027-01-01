@@ -1585,8 +1585,8 @@ where
                 )
                 .await?
             else {
-                // A confirmed input rejection consumed no generation. Retain
-                // the same admitted input and compact once before resampling.
+                // A confirmed overflow admitted no assistant output or tools.
+                // Retain the same admitted input and compact once before resampling.
                 mcp_images.discard_attachments();
                 self.compact_context(
                     turn_id,

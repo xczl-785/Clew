@@ -176,7 +176,7 @@ async fn real_wire_context_limit_recovers_once_without_admitting_partial_output(
     };
     use serde_json::{Value, json};
 
-    for protocol in ["chat", "responses", "anthropic"] {
+    for protocol in ["chat", "responses", "responses-incomplete", "anthropic"] {
         let n = Arc::new(AtomicUsize::new(0));
         let seen = Arc::clone(&n);
         let peer = http::Server::listen(move |request| {
@@ -194,9 +194,17 @@ async fn real_wire_context_limit_recovers_once_without_admitting_partial_output(
                     vec![json!({"choices":[{"index":0,"delta":{"role":"assistant","content":text},"finish_reason":reason}],
                         "usage":{"prompt_tokens":42,"completion_tokens":24}})]
                 }
-                "responses" => {
+                "responses" | "responses-incomplete" => {
                     assert!(request.path.ends_with("/responses"));
-                    if step == 1 {
+                    if step == 1 && protocol == "responses-incomplete" {
+                        let item = json!({"type":"message","id":"partial","role":"assistant","status":"incomplete","content":[{"type":"output_text","text":text}]});
+                        let tool = json!({"type":"function_call","id":"tool","call_id":"discarded-incomplete-call","name":"read_file","status":"incomplete","arguments":"{\"path\":"});
+                        vec![
+                            json!({"type":"response.output_item.done","output_index":0,"item":item}),
+                            json!({"type":"response.output_item.done","output_index":1,"item":tool}),
+                            json!({"type":"response.incomplete","response":{"id":"fixture-response","status":"incomplete","output":[item,tool],"incomplete_details":{"reason":"model_context_window_exceeded"},"usage":{"input_tokens":42,"output_tokens":24}}}),
+                        ]
+                    } else if step == 1 {
                         // The service explicitly refused the input before output.
                         vec![json!({"type":"error","code":"context_length_exceeded"})]
                     } else {
@@ -284,6 +292,7 @@ async fn real_wire_context_limit_recovers_once_without_admitting_partial_output(
             !log.contains("discarded intermediate generation"),
             "{protocol}"
         );
+        assert!(!log.contains("discarded-incomplete-call"), "{protocol}");
         assert_eq!(
             log.matches(r#""event":"input_compaction_checkpoint""#)
                 .count(),

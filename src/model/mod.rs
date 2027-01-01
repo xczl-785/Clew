@@ -168,8 +168,8 @@ impl ModelError {
         )
     }
 
-    /// Context exhaustion after generation, rather than a confirmed input
-    /// rejection eligible for automatic compaction.
+    /// Context exhaustion without an explicit recovery-eligible terminal,
+    /// such as a service failure after already-observed generation.
     pub fn context_exhausted() -> Self {
         Self::with_reason(
             ModelErrorKind::RequestRejected,

@@ -3651,7 +3651,12 @@ async fn stdio_replays_model_failure_pairs_without_provider_payload() {
         (
             "responses",
             "/v1/responses",
-            incomplete(partial_text.clone(), "model_context_window_exceeded"),
+            // An explicit incomplete terminal now recovers via compression;
+            // preserve the separate failure diagnostic for a generated error.
+            sse(vec![
+                json!({"type":"response.output_item.done","output_index":0,"item":partial_text.clone()}),
+                json!({"type":"response.failed","response":{"id":"fixture-response","status":"failed","error":{"code":"model_context_window_exceeded"},"usage":{"input_tokens":42,"output_tokens":1024}}}),
+            ]),
             "model_context_window_exceeded",
         ),
         (

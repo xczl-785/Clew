@@ -4,7 +4,7 @@
 
 ## Response stream and domain acceptance
 
-`crates/responses-protocol`拥有唯一Responses流状态及两种固定模式：`ResponsesOff`保留完整终态权威、可省略增量item ID及核心身份一致性检查；`Native`保留严格原生身份、核心身份与工具事实一致性（reasoning密文以output_item.done为准，非身份展示字段不作全对象深等）及空终态按真实连续done项收尾。公开面为`Session`、`Mode`、`Error`和完整响应校验函数`validate_complete_response`。模式在创建Session时固定，无独立开关组合、回调注册或应用依赖。两种模式共用项记录、已闭合参数的严格JSON语义比较、终态正文权威和EOF处理；库区分自然完成与已观察的非自然终态，并允许宿主读取终态usage；未知非工具扩展不进入执行事实。库返回响应JSON，不派生领域回答/工具批次，不拥有网络、认证、重试、History或执行。Pi转换基线只保留在独立移植实验，生产无兼容特性、请求转换器、JS JSON、快照、参数修复或费用计算。
+`crates/responses-protocol`拥有唯一Responses流状态及两种固定模式：`ResponsesOff`保留完整终态权威、可省略增量item ID及核心身份一致性检查；`Native`保留严格原生身份、核心身份与工具事实一致性（reasoning密文以output_item.done为准，非身份展示字段不作全对象深等）及空终态按真实连续done项收尾。公开面为`Session`、`Mode`、`Error`和完整响应校验函数`validate_complete_response`。模式在创建Session时固定，无独立开关组合、回调注册或应用依赖。两种模式共用项记录、已闭合参数的严格JSON语义比较、终态正文权威和EOF处理；库区分自然完成与已观察的非自然终态，并允许宿主读取终态usage；明确 response.incomplete 的上下文窗口原因交给既有一次压缩恢复。未知非工具扩展不进入执行事实，未知非空消息 phase 作为未标注展示元数据处理。库返回响应JSON，不派生领域回答/工具批次，不拥有网络、认证、重试、History或执行。Pi转换基线只保留在独立移植实验，生产无兼容特性、请求转换器、JS JSON、快照、参数修复或费用计算。
 
 生产模型在`ProductionModel`枚举处按接入方式分流。SIWC的`src/model/siwc.rs`拥有请求策略、HTTP与错误分类，`siwc/stream.rs`选择Native模式并把原始回复交给`responses_state`准入；普通Custom Responses的`model/responses.rs`按思考策略选择ResponsesOff或Native模式，与API共用请求、原生History及密文来源规则。OpenAI固定接入按冻结策略选择ResponsesOff或Native模式；Native复用responses_state及History原生状态准入；固定接入的HTTP请求和错误分类由sdk_stream拥有。固定服务身份保留至请求编码；DeepSeek Responses按真实模型支持校验，使用明文reasoning、system宿主投影及根生成端点，不套OpenAI可选字段。新建推荐协议与旧显式协议合法性分别判断。SDK和SIWC各自保持原错误分类；SSE字节分帧仍由`chat_wire`共享，负责字节边界而不解释协议。
 
