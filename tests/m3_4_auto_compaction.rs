@@ -10,6 +10,8 @@ use clew::{
     TurnError,
 };
 
+#[path = "fixtures/mcp/http.rs"]
+mod http;
 mod support;
 use clew::{
     Model, ModelError, ModelErrorKind, ModelRequestTiming, ModelRetryPolicy, TurnCancellation,
@@ -94,6 +96,76 @@ async fn compaction_error_classification_and_attempt_limit_are_preserved() {
         assert!(!log.contains("compaction_checkpoint"));
         assert!(log.contains(r#""event":"turn_failed""#));
     }
+}
+
+#[tokio::test]
+async fn responses_output_limit_compaction_records_receipt_without_checkpoint() {
+    use clew::{
+        ConfiguredModel, ConfiguredModelConfig, ModelAuth, ModelErrorReason, ModelProtocol,
+        TokenUsage, usage::UsageModelIdentity,
+    };
+    use serde_json::json;
+
+    let peer = http::Server::listen(|request| {
+        assert_eq!(request.method, "POST");
+        assert!(request.path.ends_with("/responses"));
+        assert!(request.body.get("tools").is_none());
+        let item = json!({"type":"message","id":"m","role":"assistant","status":"incomplete",
+            "content":[{"type":"output_text","text":"unaccepted partial summary"}]});
+        let done = json!({"type":"response.output_item.done","output_index":0,"item":item});
+        let terminal = json!({"type":"response.incomplete","response":{"id":"r","status":"incomplete",
+            "output":[item],"incomplete_details":{"reason":"max_output_tokens"},
+            "usage":{"input_tokens":42,"output_tokens":128}}});
+        http::Reply::sse(format!("data: {done}\n\ndata: {terminal}\n\n"))
+    })
+    .await;
+    let compactor = ModelCompactor::new(ConfiguredModel::new(
+        ConfiguredModelConfig::new(
+            "fixture-summary",
+            peer.url("/v1"),
+            ModelAuth::None,
+            Duration::from_secs(2),
+            Duration::from_secs(3),
+            128,
+            json!({}),
+        )
+        .unwrap()
+        .with_protocol(ModelProtocol::Responses),
+    ))
+    .with_usage_model_identity(UsageModelIdentity {
+        service: "fixture".into(),
+        model: "fixture-summary".into(),
+    });
+    let case = TemporaryCase::new("metered-output-limit");
+    let mut agent = retrying_agent(&case, compactor, Duration::from_secs(10));
+    let Err(TurnError::CompactionFailed {
+        error: CompactionError::Model(error),
+    }) = agent.run_turn("question").await
+    else {
+        panic!("truncated summary must fail compaction");
+    };
+    assert_eq!(error.reason(), Some(ModelErrorReason::OutputLimitReached));
+    assert_eq!(error.usage(), Some(&TokenUsage::new(42, 128)));
+
+    let (model, tool, history, _) = agent.into_components();
+    assert_eq!(model.received_requests().len(), 1);
+    assert_eq!(tool.received_invocations().len(), 1);
+    assert_eq!(peer.requests().len(), 1);
+    let log = fs::read_to_string(case.thread_log()).unwrap();
+    let receipts: Vec<_> = log
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|record| record["event"] == "compaction_usage_recorded")
+        .collect();
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0]["sample"]["input_tokens"], 42);
+    assert_eq!(receipts[0]["sample"]["output_tokens"], 128);
+    assert_eq!(receipts[0]["sample"]["model"]["model"], "fixture-summary");
+    assert_eq!(receipts[0]["context"]["attempt"], 1);
+    assert!(!log.contains("compaction_checkpoint"));
+    assert!(!log.contains("unaccepted partial summary"));
+    let cold = JsonlThreadStore::open(case.thread_log()).unwrap();
+    assert_eq!(cold.restored_history().entries(), history.entries());
 }
 
 #[tokio::test(start_paused = true)]

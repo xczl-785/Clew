@@ -49,8 +49,31 @@ pub(super) async fn error_body(response: &mut reqwest::Response) -> Option<Value
 pub(super) fn overflow_code(value: &Value) -> bool {
     matches!(
         value.as_str(),
-        Some("context_length_exceeded" | "context_window_exceeded")
+        Some(
+            "context_length_exceeded" | "context_window_exceeded" | "model_context_window_exceeded"
+        )
     )
+}
+
+#[test]
+fn explicit_context_error_codes_are_recognized_without_guessing() {
+    use serde_json::json;
+    for code in [
+        "context_length_exceeded",
+        "context_window_exceeded",
+        "model_context_window_exceeded",
+    ] {
+        assert!(overflow_code(&json!(code)));
+    }
+    for value in [
+        Value::Null,
+        json!("max_output_tokens"),
+        json!("model_context_window_exceeded_extra"),
+        json!("invalid_request_error"),
+        json!({"message":"model_context_window_exceeded"}),
+    ] {
+        assert!(!overflow_code(&value));
+    }
 }
 
 pub(super) async fn openai_overflow(response: &mut reqwest::Response) -> bool {

@@ -133,12 +133,21 @@ impl<M: Model + Send> ModelCompactor<M> {
         &mut self,
         request: ModelRequest,
     ) -> Result<CompactionSample, CompactionError> {
-        let (response, usage) = self
-            .model
-            .sample_with_usage(request)
-            .await
-            .map_err(CompactionError::Model)?
-            .into_parts();
+        let (response, usage) = match self.model.sample_with_usage(request).await {
+            Ok(sample) => sample.into_parts(),
+            Err(error) if !error.is_retryable() && error.usage().is_some() => {
+                // A provider-reported terminal receipt is spending even when
+                // no replacement summary can be accepted. Preserve the outer
+                // error path for retryable failures so retry policy is unchanged.
+                let usage = error.usage().copied();
+                return Ok(CompactionSample {
+                    summary: Err(CompactionError::Model(error)),
+                    usage,
+                    model: self.usage_model_identity.clone(),
+                });
+            }
+            Err(error) => return Err(CompactionError::Model(error)),
+        };
         Ok(CompactionSample {
             summary: summary_text(response),
             usage,
