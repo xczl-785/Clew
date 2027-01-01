@@ -3223,17 +3223,17 @@ mod archived_title_tests {
     }
 
     #[tokio::test]
-    async fn unknown_or_unreadable_archives_and_other_roots_do_not_become_rows() {
+    async fn future_archive_metadata_is_readable_but_unreadable_and_foreign_roots_are_not() {
         use clew::subagent_context::{ForkHistory, SubagentOrigin};
         let f = Fixture::new();
         let known = f.thread("known", Some("Known display title"), None, true, 2500);
         let part = known.parent().unwrap();
-        let invalid = f.thread("future-marker", None, None, true, 7100);
+        let future = f.thread("future-marker", None, None, true, 7100);
         let marker = |id: &str, version| {
             json!({"version":version,"thread_id":id,"archived":true}).to_string()
         };
         fs::write(
-            invalid.with_extension("archive.json"),
+            future.with_extension("archive.json"),
             marker("future-marker", 2),
         )
         .unwrap();
@@ -3289,13 +3289,13 @@ mod archived_title_tests {
             }
         }
 
-        let result = f.page("", 1, None).await;
-        assert_eq!(ids(&result), ["known"]);
+        let result = f.page("", 60, None).await;
+        assert_eq!(ids(&result), ["future-marker", "known"]);
         assert_eq!(
             result["hasMore"], false,
             "invalid candidates don't count as a next result"
         );
-        assert_eq!(result["threads"][0]["title"], "Known display title");
+        assert_eq!(result["threads"][1]["title"], "Known display title");
         let other = execute(
             &f.root,
             serde_json::from_value(json!({
