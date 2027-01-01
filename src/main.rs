@@ -108,7 +108,13 @@ fn execution_limits_for_model(
         )
     };
     let token_policy = TokenContextPolicy::new(context_window, output_reserve, compact_threshold)
-        .expect("the configured token context policy must be valid");
+        .unwrap_or_else(|_| {
+            // A discovered model may not advertise a budget yet. Invalid user
+            // configurations are rejected when parsed; missing runtime evidence
+            // must not crash session creation or the first sampling boundary.
+            TokenContextPolicy::new(200_000, 32_000, 134_400)
+                .expect("fixed conservative token policy")
+        });
     AgentLimits::with_tool_parallel_limit(config.parallel_tools(), REQUEST_SIZE_SAFETY_LIMIT_BYTES)
         .expect("the CLI execution limits must be valid")
         .with_token_context(token_policy)

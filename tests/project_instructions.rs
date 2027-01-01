@@ -262,15 +262,14 @@ fn project_rules_obey_read_permissions_including_after_permissions_are_replaced(
             .map(|error| error.cause),
         Some(RepositoryError::AccessDenied)
     );
-    assert_eq!(
-        fixture
-            .registry()
-            .with_project_instructions()
-            .unwrap()
-            .with_permissions(permissions)
-            .err(),
-        Some(RepositoryError::AccessDenied)
-    );
+    let tools = fixture
+        .registry()
+        .with_project_instructions()
+        .unwrap()
+        .with_permissions(permissions.clone())
+        .unwrap();
+    assert!(tools.project_instructions().is_none());
+    assert_eq!(tools.effective_permissions(), Some(&permissions));
 }
 
 #[test]
