@@ -1115,10 +1115,6 @@ async fn siwc_expired_pending_identity_refreshes_durable_grant_after_restart() {
         "iss":ISSUER,"sub":"offline-fixture-subject","aud":"offline-issued-client",
         "exp":now().saturating_sub(3600)
     }));
-    let current = signed(json!({
-        "iss":ISSUER,"sub":"offline-fixture-subject","aud":"offline-issued-client",
-        "exp":now()+3600
-    }));
     let first = FakeHttp::new(vec![
         response(200, discovery()),
         response(
@@ -1147,22 +1143,24 @@ async fn siwc_expired_pending_identity_refreshes_durable_grant_after_restart() {
         response(200, discovery()),
         response(200, jwks()),
         response(200, discovery()),
-        // Optional ID omission must not clear an existing pending receipt;
-        // the newest refresh still remains durable for the next attempt.
+        // Even after proving the old identity's binding, a failed refresh
+        // must not release its pending old access token.
+        Err(error(AuthErrorKind::Network)),
+        response(200, discovery()),
+        response(200, discovery()),
+        // OIDC permits refresh responses to omit ID tokens indefinitely.
         response(
             200,
             json!({
-                "access_token":"still-pending","refresh_token":"rotated-again",
+                "access_token":"verified-access","refresh_token":"rotated-again",
                 "token_type":"Bearer","expires_in":3600
             }),
         ),
         response(200, discovery()),
-        response(200, discovery()),
         response(
             200,
             json!({
-                "access_token":"verified-access","id_token":current,
-                "token_type":"Bearer","expires_in":3600
+                "access_token":"next-access","token_type":"Bearer","expires_in":3600
             }),
         ),
     ]);
@@ -1170,16 +1168,31 @@ async fn siwc_expired_pending_identity_refreshes_durable_grant_after_restart() {
     reopened.http = resumed.clone();
     assert_eq!(
         reopened.access_token().await.unwrap_err().kind,
-        AuthErrorKind::IdentityExpired
+        AuthErrorKind::Network
     );
     let record = storage::read(&dir.0, "offline").unwrap();
     assert!(record.pending_identity_validation);
     assert_eq!(record.status, ConnectionStatus::Ready);
     assert_eq!(
         record.tokens.unwrap().refresh.as_deref(),
+        Some("rotated-refresh")
+    );
+
+    assert_eq!(reopened.access_token().await.unwrap(), "verified-access");
+    let mut record = storage::read(&dir.0, "offline").unwrap();
+    assert!(!record.pending_identity_validation);
+    assert_eq!(
+        record.tokens.as_ref().unwrap().refresh.as_deref(),
         Some("rotated-again")
     );
+    let calls = resumed.requests.lock().unwrap().len();
     assert_eq!(reopened.access_token().await.unwrap(), "verified-access");
+    assert_eq!(resumed.requests.lock().unwrap().len(), calls);
+
+    // Later regular refresh also succeeds without ID; no sticky pending loop.
+    record.tokens.as_mut().unwrap().expires_at = now().saturating_sub(1);
+    storage::save(&dir.0, "offline", &record).unwrap();
+    assert_eq!(reopened.access_token().await.unwrap(), "next-access");
     let record = storage::read(&dir.0, "offline").unwrap();
     assert!(!record.pending_identity_validation);
     assert_eq!(
@@ -1197,7 +1210,48 @@ async fn siwc_expired_pending_identity_refreshes_durable_grant_after_restart() {
                 .map(|(_, v)| v.as_str())
         })
         .collect();
-    assert_eq!(refresh_tokens, ["rotated-refresh", "rotated-again"]);
+    assert_eq!(
+        refresh_tokens,
+        ["rotated-refresh", "rotated-refresh", "rotated-again"]
+    );
+}
+
+#[tokio::test]
+async fn siwc_expired_pending_identity_does_not_bypass_new_id_verification() {
+    let dir = Directory::new();
+    let expired = signed(json!({
+        "iss":ISSUER,"sub":"offline-fixture-subject","aud":"offline-issued-client",
+        "exp":now().saturating_sub(3600)
+    }));
+    let mismatch = signed(json!({
+        "iss":ISSUER,"sub":"another-account","aud":"offline-issued-client",
+        "exp":now()+3600
+    }));
+    let http = FakeHttp::new(vec![
+        response(200, discovery()),
+        response(200, jwks()),
+        response(200, discovery()),
+        response(
+            200,
+            json!({
+                "access_token":"wrong-account-access","id_token":mismatch,
+                "token_type":"Bearer","expires_in":3600
+            }),
+        ),
+    ]);
+    let conn = expired_connection(&dir, http);
+    let mut record = storage::read(&dir.0, "offline").unwrap();
+    record.pending_identity_validation = true;
+    record.tokens.as_mut().unwrap().id = Some(expired);
+    storage::save(&dir.0, "offline", &record).unwrap();
+
+    assert_eq!(
+        conn.access_token().await.unwrap_err().kind,
+        AuthErrorKind::AccountMismatch
+    );
+    let record = storage::read(&dir.0, "offline").unwrap();
+    assert_eq!(record.status, ConnectionStatus::NeedsLogin);
+    assert!(record.tokens.is_none());
 }
 
 #[tokio::test]

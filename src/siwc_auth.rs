@@ -510,7 +510,7 @@ impl SiwcConnection {
             return Err(error(AuthErrorKind::Network));
         }
         tracing::info!(event = "credential_refresh_started");
-        let result = self.refresh_token(r, old).await;
+        let result = self.refresh_token(r, old, renew_identity).await;
         match &result {
             Ok(_) => tracing::info!(event = "credential_refresh_finished", result = "success"),
             Err(error) => tracing::error!(
@@ -522,7 +522,12 @@ impl SiwcConnection {
         result
     }
 
-    async fn refresh_token(&self, mut r: Record, old: Tokens) -> Result<String, SiwcAuthError> {
+    async fn refresh_token(
+        &self,
+        mut r: Record,
+        old: Tokens,
+        verified_expired_identity: bool,
+    ) -> Result<String, SiwcAuthError> {
         let Some(refresh) = &old.refresh else {
             r.status = ConnectionStatus::NeedsLogin;
             storage::save(&self.root, &self.registration_id, &r)?;
@@ -583,8 +588,13 @@ impl SiwcConnection {
         if !same_scopes(&next.scopes, &old.scopes) {
             r.generation += 1;
         }
-        // Omitting an ID token is normal for a previously verified grant. It
-        // cannot implicitly mark an earlier, still-pending ID receipt verified.
+        // A signature- and binding-verified expired ID proves the saved grant's
+        // identity, but cannot release the old access. Only a successful refresh
+        // can now clear its pending marker. OIDC permits a new access token
+        // without an ID token; when a new ID is supplied, verify it separately.
+        if verified_expired_identity {
+            r.pending_identity_validation = false;
+        }
         r.pending_identity_validation |= body["id_token"].as_str().is_some();
         r.status = token_status(&next);
         r.tokens = Some(next);

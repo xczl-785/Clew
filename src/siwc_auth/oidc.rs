@@ -95,11 +95,11 @@ pub(super) fn verify(
             not_yet_valid |= timestamp > now.saturating_add(180);
         }
     }
-    if exp.saturating_add(60) <= now {
-        return Err(error(AuthErrorKind::IdentityExpired));
-    }
     if not_yet_valid {
         return Err(error(AuthErrorKind::IdentityNotYetValid));
+    }
+    if exp.saturating_add(60) <= now {
+        return Err(error(AuthErrorKind::IdentityExpired));
     }
     Ok(Identity {
         issuer: ISSUER.to_owned(),
