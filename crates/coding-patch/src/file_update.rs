@@ -31,6 +31,21 @@ pub(crate) fn derive_new_contents_from_chunks(
         })
     })?;
 
+    apply_chunks_to_contents(path, original_contents, chunks)
+}
+
+pub(crate) fn apply_chunks_to_contents(
+    path: &Path,
+    original_contents: String,
+    chunks: &[UpdateFileChunk],
+) -> Result<AppliedPatch, ApplyPatchError> {
+    // A pure move must not normalize a missing final newline.
+    if chunks.is_empty() {
+        return Ok(AppliedPatch {
+            new_contents: original_contents.clone(),
+            original_contents,
+        });
+    }
     let path_text = path.display().to_string();
     let mut source_file = SourceFile::parse(&original_contents);
     let original_lines = source_file.line_texts();
@@ -73,7 +88,12 @@ fn compute_replacements(
         }
 
         if chunk.old_lines.is_empty() {
-            replacements.push((original_lines.len(), 0, chunk.new_lines.clone()));
+            let insertion = if chunk.change_context.is_some() {
+                line_index
+            } else {
+                original_lines.len()
+            };
+            replacements.push((insertion, 0, chunk.new_lines.clone()));
             continue;
         }
 
@@ -94,7 +114,7 @@ fn compute_replacements(
 
         let mut new_slice: &[String] = &chunk.new_lines;
 
-        if found.is_none() && pattern.last().is_some_and(String::is_empty) {
+        if found.is_none() && pattern.len() > 1 && pattern.last().is_some_and(String::is_empty) {
             // Retry without the trailing empty line which represents the final
             // newline in the file.
             pattern = &pattern[..pattern.len() - 1];

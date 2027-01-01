@@ -189,13 +189,31 @@ enum ParseMode {
 }
 
 fn parse_patch_text(patch: &str, mode: ParseMode) -> Result<ApplyPatchArgs, ParseError> {
-    let lines: Vec<&str> = patch.trim().lines().collect();
+    let lines: Vec<&str> = patch
+        .trim()
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .collect();
     let patch_lines = match mode {
         ParseMode::Strict => check_patch_boundaries_strict(&lines)?,
         ParseMode::Lenient => check_patch_boundaries_lenient(&lines)?,
     };
 
-    let patch = patch_lines.join("\n");
+    let strip_tabs = matches!(mode, ParseMode::Lenient)
+        && lines
+            .first()
+            .is_some_and(|line| line.trim_end().starts_with("<<-"));
+    let patch = patch_lines
+        .iter()
+        .map(|line| {
+            if strip_tabs {
+                line.trim_start_matches('\t')
+            } else {
+                *line
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     let mut parser = StreamingPatchParser::default();
     parser.push_delta(&patch)?;
     let hunks = parser.finish()?;
@@ -237,10 +255,14 @@ fn check_patch_boundaries_lenient<'a>(
 
     match original_lines {
         [first, .., last] => {
-            if (first == &"<<EOF" || first == &"<<'EOF'" || first == &"<<\"EOF\"")
-                && last.ends_with("EOF")
-                && original_lines.len() >= 4
-            {
+            let first = first.trim_end();
+            let last = last.trim();
+            let markdown = matches!(first, "```" | "```diff" | "```patch") && last == "```";
+            let heredoc = matches!(
+                first,
+                "<<EOF" | "<<'EOF'" | "<<\"EOF\"" | "<<-EOF" | "<<-'EOF'" | "<<-\"EOF\""
+            ) && last == "EOF";
+            if (markdown || heredoc) && original_lines.len() >= 4 {
                 let inner_lines = &original_lines[1..original_lines.len() - 1];
                 check_patch_boundaries_strict(inner_lines)
             } else {
@@ -676,5 +698,42 @@ fn test_parse_patch_environment_id_preamble() {
         Err(InvalidPatchError(
             "apply_patch environment_id cannot be empty".to_string()
         ))
+    );
+}
+
+#[test]
+fn lenient_wrappers_and_trailing_whitespace() {
+    let body = "*** Begin Patch   \n*** Add File: a\n+hello\n*** End Patch";
+    for (open, close) in [
+        ("```", "```"),
+        ("```diff", "```"),
+        ("```patch", "```"),
+        ("<<-EOF", "EOF"),
+        ("<<-'EOF'", "EOF"),
+        ("<<-\"EOF\"", "EOF"),
+    ] {
+        let wrapped = format!("{open}   \n{body}\n{close}\n");
+        assert_eq!(
+            parse_patch(&wrapped).unwrap().hunks,
+            parse_patch(body).unwrap().hunks
+        );
+        assert!(parse_patch_text(&wrapped, ParseMode::Strict).is_err());
+    }
+    assert!(parse_patch(&format!("```rust\n{body}\n```\n")).is_err());
+    assert!(parse_patch(&format!("<<-EOF\n{body}\nNOTEOF\n")).is_err());
+}
+
+#[test]
+fn strip_tab_heredoc_removes_leading_tabs_as_the_shell_would() {
+    let parsed = parse_patch(
+        "<<-EOF  \n\t*** Begin Patch\n\t*** Add File: a\n\t+content\n\t*** End Patch\n\tEOF\n",
+    )
+    .unwrap();
+    assert_eq!(
+        parsed.hunks,
+        vec![Hunk::AddFile {
+            path: "a".into(),
+            contents: "content\n".into()
+        }]
     );
 }

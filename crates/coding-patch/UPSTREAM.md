@@ -17,8 +17,13 @@ application/delta/tracker integration tests use an in-memory filesystem.
 This component has no default host filesystem implementation. The caller must
 provide authorization, path resolution/alias checks, cancellation, file bounds
 and actual write semantics. Delete/Move remain available; the application must reject
-unsupported operations and same-object moves before execution. Multiple files are sequential, not a
-transaction. Failed writes can invalidate exact deltas. Tracker coverage is only
+unsupported operations before execution. The engine first resolves, reads, validates
+and computes the entire patch against an ordered in-memory overlay, then commits
+in order. Predictable preflight errors leave all files untouched; actual commit
+I/O failures still report a real committed prefix and are not a rollback transaction.
+Host preflight hooks validate writable targets and deletable sources without mutation.
+Same-object moves become in-place updates (original case spelling retained); host
+identity checks cover case-insensitive aliases. Failed writes can invalidate exact deltas. Tracker coverage is only
 provided patch deltas, not shell/external filesystem mutations.
 
 The upstream NOTICE attribution to Ratatui does not apply to these non-UI sources.
@@ -29,3 +34,9 @@ an old/overwritten image differing from a previously observed current image (or
 known absence) invalidates the cumulative diff and releases retained images. This
 uses delta contents only, never filesystem reads; changes to paths not yet observed
 are outside its detection scope. Source/destination continuity is checked for moves.
+
+Block3 local repairs: streaming increments return borrowed hunk views (owned
+snapshots only on demand/finish); pure renames and final CR are supported. Parsing
+accepts Markdown/strip-tab heredoc wrappers, unified range headers and section
+separators. Anchor-only insertion, single-blank matching, EOF fallback and UTF-8
+BOM preservation have deterministic regressions.

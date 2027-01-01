@@ -7,6 +7,10 @@ struct MemoryFileSystem {
     files: Mutex<BTreeMap<PathBuf, String>>,
     fail_write: Mutex<Option<PathBuf>>,
     fail_remove: Mutex<Option<PathBuf>>,
+    denied_remove: Mutex<Option<PathBuf>>,
+    denied_write: Mutex<Option<PathBuf>>,
+    directories: Mutex<Vec<PathBuf>>,
+    case_insensitive: bool,
 }
 impl MemoryFileSystem {
     fn set(&self, path: &Path, text: &str) {
@@ -39,7 +43,36 @@ impl PatchFileSystem for MemoryFileSystem {
     fn create_directory(&self, _: &Path, _: bool, _: bool) -> io::Result<()> {
         Ok(())
     }
+    fn preflight_remove(&self, path: &Path, _: bool) -> io::Result<()> {
+        if self.denied_remove.lock().unwrap().as_deref() == Some(path) {
+            Err(io::ErrorKind::PermissionDenied.into())
+        } else {
+            Ok(())
+        }
+    }
+    fn preflight_write(&self, path: &Path, _: &[u8], _: bool) -> io::Result<()> {
+        if self.denied_write.lock().unwrap().as_deref() == Some(path) {
+            Err(io::ErrorKind::PermissionDenied.into())
+        } else {
+            Ok(())
+        }
+    }
+    fn paths_same_file(&self, source: &Path, destination: &Path, _: bool) -> io::Result<bool> {
+        Ok(source == destination
+            || self.case_insensitive
+                && source
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&destination.to_string_lossy()))
+    }
     fn get_metadata(&self, path: &Path, _: bool) -> io::Result<FileMetadata> {
+        if self.directories.lock().unwrap().contains(&path.to_owned()) {
+            return Ok(FileMetadata {
+                is_file: false,
+                is_directory: true,
+                is_symlink: false,
+            });
+        }
+
         if self.files.lock().unwrap().contains_key(path) {
             Ok(FileMetadata {
                 is_file: true,
@@ -87,14 +120,14 @@ fn multiple_files_and_existing_add_are_real_deltas() {
     );
 }
 #[test]
-fn later_conflict_retains_committed_prefix() {
+fn later_conflict_preflights_before_any_write() {
     let root = root();
     let fs = MemoryFileSystem::default();
     fs.set(&root.join("b"), "different\n");
     let failure=apply_patch("*** Begin Patch\n*** Add File: a\n+saved\n*** Update File: b\n@@\n-missing\n+new\n*** End Patch", &root, &fs).unwrap_err();
     assert!(failure.delta().is_exact());
-    assert_eq!(failure.delta().changes().len(), 1);
-    assert_eq!(fs.text(&root.join("a")), "saved\n");
+    assert!(failure.delta().is_empty());
+    assert!(fs.read_file_text(&root.join("a"), false).is_err());
     assert_eq!(fs.text(&root.join("b")), "different\n");
     assert!(matches!(
         failure.into_parts().0,
@@ -278,4 +311,180 @@ fn moving_over_an_externally_changed_known_destination_invalidates_diff() {
     tracker.track_delta("", &delta);
     assert!(!tracker.is_valid());
     assert!(tracker.get_unified_diff().is_none());
+}
+
+#[test]
+fn preflight_checks_all_destinations_and_source_delete_permission() {
+    for deny_remove in [false, true] {
+        let root = root();
+        let fs = MemoryFileSystem::default();
+        fs.set(&root.join("a"), "old\n");
+        fs.set(&root.join("b"), "target\n");
+        if deny_remove {
+            *fs.denied_remove.lock().unwrap() = Some(root.join("a"));
+        } else {
+            *fs.denied_write.lock().unwrap() = Some(root.join("b"));
+        }
+        let failure = apply_patch("*** Begin Patch\n*** Add File: first\n+first\n*** Update File: a\n*** Move to: b\n*** End Patch", &root, &fs).unwrap_err();
+        assert!(failure.delta().is_exact());
+        assert!(failure.delta().is_empty());
+        assert!(fs.read_file_text(&root.join("first"), false).is_err());
+        assert_eq!(fs.text(&root.join("a")), "old\n");
+        assert_eq!(fs.text(&root.join("b")), "target\n");
+    }
+}
+
+#[test]
+fn preflight_rejects_directory_sources_targets_and_staged_file_parents() {
+    for tail in [
+        "*** Update File: dir\n*** Move to: target",
+        "*** Add File: dir\n+new",
+        "*** Delete File: dir",
+        "*** Add File: first/child\n+child",
+    ] {
+        let root = root();
+        let fs = MemoryFileSystem::default();
+        fs.directories.lock().unwrap().push(root.join("dir"));
+        let failure = apply_patch(
+            &format!("*** Begin Patch\n*** Add File: first\n+first\n{tail}\n*** End Patch"),
+            &root,
+            &fs,
+        )
+        .unwrap_err();
+        assert!(failure.delta().is_empty());
+        assert!(fs.files.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn preflight_overlay_preserves_ordered_add_update_move_delete_dependencies() {
+    let root = root();
+    let fs = MemoryFileSystem::default();
+    let delta = apply_patch("*** Begin Patch\n*** Add File: a\n+old\n*** Update File: a\n@@\n-old\n+new\n*** Update File: a\n*** Move to: b\n*** Update File: b\n*** Move to: c\n*** Delete File: c\n*** End Patch", &root, &fs).unwrap();
+    assert_eq!(delta.changes().len(), 5);
+    assert!(fs.files.lock().unwrap().is_empty());
+    let mut tracker = TurnDiffTracker::new();
+    tracker.track_delta("", &delta);
+    assert!(tracker.is_valid());
+    assert!(tracker.get_unified_diff().is_none());
+}
+
+#[test]
+fn self_move_and_case_only_alias_update_in_place_without_removal() {
+    for destination in ["Foo.rs", "foo.rs"] {
+        let root = root();
+        let fs = MemoryFileSystem {
+            case_insensitive: true,
+            ..Default::default()
+        };
+        fs.set(&root.join("Foo.rs"), "old\n");
+        *fs.fail_remove.lock().unwrap() = Some(root.join("Foo.rs"));
+        let delta = apply_patch(&format!("*** Begin Patch\n*** Update File: Foo.rs\n*** Move to: {destination}\n@@\n-old\n+new\n*** End Patch"), &root, &fs).unwrap();
+        assert_eq!(fs.files.lock().unwrap().len(), 1);
+        assert_eq!(fs.text(&root.join("Foo.rs")), "new\n");
+        assert_eq!(delta.changes()[0].path, root.join("Foo.rs"));
+        assert!(matches!(
+            &delta.changes()[0].change,
+            AppliedPatchFileChange::Update {
+                move_path: None,
+                ..
+            }
+        ));
+    }
+}
+
+#[test]
+fn case_sensitive_files_are_moved_and_pure_move_preserves_bytes() {
+    let root = root();
+    let fs = MemoryFileSystem::default();
+    fs.set(&root.join("Foo.rs"), "\u{feff}unterminated");
+    apply_patch(
+        "*** Begin Patch\n*** Update File: Foo.rs\n*** Move to: foo.rs\n*** End Patch",
+        &root,
+        &fs,
+    )
+    .unwrap();
+    assert!(fs.read_file_text(&root.join("Foo.rs"), false).is_err());
+    assert_eq!(fs.text(&root.join("foo.rs")), "\u{feff}unterminated");
+}
+
+#[test]
+fn anchor_only_insert_goes_after_anchor_not_eof() {
+    let root = root();
+    let fs = MemoryFileSystem::default();
+    fs.set(&root.join("a"), "anchor\ntail\n");
+    apply_patch(
+        "*** Begin Patch\n*** Update File: a\n@@ anchor\n+inserted\n*** End Patch",
+        &root,
+        &fs,
+    )
+    .unwrap();
+    assert_eq!(fs.text(&root.join("a")), "anchor\ninserted\ntail\n");
+}
+
+#[test]
+fn missing_single_blank_line_never_degenerates_into_empty_pattern() {
+    let root = root();
+    let fs = MemoryFileSystem::default();
+    fs.set(&root.join("a"), "not blank\n");
+    let failure = apply_patch(
+        "*** Begin Patch\n*** Update File: a\n@@\n-\n+replacement\n*** End Patch",
+        &root,
+        &fs,
+    )
+    .unwrap_err();
+    assert!(failure.delta().is_empty());
+    assert_eq!(fs.text(&root.join("a")), "not blank\n");
+}
+
+#[test]
+fn bom_first_line_matches_and_bom_survives_replacement_and_empty_file() {
+    for (before, after, expected) in [
+        ("header", "new", "\u{feff}new\r\n"),
+        ("header", "", "\u{feff}\r\n"),
+    ] {
+        let root = root();
+        let fs = MemoryFileSystem::default();
+        fs.set(&root.join("a"), "\u{feff}header\r\n");
+        apply_patch(&update("a", before, after), &root, &fs).unwrap();
+        assert_eq!(fs.text(&root.join("a")), expected);
+    }
+    let root = root();
+    let fs = MemoryFileSystem::default();
+    fs.set(&root.join("a"), "\u{feff}");
+    apply_patch(
+        "*** Begin Patch\n*** Update File: a\n@@\n+new\n*** End Patch",
+        &root,
+        &fs,
+    )
+    .unwrap();
+    assert_eq!(fs.text(&root.join("a")), "\u{feff}new\n");
+}
+
+#[test]
+fn unified_ranges_and_blank_separators_are_not_text_anchors() {
+    let root = root();
+    let fs = MemoryFileSystem::default();
+    fs.set(&root.join("a"), "one\ntwo\nthree\n");
+    apply_patch("*** Begin Patch\n\n*** Update File: a\n@@ -1,1 +1,1 @@ section\n-one\n+ONE\n\n@@ -3 +3 @@\n-three\n+THREE\n\n*** Add File: b\n+added\n\n*** End Patch", &root, &fs).unwrap();
+    assert_eq!(fs.text(&root.join("a")), "ONE\ntwo\nTHREE\n");
+}
+
+#[test]
+fn case_only_alias_followed_by_update_uses_preflight_overlay() {
+    let root = root();
+    let fs = MemoryFileSystem {
+        case_insensitive: true,
+        ..Default::default()
+    };
+    fs.set(&root.join("Foo.rs"), "old\n");
+    let delta = apply_patch("*** Begin Patch\n*** Update File: Foo.rs\n*** Move to: foo.rs\n@@\n-old\n+new\n*** Update File: foo.rs\n@@\n-new\n+latest\n*** End Patch", &root, &fs).unwrap();
+    assert_eq!(fs.text(&root.join("Foo.rs")), "latest\n");
+    assert_eq!(fs.files.lock().unwrap().len(), 1);
+    assert!(
+        delta
+            .changes()
+            .iter()
+            .all(|change| change.path == root.join("Foo.rs"))
+    );
 }

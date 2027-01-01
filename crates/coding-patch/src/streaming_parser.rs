@@ -25,6 +25,7 @@ pub struct StreamingPatchParser {
     line_buffer: String,
     state: StreamingParserState,
     line_number: usize,
+    pending_blank_lines: usize,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -47,14 +48,42 @@ enum StreamingParserMode {
     EndedPatch,
 }
 
+// Unified diff coordinates are advisory; content matching remains authoritative.
+fn is_unified_range_header(line: &str) -> bool {
+    fn range(token: &str, sign: char) -> bool {
+        let Some(token) = token.strip_prefix(sign) else {
+            return false;
+        };
+        let mut parts = token.split(',');
+        parts
+            .next()
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            && parts
+                .next()
+                .is_none_or(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            && parts.next().is_none()
+    }
+    let mut tokens = line.split_whitespace();
+    tokens.next() == Some("@@")
+        && tokens.next().is_some_and(|s| range(s, '-'))
+        && tokens.next().is_some_and(|s| range(s, '+'))
+        && tokens.next() == Some("@@")
+}
+
 impl StreamingPatchParser {
     pub fn environment_id(&self) -> Option<&str> {
         self.state.environment_id.as_deref()
     }
 
     fn ensure_update_hunk_is_not_empty(&self, line: &str) -> Result<(), ParseError> {
-        if let Some(UpdateFile { path, chunks, .. }) = self.state.hunks.last() {
+        if let Some(UpdateFile {
+            path,
+            chunks,
+            move_path,
+        }) = self.state.hunks.last()
+        {
             if chunks.is_empty()
+                && move_path.is_none()
                 && let StreamingParserMode::UpdateFile { hunk_line_number } = self.state.mode
             {
                 return Err(InvalidHunkError {
@@ -138,7 +167,7 @@ impl StreamingPatchParser {
         Ok(false)
     }
 
-    pub fn push_delta(&mut self, delta: &str) -> Result<Vec<Hunk>, ParseError> {
+    pub fn push_delta(&mut self, delta: &str) -> Result<&[Hunk], ParseError> {
         for ch in delta.chars() {
             if ch == '\n' {
                 let mut line = std::mem::take(&mut self.line_buffer);
@@ -150,12 +179,13 @@ impl StreamingPatchParser {
             }
         }
 
-        Ok(self.state.hunks.clone())
+        Ok(&self.state.hunks)
     }
 
     pub fn finish(&mut self) -> Result<Vec<Hunk>, ParseError> {
         if !self.line_buffer.is_empty() {
-            let line = std::mem::take(&mut self.line_buffer);
+            let mut line = std::mem::take(&mut self.line_buffer);
+            line.truncate(line.strip_suffix('\r').map_or(line.len(), str::len));
             self.line_number += 1;
             if line.trim() == END_PATCH_MARKER {
                 self.ensure_update_hunk_is_not_empty(line.trim())?;
@@ -176,6 +206,37 @@ impl StreamingPatchParser {
 
     fn process_line(&mut self, line: &str) -> Result<(), ParseError> {
         let trimmed = line.trim();
+        if line.is_empty() {
+            if matches!(self.state.mode, StreamingParserMode::UpdateFile { .. }) {
+                self.pending_blank_lines += 1;
+                return Ok(());
+            }
+            if !matches!(self.state.mode, StreamingParserMode::NotStarted) {
+                return Ok(());
+            }
+        }
+        // Unprefixed blank lines between sections are separators. Inside a
+        // chunk they remain tolerated empty context; explicitly prefixed " "
+        // is always context, including immediately before another header.
+        let boundary = trimmed.starts_with(CHANGE_CONTEXT_MARKER)
+            || trimmed == EMPTY_CHANGE_CONTEXT_MARKER
+            || trimmed.starts_with(ADD_FILE_MARKER)
+            || trimmed.starts_with(UPDATE_FILE_MARKER)
+            || trimmed.starts_with(DELETE_FILE_MARKER)
+            || trimmed == END_PATCH_MARKER;
+        let pending = std::mem::take(&mut self.pending_blank_lines);
+        if !boundary && pending > 0 {
+            if let Some(UpdateFile { chunks, .. }) = self.state.hunks.last_mut() {
+                if chunks.is_empty() {
+                    chunks.push(UpdateFileChunk::default());
+                }
+                if let Some(chunk) = chunks.last_mut() {
+                    for _ in 0..pending {
+                        chunk.push_context_line(String::new());
+                    }
+                }
+            }
+        }
         match self.state.mode {
             StreamingParserMode::NotStarted => {
                 if trimmed == BEGIN_PATCH_MARKER {
@@ -275,7 +336,9 @@ impl StreamingPatchParser {
                         });
                     }
 
-                    if update_line == EMPTY_CHANGE_CONTEXT_MARKER {
+                    if update_line == EMPTY_CHANGE_CONTEXT_MARKER
+                        || is_unified_range_header(update_line)
+                    {
                         chunks.push(UpdateFileChunk::default());
                         self.state.mode = StreamingParserMode::UpdateFile { hunk_line_number };
                         return Ok(());
@@ -301,17 +364,6 @@ impl StreamingPatchParser {
                         }
                         if let Some(chunk) = chunks.last_mut() {
                             chunk.is_end_of_file = true;
-                        }
-                        self.state.mode = StreamingParserMode::UpdateFile { hunk_line_number };
-                        return Ok(());
-                    }
-
-                    if line.is_empty() {
-                        if chunks.is_empty() {
-                            chunks.push(UpdateFileChunk::default());
-                        }
-                        if let Some(chunk) = chunks.last_mut() {
-                            chunk.push_context_line(String::new());
                         }
                         self.state.mode = StreamingParserMode::UpdateFile { hunk_line_number };
                         return Ok(());
@@ -391,14 +443,16 @@ mod tests {
     fn test_streaming_patch_parser_streams_complete_lines_before_end_patch() {
         let mut parser = StreamingPatchParser::default();
         assert_eq!(
-            parser.push_delta("*** Begin Patch\n*** Add File: src/hello.txt\n+hello\n+wor"),
+            parser
+                .push_delta("*** Begin Patch\n*** Add File: src/hello.txt\n+hello\n+wor")
+                .map(<[Hunk]>::to_vec),
             Ok(vec![AddFile {
                 path: PathBuf::from("src/hello.txt"),
                 contents: "hello\n".to_string(),
             }])
         );
         assert_eq!(
-            parser.push_delta("ld\n"),
+            parser.push_delta("ld\n").map(<[Hunk]>::to_vec),
             Ok(vec![AddFile {
                 path: PathBuf::from("src/hello.txt"),
                 contents: "hello\nworld\n".to_string(),
@@ -409,7 +463,7 @@ mod tests {
         assert_eq!(
             parser.push_delta(
                 "*** Begin Patch\n*** Update File: src/old.rs\n*** Move to: src/new.rs\n@@\n-old\n+new\n",
-            ),
+            ).map(<[Hunk]>::to_vec),
             Ok(vec![UpdateFile {
                 path: PathBuf::from("src/old.rs"),
                 move_path: Some(PathBuf::from("src/new.rs")),
@@ -425,11 +479,13 @@ mod tests {
 
         let mut parser = StreamingPatchParser::default();
         assert_eq!(
-            parser.push_delta("*** Begin Patch\n*** Delete File: gone.txt"),
+            parser
+                .push_delta("*** Begin Patch\n*** Delete File: gone.txt")
+                .map(<[Hunk]>::to_vec),
             Ok(Vec::new())
         );
         assert_eq!(
-            parser.push_delta("\n"),
+            parser.push_delta("\n").map(<[Hunk]>::to_vec),
             Ok(vec![DeleteFile {
                 path: PathBuf::from("gone.txt"),
             }])
@@ -439,7 +495,7 @@ mod tests {
         assert_eq!(
             parser.push_delta(
                 "*** Begin Patch\n*** Add File: src/one.txt\n+one\n*** Delete File: src/two.txt\n",
-            ),
+            ).map(<[Hunk]>::to_vec),
             Ok(vec![
                 AddFile {
                     path: PathBuf::from("src/one.txt"),
@@ -464,7 +520,7 @@ mod tests {
 
         let mut parser = StreamingPatchParser::default();
         assert_eq!(
-            parser.push_delta(patch),
+            parser.push_delta(patch).map(<[Hunk]>::to_vec),
             Ok(vec![AddFile {
                 path: PathBuf::from("src/hello.txt"),
                 contents: "hello\n".to_string(),
@@ -474,9 +530,11 @@ mod tests {
 
         let mut parser = StreamingPatchParser::default();
         assert_eq!(
-            parser.push_delta(
-                "*** Begin Patch\n*** Environment ID: first\n*** Environment ID: second\n",
-            ),
+            parser
+                .push_delta(
+                    "*** Begin Patch\n*** Environment ID: first\n*** Environment ID: second\n",
+                )
+                .map(<[Hunk]>::to_vec),
             Err(InvalidPatchError(
                 "apply_patch environment_id cannot be specified more than once".to_string(),
             ))
@@ -484,7 +542,9 @@ mod tests {
 
         let mut parser = StreamingPatchParser::default();
         assert_eq!(
-            parser.push_delta("*** Begin Patch\n*** Environment ID:   \n"),
+            parser
+                .push_delta("*** Begin Patch\n*** Environment ID:   \n")
+                .map(<[Hunk]>::to_vec),
             Err(InvalidPatchError(
                 "apply_patch environment_id cannot be empty".to_string(),
             ))
@@ -537,7 +597,6 @@ mod tests {
         let mut parser = StreamingPatchParser::default();
         let mut max_hunk_count = 0;
         let mut saw_hunk_counts = Vec::new();
-        let mut hunks = Vec::new();
         for ch in patch.chars() {
             let updated_hunks = parser.push_delta(&ch.to_string()).unwrap();
             if !updated_hunks.is_empty() {
@@ -550,10 +609,10 @@ mod tests {
                     saw_hunk_counts.push(hunk_count);
                     max_hunk_count = hunk_count;
                 }
-                hunks = updated_hunks;
             }
         }
 
+        let hunks = parser.finish().unwrap();
         assert_eq!(saw_hunk_counts, vec![1, 2, 3, 4, 5, 6, 7]);
         assert_eq!(hunks.len(), 7);
         assert_eq!(
@@ -586,8 +645,9 @@ mod tests {
     fn test_streaming_patch_parser_keeps_indented_update_markers_as_context_lines() {
         let mut parser = StreamingPatchParser::default();
         assert_eq!(
-            parser.push_delta(
-                "\
+            parser
+                .push_delta(
+                    "\
 *** Begin Patch
 *** Update File: a.txt
 @@
@@ -599,7 +659,8 @@ mod tests {
 +new b
 *** End Patch
 ",
-            ),
+                )
+                .map(<[Hunk]>::to_vec),
             Ok(vec![UpdateFile {
                 path: PathBuf::from("a.txt"),
                 move_path: None,
@@ -627,8 +688,9 @@ mod tests {
     fn test_streaming_patch_parser_preserves_bare_empty_update_lines() {
         let mut parser = StreamingPatchParser::default();
         assert_eq!(
-            parser.push_delta(
-                "\
+            parser
+                .push_delta(
+                    "\
 *** Begin Patch
 *** Update File: file.txt
 @@
@@ -637,7 +699,8 @@ mod tests {
  context after
 *** End Patch
 ",
-            ),
+                )
+                .map(<[Hunk]>::to_vec),
             Ok(vec![UpdateFile {
                 path: PathBuf::from("file.txt"),
                 move_path: None,
@@ -668,7 +731,7 @@ mod tests {
         assert_eq!(
             parser.push_delta(
                 "*** Begin Patch\n*** Update File: file.txt\n@@\n+quux\n*** End of File\n\n*** End Patch\n",
-            ),
+            ).map(<[Hunk]>::to_vec),
             Ok(vec![UpdateFile {
                 path: PathBuf::from("file.txt"),
                 move_path: None,
@@ -687,7 +750,7 @@ mod tests {
     fn test_streaming_patch_parser_matches_line_ending_behavior() {
         let mut parser = StreamingPatchParser::default();
         assert_eq!(
-            parser.push_delta("*** Begin Patch\r\n*** Update File: file.txt\r\n@@\r\n-old\r\n+new\r\n*** End Patch\r\n"),
+            parser.push_delta("*** Begin Patch\r\n*** Update File: file.txt\r\n@@\r\n-old\r\n+new\r\n*** End Patch\r\n").map(<[Hunk]>::to_vec),
             Ok(vec![UpdateFile {
                 path: PathBuf::from("file.txt"),
                 move_path: None,
@@ -703,7 +766,7 @@ mod tests {
 
         let mut parser = StreamingPatchParser::default();
         assert_eq!(
-            parser.push_delta("*** Begin Patch\r\n*** Update File: file.txt\r\n@@\r\n-old\r\r\n+new\r\n*** End Patch\r\n"),
+            parser.push_delta("*** Begin Patch\r\n*** Update File: file.txt\r\n@@\r\n-old\r\r\n+new\r\n*** End Patch\r\n").map(<[Hunk]>::to_vec),
             Ok(vec![UpdateFile {
                 path: PathBuf::from("file.txt"),
                 move_path: None,
@@ -722,7 +785,9 @@ mod tests {
     fn test_streaming_patch_parser_finish_processes_final_line_without_newline() {
         let mut parser = StreamingPatchParser::default();
         assert_eq!(
-            parser.push_delta("*** Begin Patch\n*** Add File: file.txt\n+hello\n*** End Patch"),
+            parser
+                .push_delta("*** Begin Patch\n*** Add File: file.txt\n+hello\n*** End Patch")
+                .map(<[Hunk]>::to_vec),
             Ok(vec![AddFile {
                 path: PathBuf::from("file.txt"),
                 contents: "hello\n".to_string(),
@@ -738,9 +803,11 @@ mod tests {
 
         let mut parser = StreamingPatchParser::default();
         assert_eq!(
-            parser.push_delta(
-                "*** Begin Patch\n*** Update File: file.txt\n@@\n-old\n+new\n *** End Patch",
-            ),
+            parser
+                .push_delta(
+                    "*** Begin Patch\n*** Update File: file.txt\n@@\n-old\n+new\n *** End Patch",
+                )
+                .map(<[Hunk]>::to_vec),
             Ok(vec![UpdateFile {
                 path: PathBuf::from("file.txt"),
                 move_path: None,
@@ -773,7 +840,9 @@ mod tests {
     fn test_streaming_patch_parser_finish_requires_end_patch() {
         let mut parser = StreamingPatchParser::default();
         assert_eq!(
-            parser.push_delta("*** Begin Patch\n*** Add File: file.txt\n+hello\n"),
+            parser
+                .push_delta("*** Begin Patch\n*** Add File: file.txt\n+hello\n")
+                .map(<[Hunk]>::to_vec),
             Ok(vec![AddFile {
                 path: PathBuf::from("file.txt"),
                 contents: "hello\n".to_string(),
@@ -791,9 +860,11 @@ mod tests {
     fn test_streaming_patch_parser_rejects_content_after_end_patch() {
         let mut parser = StreamingPatchParser::default();
         assert_eq!(
-            parser.push_delta(
-                "*** Begin Patch\n*** Add File: file.txt\n+hello\n*** End Patch\nextra\n",
-            ),
+            parser
+                .push_delta(
+                    "*** Begin Patch\n*** Add File: file.txt\n+hello\n*** End Patch\nextra\n",
+                )
+                .map(<[Hunk]>::to_vec),
             Err(InvalidPatchError(
                 "The last line of the patch must be '*** End Patch'".to_string(),
             ))
@@ -803,7 +874,7 @@ mod tests {
         assert_eq!(
             parser.push_delta(
                 "*** Begin Patch\n*** Add File: file.txt\n+hello\n*** End Patch\n \t\n",
-            ),
+            ).map(<[Hunk]>::to_vec),
             Ok(vec![AddFile {
                 path: PathBuf::from("file.txt"),
                 contents: "hello\n".to_string(),
@@ -815,16 +886,19 @@ mod tests {
     fn test_streaming_patch_parser_returns_errors() {
         let mut parser = StreamingPatchParser::default();
         assert_eq!(
-            parser.push_delta("bad\n"),
+            parser.push_delta("bad\n").map(<[Hunk]>::to_vec),
             Err(InvalidPatchError(
                 "The first line of the patch must be '*** Begin Patch'".to_string(),
             ))
         );
 
         let mut parser = StreamingPatchParser::default();
-        assert_eq!(parser.push_delta("*** Begin Patch\n"), Ok(Vec::new()));
         assert_eq!(
-            parser.push_delta("bad\n"),
+            parser.push_delta("*** Begin Patch\n").map(<[Hunk]>::to_vec),
+            Ok(Vec::new())
+        );
+        assert_eq!(
+            parser.push_delta("bad\n").map(<[Hunk]>::to_vec),
             Err(InvalidHunkError {
                 message: "'bad' is not a valid hunk header. Valid hunk headers: '*** Add File: {path}', '*** Delete File: {path}', '*** Update File: {path}'"
                     .to_string(),
@@ -834,7 +908,7 @@ mod tests {
 
         let mut parser = StreamingPatchParser::default();
         assert_eq!(
-            parser.push_delta("*** Begin Patch\n*** Add File: file.txt\nbad\n"),
+            parser.push_delta("*** Begin Patch\n*** Add File: file.txt\nbad\n").map(<[Hunk]>::to_vec),
             Err(InvalidHunkError {
                 message: "'bad' is not a valid hunk header. Valid hunk headers: '*** Add File: {path}', '*** Delete File: {path}', '*** Update File: {path}'"
                     .to_string(),
@@ -844,7 +918,7 @@ mod tests {
 
         let mut parser = StreamingPatchParser::default();
         assert_eq!(
-            parser.push_delta("*** Begin Patch\n*** Delete File: file.txt\nbad\n"),
+            parser.push_delta("*** Begin Patch\n*** Delete File: file.txt\nbad\n").map(<[Hunk]>::to_vec),
             Err(InvalidHunkError {
                 message: "'bad' is not a valid hunk header. Valid hunk headers: '*** Add File: {path}', '*** Delete File: {path}', '*** Update File: {path}'"
                     .to_string(),
@@ -854,7 +928,9 @@ mod tests {
 
         let mut parser = StreamingPatchParser::default();
         assert_eq!(
-            parser.push_delta("*** Begin Patch\n*** Update File: file.txt\n*** End Patch\n"),
+            parser
+                .push_delta("*** Begin Patch\n*** Update File: file.txt\n*** End Patch\n")
+                .map(<[Hunk]>::to_vec),
             Err(InvalidHunkError {
                 message: "Update file hunk for path 'file.txt' is empty".to_string(),
                 line_number: 2,
@@ -865,25 +941,15 @@ mod tests {
         assert_eq!(
             parser.push_delta(
                 "*** Begin Patch\n*** Update File: old.txt\n*** Move to: new.txt\n*** Delete File: other.txt\n",
-            ),
-            Err(InvalidHunkError {
-                message: "Update file hunk for path 'old.txt' is empty".to_string(),
-                line_number: 2,
-            })
+            ).map(<[Hunk]>::to_vec),
+            Ok(vec![UpdateFile { path: "old.txt".into(), move_path: Some("new.txt".into()), chunks: vec![] }, DeleteFile {path: "other.txt".into()}])
         );
 
         let mut parser = StreamingPatchParser::default();
         assert_eq!(
-            parser.push_delta("*** Begin Patch\n*** Update File: file.txt\n@@\n*** End Patch\n"),
-            Err(InvalidHunkError {
-                message: "Update hunk does not contain any lines".to_string(),
-                line_number: 4,
-            })
-        );
-
-        let mut parser = StreamingPatchParser::default();
-        assert_eq!(
-            parser.push_delta("*** Begin Patch\n*** Update File: file.txt\n@@\n*** End of File\n"),
+            parser
+                .push_delta("*** Begin Patch\n*** Update File: file.txt\n@@\n*** End Patch\n")
+                .map(<[Hunk]>::to_vec),
             Err(InvalidHunkError {
                 message: "Update hunk does not contain any lines".to_string(),
                 line_number: 4,
@@ -892,7 +958,18 @@ mod tests {
 
         let mut parser = StreamingPatchParser::default();
         assert_eq!(
-            parser.push_delta("*** Begin Patch\n*** Update File: file.txt\n@@\n@@\n"),
+            parser
+                .push_delta("*** Begin Patch\n*** Update File: file.txt\n@@\n*** End of File\n")
+                .map(<[Hunk]>::to_vec),
+            Err(InvalidHunkError {
+                message: "Update hunk does not contain any lines".to_string(),
+                line_number: 4,
+            })
+        );
+
+        let mut parser = StreamingPatchParser::default();
+        assert_eq!(
+            parser.push_delta("*** Begin Patch\n*** Update File: file.txt\n@@\n@@\n").map(<[Hunk]>::to_vec),
             Err(InvalidHunkError {
                 message: "Unexpected line found in update hunk: '@@'. Every line should start with ' ' (context line), '+' (added line), or '-' (removed line)"
                     .to_string(),
@@ -902,7 +979,9 @@ mod tests {
 
         let mut parser = StreamingPatchParser::default();
         assert_eq!(
-            parser.push_delta("*** Begin Patch\n*** Update File: file.txt\n@@\n-old\nbad\n"),
+            parser
+                .push_delta("*** Begin Patch\n*** Update File: file.txt\n@@\n-old\nbad\n")
+                .map(<[Hunk]>::to_vec),
             Err(InvalidHunkError {
                 message: "Expected update hunk to start with a @@ context marker, got: 'bad'"
                     .to_string(),
@@ -914,7 +993,7 @@ mod tests {
         assert_eq!(
             parser.push_delta(
                 "*** Begin Patch\n*** Update File: file.txt\n@@\n*** Update File: other.txt\n",
-            ),
+            ).map(<[Hunk]>::to_vec),
             Err(InvalidHunkError {
                 message: "Unexpected line found in update hunk: '*** Update File: other.txt'. Every line should start with ' ' (context line), '+' (added line), or '-' (removed line)"
                     .to_string(),
@@ -922,4 +1001,31 @@ mod tests {
             })
         );
     }
+}
+
+#[test]
+fn incremental_views_borrow_existing_hunks_without_deep_snapshots() {
+    let mut parser = StreamingPatchParser::default();
+    let view = parser
+        .push_delta("*** Begin Patch\n*** Add File: a\n+large existing payload\n")
+        .unwrap();
+    let (hunks_ptr, text_ptr) = (
+        view.as_ptr(),
+        match &view[0] {
+            Hunk::AddFile { contents, .. } => contents.as_ptr(),
+            _ => unreachable!(),
+        },
+    );
+    for delta in ["*", "*", "*", " End Patch", "\r"] {
+        let view = parser.push_delta(delta).unwrap();
+        assert_eq!(view.as_ptr(), hunks_ptr);
+        assert_eq!(
+            match &view[0] {
+                Hunk::AddFile { contents, .. } => contents.as_ptr(),
+                _ => unreachable!(),
+            },
+            text_ptr
+        );
+    }
+    assert_eq!(parser.finish().unwrap().len(), 1);
 }

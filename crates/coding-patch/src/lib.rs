@@ -7,7 +7,7 @@ mod streaming_parser;
 mod text_file;
 mod turn_diff_tracker;
 use anyhow::Context;
-use file_update::{AppliedPatch, derive_new_contents_from_chunks};
+use file_update::AppliedPatch;
 pub use file_update::{
     ApplyPatchFileUpdate, unified_diff_from_chunks, unified_diff_from_chunks_with_context,
 };
@@ -32,6 +32,37 @@ pub trait PatchFileSystem: Send + Sync {
     ) -> io::Result<()>;
     fn get_metadata(&self, path: &Path, follow_symlinks: bool) -> io::Result<FileMetadata>;
     fn remove(&self, path: &Path, follow_symlinks: bool) -> io::Result<()>;
+    /// Read-only host authorization/size checks. Must not mutate or snapshot.
+    /// Called even for files created by earlier operations in this same patch.
+    fn preflight_write(
+        &self,
+        _path: &Path,
+        _contents: &[u8],
+        _follow_symlinks: bool,
+    ) -> io::Result<()> {
+        Ok(())
+    }
+    fn preflight_remove(&self, _path: &Path, _follow_symlinks: bool) -> io::Result<()> {
+        Ok(())
+    }
+    fn validate_move(
+        &self,
+        _source: &Path,
+        _destination: &Path,
+        _follow_symlinks: bool,
+    ) -> io::Result<()> {
+        Ok(())
+    }
+    /// Hosts with case-insensitive filesystems must check existing object identity.
+    /// A same-object move updates in place and retains the original path spelling.
+    fn paths_same_file(
+        &self,
+        source: &Path,
+        destination: &Path,
+        _follow_symlinks: bool,
+    ) -> io::Result<bool> {
+        Ok(source == destination)
+    }
 }
 #[derive(Clone, Copy, Debug)]
 pub struct FileMetadata {
@@ -43,7 +74,7 @@ pub struct FileMetadata {
 pub struct ApplyPatchOptions {
     pub follow_symlinks: bool,
 }
-/// Parse and apply through the host filesystem. Multi-file application is sequential.
+/// Parse and preflight the complete call, then commit through the host filesystem.
 pub fn apply_patch(
     patch: &str,
     cwd: &Path,
@@ -341,6 +372,155 @@ pub struct AffectedPaths {
 
 /// Apply the hunks to the filesystem, returning which files were added, modified, or deleted.
 /// Returns an error if the patch could not be applied.
+/// Read and compute the entire call before the first mutation. The overlay
+/// preserves ordered dependencies (Add then Update, chained moves, etc.).
+fn preflight_hunks(
+    hunks: &[Hunk],
+    cwd: &Path,
+    fs: &dyn PatchFileSystem,
+    follow: bool,
+) -> anyhow::Result<Vec<AppliedPatchChange>> {
+    use std::collections::BTreeMap;
+    fn read(
+        path: &Path,
+        overlay: &BTreeMap<PathBuf, Option<String>>,
+        fs: &dyn PatchFileSystem,
+        follow: bool,
+    ) -> io::Result<Option<String>> {
+        if let Some(content) = overlay.get(path) {
+            return Ok(content.clone());
+        }
+        match fs.get_metadata(path, follow) {
+            Ok(metadata) if metadata.is_directory => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "path is a directory",
+                ));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        }
+        fs.read_file_text(path, follow).map(Some)
+    }
+    fn check_parents(
+        path: &Path,
+        cwd: &Path,
+        overlay: &BTreeMap<PathBuf, Option<String>>,
+        fs: &dyn PatchFileSystem,
+        follow: bool,
+    ) -> io::Result<()> {
+        for parent in path.ancestors().skip(1) {
+            if parent == cwd {
+                break;
+            }
+            if let Some(content) = overlay.get(parent) {
+                if content.is_some() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotADirectory,
+                        "patch parent is a file",
+                    ));
+                }
+                continue;
+            }
+            match fs.get_metadata(parent, follow) {
+                Ok(metadata) if !metadata.is_directory => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotADirectory,
+                        "patch parent is not a directory",
+                    ));
+                }
+                Ok(_) => break,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+    fn required(content: Option<String>, path: &Path) -> io::Result<String> {
+        content.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("file not found: {}", path.display()),
+            )
+        })
+    }
+    let mut overlay = BTreeMap::<PathBuf, Option<String>>::new();
+    let mut aliases = BTreeMap::<PathBuf, PathBuf>::new();
+    let mut prepared = Vec::with_capacity(hunks.len());
+    for hunk in hunks {
+        let requested_path = hunk.resolve_path(cwd)?;
+        let path = aliases
+            .get(&requested_path)
+            .cloned()
+            .unwrap_or(requested_path);
+        let old = read(&path, &overlay, fs, follow)?;
+        let change = match hunk {
+            Hunk::AddFile { contents, .. } => {
+                check_parents(&path, cwd, &overlay, fs, follow)?;
+                fs.preflight_write(&path, contents.as_bytes(), follow)?;
+                overlay.insert(path.clone(), Some(contents.clone()));
+                AppliedPatchFileChange::Add {
+                    content: contents.clone(),
+                    overwritten_content: old,
+                }
+            }
+            Hunk::DeleteFile { .. } => {
+                let content = required(old, &path)?;
+                fs.preflight_remove(&path, follow)?;
+                overlay.insert(path.clone(), None);
+                AppliedPatchFileChange::Delete { content }
+            }
+            Hunk::UpdateFile {
+                move_path, chunks, ..
+            } => {
+                let AppliedPatch {
+                    original_contents,
+                    new_contents,
+                } = file_update::apply_chunks_to_contents(&path, required(old, &path)?, chunks)?;
+                let destination = move_path.as_ref().map(|dest| {
+                    let dest = cwd.join(dest);
+                    aliases.get(&dest).cloned().unwrap_or(dest)
+                });
+                // Same-object moves become in-place updates. Never write an alias
+                // and then unlink the very same object. Case spelling is retained.
+                let destination = match destination {
+                    Some(dest) if fs.paths_same_file(&path, &dest, follow)? => {
+                        aliases.insert(dest, path.clone());
+                        None
+                    }
+                    other => other,
+                };
+                let overwritten_move_content = if let Some(dest) = &destination {
+                    fs.validate_move(&path, dest, follow)?;
+                    fs.preflight_remove(&path, follow)?;
+                    let overwritten = read(dest, &overlay, fs, follow)?;
+                    check_parents(dest, cwd, &overlay, fs, follow)?;
+                    fs.preflight_write(dest, new_contents.as_bytes(), follow)?;
+                    overlay.insert(path.clone(), None);
+                    overlay.insert(dest.clone(), Some(new_contents.clone()));
+                    overwritten
+                } else {
+                    fs.preflight_write(&path, new_contents.as_bytes(), follow)?;
+                    overlay.insert(path.clone(), Some(new_contents.clone()));
+                    None
+                };
+                AppliedPatchFileChange::Update {
+                    move_path: destination,
+                    old_content: original_contents,
+                    overwritten_move_content,
+                    new_content: new_contents,
+                }
+            }
+        };
+        prepared.push(AppliedPatchChange { path, change });
+    }
+    Ok(prepared)
+}
+
+/// Preflight failures are side-effect free. Commit I/O errors can still leave
+/// a committed prefix or partial write; report those facts rather than claiming
+/// cross-file filesystem transactions or rollback.
 fn apply_hunks_to_files(
     hunks: &[Hunk],
     options: ApplyPatchOptions,
@@ -352,13 +532,12 @@ fn apply_hunks_to_files(
     if hunks.is_empty() {
         anyhow::bail!("No files were modified.");
     }
-
-    let mut added: Vec<PathBuf> = Vec::new();
-    let mut modified: Vec<PathBuf> = Vec::new();
-    let mut deleted: Vec<PathBuf> = Vec::new();
-    // A failed write can still have modified the target before surfacing an
-    // error (for example by truncating before ENOSPC), so the accumulated
-    // delta is no longer exact when a write fails.
+    let prepared = preflight_hunks(hunks, cwd, fs, follow_symlinks)?;
+    let mut affected = AffectedPaths {
+        added: vec![],
+        modified: vec![],
+        deleted: vec![],
+    };
     macro_rules! try_write {
         ($result:expr) => {
             match $result {
@@ -370,143 +549,89 @@ fn apply_hunks_to_files(
             }
         };
     }
-
-    for hunk in hunks {
-        let affected_path = hunk.path().to_path_buf();
-        let path_uri = hunk.resolve_path(cwd)?;
-        match hunk {
-            Hunk::AddFile { contents, .. } => {
-                let overwritten_content = read_optional_file_text_for_delta(
-                    &path_uri,
-                    fs,
-                    follow_symlinks,
-                    &mut delta.exact,
-                );
+    for (hunk, prepared) in hunks.iter().zip(prepared) {
+        let path = &prepared.path;
+        match &prepared.change {
+            AppliedPatchFileChange::Add { content, .. } => {
                 try_write!(write_file_with_missing_parent_retry(
                     fs,
-                    &path_uri,
-                    contents.clone().into_bytes(),
-                    follow_symlinks,
+                    path,
+                    content.clone().into_bytes(),
+                    follow_symlinks
                 ));
-                delta.changes.push(AppliedPatchChange {
-                    path: path_uri,
-                    change: AppliedPatchFileChange::Add {
-                        content: contents.clone(),
-                        overwritten_content,
-                    },
-                });
-                added.push(affected_path);
+                affected.added.push(hunk.path().to_owned());
             }
-            Hunk::DeleteFile { .. } => {
-                note_existing_path_delta_support(&path_uri, fs, follow_symlinks, &mut delta.exact);
-                let deleted_content = fs.read_file_text(&path_uri, follow_symlinks).ok();
-                if deleted_content.is_none() {
-                    delta.exact = false;
-                }
-                ensure_not_directory(&path_uri, fs, follow_symlinks)
-                    .with_context(|| format!("Failed to delete file {}", path_uri.display()))?;
-                if let Err(error) = fs
-                    .remove(&path_uri, follow_symlinks)
-                    .with_context(|| format!("Failed to delete file {}", path_uri.display()))
-                {
+            AppliedPatchFileChange::Delete { content } => {
+                ensure_not_directory(path, fs, follow_symlinks)?;
+                if let Err(error) = fs.remove(path, follow_symlinks) {
                     delta.exact &= remove_failure_was_side_effect_free(
-                        &path_uri,
-                        deleted_content.as_deref(),
+                        path,
+                        Some(content),
                         fs,
                         follow_symlinks,
                     );
-                    return Err(error);
+                    return Err(error.into());
                 }
-                if let Some(content) = deleted_content {
-                    delta.changes.push(AppliedPatchChange {
-                        path: path_uri,
-                        change: AppliedPatchFileChange::Delete { content },
-                    });
-                }
-                deleted.push(affected_path);
+                affected.deleted.push(hunk.path().to_owned());
             }
-            Hunk::UpdateFile {
-                move_path, chunks, ..
+            AppliedPatchFileChange::Update {
+                move_path,
+                old_content,
+                overwritten_move_content,
+                new_content,
             } => {
-                note_existing_path_delta_support(&path_uri, fs, follow_symlinks, &mut delta.exact);
-                let AppliedPatch {
-                    original_contents,
-                    new_contents,
-                } = derive_new_contents_from_chunks(&path_uri, chunks, fs, follow_symlinks)?;
                 if let Some(dest) = move_path {
-                    let dest_uri = cwd.join(dest);
-                    let overwritten_move_content = read_optional_file_text_for_delta(
-                        &dest_uri,
-                        fs,
-                        follow_symlinks,
-                        &mut delta.exact,
-                    );
+                    // Recheck destructive prerequisites before touching the target.
+                    ensure_not_directory(path, fs, follow_symlinks)?;
+                    fs.preflight_remove(path, follow_symlinks)?;
+                    fs.validate_move(path, dest, follow_symlinks)?;
+                    if fs.paths_same_file(path, dest, follow_symlinks)? {
+                        anyhow::bail!(
+                            "move source and destination became the same file after preflight"
+                        );
+                    }
                     try_write!(write_file_with_missing_parent_retry(
                         fs,
-                        &dest_uri,
-                        new_contents.clone().into_bytes(),
-                        follow_symlinks,
+                        dest,
+                        new_content.clone().into_bytes(),
+                        follow_symlinks
                     ));
-                    let dest_write_change_index = delta.changes.len();
-                    delta.changes.push(AppliedPatchChange {
-                        path: dest_uri.clone(),
-                        change: AppliedPatchFileChange::Add {
-                            content: new_contents.clone(),
-                            overwritten_content: overwritten_move_content.clone(),
-                        },
-                    });
-                    ensure_not_directory(&path_uri, fs, follow_symlinks).with_context(|| {
-                        format!("Failed to remove original {}", path_uri.display())
-                    })?;
-                    if let Err(error) = fs.remove(&path_uri, follow_symlinks).with_context(|| {
-                        format!("Failed to remove original {}", path_uri.display())
-                    }) {
+                    if let Err(error) = fs.remove(path, follow_symlinks) {
+                        delta.changes.push(AppliedPatchChange {
+                            path: dest.clone(),
+                            change: AppliedPatchFileChange::Add {
+                                content: new_content.clone(),
+                                overwritten_content: overwritten_move_content.clone(),
+                            },
+                        });
                         delta.exact &= remove_failure_was_side_effect_free(
-                            &path_uri,
-                            Some(&original_contents),
+                            path,
+                            Some(old_content),
                             fs,
                             follow_symlinks,
                         );
-                        return Err(error);
+                        return Err(error.into());
                     }
-                    delta.changes[dest_write_change_index] = AppliedPatchChange {
-                        path: path_uri,
-                        change: AppliedPatchFileChange::Update {
-                            move_path: Some(dest_uri),
-                            old_content: original_contents,
-                            overwritten_move_content,
-                            new_content: new_contents,
-                        },
-                    };
-                    modified.push(affected_path);
                 } else {
-                    try_write!(
-                        fs.write_file(
-                            &path_uri,
-                            new_contents.clone().into_bytes(),
-                            follow_symlinks,
-                        )
-                        .with_context(|| format!("Failed to write file {}", path_uri.display()))
-                    );
-                    delta.changes.push(AppliedPatchChange {
-                        path: path_uri,
-                        change: AppliedPatchFileChange::Update {
-                            move_path: None,
-                            old_content: original_contents,
-                            overwritten_move_content: None,
-                            new_content: new_contents,
-                        },
-                    });
-                    modified.push(affected_path);
+                    try_write!(fs.write_file(
+                        path,
+                        new_content.clone().into_bytes(),
+                        follow_symlinks
+                    ));
                 }
+                affected.modified.push(
+                    move_path
+                        .as_deref()
+                        .unwrap_or(path)
+                        .strip_prefix(cwd)
+                        .unwrap_or(path)
+                        .to_owned(),
+                );
             }
         }
+        delta.changes.push(prepared);
     }
-    Ok(AffectedPaths {
-        added,
-        modified,
-        deleted,
-    })
+    Ok(affected)
 }
 
 fn ensure_not_directory(
@@ -535,37 +660,6 @@ fn remove_failure_was_side_effect_free(
             .read_file_text(path, follow_symlinks)
             .is_ok_and(|content| content == expected_content),
         None => false,
-    }
-}
-
-fn read_optional_file_text_for_delta(
-    path: &Path,
-    fs: &dyn PatchFileSystem,
-    follow_symlinks: bool,
-    exact: &mut bool,
-) -> Option<String> {
-    note_existing_path_delta_support(path, fs, follow_symlinks, exact);
-    match fs.read_file_text(path, follow_symlinks) {
-        Ok(content) => Some(content),
-        Err(source) if source.kind() == io::ErrorKind::NotFound => None,
-        Err(_) => {
-            *exact = false;
-            None
-        }
-    }
-}
-
-fn note_existing_path_delta_support(
-    path: &Path,
-    fs: &dyn PatchFileSystem,
-    follow_symlinks: bool,
-    exact: &mut bool,
-) {
-    match fs.get_metadata(path, follow_symlinks) {
-        Ok(metadata) if metadata.is_file && !metadata.is_symlink => {}
-        Ok(_) => *exact = false,
-        Err(source) if source.kind() == io::ErrorKind::NotFound => {}
-        Err(_) => *exact = false,
     }
 }
 

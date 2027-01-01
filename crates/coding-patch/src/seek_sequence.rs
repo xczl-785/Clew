@@ -28,12 +28,13 @@ pub(crate) fn seek_sequence(
     if pattern.len() > lines.len() {
         return None;
     }
-    let search_start = if eof && lines.len() >= pattern.len() {
-        let eof_start = lines.len() - pattern.len();
-        eof_start.max(start)
-    } else {
-        start
-    };
+    if eof {
+        let tail = lines.len() - pattern.len();
+        if tail >= start && seek_sequence(&lines[tail..], pattern, 0, false).is_some() {
+            return Some(tail);
+        }
+    }
+    let search_start = start;
     // Exact match first.
     for i in search_start..=lines.len().saturating_sub(pattern.len()) {
         if lines[i..i + pattern.len()] == *pattern {
@@ -77,7 +78,9 @@ pub(crate) fn seek_sequence(
     // ------------------------------------------------------------------
 
     fn normalise(s: &str) -> String {
-        s.trim()
+        s.strip_prefix('\u{feff}')
+            .unwrap_or(s)
+            .trim()
             .chars()
             .map(|c| match c {
                 // Various dash / hyphen code-points → ASCII '-'
@@ -163,4 +166,16 @@ mod tests {
             None
         );
     }
+}
+
+#[test]
+fn eof_prefers_tail_then_falls_back_without_searching_before_start() {
+    let lines: Vec<String> = ["old", "middle", "old "]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(seek_sequence(&lines, &["old".into()], 0, true), Some(2));
+    assert_eq!(seek_sequence(&lines, &["middle".into()], 0, true), Some(1));
+    assert_eq!(seek_sequence(&lines, &["middle".into()], 2, true), None);
+    assert_eq!(seek_sequence(&lines, &["old".into()], 4, true), None);
 }

@@ -25,6 +25,7 @@ struct SourceLine {
 }
 
 pub(super) struct SourceFile {
+    has_bom: bool,
     lines: Vec<SourceLine>,
     preferred_ending: LineEnding,
 }
@@ -35,6 +36,8 @@ impl SourceFile {
     /// The first existing ending becomes the preferred style for inserted
     /// lines; files without an ending default to LF.
     pub(super) fn parse(contents: &str) -> Self {
+        let has_bom = contents.starts_with('\u{feff}');
+        let contents = contents.strip_prefix('\u{feff}').unwrap_or(contents);
         let mut lines = Vec::new();
         let mut preferred_ending = None;
         let mut line_start = 0;
@@ -69,6 +72,7 @@ impl SourceFile {
         }
 
         Self {
+            has_bom,
             lines,
             preferred_ending: preferred_ending.unwrap_or(LineEnding::Lf),
         }
@@ -112,6 +116,9 @@ impl SourceFile {
 
     pub(super) fn into_contents(self) -> String {
         let mut contents = String::new();
+        if self.has_bom {
+            contents.push('\u{feff}');
+        }
         for line in self.lines {
             contents.push_str(&line.text);
             if let Some(ending) = line.ending {
