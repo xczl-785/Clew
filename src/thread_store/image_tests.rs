@@ -340,7 +340,7 @@ fn images_uncommitted_staged_blob_is_unavailable_then_pruned_on_safe_reopen() {
 
 #[cfg(unix)]
 #[test]
-fn images_reject_linked_blob_directory_and_do_not_touch_target() {
+fn images_allow_linked_storage_but_cleanup_never_deletes_its_target() {
     use std::os::unix::fs::symlink;
     let f = Fixture::new();
     let mut store = f.store();
@@ -349,8 +349,13 @@ fn images_reject_linked_blob_directory_and_do_not_touch_target() {
     fs::create_dir(&outside).unwrap();
     fs::write(outside.join("sentinel"), b"keep").unwrap();
     symlink(&outside, images::directory(store.path())).unwrap();
-    assert!(store.stage_user_images(&[image()]).is_err());
-    assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
+    let refs = store.stage_user_images(&[image()]).unwrap();
+    assert!(images::read_blob(store.path(), &refs[0]).is_ok());
+    images::cleanup_orphans(store.path(), &[]);
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 2);
+    images::delete_owned(store.path()).unwrap();
+    assert_eq!(fs::read(outside.join("sentinel")).unwrap(), b"keep");
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 2);
 }
 
 #[test]

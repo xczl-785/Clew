@@ -220,3 +220,69 @@ fn symlink_alias_shares_the_existing_writer_lock() {
     drop(store);
     assert!(JsonlThreadStore::open(&alias).is_ok());
 }
+
+#[test]
+fn permission_sidecar_accepts_future_fields_but_preserves_identity() {
+    let (_root, store) = fixture();
+    let permissions =
+        ThreadPermissionStore::create(&store, crate::approvals::ApprovalMode::Ask).unwrap();
+    let mut data: serde_json::Value =
+        serde_json::from_slice(&fs::read(permissions.path()).unwrap()).unwrap();
+    data["schema_version"] = 99.into();
+    data["future"] = true.into();
+    fs::write(permissions.path(), serde_json::to_vec(&data).unwrap()).unwrap();
+    assert_eq!(
+        ThreadPermissionStore::open(&store).unwrap().mode(),
+        crate::approvals::ApprovalMode::Ask
+    );
+    data["thread_id"] = "foreign".into();
+    fs::write(permissions.path(), serde_json::to_vec(&data).unwrap()).unwrap();
+    assert!(matches!(
+        ThreadPermissionStore::open(&store),
+        Err(ThreadStoreError::ThreadMismatch)
+    ));
+}
+#[test]
+fn orphan_image_cleanup_visits_more_than_256_owned_files() {
+    let (_root, store) = fixture();
+    let directory = images::directory(store.path());
+    fs::create_dir(&directory).unwrap();
+    for i in 0..300 {
+        fs::write(directory.join(format!("{i:064x}")), b"orphan").unwrap();
+    }
+    fs::write(directory.join("not-owned"), b"keep").unwrap();
+    images::cleanup_orphans(store.path(), &[]);
+    assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+    assert!(directory.join("not-owned").exists());
+}
+#[test]
+fn utf8_bom_blank_prefix_and_unknown_context_are_readable() {
+    let (_root, mut store) = fixture();
+    start(&mut store);
+    store
+        .append(
+            "s",
+            1,
+            None,
+            ThreadEvent::TurnCompleted { elapsed_ms: None },
+        )
+        .unwrap();
+    let path = store.path().to_owned();
+    drop(store);
+    let before = fs::read_to_string(&path).unwrap();
+    let future = r#"{"schema_version":1,"sequence":5,"thread_id":"compat","event":"compaction_checkpoint","compacted_through_sequence":4,"summary":"future summary","model_context":"future_transition"}"#;
+    fs::write(&path, format!("\u{feff}\n{before}{future}\n")).unwrap();
+    assert_eq!(
+        JsonlThreadStore::inspect_header(&path).unwrap().thread_id,
+        "compat"
+    );
+    let recovered = JsonlThreadStore::open(&path).unwrap();
+    assert!(
+        recovered
+            .restored_history()
+            .entries()
+            .iter()
+            .any(|e| matches!(e,crate::HistoryEntry::UserMessage(s) if s=="original question"))
+    );
+    assert!(!recovered.recovery_events().is_empty());
+}

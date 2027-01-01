@@ -959,6 +959,7 @@ impl JsonlThreadStore {
         event: ThreadEvent,
     ) -> Result<(), ThreadStoreError> {
         let stage = match &event {
+            ThreadEvent::Unknown => return Err(ThreadStoreError::InvalidRecord),
             ThreadEvent::WorldState { .. } => "world_state",
             ThreadEvent::WorldStateCompactionCheckpoint { .. } => {
                 "world_state_compaction_checkpoint"
