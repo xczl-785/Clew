@@ -99,6 +99,9 @@ pub(crate) enum ThreadEvent {
     },
     ModelUsageRecorded {
         sample: UsageSample,
+        /// Omitted in historical single-attempt records, meaning attempt 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt: Option<u8>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after_compaction: Option<PostCompactionRequest>,
     },
@@ -216,7 +219,9 @@ pub(crate) enum ThreadEvent {
 impl ThreadEvent {
     pub(super) fn usage_sample(&self) -> Option<(&UsageSample, UsageSource<'_>)> {
         match self {
-            Self::ModelUsageRecorded { sample, .. } => Some((sample, UsageSource::Ordinary)),
+            Self::ModelUsageRecorded {
+                sample, attempt, ..
+            } => Some((sample, UsageSource::Ordinary(attempt.unwrap_or(1)))),
             Self::DownshiftUsageRecorded { sample, context } => {
                 Some((sample, UsageSource::Downshift(context.as_ref())))
             }

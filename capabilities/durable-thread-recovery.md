@@ -47,7 +47,7 @@
 
 Thread 日志持久化领域事实、全局记录顺序及来源作用域；新 Session 从已提交事实重建自己的 `InMemoryHistory`。日志不序列化 `ModelRequest`、TraceRecord、Session 对象或运行资源。
 
-普通已接受样本的用量另以`ModelUsageRecorded`元数据保存在同一Thread日志，恢复累计与最近实际模型，不进入模型History或重放Trace；压缩checkpoint不裁剪累计，旧头缺少计量声明时明确历史不完整。完整提交、身份校验及失败语义归[用量持久化契约](../docs/contracts/PERSISTENCE_CONTRACT.md#请求用量持久化)，展示口径见[模型服务MS-019](model-services.md#ms-019-模型用量与缓存命中观测)。
+普通请求实际报告的用量（含重试尝试与非自然终态）另以`ModelUsageRecorded`元数据保存在同一Thread日志，恢复累计与最近实际模型，不进入模型History或重放Trace；压缩checkpoint不裁剪累计，旧头缺少计量声明时明确历史不完整。完整提交、身份校验及失败语义归[用量持久化契约](../docs/contracts/PERSISTENCE_CONTRACT.md#请求用量持久化)，展示口径见[模型服务MS-019](model-services.md#ms-019-模型用量与缓存命中观测)。
 
 **Evidence**:
 - implementation: `src/thread_store.rs` — `ThreadRecord`, `ThreadEvent`; `src/thread_store/projection.rs` — `restore_history`

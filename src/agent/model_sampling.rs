@@ -42,6 +42,7 @@ where
         let run_observer = &mut self.run_observer;
         let mut sent = false;
         let mut attempt_usage = Vec::new();
+        let mut current_attempt = 1;
         let model_request = sample_model(model, request, timing, retry_policy, |event| {
             if !sent && matches!(event, ModelSamplingEvent::Sent) {
                 sent = true;
@@ -50,10 +51,13 @@ where
                     inbox.sampled();
                 }
             }
+            if let ModelSamplingEvent::Started(attempt) = &event {
+                current_attempt = *attempt;
+            }
             let event = match event {
                 ModelSamplingEvent::Sent => return,
                 ModelSamplingEvent::AttemptUsage(usage) => {
-                    attempt_usage.push(usage);
+                    attempt_usage.push((current_attempt, usage));
                     return;
                 }
                 ModelSamplingEvent::Trace(event) => event,
@@ -150,15 +154,22 @@ where
                 Err(error) => error.usage(),
             };
             if let Some(usage) = usage {
-                attempt_usage.push(*usage);
+                attempt_usage.push((current_attempt, *usage));
             }
         }
         // Every reported attempt is spending, independent of whether a final
         // answer or tool batch can be admitted. The checkpoint observation
         // belongs to the first metered request only.
-        for usage in attempt_usage {
-            self.record_sample_usage(turn_id, step_id, request, usage, after_compaction.take())
-                .await?;
+        for (attempt, usage) in attempt_usage {
+            self.record_sample_usage(
+                turn_id,
+                step_id,
+                request,
+                attempt,
+                usage,
+                after_compaction.take(),
+            )
+            .await?;
         }
         if cancellation.is_cancelled() || model_result.is_none() {
             return Err(TurnError::Cancelled);
@@ -227,6 +238,7 @@ where
         turn_id: TurnId,
         step_id: StepId,
         request: &ModelRequest,
+        attempt: u8,
         usage: TokenUsage,
         after_compaction: Option<crate::usage::PostCompactionRequest>,
     ) -> Result<(), TurnError> {
@@ -259,6 +271,7 @@ where
             Some(step_id),
             ThreadEvent::ModelUsageRecorded {
                 sample: sample.clone(),
+                attempt: (attempt != 1).then_some(attempt),
                 after_compaction,
             },
         )

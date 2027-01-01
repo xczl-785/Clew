@@ -52,6 +52,7 @@ fn record_turn(store: &mut JsonlThreadStore, session: &str, sample: UsageSample)
             1,
             Some(1),
             ThreadEvent::ModelUsageRecorded {
+                attempt: None,
                 sample,
                 after_compaction: None,
             },
@@ -141,6 +142,7 @@ fn duplicate_usage_and_missing_scope_are_rejected_without_increasing_totals() {
                 1,
                 step,
                 ThreadEvent::ModelUsageRecorded {
+                    attempt: None,
                     after_compaction: None,
                     sample: sample(None, None)
                 }
@@ -154,6 +156,7 @@ fn duplicate_usage_and_missing_scope_are_rejected_without_increasing_totals() {
             1,
             Some(1),
             ThreadEvent::ModelUsageRecorded {
+                attempt: None,
                 after_compaction: None,
                 sample: sample(None, None),
             },
@@ -165,6 +168,7 @@ fn duplicate_usage_and_missing_scope_are_rejected_without_increasing_totals() {
             1,
             Some(1),
             ThreadEvent::ModelUsageRecorded {
+                attempt: None,
                 after_compaction: None,
                 sample: sample(Some(0), None)
             }
@@ -179,6 +183,100 @@ fn duplicate_usage_and_missing_scope_are_rejected_without_increasing_totals() {
     assert_eq!(store.usage_snapshot().cached_total(), None);
     drop(store);
     drop(dir);
+}
+
+#[test]
+fn ordinary_usage_attempt_identity_is_backward_readable_and_dedupes_live_and_cold() {
+    let (_dir, binding, path) = fixture();
+    let mut store = JsonlThreadStore::create(&path, "usage", &binding).unwrap();
+    store
+        .append(
+            "session",
+            1,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+                sampled_model_context: None,
+            },
+        )
+        .unwrap();
+    let metered = |attempt| ThreadEvent::ModelUsageRecorded {
+        attempt,
+        sample: sample(None, None),
+        after_compaction: None,
+    };
+    store.append("session", 1, Some(1), metered(None)).unwrap();
+    // Omission in an old log is the same identity as explicit attempt 1.
+    for attempt in [None, Some(0), Some(1)] {
+        assert_eq!(
+            store.append("session", 1, Some(1), metered(attempt)),
+            Err(ThreadStoreError::InvalidRecord)
+        );
+    }
+    store
+        .append("session", 1, Some(1), metered(Some(2)))
+        .unwrap();
+    assert_eq!(
+        store.append("session", 1, Some(1), metered(Some(2))),
+        Err(ThreadStoreError::InvalidRecord)
+    );
+    // The first attempt need not have reported usage. Do not require dense
+    // attempt numbering to represent actual metered provider calls.
+    store
+        .append("session", 1, Some(2), metered(Some(3)))
+        .unwrap();
+    store
+        .append(
+            "session",
+            1,
+            None,
+            ThreadEvent::TurnCompleted { elapsed_ms: None },
+        )
+        .unwrap();
+    let expected = store.usage_snapshot().clone();
+    assert_eq!(expected.requests, 3);
+    assert_eq!(expected.input_tokens, 300);
+    assert_eq!(expected.output_tokens, 30);
+    drop(store);
+    let persisted = fs::read_to_string(&path).unwrap();
+    let records: Vec<serde_json::Value> = persisted
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert!(records[2].get("attempt").is_none());
+    assert_eq!(records[3]["attempt"], 2);
+    assert_eq!(records[4]["attempt"], 3);
+    for _ in 0..2 {
+        let store = JsonlThreadStore::open(&path).unwrap();
+        assert_eq!(store.usage_snapshot(), &expected);
+    }
+    // Test each malformed cold history independently against the same valid
+    // original. In particular, implicit and explicit 1 must collide.
+    for (index, attempt) in [(2, 0), (2, 1), (3, 2)] {
+        let mut corrupted = records.clone();
+        let mut duplicate = records[index].clone();
+        duplicate["attempt"] = attempt.into();
+        corrupted.insert(index + 1, duplicate);
+        for (i, record) in corrupted.iter_mut().enumerate() {
+            record["sequence"] = (i + 1).into();
+        }
+        fs::write(
+            &path,
+            corrupted
+                .iter()
+                .map(|record| serde_json::to_string(record).unwrap() + "\n")
+                .collect::<String>(),
+        )
+        .unwrap();
+        assert_eq!(
+            JsonlThreadStore::inspect(&path).unwrap_err(),
+            ThreadStoreError::InvalidRecord
+        );
+        assert_eq!(
+            JsonlThreadStore::open(&path).unwrap_err(),
+            ThreadStoreError::InvalidRecord
+        );
+    }
 }
 
 #[test]
@@ -264,6 +362,7 @@ fn failed_sync_does_not_publish_usage_but_recovery_reads_the_actual_record() {
             1,
             Some(1),
             ThreadEvent::ModelUsageRecorded {
+                attempt: None,
                 after_compaction: None,
                 sample: sample(Some(80), None)
             }
@@ -321,6 +420,7 @@ fn compaction_receipts_dedupe_by_trigger_without_replacing_ordinary_usage() {
             1,
             Some(1),
             ThreadEvent::ModelUsageRecorded {
+                attempt: None,
                 sample: sample(Some(80), None),
                 after_compaction: None,
             },
@@ -338,6 +438,7 @@ fn compaction_receipts_dedupe_by_trigger_without_replacing_ordinary_usage() {
             1,
             Some(2),
             ThreadEvent::ModelUsageRecorded {
+                attempt: None,
                 sample: sample(Some(90), None),
                 after_compaction: None,
             },

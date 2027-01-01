@@ -3941,6 +3941,16 @@ mod tests {
             vec![(100, None, None, 5), (110, None, None, 8)]
         );
         drop(agent);
+        let rows: Vec<serde_json::Value> = fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .filter(|row: &serde_json::Value| row["event"] == "model_usage_recorded")
+            .collect();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["step_id"], rows[1]["step_id"]);
+        assert!(rows[0].get("attempt").is_none());
+        assert_eq!(rows[1]["attempt"], 2);
         let restored = JsonlThreadStore::open(path).unwrap();
         assert_eq!(restored.usage_snapshot().requests, 2);
         assert_eq!(restored.usage_snapshot().output_tokens, 13);
@@ -4049,6 +4059,8 @@ mod tests {
             ModelResponse::final_text("answer"),
             Some(TokenUsage::with_cached(100, None, 5)),
         );
+        let store = failing_thread_store(usize::MAX);
+        let path = store.path().to_owned();
         let mut agent = Agent::new(
             UsageModel(VecDeque::from([
                 Err(ModelError::transient(
@@ -4060,6 +4072,8 @@ mod tests {
             AgentLimits::new(1, 1024 * 1024).unwrap(),
             SessionIdentity::new("test-thread", "usage-retry").unwrap(),
         )
+        .with_thread_store(store)
+        .unwrap()
         .with_model_request_timing(
             ModelRequestTiming::new(Duration::from_millis(1), Duration::from_secs(5)).unwrap(),
         )
@@ -4075,6 +4089,25 @@ mod tests {
                 .trace_records()
                 .iter()
                 .any(|record| matches!(record.event(), TraceEvent::ModelRetryScheduled { .. }))
+        );
+        drop(agent);
+        let rows: Vec<serde_json::Value> = fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .filter(|row: &serde_json::Value| row["event"] == "model_usage_recorded")
+            .collect();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0]["attempt"], 2,
+            "an unmetered first attempt is not renumbered"
+        );
+        assert_eq!(
+            JsonlThreadStore::open(&path)
+                .unwrap()
+                .usage_snapshot()
+                .requests,
+            1
         );
     }
 

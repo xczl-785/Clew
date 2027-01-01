@@ -142,7 +142,7 @@ WorldStateCompactionCheckpoint在一条记录内保存摘要、Skills清单、�
 
 计量先成功写入、flush并同步，随后才发布`ModelUsageMeasured`。写入失败沿既有持久化失败规则停止当前Session，不发布成功计量；完整写出但同步失败的记录，重新打开后仍按实际通过校验的日志恢复。响应规范化失败、输出上限等非自然终态以及随后助手消息/工具批次提交失败，不撤销已报告用量。失败的重试尝试和最终请求的用量逐次独立记账，不重复计算同一回执；独立手动压缩与同模型自动压缩保持原计量。缩窗轮前的单次旧模型摘要若返回可核验用量，按旧服务和模型写入 `DownshiftUsageRecorded`，作用域为同一 Session/Turn、无 Step；即使随后候选不合格，也不撤销已发生的用量。未返回用量或取消时未取得结果，不估算、不补发。
 
-同一Thread内普通用量的`(session_id, turn_id, step_id)`与轮前用量的`(session_id, turn_id)`分别唯一，重复或不完整身份在恢复时拒绝；跨Session复用Turn/Step合法。计量不参与模型History重建、消息正文或工具因果，不改变请求、缓存key、前缀及上下文估算。checkpoint只替代模型上下文，不裁剪Thread累计。主线程和子Agent各自保存在自己的Thread中，不自动合并。
+同一Thread内普通用量的`(session_id, turn_id, step_id, attempt)`与轮前用量的`(session_id, turn_id)`分别唯一，写入及恢复均拒绝重复或不完整身份；跨Session复用Turn/Step合法。`ModelUsageRecorded.attempt` 为可选正整数尝试号，缺失按1处理（原有单样本记录无需迁移），与显式1为同一身份；实际第一次尝试仍省略字段，后续记录真实尝试号，不因某次请求未报用量而重排。不保证旧二进制能重开含同Step多尝试计量的新日志。计量不参与模型History重建、消息正文或工具因果，不改变请求、缓存key、前缀及上下文估算。checkpoint只替代模型上下文，不裁剪Thread累计。主线程和子Agent各自保存在自己的Thread中，不自动合并。
 
 ThreadStore从完整事件流通过共享`UsageSnapshot`规则计算累计及最近样本；`RestoredSessionView.usage`传给界面一次性初始化，实时样本继续使用同一规则累计，不将旧记录重放为Trace。无需独立统计sidecar或统计checkpoint缓存。
 

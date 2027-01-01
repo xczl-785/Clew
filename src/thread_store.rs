@@ -1053,7 +1053,7 @@ impl JsonlThreadStore {
             return Err(ThreadStoreError::InvalidRecord);
         }
         let usage_key = if let Some((sample, source)) = event.usage_sample() {
-            if !matches!(source, UsageSource::Ordinary) && !active_usage_scope {
+            if !matches!(source, UsageSource::Ordinary(_)) && !active_usage_scope {
                 return Err(ThreadStoreError::InvalidRecord);
             }
             let key = usage_identity(session_id.as_deref(), turn_id, step_id, sample, source)?;
@@ -1228,7 +1228,7 @@ impl JsonlThreadStore {
         update_pending_compaction_observation(&mut self.pending_compaction_observation, &record);
         if let Some((sample, source)) = record.event.usage_sample() {
             if !matches!(source, UsageSource::Compaction(_)) {
-                if matches!(source, UsageSource::Ordinary) {
+                if matches!(source, UsageSource::Ordinary(_)) {
                     self.usage_snapshot.record(sample.clone());
                 } else {
                     self.usage_snapshot.record_auxiliary(sample.clone());
@@ -1312,14 +1312,14 @@ fn responses_state_seen(records: &[ThreadRecord]) -> bool {
 
 #[derive(Debug, Hash, PartialEq, Eq)]
 enum UsagePosition {
-    Step(u64),
+    Step(u64, u8),
     Downshift,
     Compaction(Option<u64>),
 }
 
 #[derive(Clone, Copy)]
 enum UsageSource<'a> {
-    Ordinary,
+    Ordinary(u8),
     Downshift(Option<&'a CompactionUsageContext>),
     Compaction(&'a CompactionUsageContext),
 }
@@ -1340,7 +1340,9 @@ fn usage_identity(
         .filter(|id| *id > 0)
         .ok_or(ThreadStoreError::InvalidRecord)?;
     let position = match (source, step_id) {
-        (UsageSource::Ordinary, Some(step)) if step > 0 => UsagePosition::Step(step),
+        (UsageSource::Ordinary(attempt), Some(step)) if step > 0 && attempt > 0 => {
+            UsagePosition::Step(step, attempt)
+        }
         (UsageSource::Downshift(context), None)
             if sample.model.is_some()
                 && context.is_none_or(|c| {
@@ -1457,7 +1459,7 @@ fn restore_usage(
                 return Err(ThreadStoreError::InvalidRecord);
             }
             if !matches!(source, UsageSource::Compaction(_)) {
-                if matches!(source, UsageSource::Ordinary) {
+                if matches!(source, UsageSource::Ordinary(_)) {
                     snapshot.record(sample.clone());
                 } else {
                     snapshot.record_auxiliary(sample.clone());
