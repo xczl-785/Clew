@@ -247,9 +247,16 @@ export function ServiceDialog({
             ) : (
               <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
                 {st("接入名称")}
-                <Input autoComplete="off" maxLength={512} value={name}
+                <Input
+                  autoComplete="off"
+                  maxLength={512}
+                  value={name}
                   placeholder={serviceName(service!, snapshot.providers)}
-                  onChange={(e) => { changed(); setName(e.target.value); }} />
+                  onChange={(e) => {
+                    changed();
+                    setName(e.target.value);
+                  }}
+                />
               </label>
             )}
             {isVertex && !service ? (
