@@ -10,12 +10,10 @@ pub fn accept_responses_reply(
     scope: ResponsesReplayScope,
     response: Value,
 ) -> Result<ModelResponse, ModelError> {
+    let usage = super::responses::response_usage(&response);
     responses_protocol::validate_complete_response(responses_protocol::Mode::Native, &response)
-        .map_err(|error| {
-            super::responses::protocol_error(error)
-                .with_usage(super::responses::response_usage(&response))
-        })?;
-    admit_completed_response(scope, response)
+        .map_err(|error| super::responses::protocol_error(error).with_usage(usage))?;
+    admit_completed_response(scope, response).map_err(|error| error.with_usage(usage))
 }
 
 /// Streaming adapters have already reconciled and checked the complete batch.

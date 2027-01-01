@@ -742,3 +742,19 @@ fn extension_metadata_is_not_replayed_into_the_next_native_request() {
     assert_eq!(output[1]["content"][0]["text"], "Reading");
     assert_eq!(output[2]["call_id"], "a");
 }
+
+#[test]
+fn direct_response_admission_error_retains_provider_usage() {
+    // Protocol-complete function call without its native replay identity is
+    // rejected by the host, not by the SSE/complete-body parser.
+    let response = json!({"id":"r","status":"completed","output":[{"type":"function_call","call_id":"c","name":"read_file","arguments":"{}"}],"usage":{"input_tokens":42,"output_tokens":19,"input_tokens_details":{"cached_tokens":11,"cache_write_tokens":2}}});
+    let error = accept_responses_reply(scope(), response).unwrap_err();
+    assert_eq!(
+        error.reason(),
+        Some(ModelErrorReason::IncompleteToolIdentity)
+    );
+    assert_eq!(
+        error.usage().copied(),
+        Some(TokenUsage::with_cached_and_write(42, Some(11), Some(2), 19))
+    );
+}
