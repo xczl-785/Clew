@@ -478,8 +478,21 @@ async fn chat_preview_arrives_before_terminal_and_tools_withdraw_it() {
             updates: vec![],
             release: Some(release),
         };
+        let request = if tools {
+            ModelRequest::new(
+                "system".into(),
+                vec![HistoryEntry::UserMessage("hello".into())],
+                vec![crate::ToolSpec::new(
+                    "read_file",
+                    "Read file",
+                    json!({"type":"object"}),
+                )],
+            )
+        } else {
+            request()
+        };
         let result = model(url, ModelAuth::None)
-            .sample_observed(request(), &mut observer)
+            .sample_observed(request, &mut observer)
             .await
             .unwrap();
         worker.join().unwrap();

@@ -737,7 +737,7 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn enabled_sdk_refuses_missing_required_reasoning_before_returning_any_tools() {
+    async fn enabled_sdk_accepts_tools_without_fabricating_missing_reasoning() {
         for provider in [SdkProvider::DeepSeek, SdkProvider::MimoApi] {
             let response = complete(
                 json!({"role":"assistant","content":null,"tool_calls":[{"id":"new-call","type":"function","function":{"name":"read_file","arguments":"{}"}}]}),
@@ -759,12 +759,13 @@ mod tests {
                 vec![HistoryEntry::UserMessage("question".to_owned())],
                 request().tools().to_vec(),
             );
-            assert!(
-                ProductionModel::new(ProductionModelConfig::Sdk(config))
-                    .sample(request)
-                    .await
-                    .is_err()
-            );
+            let (reply, state) = ProductionModel::new(ProductionModelConfig::Sdk(config))
+                .sample(request)
+                .await
+                .unwrap()
+                .into_assistant_parts();
+            assert!(matches!(reply, ModelResponse::ToolCalls(batch) if batch.len() == 1));
+            assert!(state.reasoning.is_none());
             worker.join().unwrap();
         }
     }
@@ -817,11 +818,18 @@ mod tests {
     fn sdk_terminal_reason_must_agree_with_complete_tool_batch() {
         let call =
             json!({"id":"id","type":"function","function":{"name":"read_file","arguments":"{}"}});
+        let compatible = complete(
+            json!({"role":"assistant","content":"text","tool_calls":[call.clone()]}),
+            json!("stop"),
+        );
+        assert_eq!(
+            complete_turn(&compatible, crate::ReasoningDialect::Deepseek)
+                .unwrap()
+                .tool_calls
+                .len(),
+            1
+        );
         for body in [
-            complete(
-                json!({"role":"assistant","content":"text","tool_calls":[call.clone()]}),
-                json!("stop"),
-            ),
             complete(
                 json!({"role":"assistant","content":"text"}),
                 json!("tool_calls"),
@@ -1090,7 +1098,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mimo_stream_null_role_preserves_observed_assistant_and_still_requires_it() {
+    async fn mimo_stream_accepts_absent_null_or_empty_roles_and_rejects_conflicts() {
         let event = |delta: Value, finish: Value| {
             sse(json!({"choices":[{"index":0,"delta":delta,"finish_reason":finish}]}))
         };
@@ -1106,21 +1114,34 @@ mod tests {
         let cases = [
             (assistant.clone() + &null_start + &null_answer, None),
             (null_start.clone() + &assistant + &null_answer, None),
-            (null_start + &null_answer, Some("sdk_complete_role_missing")),
+            (null_start.clone() + &null_answer, None),
             (
                 event(
-                    json!({"content":"answer","reasoning_content":"thinking"}),
+                    json!({"content":"answer","reasoning_content":"thinking done"}),
                     json!("stop"),
                 ),
-                Some("sdk_complete_role_missing"),
+                None,
+            ),
+            (
+                event(
+                    json!({"role":"","reasoning_content":"thinking"}),
+                    Value::Null,
+                ) + &event(
+                    json!({"role":"","content":"answer","reasoning_content":" done"}),
+                    json!("stop"),
+                ),
+                None,
             ),
             (
                 assistant.clone() + &event(json!({"role":"user"}), Value::Null) + &null_answer,
                 Some("sdk_delta_role_unexpected_after_assistant"),
             ),
             (
-                assistant.clone() + &event(json!({"role":""}), Value::Null) + &null_answer,
-                Some("sdk_delta_role_empty_after_assistant"),
+                assistant.clone()
+                    + &null_start
+                    + &event(json!({"role":""}), Value::Null)
+                    + &null_answer,
+                None,
             ),
             (
                 assistant + &event(json!({"role":7}), Value::Null) + &null_answer,
@@ -1176,7 +1197,7 @@ mod tests {
             missing_terminal.clone(),
             missing_terminal + "data: [DONE]\n\n",
             event(
-                json!({"role":"assistant","tool_calls":[tool.clone()]}),
+                json!({"role":"assistant","tool_calls":[{"index":0,"id":"a","type":"function","function":{"name":"read_file","arguments":"[]"}}]}),
                 json!("stop"),
             ) + "data: [DONE]\n\n",
             event(
@@ -1188,7 +1209,7 @@ mod tests {
                 json!("function_call"),
             ) + "data: [DONE]\n\n",
             event(
-                json!({"role":"assistant","reasoning":"private opaque"}),
+                json!({"role":"assistant","reasoning":{"invalid":"private opaque"}}),
                 json!("stop"),
             ) + "data: [DONE]\n\n",
             event(json!({"role":"assistant"}), json!(7))
@@ -1197,7 +1218,9 @@ mod tests {
             event(json!({"role":"assistant"}), json!({"invalid":true}))
                 + &event(json!({"tool_calls":[tool]}), json!("tool_calls"))
                 + "data: [DONE]\n\n",
-            valid + &event(json!({"content":"late"}), Value::Null) + "data: [DONE]\n\n",
+            valid.clone() + &event(json!({"content":"late"}), Value::Null) + "data: [DONE]\n\n",
+            valid.clone() + &event(json!({"content":"late"}), Value::Null),
+            valid + "data: {",
         ] {
             let (url, worker) = mock(body, 200);
             let error = ProductionModel::new(config(SdkProvider::DeepSeek, url))
@@ -1208,6 +1231,261 @@ mod tests {
             assert_eq!(error.kind(), ModelErrorKind::InvalidResponse);
             assert!(!format!("{error:?}").contains("private"));
         }
+    }
+
+    fn chat_compatibility_config(custom: bool, url: String) -> ProductionModelConfig {
+        if custom {
+            ProductionModelConfig::Custom(
+                ConfiguredModelConfig::new(
+                    "local-compatible-model",
+                    url,
+                    ModelAuth::None,
+                    Duration::from_secs(2),
+                    Duration::from_secs(3),
+                    512,
+                    json!({}),
+                )
+                .unwrap(),
+            )
+        } else {
+            config(SdkProvider::DeepSeek, url)
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_production_accepts_stop_tools_clean_eof_and_reasoning_aliases() {
+        for custom in [true, false] {
+            for done in [false, true] {
+                let stream = sse(json!({
+                    "id":"chat-1","choices":[{"index":0,"delta":{"role":"assistant","reasoning":"first "},"finish_reason":null}],
+                    "usage":{"prompt_tokens":12,"prompt_tokens_details":{"cached_tokens":3}}
+                })) + &sse(json!({
+                    "id":"chat-1","choices":[{"index":0,"delta":{"role":"","reasoning_content":"second",
+                        "content":"calling","tool_calls":[{"index":0,"type":"function","id":"call-1",
+                        "function":{"name":"read_file","arguments":"{\"path\":\"main.rs\"}"}}]},"finish_reason":"stop"}],
+                    "usage":{"completion_tokens":4}
+                })) + &sse(json!({
+                    "id":"chat-1","choices":[],"usage":{"completion_tokens":5,"prompt_tokens_details":{"cache_creation_tokens":1}}
+                })) + if done { "data: [DONE]\n\n" } else { "" };
+                let (url, worker) = mock(stream, 200);
+                let result = ProductionModel::new(chat_compatibility_config(custom, url))
+                    .sample_with_usage(request())
+                    .await
+                    .unwrap();
+                let (_, wire) = worker.join().unwrap();
+                assert!(wire["tools"].is_array());
+                let (response, usage) = result.into_parts();
+                assert_eq!(
+                    usage,
+                    Some(crate::TokenUsage::with_cached_and_write(
+                        12,
+                        Some(3),
+                        Some(1),
+                        5
+                    ))
+                );
+                let (reply, state) = response.into_assistant_parts();
+                let ModelResponse::ToolCalls(batch) = reply else {
+                    panic!("expected tool calls")
+                };
+                assert_eq!(batch.len(), 1);
+                assert_eq!(batch.intents()[0].tool_name(), "read_file");
+                assert_eq!(batch.intents()[0].arguments(), r#"{"path":"main.rs"}"#);
+                assert_eq!(state.text.as_deref(), Some("calling"));
+                if custom {
+                    assert!(
+                        state.reasoning.is_none(),
+                        "must not invent a replay dialect"
+                    );
+                } else {
+                    let thought = state.reasoning.unwrap();
+                    assert_eq!(thought.dialect, crate::ReasoningDialect::Deepseek);
+                    assert_eq!(thought.content, "first second");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_production_distinguishes_metered_non_natural_terminals_and_named_rate_limit() {
+        use crate::ModelErrorReason as Reason;
+        let terminal = |delta: Value, reason: &str| {
+            sse(json!({
+                "id":"chat-1","choices":[{"index":0,"delta":delta,"finish_reason":reason}],
+                "usage":{"prompt_tokens":100,"completion_tokens":6}
+            }))
+        };
+        let partial_call = json!({"role":"assistant","tool_calls":[{"index":0,"id":"partial","type":"function",
+            "function":{"name":"read_file","arguments":"{"}}]});
+        let leading = sse(json!({
+            "id":"chat-1","choices":[{"index":0,"delta":{"role":"assistant","content":"preview"},"finish_reason":null}],
+            "usage":{"prompt_tokens":100,"completion_tokens":6}
+        }));
+        let rate = format!(
+            "event: error\ndata: {}\n\n",
+            json!({"error":{"code":"rate_limit_exceeded"}})
+        );
+        let overflow = sse(json!({"error":{"code":"context_length_exceeded"}}));
+        let cases = [
+            (
+                terminal(json!({"role":"assistant","content":"part"}), "length"),
+                Reason::OutputLimitReached,
+                false,
+                false,
+            ),
+            (
+                terminal(partial_call.clone(), "length"),
+                Reason::OutputLimitReached,
+                false,
+                false,
+            ),
+            (
+                terminal(partial_call.clone(), "context_length_exceeded"),
+                Reason::ContextWindowExceeded,
+                false,
+                true,
+            ),
+            (
+                terminal(partial_call.clone(), "context_window_exceeded"),
+                Reason::ContextWindowExceeded,
+                false,
+                true,
+            ),
+            (
+                leading.clone() + &overflow,
+                Reason::ContextWindowExceeded,
+                false,
+                true,
+            ),
+            (
+                leading.clone() + &rate,
+                Reason::ResponsesStreamRateLimit,
+                true,
+                false,
+            ),
+            (
+                terminal(json!({"role":"assistant","refusal":"private"}), "stop"),
+                Reason::ModelRefusal,
+                false,
+                false,
+            ),
+            (
+                terminal(partial_call, "stop"),
+                Reason::MalformedToolArguments,
+                false,
+                false,
+            ),
+            (
+                terminal(
+                    json!({"role":"assistant","tool_calls":[{"index":0,"type":"function","id":"a","function":{"name":"read_file","arguments":"[]"}}]}),
+                    "stop",
+                ),
+                Reason::MalformedToolArguments,
+                false,
+                false,
+            ),
+        ];
+        for custom in [true, false] {
+            for (body, reason, retry, compact) in &cases {
+                let (url, worker) = mock(body.clone(), 200);
+                let error = ProductionModel::new(chat_compatibility_config(custom, url))
+                    .sample_with_usage(request())
+                    .await
+                    .unwrap_err();
+                worker.join().unwrap();
+                assert_eq!(error.reason(), Some(*reason));
+                assert_eq!(error.is_retryable(), *retry);
+                assert_eq!(error.can_compact_input(), *compact);
+                assert_eq!(error.usage(), Some(&crate::TokenUsage::new(100, 6)));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_production_no_tool_declaration_has_same_boundary_at_eof_and_done() {
+        for custom in [true, false] {
+            for done in [true, false] {
+                for with_call in [true, false] {
+                    let delta = if with_call {
+                        json!({"role":"assistant","tool_calls":[{"index":0,"type":"function","id":"call-1",
+                            "function":{"name":"read_file","arguments":"{}"}}]})
+                    } else {
+                        json!({"role":"assistant","reasoning":"auxiliary","content":"answer"})
+                    };
+                    let mut stream =
+                        sse(json!({"choices":[{"index":0,"delta":delta,"finish_reason":"stop"}]}));
+                    if done {
+                        stream.push_str("data: [DONE]\n\n");
+                    }
+                    let (url, worker) = mock(stream, 200);
+                    let request = ModelRequest::new(
+                        "rules".into(),
+                        vec![HistoryEntry::UserMessage("question".into())],
+                        vec![],
+                    );
+                    let result = ProductionModel::new(chat_compatibility_config(custom, url))
+                        .sample(request)
+                        .await;
+                    let (_, wire) = worker.join().unwrap();
+                    assert!(
+                        wire["tools"].is_null()
+                            || wire["tools"].as_array().is_some_and(Vec::is_empty)
+                    );
+                    if with_call {
+                        let error = result.unwrap_err();
+                        assert_eq!(
+                            error.reason(),
+                            Some(crate::ModelErrorReason::ProviderResponseParse)
+                        );
+                        assert_eq!(error.into_parts().2, "unexpected Chat tool call");
+                    } else {
+                        let (reply, state) = result.unwrap().into_assistant_parts();
+                        assert_eq!(reply, ModelResponse::final_text("answer"));
+                        assert_eq!(state.reasoning.is_none(), custom);
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_production_metered_in_stream_rate_limit_retries_in_the_agent() {
+        let first = sse(
+            json!({"choices":[{"index":0,"delta":{"role":"assistant","content":"discarded draft"}}],
+            "usage":{"prompt_tokens":20,"completion_tokens":2}}),
+        ) + &sse(json!({"error":{"code":"rate_limit_exceeded"}}));
+        let second = sse(
+            json!({"choices":[{"index":0,"delta":{"role":"assistant","content":"answer"},"finish_reason":"stop"}],
+            "usage":{"prompt_tokens":20,"completion_tokens":3}}),
+        );
+        let (url, worker) = mock_sse_sequence(vec![first, second]);
+        let mut agent = crate::Agent::new(
+            ProductionModel::new(chat_compatibility_config(true, url)),
+            crate::AgentLimits::new(1, 1024 * 1024).unwrap(),
+            crate::SessionIdentity::new("chat-retry-thread", "chat-retry-session").unwrap(),
+        )
+        .with_model_request_timing(
+            crate::ModelRequestTiming::new(Duration::from_millis(1), Duration::from_secs(5))
+                .unwrap(),
+        )
+        .with_model_retry_policy(crate::ModelRetryPolicy::new(2, Duration::from_millis(1)).unwrap())
+        .unwrap();
+        assert_eq!(
+            agent.run_turn("question").await.unwrap().content(),
+            "answer"
+        );
+        let requests = worker.join().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].1["messages"], requests[1].1["messages"]);
+        let outputs: Vec<_> = agent
+            .trace_records()
+            .iter()
+            .filter_map(|event| match event.event() {
+                crate::TraceEvent::ModelUsageMeasured { output_tokens, .. } => Some(*output_tokens),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(outputs, [2, 3]);
     }
 
     #[test]
@@ -1727,7 +2005,9 @@ impl SdkModel {
                 super::chat_wire::read_scoped_stream(
                     response,
                     &self.config.reasoning,
-                    !request.tools().is_empty(),
+                    body.get("tools")
+                        .and_then(Value::as_array)
+                        .is_some_and(|tools| !tools.is_empty()),
                     super::chat_wire::StreamContract::SdkStrict,
                     Some(self.config.chat_scope(Some(self.provider))),
                     observer,

@@ -168,10 +168,6 @@ async fn glm_minimax_shared_sdk_stream_keeps_full_reasoning_and_complete_tool_ba
             )
             .await;
             worker.join().unwrap();
-            if !terminal {
-                assert!(sample.is_err());
-                continue;
-            }
             let (reply, _) = sample.unwrap().into_parts();
             let (reply, state) = reply.into_assistant_parts();
             let reasoning = state.reasoning.as_ref().unwrap();

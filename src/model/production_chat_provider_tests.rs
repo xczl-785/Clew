@@ -59,7 +59,11 @@ async fn glm_minimax_sdk_wire_and_restored_reasoning_keep_complete_tool_history(
             .sample(ModelRequest::new(
                 "instructions".into(),
                 vec![HistoryEntry::UserMessage("inspect".into())],
-                vec![],
+                vec![crate::ToolSpec::new(
+                    "read_file",
+                    "Read file",
+                    json!({"type":"object"}),
+                )],
             ))
             .await
             .unwrap();

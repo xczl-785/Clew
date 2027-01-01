@@ -3,20 +3,16 @@ use super::{ModelError, TokenUsage, Value, invalid};
 #[derive(Default)]
 struct Count {
     value: Option<u64>,
-    settled: bool,
 }
 
 impl Count {
-    fn observe(&mut self, top: Option<u64>, local: Option<u64>, terminal: bool) {
-        let Some(value) = top.or(local) else { return };
-        self.value = if top.zip(local).is_some_and(|(a, b)| a != b)
-            || self.settled && self.value != Some(value)
-        {
-            None
-        } else {
-            Some(value)
-        };
-        self.settled |= terminal;
+    fn observe(&mut self, top: Option<u64>, local: Option<u64>) {
+        // Each supplied field is a cumulative observation. A later frame
+        // may correct it; absence is not zero. Prefer the top-level field
+        // when this frame reports both locations.
+        if let Some(value) = top.or(local) {
+            self.value = Some(value);
+        }
     }
 }
 
@@ -27,7 +23,6 @@ struct Snapshot {
     cached: Option<u64>,
     written: Option<u64>,
     reported: bool,
-    metered_output: bool,
 }
 
 impl Snapshot {
@@ -56,34 +51,24 @@ impl Snapshot {
         let reported = [input, output, cached, written, raw["total_tokens"].as_u64()]
             .iter()
             .any(Option::is_some);
-        let metered_output = [
-            output,
-            raw["reasoning_tokens"].as_u64(),
-            raw["completion_tokens_details"]["reasoning_tokens"].as_u64(),
-        ]
-        .into_iter()
-        .flatten()
-        .any(|n| n > 0);
         Self {
             input,
             output,
             cached,
             written,
             reported,
-            metered_output,
         }
     }
 }
 
-/// Cumulative counts can arrive in either envelope. A conflicting terminal
-/// receipt invalidates only that field, without erasing evidence of generation.
+/// Cumulative counts can arrive in either envelope and be updated by tails.
+/// Preserve independent fields when later frames omit them.
 #[derive(Default)]
 pub(super) struct ChatUsage {
     input: Count,
     output: Count,
     cached: Count,
     written: Count,
-    pub(super) metered_output: bool,
 }
 
 impl ChatUsage {
@@ -91,7 +76,6 @@ impl ChatUsage {
         &mut self,
         frame: &Value,
         choice: Option<&Value>,
-        terminal: bool,
         prefer_creation: bool,
     ) -> Result<bool, ModelError> {
         if !frame["usage"].is_null() && !frame["usage"].is_object() {
@@ -101,11 +85,10 @@ impl ChatUsage {
         let local = choice
             .map(|c| Snapshot::from_usage(&c["usage"], prefer_creation))
             .unwrap_or_default();
-        self.metered_output |= top.metered_output || local.metered_output;
-        self.input.observe(top.input, local.input, terminal);
-        self.output.observe(top.output, local.output, terminal);
-        self.cached.observe(top.cached, local.cached, terminal);
-        self.written.observe(top.written, local.written, terminal);
+        self.input.observe(top.input, local.input);
+        self.output.observe(top.output, local.output);
+        self.cached.observe(top.cached, local.cached);
+        self.written.observe(top.written, local.written);
         Ok(top.reported || local.reported)
     }
 

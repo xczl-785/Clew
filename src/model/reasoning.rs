@@ -97,7 +97,11 @@ mod tests {
             .sample(ModelRequest::new(
                 "instructions".to_owned(),
                 vec![HistoryEntry::UserMessage("question".to_owned())],
-                Vec::new(),
+                vec![crate::ToolSpec::new(
+                    "echo",
+                    "Echo input",
+                    json!({"type":"object"}),
+                )],
             ))
             .await
             .unwrap();
@@ -241,8 +245,8 @@ impl ReasoningOptions {
     pub fn validate_received(
         &self,
         state: &AssistantState,
-        requested_tools: bool,
-        returned_tools: bool,
+        _requested_tools: bool,
+        _returned_tools: bool,
     ) -> Result<(), ModelError> {
         if state.responses.is_some() {
             return Err(received_error(
@@ -251,15 +255,6 @@ impl ReasoningOptions {
         }
         if state.reasoning.is_some() && self.dialect.is_none() {
             return Err(received_error("received undeclared custom reasoning state"));
-        }
-        if self.policy.may_reason()
-            && ((self.dialect == Some(ReasoningDialect::Deepseek) && requested_tools)
-                || (self.dialect == Some(ReasoningDialect::Mimo) && returned_tools))
-            && state.reasoning.is_none()
-        {
-            return Err(received_error(
-                "reasoning field required for continuation is missing; no assistant/tool batch accepted",
-            ));
         }
         Ok(())
     }

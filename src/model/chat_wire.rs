@@ -272,23 +272,31 @@ pub(super) async fn read_scoped_stream(
         ..StreamTurn::default()
     };
     let mut publisher = super::ContentPublisher::new(observer);
-    while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
-        for data in decoder.push(&chunk)? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| transport_error(error).with_usage(turn.usage.result()))?
+    {
+        let mut events = Vec::new();
+        let decoded = decoder.push_into(&chunk, &mut events);
+        for data in events {
             if data.trim() == "[DONE]" {
                 return turn.finish_with_reasoning(reasoning, requested_tools);
             }
-            turn.push(&data)?;
+            turn.push(&data)
+                .map_err(|error| error.with_usage(turn.usage.result()))?;
             publisher.publish(if turn.calls.is_empty() {
                 super::ModelContentUpdate::Snapshot(turn.text.clone())
             } else {
                 super::ModelContentUpdate::Withdrawn
             });
         }
+        decoded.map_err(|error| error.with_usage(turn.usage.result()))?;
     }
     if !decoder.is_complete() {
-        return Err(invalid("incomplete Chat SSE event"));
+        return Err(invalid("incomplete Chat SSE event").with_usage(turn.usage.result()));
     }
-    turn.finish(reasoning, requested_tools, false)
+    turn.finish(reasoning, requested_tools)
 }
 
 pub(super) fn transport_error(error: impl Into<crate::HttpError>) -> ModelError {
@@ -337,9 +345,8 @@ fn stream_error(error: &Value) -> ModelError {
             ModelErrorReason::ProviderQuotaExhausted,
             "Chat service rejected the request because quota is exhausted",
         ),
-        // Keep Chat's existing stop-on-stream-error behavior. Unlike an
-        // HTTP 429 this may follow already-observed content.
-        Some(ServiceFailure::RateLimited) => invalid_response(
+        Some(ServiceFailure::RateLimited) => ModelError::with_reason(
+            ModelErrorKind::RateLimited,
             ModelErrorReason::ResponsesStreamRateLimit,
             "Chat service rate limited this stream",
         ),
@@ -372,8 +379,14 @@ impl SseDecoder {
     }
 
     pub(super) fn push(&mut self, bytes: &[u8]) -> Result<Vec<String>, ModelError> {
+        let mut events = Vec::new();
+        self.push_into(bytes, &mut events)?;
+        Ok(events)
+    }
+
+    fn push_into(&mut self, bytes: &[u8], events: &mut Vec<String>) -> Result<(), ModelError> {
         if bytes.is_empty() {
-            return Ok(Vec::new());
+            return Ok(());
         }
         let bytes = if std::mem::take(&mut self.after_cr) {
             bytes.strip_prefix(b"\n").unwrap_or(bytes)
@@ -381,7 +394,6 @@ impl SseDecoder {
             bytes
         };
         self.pending.extend_from_slice(bytes);
-        let mut events = Vec::new();
         let mut consumed = 0;
         while let Some(offset) = self.pending[consumed..]
             .iter()
@@ -393,14 +405,26 @@ impl SseDecoder {
                 .map_err(|_| invalid("invalid UTF-8 in SSE event"))?;
             if line.is_empty() {
                 if self.event_name == "error" {
-                    let frame = super::parse_wire_json(&self.data.join("\n"))
-                        .map_err(|_| invalid("malformed named Chat error"))?;
-                    return Err(stream_error(
-                        frame
-                            .get("error")
-                            .filter(|e| !e.is_null())
-                            .unwrap_or(&frame),
-                    ));
+                    // Keep ordered frames before the named error in this
+                    // transport chunk (especially an already-reported usage
+                    // receipt). Even malformed named errors remain failures,
+                    // never an ordinary choice or [DONE].
+                    let frame =
+                        super::parse_wire_json(&self.data.join("\n")).unwrap_or(Value::Null);
+                    let error = frame
+                        .get("error")
+                        .filter(|e| !e.is_null())
+                        .unwrap_or(&frame);
+                    // A named error is not a provider choice, even if it
+                    // carries a field called choices.
+                    events.push(
+                        json!({
+                            "error": if error.is_null() { json!({}) } else { error.clone() },
+                            "usage": frame["usage"]
+                        })
+                        .to_string(),
+                    );
+                    self.data.clear();
                 }
                 self.event_name.clear();
                 self.frame_bytes = 0;
@@ -411,7 +435,7 @@ impl SseDecoder {
                     self.data.clear();
                     if done {
                         self.pending.clear();
-                        return Ok(events);
+                        return Ok(());
                     }
                 }
             } else if let Some(data) = line.strip_prefix("data:") {
@@ -435,7 +459,7 @@ impl SseDecoder {
         if self.chat && self.pending.len() > 4 * 1024 * 1024 {
             return Err(invalid("oversized Chat SSE line"));
         }
-        Ok(events)
+        Ok(())
     }
 }
 
@@ -449,7 +473,6 @@ struct StreamTurn {
     response_id: Option<String>,
     role: Option<String>,
     finish_reason: Option<String>,
-    minimax_receipt: bool,
     text: String,
     reasoning_content: Option<String>,
     calls: Calls,
@@ -469,6 +492,7 @@ const CHOICE_OUTPUT: &[&str] = &[
     "content",
     "refusal",
     "reasoning_content",
+    "reasoning",
     "extra_content",
 ];
 
@@ -477,7 +501,7 @@ fn statistics_only(choice: &Value, terminal: &str, reported: bool) -> bool {
     reported
         && choice["finish_reason"] == terminal
         && (delta.is_null() || delta.is_object())
-        && (delta["role"].is_null() || delta["role"] == "assistant")
+        && (delta["role"].is_null() || delta["role"] == "" || delta["role"] == "assistant")
         && !CHOICE_OUTPUT.iter().any(|key| opaque(&choice[*key]))
         && ![
             "content",
@@ -495,19 +519,6 @@ fn statistics_only(choice: &Value, terminal: &str, reported: bool) -> bool {
 }
 
 impl StreamTurn {
-    fn generated(&self) -> bool {
-        !self.text.is_empty()
-            || self
-                .reasoning_content
-                .as_ref()
-                .is_some_and(|s| !s.is_empty())
-            || self.refused
-            || self.signature.is_some()
-            || self.calls.generated()
-            || self.finish_reason.is_some()
-            || self.usage.metered_output
-    }
-
     fn push(&mut self, data: &str) -> Result<(), ModelError> {
         let frame = super::parse_wire_json(data).map_err(|_| invalid("invalid Chat SSE JSON"))?;
         if !frame["object"].is_null() && frame["object"] != "chat.completion.chunk" {
@@ -522,6 +533,7 @@ impl StreamTurn {
             "finish_reason",
             "refusal",
             "reasoning_content",
+            "reasoning",
             "extra_content",
             "thought_signature",
         ]
@@ -553,6 +565,18 @@ impl StreamTurn {
                         | responses_protocol::ServiceFailure::QuotaExhausted
                 )
             ) {
+                let choice = frame["choices"].as_array().and_then(|choices| {
+                    if let [choice] = choices.as_slice() {
+                        Some(choice)
+                    } else {
+                        None
+                    }
+                });
+                self.usage.observe(
+                    &frame,
+                    choice,
+                    self.contract == StreamContract::SdkStrict || self.dialect.is_some(),
+                )?;
                 return Err(stream_error(error));
             }
             true
@@ -565,20 +589,33 @@ impl StreamTurn {
             None if overflow && frame["choices"].is_null() => None,
             _ => return Err(invalid("expected zero or one Chat response choice")),
         };
-        let terminal =
-            self.finish_reason.is_some() || choice.is_some_and(|c| !c["finish_reason"].is_null());
         let reported = self.usage.observe(
             &frame,
             choice,
-            terminal,
             self.contract == StreamContract::SdkStrict || self.dialect.is_some(),
         )?;
         if let Some(choice) = choice {
             if choice.get("index").is_some_and(|v| v.as_u64() != Some(0)) {
                 return Err(invalid("SSE response choice index must be zero"));
             }
-            if overflow && CHOICE_OUTPUT.iter().any(|key| opaque(&choice[*key])) {
-                return Err(invalid("business output outside response delta"));
+            if overflow {
+                let delta = &choice["delta"];
+                let role = &delta["role"];
+                if CHOICE_OUTPUT.iter().any(|key| opaque(&choice[*key]))
+                    || CHOICE_OUTPUT.iter().any(|key| opaque(&delta[*key]))
+                    || opaque(&delta["thought_signature"])
+                    || opaque(&delta["thought_signatures"])
+                    || (!delta.is_null() && !delta.is_object())
+                    || (!role.is_null() && role != "" && role != "assistant")
+                    || (!choice["finish_reason"].is_null()
+                        && !matches!(
+                            choice["finish_reason"].as_str(),
+                            Some("context_length_exceeded" | "context_window_exceeded")
+                        ))
+                {
+                    return Err(invalid("Chat context error contains conflicting output"));
+                }
+                return Err(ModelError::input_overflow());
             }
             if let Some(reason) = self.finish_reason.as_deref() {
                 if !statistics_only(choice, reason, reported) {
@@ -597,13 +634,8 @@ impl StreamTurn {
             }
         }
         if overflow {
-            return Err(if self.generated() {
-                invalid("Chat context error after generation")
-            } else {
-                ModelError::input_overflow()
-            });
+            return Err(ModelError::input_overflow());
         }
-        self.minimax_receipt |= receipt && self.finish_reason.is_some();
         Ok(())
     }
 
@@ -611,16 +643,13 @@ impl StreamTurn {
         let delta = raw
             .as_object()
             .ok_or_else(|| invalid("SSE choice lacks delta object"))?;
-        // A null role is an absent delta, not a replacement of the observed role.
-        if let Some(role) = delta.get("role").filter(|role| !role.is_null()) {
+        // An omitted, null or empty role does not replace the observed role.
+        if let Some(role) = delta
+            .get("role")
+            .filter(|role| !role.is_null() && *role != "")
+        {
             if role.as_str() != Some("assistant") {
                 return Err(invalid(match (role, self.role.is_some()) {
-                    (Value::String(text), false) if text.is_empty() => {
-                        "sdk_delta_role_empty_before_assistant"
-                    }
-                    (Value::String(text), true) if text.is_empty() => {
-                        "sdk_delta_role_empty_after_assistant"
-                    }
                     (Value::String(_), false) => "sdk_delta_role_unexpected_before_assistant",
                     (Value::String(_), true) => "sdk_delta_role_unexpected_after_assistant",
                     (_, false) => "sdk_delta_role_non_string_before_assistant",
@@ -637,7 +666,7 @@ impl StreamTurn {
             self.refused = true;
         }
         merge_signature(&mut self.signature, &raw["extra_content"], self.google)?;
-        if ["reasoning", "thought_signature", "thought_signatures"]
+        if ["thought_signature", "thought_signatures"]
             .iter()
             .any(|key| opaque(&raw[*key]))
             || !raw["function_call"].is_null()
@@ -651,14 +680,23 @@ impl StreamTurn {
                     .ok_or_else(|| invalid("SSE content is not text"))?,
             );
         }
-        if !raw["reasoning_content"].is_null() {
+        // Both names carry plaintext reasoning. Prefer the explicit
+        // reasoning_content field when aliases are both present in one delta.
+        let primary = raw["reasoning_content"].as_str();
+        let alias = raw["reasoning"].as_str();
+        for field in ["reasoning_content", "reasoning"] {
+            if !raw[field].is_null() && !raw[field].is_string() {
+                return Err(invalid("SSE reasoning is not plaintext"));
+            }
+        }
+        if let Some(content) = primary
+            .filter(|text| !text.is_empty())
+            .or(alias)
+            .or(primary)
+        {
             self.reasoning_content
                 .get_or_insert_with(String::new)
-                .push_str(
-                    raw["reasoning_content"]
-                        .as_str()
-                        .ok_or_else(|| invalid("SSE reasoning_content is not plaintext"))?,
-                );
+                .push_str(content);
         }
         if !raw["tool_calls"].is_null() {
             for call in raw["tool_calls"]
@@ -680,14 +718,23 @@ impl StreamTurn {
         options: &super::ReasoningOptions,
         requested_tools: bool,
     ) -> Result<ModelSample, ModelError> {
-        self.finish(options, requested_tools, true)
+        self.finish(options, requested_tools)
     }
 
     fn finish(
         self,
         options: &super::ReasoningOptions,
         requested_tools: bool,
-        done: bool,
+    ) -> Result<ModelSample, ModelError> {
+        let usage = self.usage.result();
+        self.finish_reply(options, requested_tools)
+            .map_err(|error| error.with_usage(usage))
+    }
+
+    fn finish_reply(
+        self,
+        options: &super::ReasoningOptions,
+        requested_tools: bool,
     ) -> Result<ModelSample, ModelError> {
         let Some(reason) = self.finish_reason.as_deref() else {
             return Err(invalid_response(
@@ -696,16 +743,13 @@ impl StreamTurn {
             ));
         };
         if self.refused || matches!(reason, "content_filter" | "refusal") {
-            return Err(ModelError::new(
-                ModelErrorKind::RequestRejected,
-                "Chat model refused the response",
-            ));
+            return Err(ModelError::refusal());
         }
         match reason {
             "stop" | "tool_calls" => {}
-            "length" => return Err(invalid("Chat output limit reached")),
+            "length" => return Err(ModelError::output_limit()),
             "context_length_exceeded" | "context_window_exceeded" => {
-                return Err(invalid("Chat output exhausted the context window"));
+                return Err(ModelError::input_overflow());
             }
             "network_error" => {
                 return Err(ModelError::new(
@@ -715,43 +759,21 @@ impl StreamTurn {
             }
             _ => return Err(invalid("unsupported Chat terminal reason")),
         }
-        if !done && !self.minimax_receipt {
-            return Err(invalid_response(
-                ModelErrorReason::MissingTerminalEvent,
-                "model stream ended without [DONE]",
-            ));
-        }
         let strict = self.contract == StreamContract::SdkStrict;
-        if strict && self.role.is_none() {
-            return Err(invalid("sdk_complete_role_missing"));
-        }
         let signed = self.calls.signed();
-        let signed_stop = (self.google || !strict && options.dialect.is_none())
-            && requested_tools
-            && signed
-            && done
-            && self.role.is_some()
-            && reason == "stop";
-        if (reason == "tool_calls" || signed_stop) == self.calls.is_empty() {
+        if reason == "tool_calls" && self.calls.is_empty() {
             return Err(invalid("Chat terminal reason disagrees with tool batch"));
         }
-        if (!done || signed) && !self.calls.is_empty() && !requested_tools {
+        let tool_calls = self.calls.finish(strict, signed)?;
+        if !tool_calls.is_empty() && !requested_tools {
             return Err(invalid("unexpected Chat tool call"));
         }
-        let tool_calls = self.calls.finish(
-            strict,
-            (self.google || signed_stop) && signed,
-            !done || signed,
-        )?;
-        let reasoning = match self.reasoning_content {
-            Some(content) => Some(crate::ReasoningState {
-                dialect: options.dialect.ok_or_else(|| {
-                    invalid("custom reasoning_content requires a declared dialect")
-                })?,
-                content,
-            }),
-            None => None,
-        };
+        // Without a declared replay dialect, reasoning is accepted as
+        // auxiliary provider metadata, never relabelled as another dialect.
+        let reasoning = self
+            .reasoning_content
+            .zip(options.dialect)
+            .map(|(content, dialect)| crate::ReasoningState { dialect, content });
         let assistant_state = crate::AssistantState {
             reasoning,
             text: (!tool_calls.is_empty() && !self.text.is_empty()).then(|| self.text.clone()),
@@ -825,12 +847,7 @@ pub(super) fn complete_turn(
             "sdk_complete_role_invalid"
         }));
     }
-    for field in [
-        "reasoning",
-        "refusal",
-        "thought_signature",
-        "thought_signatures",
-    ] {
+    for field in ["refusal", "thought_signature", "thought_signatures"] {
         if message
             .get(field)
             .is_some_and(|value| !value.is_null() && value != "" && value != &json!([]))
@@ -870,15 +887,24 @@ pub(super) fn complete_turn(
                     "SDK tool arguments are not encoded JSON",
                 )
             })?;
+            let arguments = super::parse_wire_json(arguments)
+                .ok()
+                .filter(Value::is_object)
+                .ok_or_else(|| {
+                    invalid_response(
+                        ModelErrorReason::MalformedToolArguments,
+                        "model tool arguments must be a JSON object",
+                    )
+                })?;
             tool_calls.push(ToolCall {
                 call_id: id.to_owned(),
                 fn_name: name.to_owned(),
-                fn_arguments: Value::String(arguments.to_owned()),
+                fn_arguments: arguments,
                 thought_signatures: None,
             });
         }
     }
-    if (choice["finish_reason"] == "tool_calls") == tool_calls.is_empty() {
+    if choice["finish_reason"] == "tool_calls" && tool_calls.is_empty() {
         return Err(invalid("SDK terminal reason disagrees with tool batch"));
     }
     if message
@@ -887,14 +913,23 @@ pub(super) fn complete_turn(
     {
         return Err(invalid("SDK legacy function_call is unsupported"));
     }
-    let reasoning = match message.get("reasoning_content") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(content)) => Some(crate::ReasoningState {
+    for key in ["reasoning_content", "reasoning"] {
+        if message
+            .get(key)
+            .is_some_and(|value| !value.is_null() && !value.is_string())
+        {
+            return Err(invalid("SDK reasoning is not plaintext"));
+        }
+    }
+    let reasoning = message
+        .get("reasoning_content")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .or_else(|| message.get("reasoning").and_then(Value::as_str))
+        .map(|content| crate::ReasoningState {
             dialect,
-            content: content.clone(),
-        }),
-        _ => return Err(invalid("SDK reasoning_content is not plaintext")),
-    };
+            content: content.to_owned(),
+        });
     let assistant_text = (!tool_calls.is_empty() && !text.is_empty()).then(|| text.clone());
     Ok(ProviderTurn {
         text,
@@ -956,7 +991,7 @@ mod tests {
             (
                 json!({"error":{"code":"rate_limit_exceeded","message":SECRET}}),
                 false,
-                Kind::InvalidResponse,
+                Kind::RateLimited,
                 Reason::ResponsesStreamRateLimit,
             ),
             (
@@ -984,7 +1019,7 @@ mod tests {
                 Reason::EmptyResponse,
             ),
             (
-                terminal(json!({"role":"assistant","content":SECRET}), "stop"),
+                json!({"choices":[{"index":0,"delta":{"role":"assistant","content":SECRET},"finish_reason":null}]}),
                 false,
                 Kind::InvalidResponse,
                 Reason::MissingTerminalEvent,
@@ -1051,7 +1086,7 @@ mod tests {
                 )
                 .await
                 .unwrap_err();
-                assert!(!error.is_retryable(), "{frame}");
+                assert_eq!(error.is_retryable(), *kind == Kind::RateLimited, "{frame}");
                 let (actual_kind, actual_reason, diagnostic) = error.into_parts();
                 assert_eq!(
                     (actual_kind, actual_reason),
@@ -1361,7 +1396,6 @@ mod tests {
         use super::{StreamContract, StreamTurn, complete_turn};
         use serde_json::json;
         for (role, shape) in [
-            (json!(""), "empty"),
             (json!(7), "non_string"),
             (json!("private-role"), "unexpected"),
         ] {

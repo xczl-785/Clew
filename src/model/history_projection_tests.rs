@@ -823,7 +823,7 @@ fn responses_off_and_undeclared_chat_preserve_reasoning_as_labeled_assistant_con
 }
 
 #[test]
-fn missing_thought_is_only_an_empty_target_field_and_received_validation_stays_strict() {
+fn missing_thought_is_only_an_empty_target_field_and_does_not_block_receipt() {
     let history = vec![HistoryEntry::AssistantMessage("old answer".to_owned())];
     let req = request(history.clone());
     let chat =
@@ -834,7 +834,7 @@ fn missing_thought_is_only_an_empty_target_field_and_received_validation_stays_s
     assert!(
         thinking()
             .validate_received(&AssistantState::default(), true, false)
-            .is_err()
+            .is_ok()
     );
     thinking().validate_history(&history, true).unwrap();
 }

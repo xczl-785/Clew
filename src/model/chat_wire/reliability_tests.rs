@@ -109,7 +109,10 @@ fn usage_tails_settle_independent_counts_and_never_reopen_the_reply() {
     conflict["usage"]["completion_tokens"] = json!(3);
     let partial = play(&[done.clone(), conflict]).unwrap();
     assert_eq!(partial.context_input(), Some(6));
-    assert_eq!(partial.into_parts().1, None);
+    assert_eq!(
+        partial.into_parts().1,
+        Some(TokenUsage::with_cached_and_write(6, Some(0), Some(1), 3))
+    );
     for bad in [
         json!({"id":"other","choices":[]}),
         json!({"object":"text_completion","choices":[]}),
@@ -122,27 +125,34 @@ fn usage_tails_settle_independent_counts_and_never_reopen_the_reply() {
 }
 
 #[test]
-fn only_unambiguous_unbilled_input_overflow_allows_compaction() {
-    let overflow = json!({"error":{"code":"context_length_exceeded"}});
-    for (delta, allowed) in [
-        (json!({"role":"assistant"}), true),
-        (json!({"tool_calls":[]}), true),
-        (json!({"content":""}), true),
-        (json!({"reasoning_content":""}), true),
-        (json!({"content":"x"}), false),
-        (json!({"reasoning_content":"private"}), false),
-        (json!({"tool_calls":[{"id":"a"}]}), false),
-    ] {
-        assert_eq!(
-            play(&[frame(delta, None), overflow.clone()])
-                .unwrap_err()
-                .can_compact_input(),
-            allowed
-        );
+fn confirmed_context_overflow_keeps_compaction_signal_and_metered_usage() {
+    for code in ["context_length_exceeded", "context_window_exceeded"] {
+        let overflow =
+            json!({"error":{"code":code},"usage":{"prompt_tokens":100,"completion_tokens":5}});
+        for delta in [
+            json!({"role":"assistant"}),
+            json!({"content":"partial"}),
+            json!({"reasoning_content":"private"}),
+            json!({"tool_calls":[{"id":"a"}]}),
+        ] {
+            let mut turn = StreamTurn::default();
+            turn.push(&frame(delta, None).to_string()).unwrap();
+            let error = turn.push(&overflow.to_string()).unwrap_err();
+            assert!(error.can_compact_input());
+            assert_eq!(
+                error.reason(),
+                Some(ModelErrorReason::ContextWindowExceeded)
+            );
+            assert_eq!(turn.usage.result(), Some(TokenUsage::new(100, 5)));
+        }
+        // Error and business content in the same frame remain contradictory.
+        let contradictory =
+            json!({"error":{"code":code},"choices":[{"index":0,"delta":{"content":"wrong"}}]});
+        let error = StreamTurn::default()
+            .push(&contradictory.to_string())
+            .unwrap_err();
+        assert!(!error.can_compact_input());
     }
-    let mut metered = overflow;
-    metered["usage"] = json!({"completion_tokens_details":{"reasoning_tokens":1}});
-    assert!(!play(&[metered]).unwrap_err().can_compact_input());
 }
 
 #[test]
@@ -151,11 +161,11 @@ fn named_error_and_corrupt_bytes_are_not_accepted_as_chat() {
         chat: true,
         ..Default::default()
     };
-    assert!(
-        decoder
-            .push(b"event: error\rdata: {\"choices\":[]}\r\r")
-            .is_err()
-    );
+    let frames = decoder
+        .push(b"event: error\rdata: {\"choices\":[]}\r\r")
+        .unwrap();
+    assert_eq!(frames.len(), 1);
+    assert!(StreamTurn::default().push(&frames[0]).is_err());
     let mut decoder = SseDecoder::default();
     assert!(decoder.push(b"data: \xff\r\r").is_err());
     let mut decoder = SseDecoder::default();
@@ -166,16 +176,32 @@ fn named_error_and_corrupt_bytes_are_not_accepted_as_chat() {
 }
 
 #[test]
-fn clean_eof_requires_minimax_success_and_finished_content() {
+fn chat_decoder_preserves_complete_metered_prefix_before_bad_utf8() {
+    let mut decoder = SseDecoder {
+        chat: true,
+        ..Default::default()
+    };
+    let mut frames = Vec::new();
+    let body = b"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":2}}\n\ndata: \xff\n\n";
+    assert!(decoder.push_into(body, &mut frames).is_err());
+    assert_eq!(frames.len(), 1);
+    let mut turn = StreamTurn::default();
+    turn.push(&frames[0]).unwrap();
+    assert_eq!(turn.usage.result(), Some(TokenUsage::new(9, 2)));
+}
+
+#[test]
+fn clean_eof_requires_only_finished_content_and_retains_explicit_minimax_error() {
     let options = ReasoningOptions {
         dialect: Some(ReasoningDialect::Minimax),
         ..Default::default()
     };
     for (dialect, status, ok) in [
         (options.dialect, Some(0), true),
-        (options.dialect, None, false),
+        (options.dialect, None, true),
         (options.dialect, Some(1), false),
-        (None, Some(0), false),
+        (None, Some(0), true),
+        (None, None, true),
     ] {
         let mut turn = StreamTurn {
             dialect,
@@ -188,11 +214,7 @@ fn clean_eof_requires_minimax_success_and_finished_content() {
         } else {
             Ok(())
         };
-        assert_eq!(
-            res.and_then(|_| turn.finish(&options, false, false))
-                .is_ok(),
-            ok
-        );
+        assert_eq!(res.and_then(|_| turn.finish(&options, false)).is_ok(), ok);
     }
     let refusal = frame(
         json!({"refusal":"no","tool_calls":[{"id":"a","function":{"name":"read","arguments":"{}"}}]}),
@@ -217,7 +239,7 @@ fn signed_parallel_calls_round_trip_only_under_the_original_chat_scope() {
             {"id":"b","function":{"name":"read","arguments":"{}"}}
          ]}),Some("stop")).to_string()).unwrap();
     let (_, saved) = turn
-        .finish(&Default::default(), true, true)
+        .finish(&Default::default(), true)
         .unwrap()
         .into_parts()
         .0

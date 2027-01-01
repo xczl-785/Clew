@@ -90,15 +90,6 @@ impl Calls {
         self.slots.is_empty()
     }
 
-    pub(super) fn generated(&self) -> bool {
-        self.slots.iter().any(|c| {
-            !c.id.is_empty()
-                || !c.name.is_empty()
-                || !c.arguments.is_empty()
-                || c.signature.is_some()
-        })
-    }
-
     pub(super) fn signed(&self) -> bool {
         self.slots.iter().any(|c| c.signature.is_some())
     }
@@ -219,7 +210,6 @@ impl Calls {
         self,
         strict: bool,
         require_initial_signature: bool,
-        require_object: bool,
     ) -> Result<Vec<ToolCall>, ModelError> {
         // Order explicit indexes within the indexed positions. Keep independent
         // ID-only calls at their arrival positions.
@@ -254,20 +244,18 @@ impl Calls {
                         "incomplete Chat tool identity",
                     ));
                 }
-                let arguments = if require_object {
-                    let value = parse_wire_json(&call.arguments).map_err(|_| {
-                        invalid_response(
-                            ModelErrorReason::MalformedToolArguments,
-                            "model returned malformed tool arguments",
-                        )
-                    })?;
-                    if !value.is_object() {
-                        return Err(invalid("invalid tool call"));
-                    }
-                    value
-                } else {
-                    Value::String(call.arguments)
-                };
+                let arguments = parse_wire_json(&call.arguments).map_err(|_| {
+                    invalid_response(
+                        ModelErrorReason::MalformedToolArguments,
+                        "model returned malformed tool arguments",
+                    )
+                })?;
+                if !arguments.is_object() {
+                    return Err(invalid_response(
+                        ModelErrorReason::MalformedToolArguments,
+                        "model tool arguments must be a JSON object",
+                    ));
+                }
                 Ok(ToolCall {
                     call_id: call.id,
                     fn_name: call.name,
