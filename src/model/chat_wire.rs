@@ -384,7 +384,11 @@ impl SseDecoder {
         Ok(events)
     }
 
-    fn push_into(&mut self, bytes: &[u8], events: &mut Vec<String>) -> Result<(), ModelError> {
+    pub(super) fn push_into(
+        &mut self,
+        bytes: &[u8],
+        events: &mut Vec<String>,
+    ) -> Result<(), ModelError> {
         if bytes.is_empty() {
             return Ok(());
         }
