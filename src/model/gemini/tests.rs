@@ -2238,7 +2238,7 @@ async fn malformed_utf8_suffix_preserves_only_framed_usage_and_never_admits_call
 
 #[tokio::test]
 async fn explicit_gemini_input_overflow_compacts_once_and_resumes() {
-    use crate::{Agent, AgentLimits, SessionIdentity};
+    use crate::{Agent, AgentLimits, JsonlThreadStore, RepositoryBinding, SessionIdentity};
     struct Summary(Arc<std::sync::atomic::AtomicUsize>);
     impl crate::compaction::Compactor for Summary {
         async fn compact(
@@ -2275,12 +2275,24 @@ async fn explicit_gemini_input_overflow_compacts_once_and_resumes() {
         .unwrap()
         .with_test_endpoint(endpoint);
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let tmp = tempfile::tempdir().unwrap();
+    let repository = tmp.path().join("repository");
+    std::fs::create_dir(&repository).unwrap();
+    let thread_path = tmp.path().join("thread.jsonl");
+    let store = JsonlThreadStore::create(
+        &thread_path,
+        "fixture",
+        &RepositoryBinding::new(&repository).unwrap(),
+    )
+    .unwrap();
     let mut agent = Agent::new(
         model,
         AgentLimits::new(1, 1024 * 1024).unwrap(),
         SessionIdentity::new("fixture", "overflow").unwrap(),
     )
     .with_auto_compactor(Summary(calls.clone()), 512 * 1024)
+    .unwrap()
+    .with_thread_store(store)
     .unwrap();
     assert_eq!(
         agent.run_turn("previous turn").await.unwrap().content(),
@@ -2294,4 +2306,13 @@ async fn explicit_gemini_input_overflow_compacts_once_and_resumes() {
     let requests = worker.await.unwrap();
     assert_eq!(requests.len(), 3);
     assert!(requests[2].1.to_string().contains("retained prior facts"));
+    drop(agent);
+    let ledger = std::fs::read_to_string(&thread_path).unwrap();
+    assert_eq!(
+        ledger
+            .matches(r#""event":"input_compaction_checkpoint""#)
+            .count(),
+        1
+    );
+    JsonlThreadStore::open(thread_path).unwrap();
 }
