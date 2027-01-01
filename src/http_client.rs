@@ -19,6 +19,7 @@ pub(crate) use network_policy::stdio_system_proxy_env;
 pub enum HttpError {
     Reqwest(Error),
     Proxy(Error),
+    ProxyAuthentication,
     Route(RouteError),
     Redirect,
     Timeout,
@@ -53,9 +54,68 @@ impl HttpError {
         matches!(self, Self::Reqwest(error) | Self::Proxy(error) if error.is_builder())
     }
     pub fn is_proxy(&self) -> bool {
-        matches!(self, Self::Proxy(_) | Self::Route(_))
+        matches!(
+            self,
+            Self::Proxy(_) | Self::ProxyAuthentication | Self::Route(_)
+        )
     }
 }
+impl HttpError {
+    /// Fixed vocabulary only: underlying messages are inspected, never exposed.
+    pub fn classification(&self) -> &'static str {
+        if self.is_timeout() {
+            return "HTTP request timed out";
+        }
+        if matches!(self, Self::ProxyAuthentication) {
+            return "HTTP proxy authentication failed";
+        }
+        if matches!(self, Self::Redirect) {
+            return "HTTP redirect destination or limit rejected";
+        }
+        if let Self::Reqwest(error) | Self::Proxy(error) = self {
+            use std::error::Error as _;
+            let mut cause = error.source();
+            while let Some(error) = cause {
+                if let Some(io) = error.downcast_ref::<std::io::Error>() {
+                    match io.kind() {
+                        std::io::ErrorKind::ConnectionRefused => return "HTTP connection refused",
+                        std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::BrokenPipe => return "HTTP connection reset",
+                        std::io::ErrorKind::TimedOut => return "HTTP request timed out",
+                        _ => {}
+                    }
+                }
+                let message = error.to_string().to_ascii_lowercase();
+                if message.contains("certificate")
+                    || message.contains("tls")
+                    || message.contains("ssl")
+                {
+                    return "HTTP TLS/CA validation or handshake failed";
+                }
+                if message.contains("dns")
+                    || message.contains("name resolution")
+                    || message.contains("lookup address")
+                    || message.contains("no such host")
+                {
+                    return "HTTP DNS resolution failed";
+                }
+                if message.contains("proxy authentication") || message.contains("status code 407") {
+                    return "HTTP proxy authentication failed";
+                }
+                cause = error.source();
+            }
+        }
+        if self.is_proxy() {
+            "HTTP proxy connection failed"
+        } else if self.is_connect() {
+            "HTTP connection failed"
+        } else {
+            "HTTP request failed"
+        }
+    }
+}
+
 impl fmt::Display for HttpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // A provider URL, query, request body or proxy credential must never
@@ -63,17 +123,7 @@ impl fmt::Display for HttpError {
         if let Self::Route(error) = self {
             return write!(f, "{error}");
         }
-        f.write_str(if self.is_timeout() {
-            "HTTP request timed out"
-        } else if self.is_proxy() {
-            "HTTP proxy connection failed"
-        } else if self.is_connect() {
-            "HTTP connection failed"
-        } else if matches!(self, Self::Redirect) {
-            "HTTP redirect destination or limit rejected"
-        } else {
-            "HTTP request failed"
-        })
+        f.write_str(self.classification())
     }
 }
 impl fmt::Debug for HttpError {
@@ -432,6 +482,9 @@ impl HttpClient {
                 .execute(request)
                 .await
                 .map_err(|error| request_error(error, proxied))?;
+            if response.status() == StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+                return Err(HttpError::ProxyAuthentication);
+            }
             if limit == 0 || !is_redirect(response.status()) {
                 return Ok(response);
             }
@@ -477,6 +530,9 @@ impl HttpClient {
                     header::COOKIE,
                     header::HOST,
                     header::HeaderName::from_static("cookie2"),
+                    header::HeaderName::from_static("x-api-key"),
+                    header::HeaderName::from_static("x-goog-api-key"),
+                    header::HeaderName::from_static("api-key"),
                     header::HeaderName::from_static("www-authenticate"),
                 ] {
                     headers.remove(name);
@@ -635,7 +691,10 @@ mod tests {
                 client
                     .get("http://fixture.invalid/first")
                     .bearer_auth("fixture-only")
-                    .header(header::COOKIE, "test=private"),
+                    .header(header::COOKIE, "test=private")
+                    .header("x-api-key", "secret-a")
+                    .header("x-goog-api-key", "secret-b")
+                    .header("api-key", "secret-c"),
             )
             .await
             .unwrap();
@@ -643,7 +702,11 @@ mod tests {
         let first = read_first.await.unwrap().to_lowercase();
         assert!(first.contains("authorization: bearer fixture-only"));
         let second = read_second.await.unwrap().to_lowercase();
-        assert!(!second.contains("authorization:") && !second.contains("cookie:"));
+        assert!(
+            !second.contains("authorization:")
+                && !second.contains("cookie:")
+                && !second.contains("api-key:")
+        );
     }
 
     #[tokio::test]
@@ -686,6 +749,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn proxy_authentication_failure_is_safe_and_specific() {
+        let (endpoint, worker)=proxy("HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+        let client = http_client_builder()
+            .proxy_for_tests(endpoint)
+            .build()
+            .unwrap();
+        let error = client
+            .send(client.get("http://fixture.invalid/private?token=secret"))
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), "HTTP proxy authentication failed");
+        assert!(!format!("{error:?}").contains("secret"));
+        worker.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn chosen_proxy_failure_does_not_fallback_to_direct() {
         let destination = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -703,6 +782,8 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.is_proxy() && error.is_connect());
+        assert_eq!(error.to_string(), "HTTP connection refused");
+        assert!(!format!("{error:?}").contains("127.0.0.1"));
         assert!(
             tokio::time::timeout(Duration::from_millis(40), destination.accept())
                 .await

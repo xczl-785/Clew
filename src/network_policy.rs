@@ -68,7 +68,12 @@ struct Configuration {
 }
 impl Configuration {
     fn read(mut get: impl FnMut(&str) -> Option<String>) -> Result<Self, RouteError> {
-        let direct = match get("CLEW_PROXY_MODE").unwrap_or_default().trim() {
+        let direct = match get("CLEW_PROXY_MODE")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
             "" | "auto" => false,
             "direct" => true,
             _ => return Err(RouteError::InvalidConfiguration),
@@ -91,16 +96,16 @@ impl Configuration {
         let http = if cgi {
             None
         } else {
-            value("HTTP_PROXY").map(|v| proxy_url(&v)).transpose()?
+            value("HTTP_PROXY").and_then(|v| tolerant(proxy_url(&v), "HTTP_PROXY"))
         };
-        let https = value("HTTPS_PROXY").map(|v| proxy_url(&v)).transpose()?;
-        let all = value("ALL_PROXY").map(|v| proxy_url(&v)).transpose()?;
+        let https = value("HTTPS_PROXY").and_then(|v| tolerant(proxy_url(&v), "HTTPS_PROXY"));
+        let all = value("ALL_PROXY").and_then(|v| tolerant(proxy_url(&v), "ALL_PROXY"));
         let bypass = value("NO_PROXY")
             .unwrap_or_default()
             .split(|c: char| c == ',' || c.is_whitespace())
             .filter(|s| !s.is_empty())
-            .map(|s| Rule::parse(s, true))
-            .collect::<Result<Vec<_>, _>>()?;
+            .filter_map(|s| tolerant(Rule::parse(s, true), "NO_PROXY"))
+            .collect();
         let environment = http.is_some() || https.is_some() || all.is_some();
         Ok(Self {
             direct,
@@ -115,8 +120,30 @@ impl Configuration {
         })
     }
 }
+// Warnings identify only the setting, never its credential-bearing value.
+fn tolerant<T>(result: Result<T, RouteError>, setting: &'static str) -> Option<T> {
+    result
+        .map_err(|_| {
+            static WARNED: OnceLock<Mutex<std::collections::HashSet<&'static str>>> =
+                OnceLock::new();
+            if WARNED
+                .get_or_init(Default::default)
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(setting)
+            {
+                tracing::warn!(setting, "Ignoring invalid proxy setting entry");
+            }
+        })
+        .ok()
+}
 fn proxy_url(raw: &str) -> Result<Url, RouteError> {
-    let mut url = Url::parse(raw).map_err(|_| RouteError::InvalidConfiguration)?;
+    let normalized = if raw.contains("://") {
+        raw.to_owned()
+    } else {
+        format!("http://{raw}")
+    };
+    let mut url = Url::parse(&normalized).map_err(|_| RouteError::InvalidConfiguration)?;
     if !matches!(
         url.scheme(),
         "http" | "https" | "socks" | "socks5" | "socks5h"
@@ -387,9 +414,28 @@ async fn discover(config: Configuration) -> Result<Arc<Policy>, RouteError> {
             },
         }));
     }
-    let mut policy = native_workers()
+    let discovered = native_workers()
         .run(Duration::from_secs(15), system_policy)
-        .await?;
+        .await;
+    #[cfg(windows)]
+    let discovered = match discovered {
+        Ok(policy) => Ok(policy),
+        Err(error) => {
+            tracing::warn!(%error, "System automatic proxy unavailable; reading static configuration");
+            native_workers()
+                .run(Duration::from_secs(5), windows::read_stdio)
+                .await
+                .or_else(|_| {
+                    Ok::<_, RouteError>(Policy {
+                        settings: Settings::default(),
+                        environment: false,
+                        automatic: None,
+                        scope: "current-user-lan",
+                    })
+                })
+        }
+    };
+    let mut policy = discovered?;
     policy.settings.bypass.extend(config.settings.bypass);
     Ok(Arc::new(policy))
 }
@@ -436,7 +482,7 @@ struct State {
     routes: HashMap<String, Timed<Option<Url>>>,
 }
 pub struct PolicyOwner {
-    configuration: Result<Configuration, RouteError>,
+    configuration: Option<Result<Configuration, RouteError>>,
     state: Mutex<State>,
     closed: AtomicBool,
     host: Option<tokio::runtime::Handle>,
@@ -445,13 +491,20 @@ pub struct PolicyOwner {
 }
 impl Default for PolicyOwner {
     fn default() -> Self {
-        Self::new(Configuration::read(|key| std::env::var(key).ok()))
+        Self {
+            configuration: None,
+            ..Self::new(Ok(Configuration {
+                direct: true,
+                settings: Settings::default(),
+                environment: false,
+            }))
+        }
     }
 }
 impl PolicyOwner {
     fn new(configuration: Result<Configuration, RouteError>) -> Self {
         Self {
-            configuration,
+            configuration: Some(configuration),
             state: Mutex::new(State::default()),
             closed: AtomicBool::new(false),
             host: None,
@@ -483,14 +536,20 @@ impl PolicyOwner {
                 .policy
                 .as_ref()
                 .and_then(|f| f.peek())
-                .is_some_and(|(at, r)| r.is_err() && at.elapsed() >= Duration::from_secs(5));
+                .is_some_and(|(at, r)| {
+                    at.elapsed() >= Duration::from_secs(if r.is_ok() { 30 } else { 5 })
+                });
             if expired {
-                state.policy = None
+                state.policy = None;
+                state.routes.clear();
             }
             state
                 .policy
                 .get_or_insert_with(|| {
-                    let c = self.configuration.clone();
+                    let c = self
+                        .configuration
+                        .clone()
+                        .unwrap_or_else(|| Configuration::read(|key| std::env::var(key).ok()));
                     driven(&self.host_handle(), async move {
                         let result = match c {
                             Ok(c) => discover(c).await,
@@ -563,7 +622,10 @@ impl PolicyOwner {
         if self.closed.load(Ordering::Acquire) {
             return Err(RouteError::Closed);
         }
-        result
+        result.or_else(|error| {
+            tracing::warn!(%error, "Automatic proxy evaluation unavailable; using static proxy or direct route");
+            Ok(policy.static_route(url))
+        })
     }
     pub async fn close(&self) {
         self.closed.store(true, Ordering::Release);
@@ -589,7 +651,14 @@ async fn automatic_route(pac: String, target: String) -> Result<Option<Url>, Rou
             })
             .await
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let _ = pac;
+        native_workers()
+            .run(Duration::from_secs(12), move || macos::resolve(&target))
+            .await
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (pac, target);
         Err(RouteError::UnsupportedAutomatic)
@@ -622,50 +691,40 @@ pub async fn close() {
 #[cfg(any(windows, test))]
 fn parse_settings(proxy: &str, bypass: &str) -> Result<Settings, RouteError> {
     let mut settings = Settings::default();
-    let endpoint = |s: &str, scheme: &str| {
-        proxy_url(&if s.contains("://") {
-            s.to_owned()
-        } else {
-            format!("{scheme}://{s}")
-        })
-    };
-    if !proxy.trim().is_empty() {
-        if proxy.split(';').any(|p| p.contains('=')) {
-            for part in proxy.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-                let (key, value) = part
-                    .split_once('=')
-                    .ok_or(RouteError::InvalidConfiguration)?;
-                let target = match key.trim().to_ascii_lowercase().as_str() {
-                    "http" => &mut settings.http,
-                    "https" => &mut settings.https,
-                    "socks" => &mut settings.all,
-                    "ftp" => continue,
-                    _ => return Err(RouteError::InvalidConfiguration),
-                };
-                if target.is_some() {
-                    return Err(RouteError::InvalidConfiguration);
-                }
-                *target = Some(endpoint(
-                    value.trim(),
-                    if key.trim().eq_ignore_ascii_case("socks") {
-                        "socks5h"
-                    } else {
-                        "http"
-                    },
-                )?);
+    if proxy.contains('=') {
+        for part in proxy.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+            let Some((key, value)) = part.split_once('=') else {
+                tracing::warn!("Ignoring malformed system proxy entry");
+                continue;
+            };
+            let key = key.trim().to_ascii_lowercase();
+            let target = match key.as_str() {
+                "http" => &mut settings.http,
+                "https" => &mut settings.https,
+                "socks" | "socks5" | "socks5h" => &mut settings.all,
+                _ => continue,
+            };
+            if target.is_some() {
+                continue;
             }
-        } else {
-            let address = endpoint(proxy.trim(), "http")?;
-            settings.http = Some(address.clone());
-            settings.https = Some(address)
+            let value = value.trim();
+            let value = if !value.contains("://") && key.starts_with("socks") {
+                format!("socks5h://{value}")
+            } else {
+                value.to_owned()
+            };
+            *target = tolerant(proxy_url(&value), "system proxy");
         }
+    } else if !proxy.trim().is_empty() {
+        settings.http = tolerant(proxy_url(proxy.trim()), "system proxy");
+        settings.https = settings.http.clone();
     }
     settings.bypass = bypass
         .split(';')
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|s| Rule::parse(s, false))
-        .collect::<Result<_, _>>()?;
+        .filter_map(|s| tolerant(Rule::parse(s, false), "system bypass"))
+        .collect();
     Ok(settings)
 }
 #[cfg(any(windows, test))]
@@ -736,7 +795,7 @@ fn child_proxy_env(settings: Settings, inherited_bypass: Vec<Rule>) -> Vec<(Stri
             }
             // NO_PROXY bare/.domain also bypasses the apex and subdomains. It
             // cannot preserve system exact-host or wildcard-subdomains-only rules.
-            _ => return Vec::new(),
+            _ => tracing::warn!("Skipping system bypass rule not representable in NO_PROXY"),
         }
     }
     let mut result = Vec::new();

@@ -40,7 +40,7 @@ fn read_inner(resolve_automatic: bool) -> Result<Policy, RouteError> {
         let proxy = take(info.lpszProxy);
         let bypass = take(info.lpszProxyBypass);
         let automatic = if !resolve_automatic {
-            if pac.is_some() || info.fAutoDetect != 0 {
+            if pac.is_some() && proxy.is_none() {
                 return Err(RouteError::UnsupportedAutomatic);
             }
             None
@@ -49,11 +49,11 @@ fn read_inner(resolve_automatic: bool) -> Result<Policy, RouteError> {
         } else if info.fAutoDetect != 0 {
             let mut ptr = null_mut();
             if WinHttpDetectAutoProxyConfigUrl(3, &mut ptr) == 0 {
-                if GetLastError() == 12180 {
-                    None
-                } else {
-                    return Err(RouteError::Discovery);
-                }
+                tracing::warn!(
+                    os_error = GetLastError(),
+                    "WPAD discovery unavailable; using static proxy or direct route"
+                );
+                None
             } else {
                 Some(take(ptr).ok_or(RouteError::Discovery)?)
             }

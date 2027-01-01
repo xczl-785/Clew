@@ -40,9 +40,9 @@ fn parse(values: &CFDictionary<CFString, CFType>) -> Result<Policy, RouteError> 
             _ => Err(RouteError::Discovery),
         }
     };
-    if flag("ProxyAutoConfigEnable")? || flag("ProxyAutoDiscoveryEnable")? {
-        return Err(RouteError::UnsupportedAutomatic);
-    }
+    let automatic = (tolerant(flag("ProxyAutoConfigEnable"), "macOS PAC").unwrap_or(false)
+        || tolerant(flag("ProxyAutoDiscoveryEnable"), "macOS WPAD").unwrap_or(false))
+    .then(|| "system".to_owned());
     let endpoint = |prefix: &str, scheme: &str| -> Result<Option<Url>, RouteError> {
         if !flag(&format!("{prefix}Enable"))? {
             return Ok(None);
@@ -63,31 +63,33 @@ fn parse(values: &CFDictionary<CFString, CFType>) -> Result<Policy, RouteError> 
         };
         proxy_url(&format!("{scheme}://{h}:{port}")).map(Some)
     };
-    let bypass = match values.find(CFString::new("ExceptionsList")) {
-        None => Vec::new(),
-        Some(v) => {
-            let array = v.downcast::<CFArray>().ok_or(RouteError::Discovery)?;
+    let bypass = values
+        .find(CFString::new("ExceptionsList"))
+        .and_then(|v| v.downcast::<CFArray>())
+        .map(|array| {
             array
                 .iter()
-                .map(|v| {
-                    unsafe { CFType::wrap_under_get_rule(*v) }
+                .filter_map(|v| {
+                    let parsed = unsafe { CFType::wrap_under_get_rule(*v) }
                         .downcast::<CFString>()
                         .ok_or(RouteError::Discovery)
-                        .and_then(|s| Rule::parse(&s.to_string(), false))
+                        .and_then(|s| Rule::parse(&s.to_string(), false));
+                    tolerant(parsed, "macOS bypass")
                 })
-                .collect::<Result<Vec<_>, _>>()?
-        }
-    };
+                .collect()
+        })
+        .unwrap_or_default();
     Ok(Policy {
         settings: Settings {
-            http: endpoint("HTTP", "http")?,
-            https: endpoint("HTTPS", "http")?,
-            all: endpoint("SOCKS", "socks5h")?,
+            http: tolerant(endpoint("HTTP", "http"), "macOS HTTP proxy").flatten(),
+            https: tolerant(endpoint("HTTPS", "http"), "macOS HTTPS proxy").flatten(),
+            all: tolerant(endpoint("SOCKS", "socks5h"), "macOS SOCKS proxy").flatten(),
             bypass,
-            simple: flag("ExcludeSimpleHostnames")?,
+            simple: tolerant(flag("ExcludeSimpleHostnames"), "macOS simple bypass")
+                .unwrap_or(false),
         },
         environment: false,
-        automatic: None,
+        automatic,
         scope: "current-network",
     })
 }
@@ -134,16 +136,215 @@ mod tests {
         );
     }
     #[test]
-    fn unsupported_automatic_is_distinct_from_no_proxy() {
+    fn automatic_configuration_is_deferred_to_system_resolver() {
         let empty = CFDictionary::<CFString, CFType>::from_CFType_pairs(&[]);
         assert!(parse(&empty).unwrap().settings.all.is_none());
         let automatic = CFDictionary::from_CFType_pairs(&[(
             CFString::new("ProxyAutoConfigEnable"),
             CFNumber::from(1).as_CFType(),
         )]);
-        assert!(matches!(
-            parse(&automatic),
-            Err(RouteError::UnsupportedAutomatic)
-        ));
+        assert!(parse(&automatic).unwrap().automatic.is_some());
+    }
+}
+
+// CFNetwork owns PAC/WPAD discovery and script execution. A private native
+// worker runloop is cancelled on timeout; it never sends the business request.
+pub(super) fn resolve(target: &str) -> Result<Option<Url>, RouteError> {
+    resolve_with_pac(target, None)
+}
+fn resolve_with_pac(target: &str, override_pac: Option<&str>) -> Result<Option<Url>, RouteError> {
+    use std::ffi::c_void;
+    use system_configuration::core_foundation::{
+        array::CFArrayRef,
+        base::{CFRelease, CFTypeRef},
+        dictionary::CFDictionaryRef,
+        error::CFErrorRef,
+        runloop::*,
+        string::CFStringRef,
+        url::{CFURL, CFURLCreateWithString, CFURLRef},
+    };
+    #[repr(C)]
+    struct Context {
+        version: isize,
+        info: *mut c_void,
+        retain: Option<unsafe extern "C" fn(*const c_void) -> *const c_void>,
+        release: Option<unsafe extern "C" fn(*const c_void)>,
+        description: Option<unsafe extern "C" fn(*const c_void) -> CFStringRef>,
+    }
+    #[link(name = "CFNetwork", kind = "framework")]
+    unsafe extern "C" {
+        static kCFProxyTypeKey: CFStringRef;
+        static kCFProxyTypeNone: CFStringRef;
+        static kCFProxyTypeHTTP: CFStringRef;
+        static kCFProxyTypeHTTPS: CFStringRef;
+        static kCFProxyTypeSOCKS: CFStringRef;
+        static kCFProxyHostNameKey: CFStringRef;
+        static kCFProxyPortNumberKey: CFStringRef;
+        static kCFProxyAutoConfigurationURLKey: CFStringRef;
+        fn CFNetworkCopySystemProxySettings() -> CFDictionaryRef;
+        fn CFNetworkCopyProxiesForURL(url: CFURLRef, settings: CFDictionaryRef) -> CFArrayRef;
+        fn CFNetworkExecuteProxyAutoConfigurationURL(
+            pac: CFURLRef,
+            target: CFURLRef,
+            callback: extern "C" fn(*mut c_void, CFArrayRef, CFErrorRef),
+            context: *mut Context,
+        ) -> CFRunLoopSourceRef;
+    }
+    fn parse_proxies(proxies: &CFArray<CFType>) -> Result<Option<Url>, RouteError> {
+        for value in proxies.iter() {
+            let Some(dict) = value.downcast::<CFDictionary<CFString, CFType>>() else {
+                continue;
+            };
+            let key = |raw| unsafe { CFString::wrap_under_get_rule(raw) };
+            let kind = dict
+                .find(key(unsafe { kCFProxyTypeKey }))
+                .and_then(|v| v.downcast::<CFString>());
+            if kind.as_ref() == Some(&key(unsafe { kCFProxyTypeNone })) {
+                return Ok(None);
+            }
+            let scheme = if kind.as_ref() == Some(&key(unsafe { kCFProxyTypeSOCKS })) {
+                "socks5h"
+            } else if kind.as_ref() == Some(&key(unsafe { kCFProxyTypeHTTP }))
+                || kind.as_ref() == Some(&key(unsafe { kCFProxyTypeHTTPS }))
+            {
+                "http"
+            } else {
+                continue;
+            };
+            let h = dict
+                .find(key(unsafe { kCFProxyHostNameKey }))
+                .and_then(|v| v.downcast::<CFString>())
+                .ok_or(RouteError::Discovery)?
+                .to_string();
+            let port = dict
+                .find(key(unsafe { kCFProxyPortNumberKey }))
+                .and_then(|v| v.downcast::<CFNumber>())
+                .and_then(|v| v.to_i32())
+                .ok_or(RouteError::Discovery)?;
+            let host = if h.parse::<std::net::Ipv6Addr>().is_ok() {
+                format!("[{h}]")
+            } else {
+                h
+            };
+            return proxy_url(&format!("{scheme}://{host}:{port}")).map(Some);
+        }
+
+        Err(RouteError::Discovery)
+    }
+    extern "C" fn done(info: *mut c_void, proxies: CFArrayRef, error: CFErrorRef) {
+        let output = unsafe { &mut *(info as *mut Option<Result<Option<Url>, RouteError>>) };
+        *output = Some(if !error.is_null() || proxies.is_null() {
+            Err(RouteError::Discovery)
+        } else {
+            parse_proxies(&unsafe { CFArray::<CFType>::wrap_under_get_rule(proxies) })
+        });
+    }
+    let raw = unsafe {
+        CFURLCreateWithString(
+            std::ptr::null(),
+            CFString::new(target).as_concrete_TypeRef(),
+            std::ptr::null(),
+        )
+    };
+    if raw.is_null() {
+        return Err(RouteError::Discovery);
+    }
+    let target = unsafe { CFURL::wrap_under_create_rule(raw) };
+    unsafe {
+        let proxies = if let Some(pac) = override_pac {
+            let raw = CFURLCreateWithString(
+                std::ptr::null(),
+                CFString::new(pac).as_concrete_TypeRef(),
+                std::ptr::null(),
+            );
+            if raw.is_null() {
+                return Err(RouteError::Discovery);
+            }
+            let pac = CFURL::wrap_under_create_rule(raw);
+            CFArray::from_CFTypes(&[CFDictionary::from_CFType_pairs(&[(
+                CFString::wrap_under_get_rule(kCFProxyAutoConfigurationURLKey),
+                pac.as_CFType(),
+            )])
+            .as_CFType()])
+        } else {
+            let raw = CFNetworkCopySystemProxySettings();
+            if raw.is_null() {
+                return Err(RouteError::Discovery);
+            }
+            let settings = CFDictionary::<CFString, CFType>::wrap_under_create_rule(raw);
+            let raw = CFNetworkCopyProxiesForURL(
+                target.as_concrete_TypeRef(),
+                settings.as_concrete_TypeRef(),
+            );
+            if raw.is_null() {
+                return Err(RouteError::Discovery);
+            }
+            CFArray::<CFType>::wrap_under_create_rule(raw)
+        };
+        for value in proxies.iter() {
+            let Some(dict) = value.downcast::<CFDictionary<CFString, CFType>>() else {
+                continue;
+            };
+            let Some(pac) = dict
+                .find(CFString::wrap_under_get_rule(
+                    kCFProxyAutoConfigurationURLKey,
+                ))
+                .and_then(|v| v.downcast::<CFURL>())
+            else {
+                continue;
+            };
+            let mut result: Option<Result<Option<Url>, RouteError>> = None;
+            let mut context = Context {
+                version: 0,
+                info: (&mut result as *mut Option<Result<Option<Url>, RouteError>>).cast(),
+                retain: None,
+                release: None,
+                description: None,
+            };
+            let source = CFNetworkExecuteProxyAutoConfigurationURL(
+                pac.as_concrete_TypeRef(),
+                target.as_concrete_TypeRef(),
+                done,
+                &mut context,
+            );
+            if source.is_null() {
+                return Err(RouteError::Discovery);
+            }
+            let runloop = CFRunLoopGetCurrent();
+            CFRunLoopAddSource(runloop, source, kCFRunLoopDefaultMode);
+            let until = Instant::now() + Duration::from_secs(5);
+            while result.is_none() && Instant::now() < until {
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, 1);
+            }
+            CFRunLoopSourceInvalidate(source);
+            CFRunLoopRemoveSource(runloop, source, kCFRunLoopDefaultMode);
+            CFRelease(source as CFTypeRef);
+            return result.unwrap_or(Err(RouteError::Timeout));
+        }
+        parse_proxies(&proxies)
+    }
+}
+
+#[cfg(test)]
+mod pac_tests {
+    use super::*;
+    #[test]
+    fn native_cfnetwork_executes_private_pac_without_changing_system_proxy() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("fixture.pac");
+        std::fs::write(&path,"function FindProxyForURL(url, host) { return url.indexOf('/direct') >= 0 ? 'DIRECT' : 'PROXY fixture.invalid:8765'; }").unwrap();
+        let pac = Url::from_file_path(&path).unwrap();
+        assert_eq!(
+            resolve_with_pac("https://example.invalid/proxy", Some(pac.as_str()))
+                .unwrap()
+                .unwrap()
+                .port(),
+            Some(8765)
+        );
+        assert!(
+            resolve_with_pac("https://example.invalid/direct", Some(pac.as_str()))
+                .unwrap()
+                .is_none()
+        );
     }
 }

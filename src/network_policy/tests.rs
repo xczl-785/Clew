@@ -53,7 +53,13 @@ fn blank_uppercase_uses_lowercase_and_invalid_direct_settings_are_ignored() {
         .direct
     );
     assert!(config(&[("CLEW_PROXY_MODE", "secret")]).is_err());
-    assert!(config(&[("HTTP_PROXY", "http://proxy.test/path")]).is_err());
+    assert!(
+        config(&[("HTTP_PROXY", "http://proxy.test/path")])
+            .unwrap()
+            .settings
+            .http
+            .is_none()
+    );
 }
 #[test]
 fn bypass_rules_cover_ports_networks_idn_and_system_exactness() {
@@ -207,8 +213,8 @@ async fn automatic_resolution_is_full_url_shared_and_close_stops_late_routes() {
     assert_eq!(c.unwrap().unwrap().port(), Some(8002));
     assert_eq!(CALLS.load(Ordering::SeqCst), 2);
     let error = Url::parse("https://origin.test/error").unwrap();
-    assert_eq!(owner.route(&error).await, Err(RouteError::Discovery));
-    assert_eq!(owner.route(&error).await, Err(RouteError::Discovery));
+    assert_eq!(owner.route(&error).await, Ok(None));
+    assert_eq!(owner.route(&error).await, Ok(None));
     assert_eq!(CALLS.load(Ordering::SeqCst), 3);
     let late = Url::parse("https://origin.test/late").unwrap();
     let (result, _) = tokio::join!(owner.route(&late), async {
@@ -307,7 +313,7 @@ fn child_environment_does_not_broaden_system_bypass_rules() {
     for rule in ["exact.test", "*.internal", "<local>", "host:443"] {
         let mut fixed = settings();
         fixed.bypass = vec![Rule::parse(rule, false).unwrap()];
-        assert!(child_proxy_env(fixed, vec![]).is_empty(), "{rule}");
+        assert_eq!(child_proxy_env(fixed, vec![]).len(), 1, "{rule}");
     }
     let inherited = vec![Rule::parse("example.test", true).unwrap()];
     assert_eq!(child_proxy_env(settings(), inherited)[1].1, "example.test");
@@ -329,7 +335,8 @@ fn system_single_character_wildcards_preserve_existing_behavior() {
             },
             vec![]
         )
-        .is_empty()
+        .len()
+            == 1
     );
 }
 
@@ -489,4 +496,57 @@ fn short_caller_runtime_drop_cannot_strand_host_route() {
         assert_eq!(owner.route(&late).await, Err(RouteError::Closed));
         assert!(owner.state.lock().unwrap().routes.is_empty());
     });
+}
+
+#[test]
+fn invalid_proxy_and_bypass_entries_do_not_poison_other_settings() {
+    let settings_config = config(&[
+        ("CLEW_PROXY_MODE", "AuTo"),
+        ("HTTP_PROXY", "bad/path"),
+        ("HTTPS_PROXY", "proxy.test:8080"),
+        ("NO_PROXY", "bad@rule,good.test,10/8"),
+    ])
+    .unwrap();
+    assert!(settings_config.settings.http.is_none());
+    assert_eq!(settings_config.settings.https.unwrap().scheme(), "http");
+    assert_eq!(settings_config.settings.bypass.len(), 2);
+    assert!(config(&[("CLEW_PROXY_MODE", "DIRECT")]).unwrap().direct);
+    let settings = parse_settings(
+        "http=proxy.test:80;custom=anything;broken;https=bad/path;socks5h=proxy.test:1080",
+        "bad@rule;*.internal",
+    )
+    .unwrap();
+    assert!(settings.http.is_some());
+    assert!(settings.https.is_none());
+    assert_eq!(settings.all.unwrap().scheme(), "socks5h");
+    assert_eq!(settings.bypass.len(), 1);
+}
+#[tokio::test]
+async fn successful_policy_expires_and_clears_old_automatic_routes() {
+    let owner = PolicyOwner::new(config(&[("HTTP_PROXY", "new.test:8080")]));
+    owner.state.lock().unwrap().policy = Some(
+        futures::future::ready((
+            Instant::now() - Duration::from_secs(31),
+            Ok(Arc::new(Policy {
+                settings: Settings {
+                    http: Some(proxy_url("old.test:80").unwrap()),
+                    ..Settings::default()
+                },
+                environment: true,
+                automatic: None,
+                scope: "old",
+            })),
+        ))
+        .boxed()
+        .shared(),
+    );
+    assert_eq!(
+        owner
+            .route(&Url::parse("http://origin.test/").unwrap())
+            .await
+            .unwrap()
+            .unwrap()
+            .host_str(),
+        Some("new.test")
+    );
 }
