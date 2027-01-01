@@ -249,7 +249,7 @@ export function ServiceDialog({
                 {st("接入名称")}
                 <Input autoComplete="off" maxLength={512} value={name}
                   placeholder={serviceName(service!, snapshot.providers)}
-                  onChange={(e) => setName(e.target.value)} />
+                  onChange={(e) => { changed(); setName(e.target.value); }} />
               </label>
             )}
             {isVertex && !service ? (
