@@ -391,26 +391,30 @@ impl GeminiModel {
             }
             .await;
             if let Err(mut error) = segment {
-                // Retrying a later segment as the original request would regenerate the prefix.
                 if !used.is_empty() || reply.checkpoint.is_some() {
                     error.disable_overflow_recovery();
-                    if error.is_retryable() {
-                        return Err(incomplete("Gemini continuation interrupted"));
-                    }
                 }
-                return Err(error);
+                // No tool batch has been admitted. A later segment's 429/503 is
+                // still a retryable service failure, not a malformed response.
+                return Err(error.with_usage(reply.reported_usage()));
             }
             let Some(token) = reply.next_token.take() else {
                 break;
             };
             if used.len() + 1 >= MAX_SEGMENTS || !used.insert(token.clone()) {
-                return Err(incomplete("Gemini continuation limit or repeated token"));
+                return Err(incomplete("Gemini continuation limit or repeated token")
+                    .with_usage(reply.reported_usage()));
             }
-            reply.advance(self.config.max_output_tokens)?;
+            reply
+                .advance(self.config.max_output_tokens)
+                .map_err(|error| error.with_usage(reply.reported_usage()))?;
             body["continuationToken"] = Value::String(token);
         }
-        if !used.is_empty() && reply.total_output() > u64::from(self.config.max_output_tokens) {
-            return Err(incomplete("Gemini reached its output limit"));
+        if !used.is_empty()
+            && reply.terminal_error.is_none()
+            && reply.total_output() > u64::from(self.config.max_output_tokens)
+        {
+            return Err(ModelError::output_limit().with_usage(reply.reported_usage()));
         }
         reply.finish(&self.config.replay_scope)
     }
@@ -653,8 +657,10 @@ fn push_text(contents: &mut Vec<Value>, role: &str, text: String) {
 struct StreamReply {
     parts: Vec<Value>,
     terminal: bool,
+    terminal_error: Option<ModelError>,
     response_id: Option<String>,
     usage: Option<TokenUsage>,
+    segment_usage: serde_json::Map<String, Value>,
     segment_input: Option<u64>,
     segment_output: Option<u64>,
     billed_output: bool,
@@ -672,18 +678,6 @@ impl StreamReply {
         if !event.is_object() {
             return Err(invalid("Gemini stream event is not an object"));
         }
-        if let Some(reason) = event
-            .pointer("/promptFeedback/blockReason")
-            .and_then(Value::as_str)
-            && reason != "BLOCK_REASON_UNSPECIFIED"
-        {
-            return Err(failure(
-                ModelErrorKind::RequestRejected,
-                None,
-                GeminiFailureReason::Blocked,
-                "Gemini blocked the request",
-            ));
-        }
         if let Some(id) = event.get("responseId") {
             let id = id
                 .as_str()
@@ -695,25 +689,30 @@ impl StreamReply {
             self.response_id = Some(id.to_owned());
         }
         if let Some(usage) = event.get("usageMetadata").filter(|v| !v.is_null()) {
-            let cache_only = usage
+            let fields = usage
                 .as_object()
-                .is_some_and(|obj| obj.keys().all(|key| key == "cachedContentTokenCount"))
-                && event
-                    .pointer("/candidates/0/content/parts")
-                    .and_then(Value::as_array)
-                    .is_none_or(Vec::is_empty);
-            if cache_only && let Some(previous) = self.usage.as_mut() {
-                if previous.cached_input_tokens() != usage["cachedContentTokenCount"].as_u64() {
-                    previous.cached_input_tokens = None;
+                .ok_or_else(|| invalid("invalid Gemini usage metadata"))?;
+            for (key, value) in fields {
+                if value.as_u64().is_some() {
+                    self.segment_usage.insert(key.clone(), value.clone());
                 }
-            } else {
-                self.segment_input = prompt_tokens(usage);
-                self.segment_output = output_tokens(usage);
-                self.usage = parse_usage(usage);
             }
+            let snapshot = Value::Object(self.segment_usage.clone());
+            self.segment_input = prompt_tokens(&snapshot);
+            self.segment_output = output_tokens(&snapshot);
+            self.usage = parse_usage(&snapshot);
             self.billed_output |= ["candidatesTokenCount", "thoughtsTokenCount"]
                 .iter()
                 .any(|k| usage[*k].as_u64().is_some_and(|n| n > 0));
+        }
+        if let Some(reason) = event
+            .pointer("/promptFeedback/blockReason")
+            .and_then(Value::as_str)
+            && reason != "BLOCK_REASON_UNSPECIFIED"
+        {
+            self.terminal = true;
+            self.terminal_error = Some(ModelError::refusal());
+            return Ok(());
         }
         if let Some(error) = event.get("error") {
             if !error.is_object() {
@@ -857,23 +856,21 @@ impl StreamReply {
                     "SAFETY" | "RECITATION" | "BLOCKLIST" | "PROHIBITED_CONTENT" | "SPII"
                     | "IMAGE_SAFETY",
                 ) => {
-                    return Err(failure(
-                        ModelErrorKind::RequestRejected,
-                        None,
-                        GeminiFailureReason::Blocked,
-                        "Gemini blocked the response",
-                    ));
+                    self.terminal = true;
+                    self.terminal_error = Some(ModelError::refusal());
                 }
                 Some("MAX_TOKENS") => {
-                    return Err(failure(
-                        ModelErrorKind::InvalidResponse,
-                        None,
-                        GeminiFailureReason::Incomplete,
-                        "Gemini response is incomplete",
+                    self.terminal = true;
+                    self.terminal_error = Some(ModelError::output_limit());
+                }
+                Some("MALFORMED_FUNCTION_CALL") => {
+                    self.terminal = true;
+                    self.terminal_error = Some(ModelError::with_reason(
+                        ModelErrorKind::RequestRejected,
+                        ModelErrorReason::MalformedFunctionCall,
+                        "Gemini could not produce a valid function call",
                     ));
                 }
-                // A generic malformed-function finish reason does not say
-                // whether the bad field was the function name, ID or arguments.
                 _ => return Err(invalid("Gemini response did not finish successfully")),
             }
         } else if let Some(token) = token
@@ -896,7 +893,7 @@ impl StreamReply {
         crate::history::GeminiReplyState::validate_parts(&self.parts)
             .map_err(|error| invalid(error.diagnostic()))?;
         if self.total_output() >= u64::from(max_output) {
-            return Err(incomplete("Gemini reached its output limit"));
+            return Err(ModelError::output_limit());
         }
         self.validate_segment_calls()?;
         if self.previous.is_empty() {
@@ -908,6 +905,7 @@ impl StreamReply {
         self.response_id = None;
         self.segment_input = None;
         self.segment_output = None;
+        self.segment_usage.clear();
         self.checkpoint = None;
         self.terminal = false;
         Ok(())
@@ -946,33 +944,49 @@ impl StreamReply {
         self.parts.iter().any(|p| p.get("functionCall").is_some())
     }
 
-    fn finish(self, scope: &str) -> Result<ModelSample, ModelError> {
-        if !self.terminal || self.next_token.is_some() {
-            return Err(ModelError::with_reason(
-                ModelErrorKind::InvalidResponse,
-                ModelErrorReason::MissingTerminalEvent,
-                "Gemini stream ended before successful completion",
-            ));
-        }
-        self.validate_segment_calls()?;
-        let context_input = if self.previous.is_empty() {
-            self.segment_input
-        } else {
-            self.first_input
-        };
-        let usage = self.previous.into_iter().chain([self.usage]).try_fold(
-            TokenUsage::with_cached(0, Some(0), 0),
-            |sum, next| {
-                let next = next?;
-                Some(TokenUsage::with_cached(
+    fn reported_usage(&self) -> Option<TokenUsage> {
+        // Sum only reported segment receipts. A missing segment is unknown, not
+        // a reason to erase usage already reported by the service.
+        self.previous
+            .iter()
+            .copied()
+            .chain([self.usage])
+            .flatten()
+            .try_fold(None, |sum: Option<TokenUsage>, next| {
+                let Some(sum) = sum else {
+                    return Some(Some(next));
+                };
+                Some(Some(TokenUsage::with_cached(
                     sum.input_tokens().checked_add(next.input_tokens())?,
                     sum.cached_input_tokens()
                         .zip(next.cached_input_tokens())
                         .and_then(|(a, b)| a.checked_add(b)),
                     sum.output_tokens().checked_add(next.output_tokens())?,
-                ))
-            },
-        );
+                )))
+            })
+            .flatten()
+    }
+
+    fn finish(mut self, scope: &str) -> Result<ModelSample, ModelError> {
+        let usage = self.reported_usage();
+        if !self.terminal || self.next_token.is_some() {
+            return Err(ModelError::with_reason(
+                ModelErrorKind::InvalidResponse,
+                ModelErrorReason::MissingTerminalEvent,
+                "Gemini stream ended before successful completion",
+            )
+            .with_usage(usage));
+        }
+        if let Some(error) = self.terminal_error.take() {
+            return Err(error.with_usage(usage));
+        }
+        self.validate_segment_calls()
+            .map_err(|error| error.with_usage(usage))?;
+        let context_input = if self.previous.is_empty() {
+            self.segment_input
+        } else {
+            self.first_input
+        };
         let saved = GeminiReplyState::from_wire(scope.to_owned(), self.parts).map_err(|error| {
             use crate::history::GeminiReplyStateError::*;
             let reason = match error {
@@ -982,7 +996,7 @@ impl StreamReply {
                 DuplicateToolIdentity => ModelErrorReason::DuplicateToolCallId,
                 Structural(_) => ModelErrorReason::ProviderResponseParse,
             };
-            classified(reason, error.diagnostic())
+            classified(reason, error.diagnostic()).with_usage(usage)
         })?;
         let calls = saved
             .parts()
@@ -1007,9 +1021,12 @@ impl StreamReply {
                 return Err(classified(
                     ModelErrorReason::EmptyResponse,
                     "Gemini returned no visible assistant text or calls",
-                ));
+                )
+                .with_usage(usage));
             }
-            saved.validate_final(&text).map_err(invalid)?;
+            saved
+                .validate_final(&text)
+                .map_err(|error| invalid(error).with_usage(usage))?;
             ModelResponse::FinalText(text)
         } else {
             ModelResponse::tool_calls(calls).map_err(|_| {
@@ -1017,6 +1034,7 @@ impl StreamReply {
                     ModelErrorReason::DuplicateToolCallId,
                     "duplicate Gemini tool call",
                 )
+                .with_usage(usage)
             })?
         };
         Ok(ModelSample::new(
@@ -1037,31 +1055,9 @@ fn generated(part: &Value) -> bool {
         || part.get("thoughtSignature").is_some()
 }
 
-fn normalize_part(mut part: Value) -> Result<Option<Value>, ModelError> {
-    let obj = part
-        .as_object_mut()
-        .ok_or_else(|| invalid("invalid Gemini part"))?;
-    for key in ["metadata", "partMetadata"] {
-        if let Some(meta) = obj.remove(key) {
-            if !meta.is_object() {
-                return Err(invalid("invalid Gemini part metadata"));
-            }
-            if obj.is_empty() {
-                return Ok(None);
-            }
-        }
-    }
-    for key in ["thought", "thoughtSignature"] {
-        if obj.get(key).is_some_and(Value::is_null) {
-            obj.remove(key);
-        }
-    }
-    if let Some(call) = obj.get_mut("functionCall").and_then(Value::as_object_mut)
-        && call.get("id").is_some_and(Value::is_null)
-    {
-        call.remove("id");
-    }
-    Ok(Some(part))
+fn normalize_part(part: Value) -> Result<Option<Value>, ModelError> {
+    crate::history::GeminiReplyState::normalize_part(part)
+        .map_err(|error| invalid(error.diagnostic()))
 }
 
 fn incomplete(message: &'static str) -> ModelError {

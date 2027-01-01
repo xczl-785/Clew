@@ -67,8 +67,61 @@ impl GeminiReplyState {
         if scope.len() != 64 || !scope.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(Structural("invalid Gemini replay scope"));
         }
+        let parts = parts
+            .into_iter()
+            .map(Self::normalize_part)
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
         Self::validate_parts(&parts)?;
         Ok(Self { scope, parts })
+    }
+
+    pub(crate) fn normalize_part(mut part: Value) -> Result<Option<Value>, GeminiReplyStateError> {
+        let object = part
+            .as_object_mut()
+            .ok_or(GeminiReplyStateError::Structural(
+                "Gemini Part must be an object",
+            ))?;
+        if object.contains_key("functionCall")
+            && [
+                "functionResponse",
+                "executableCode",
+                "codeExecutionResult",
+                "inlineData",
+                "fileData",
+            ]
+            .iter()
+            .any(|key| object.get(*key).is_some_and(|value| !value.is_null()))
+        {
+            return Err(GeminiReplyStateError::Structural(
+                "conflicting Gemini Part content",
+            ));
+        }
+        let before = object.len();
+        object.retain(|key, _| {
+            matches!(
+                key.as_str(),
+                "text" | "thought" | "thoughtSignature" | "functionCall"
+            )
+        });
+        if object.len() != before {
+            tracing::debug!("Ignoring unsupported Gemini non-tool Part extensions");
+        }
+        for key in ["thought", "thoughtSignature"] {
+            if object.get(key).is_some_and(Value::is_null) {
+                object.remove(key);
+            }
+        }
+        if let Some(call) = object
+            .get_mut("functionCall")
+            .and_then(Value::as_object_mut)
+            && call.get("id").is_some_and(Value::is_null)
+        {
+            call.remove("id");
+        }
+        Ok((object.contains_key("text") || object.contains_key("functionCall")).then_some(part))
     }
 
     pub(crate) fn validate_parts(parts: &[Value]) -> Result<(), GeminiReplyStateError> {
@@ -78,17 +131,8 @@ impl GeminiReplyState {
         }
         let mut provider_ids = HashSet::new();
         for part in parts {
-            let object = part
-                .as_object()
+            part.as_object()
                 .ok_or(Structural("Gemini Part must be an object"))?;
-            if object.keys().any(|key| {
-                !matches!(
-                    key.as_str(),
-                    "text" | "thought" | "thoughtSignature" | "functionCall"
-                )
-            }) {
-                return Err(Structural("unsupported Gemini Part field"));
-            }
             if part.get("thought").is_some_and(|value| !value.is_boolean())
                 || part
                     .get("thoughtSignature")

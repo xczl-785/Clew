@@ -1262,7 +1262,7 @@ async fn replay_distinguishes_empty_incomplete_tool_failures_and_stream_limits()
                 json!([{"unexpected":"PRIVATE_FIXTURE_DATA"}]),
                 Some("STOP"),
             )],
-            ProviderResponseParse,
+            EmptyResponse,
         ),
         (
             vec![error(429, "RATE_LIMIT_EXCEEDED")],
@@ -1465,7 +1465,7 @@ async fn explicit_continuation_uses_original_request_and_counts_each_segment_onc
 }
 
 #[tokio::test]
-async fn only_stop_admits_continued_calls_and_never_restarts_the_request() {
+async fn continued_calls_require_stop_and_service_errors_keep_classification() {
     let call = json!({"functionCall":{"id":"c1","name":"write","args":{"key":"ZZZ"}}});
     for (status, tail) in [
         (200, continued(json!([{"text":"bad"}]), "t")),
@@ -1498,10 +1498,12 @@ async fn only_stop_admits_continued_calls_and_never_restarts_the_request() {
             .unwrap()
             .with_test_endpoint(endpoint);
         let error = model.sample(request()).await.unwrap_err();
-        assert!(
-            !error.is_retryable() && !error.can_compact_input(),
+        assert_eq!(
+            error.is_retryable(),
+            matches!(status, 429 | 503),
             "{error:?}"
         );
+        assert!(!error.can_compact_input(), "{error:?}");
         assert_eq!(worker.await.unwrap().len(), 2);
     }
 }
@@ -1533,7 +1535,7 @@ async fn checkpoint_only_waits_for_stop_and_statistics_trailer_preserves_usage()
             reply.into_assistant_parts().0,
             ModelResponse::final_text("abc")
         );
-        assert_eq!(usage, Some(TokenUsage::new(9, 4)));
+        assert_eq!(usage, Some(TokenUsage::with_cached(9, Some(2), 4)));
         assert_eq!(worker.await.unwrap().len(), 1);
     }
     for frames in [
@@ -1546,11 +1548,17 @@ async fn checkpoint_only_waits_for_stop_and_statistics_trailer_preserves_usage()
         ],
         vec![json!({"responseId":"first"}), json!({"responseId":"other"})],
     ] {
+        let expects_retry = frames
+            .iter()
+            .any(|frame| frame.pointer("/error/code") == Some(&json!(503)));
         let (endpoint, worker) = fixture(vec![(200, String::new(), sse(frames))]).await;
         let mut model = GeminiModel::developer(config(), "fake")
             .unwrap()
             .with_test_endpoint(endpoint);
-        assert!(!model.sample(request()).await.unwrap_err().is_retryable());
+        assert_eq!(
+            model.sample(request()).await.unwrap_err().is_retryable(),
+            expects_retry
+        );
         assert_eq!(worker.await.unwrap().len(), 1);
     }
 }
@@ -1925,4 +1933,258 @@ fn project_memory_is_user_context_and_not_system_instruction() {
         .find(|m| m.to_string().contains("BOUND_MEMORY_SENTINEL"))
         .unwrap();
     assert_eq!(message["role"], "user");
+}
+
+#[tokio::test]
+async fn terminal_classification_keeps_trailer_usage_and_discards_unfinished_calls() {
+    for (finish, reason) in [
+        ("MAX_TOKENS", ModelErrorReason::OutputLimitReached),
+        (
+            "MALFORMED_FUNCTION_CALL",
+            ModelErrorReason::MalformedFunctionCall,
+        ),
+        ("SAFETY", ModelErrorReason::ModelRefusal),
+    ] {
+        let (endpoint, worker) = fixture(vec![(200, String::new(), sse(vec![
+            event(json!([{"text":"partial"},{"functionCall":{"name":"write","args":"unfinished"}}]), Some(finish)),
+            json!({"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":7,"thoughtsTokenCount":2}}),
+        ]))]).await;
+        let mut model = GeminiModel::developer(config(), "fake")
+            .unwrap()
+            .with_test_endpoint(endpoint);
+        let error = model.sample_with_usage(request()).await.unwrap_err();
+        assert_eq!(error.reason(), Some(reason));
+        assert_eq!(error.usage(), Some(&TokenUsage::new(12, 9)));
+        assert_eq!(
+            error.can_compact_input(),
+            finish == "CONTEXT_WINDOW_EXCEEDED"
+        );
+        assert!(!error.is_retryable());
+        assert!(
+            error.facts().is_none(),
+            "generic provider facts must not mask the terminal reason"
+        );
+        assert_eq!(worker.await.unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn part_extensions_are_ignored_without_creating_tools_or_weakening_known_fields() {
+    let parts = json!([
+        {"inlineData":{"mimeType":"unknown","data":"ignored"},"thoughtSignature":"opaque"},
+        {"text":"ok","newAnnotation":[1],"metadata":"future"},
+        {"functionCall":{"id":"one","name":"write","args":{"x":1}},"newDecoration":true},
+        {"unknownServerTool":{"name":"write","args":{}}}
+    ]);
+    let saved = GeminiReplyState::new("a".repeat(64), parts.as_array().unwrap().clone()).unwrap();
+    assert_eq!(
+        saved.parts(),
+        &[
+            json!({"text":"ok"}),
+            json!({"functionCall":{"id":"one","name":"write","args":{"x":1}}}),
+        ]
+    );
+    assert!(!serde_json::to_string(&saved).unwrap().contains("ignored"));
+    for bad in [
+        json!([{"functionCall":{"name":"write","args":[]},"newDecoration":true}]),
+        json!([{"functionCall":{"name":"","args":{}}}]),
+        json!([{"functionCall":{"name":"write"},"functionResponse":{"name":"write","response":{}}}]),
+        json!([{"functionCall":{"name":"write"},"executableCode":{"language":"PYTHON","code":"print(1)"}}]),
+        json!([{"functionCall":{"id":"one","name":"write"}},{"functionCall":{"id":"one","name":"write"}}]),
+    ] {
+        assert!(GeminiReplyState::new("a".repeat(64), bad.as_array().unwrap().clone()).is_err());
+    }
+    let mut reply = StreamReply::default();
+    reply.push(event(parts, Some("STOP"))).unwrap();
+    let ModelResponse::ToolCalls(calls) = reply
+        .finish(&"a".repeat(64))
+        .unwrap()
+        .into_parts()
+        .0
+        .into_assistant_parts()
+        .0
+    else {
+        panic!("expected complete known call")
+    };
+    assert_eq!(calls.intents().len(), 1);
+}
+
+#[tokio::test]
+async fn missing_segment_usage_preserves_reported_subtotal_without_imputing_usage() {
+    for reported in [vec![true, false], vec![false, true], vec![false, false]] {
+        let mut first = continued(json!([{"text":"a"}]), "next");
+        let mut last = event(json!([{"text":"b"}]), Some("STOP"));
+        for (frame, present) in [(&mut first, reported[0]), (&mut last, reported[1])] {
+            if present {
+                frame["usageMetadata"] = json!({"promptTokenCount":11,"candidatesTokenCount":3});
+            }
+        }
+        let (endpoint, worker) = fixture(vec![
+            (200, String::new(), sse(vec![first])),
+            (200, String::new(), sse(vec![last])),
+        ])
+        .await;
+        let mut model = GeminiModel::developer(config(), "fake")
+            .unwrap()
+            .with_test_endpoint(endpoint);
+        let sample = model.sample_with_usage(request()).await.unwrap();
+        assert_eq!(
+            sample.usage(),
+            reported
+                .iter()
+                .any(|v| *v)
+                .then_some(&TokenUsage::new(11, 3))
+        );
+        assert_eq!(worker.await.unwrap().len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn continuation_service_errors_preserve_reported_usage_and_retry_kind() {
+    for status in [429, 503] {
+        let mut first = continued(
+            json!([{"functionCall":{"id":"one","name":"write","args":{}}}]),
+            "next",
+        );
+        first["usageMetadata"] = json!({"promptTokenCount":11,"candidatesTokenCount":3});
+        let (endpoint, worker) = fixture(vec![
+            (200, String::new(), sse(vec![first])),
+            (
+                status,
+                String::new(),
+                json!({"error":{"code":status}}).to_string(),
+            ),
+        ])
+        .await;
+        let mut model = GeminiModel::developer(config(), "fake")
+            .unwrap()
+            .with_test_endpoint(endpoint);
+        let error = model.sample_with_usage(request()).await.unwrap_err();
+        assert!(error.is_retryable());
+        assert_eq!(
+            error.kind(),
+            if status == 429 {
+                ModelErrorKind::RateLimited
+            } else {
+                ModelErrorKind::Unavailable
+            }
+        );
+        assert_eq!(error.usage(), Some(&TokenUsage::new(11, 3)));
+        assert_eq!(worker.await.unwrap().len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn output_limit_is_metered_without_tools_or_poisoning_the_next_turn() {
+    use crate::{
+        Agent, AgentLimits, JsonlThreadStore, RepositoryBinding, SessionIdentity, ToolExecutor,
+        ToolJob, ToolSpec, TurnError,
+    };
+    struct NoDispatch;
+    impl ToolExecutor for NoDispatch {
+        fn specifications(&self) -> Vec<ToolSpec> {
+            vec![ToolSpec::new(
+                "write",
+                "must not run",
+                json!({"type":"object"}),
+            )]
+        }
+        fn prepare(&mut self, _: &str, _: &str) -> ToolJob {
+            panic!("truncated batch must not dispatch")
+        }
+    }
+    let (endpoint, worker) = fixture(vec![
+        (
+            200,
+            String::new(),
+            sse(vec![
+                event(
+                    json!([
+                        {"text":"partial"},
+                        {"functionCall":{"id":"complete","name":"write","args":{}}},
+                        {"functionCall":{"id":"unfinished","name":"write","args":"{"}}
+                    ]),
+                    Some("MAX_TOKENS"),
+                ),
+                json!({"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":9}}),
+            ]),
+        ),
+        (
+            200,
+            String::new(),
+            sse(vec![event(
+                json!([{"text":"next turn works"}]),
+                Some("STOP"),
+            )]),
+        ),
+    ])
+    .await;
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("history.jsonl");
+    let store = JsonlThreadStore::create(
+        &path,
+        "fixture",
+        &RepositoryBinding::new(tmp.path()).unwrap(),
+    )
+    .unwrap();
+    let model = GeminiModel::developer(config(), "fake")
+        .unwrap()
+        .with_test_endpoint(endpoint);
+    let mut agent = Agent::with_tool_executor(
+        model,
+        NoDispatch,
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        SessionIdentity::new("fixture", "terminals").unwrap(),
+    )
+    .with_thread_store(store)
+    .unwrap();
+    assert!(matches!(
+        agent.run_turn("write").await,
+        Err(TurnError::Model {
+            reason: Some(ModelErrorReason::OutputLimitReached),
+            ..
+        })
+    ));
+    assert_eq!(
+        agent.run_turn("continue").await.unwrap().content(),
+        "next turn works"
+    );
+    drop(agent);
+    let rows = std::fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .collect::<Vec<_>>();
+    assert!(!rows.iter().any(|r| r["event"] == "function_call_batch"));
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r["event"] == "model_usage_recorded")
+            .count(),
+        1
+    );
+    let store = JsonlThreadStore::open(&path).unwrap();
+    assert_eq!(store.usage_snapshot().output_tokens, 9);
+    let captures = worker.await.unwrap();
+    assert_eq!(captures.len(), 2);
+    let followup = captures[1].1.to_string();
+    assert!(!followup.contains("unfinished") && !followup.contains("functionCall"));
+}
+
+#[test]
+fn partial_or_invalid_usage_trailers_do_not_erase_reported_counts() {
+    let mut reply = StreamReply::default();
+    reply
+        .push(event(json!([{"text":"ok"}]), Some("STOP")))
+        .unwrap();
+    for fields in [
+        json!({"promptTokenCount":9,"candidatesTokenCount":4,"cachedContentTokenCount":2}),
+        json!({"promptTokenCount":null,"candidatesTokenCount":"unknown","cachedContentTokenCount":-1}),
+        json!({"thoughtsTokenCount":3}),
+    ] {
+        reply.push(json!({"usageMetadata":fields})).unwrap();
+    }
+    assert_eq!(
+        reply.finish(&"a".repeat(64)).unwrap().usage(),
+        Some(&TokenUsage::with_cached(9, Some(2), 7))
+    );
 }
