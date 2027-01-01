@@ -412,14 +412,16 @@ mod tests {
         document["models"]["profiles"]["strata"]["model"] = json!("new-model");
         document["models"]["profiles"]["strata"]["protocol"] = json!("responses");
         std::fs::write(&path, document.to_string()).unwrap();
-        let invalid = vec![clew::HistoryEntry::FunctionCallBatch(
-            clew::FunctionCallBatch::new(vec![clew::FunctionCall::new(
-                clew::CallId::new(1),
-                clew::ProviderCallId::new("unclosed"),
-                "read_file",
-                "{}",
-            )]),
-        )];
+        let invalid = vec![clew::HistoryEntry::AssistantMessageWithState {
+            content: "fixture".into(),
+            state: serde_json::from_value(json!({
+                "chat": {
+                    "scope": {"connection":"fixture", "endpoint":"http://localhost/v1", "model":"fixture"},
+                    "message": null,
+                    "calls": [["orphan-call", null]]
+                }
+            })).unwrap(),
+        }];
         assert!(
             source
                 .prepare_validated(&settings, &keys, &invalid)

@@ -4093,7 +4093,7 @@ impl TuiState {
         match observation {
             RunObservation::SessionNotice { message } => {
                 self.conversation
-                    .push_product(MessagePresentation::LocalNotice, message.into());
+                    .push_product(MessagePresentation::LocalNotice, message);
             }
             RunObservation::HookNotice { notice } => {
                 let text: Text = format!("Hook {}: {}", notice.event, notice.message).into();
