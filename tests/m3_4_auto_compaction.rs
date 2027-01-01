@@ -168,6 +168,138 @@ async fn responses_output_limit_compaction_records_receipt_without_checkpoint() 
     assert_eq!(cold.restored_history().entries(), history.entries());
 }
 
+#[tokio::test]
+async fn real_wire_context_limit_recovers_once_without_admitting_partial_output() {
+    use clew::{
+        AnthropicModelConfig, ConfiguredModelConfig, ModelAuth, ModelProtocol, ProductionModel,
+        ProductionModelConfig,
+    };
+    use serde_json::{Value, json};
+
+    for protocol in ["chat", "responses", "anthropic"] {
+        let n = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&n);
+        let peer = http::Server::listen(move |request| {
+            let step = seen.fetch_add(1, Ordering::SeqCst);
+            let text = match step {
+                0 => "historic context ".repeat(400),
+                1 => "discarded intermediate generation".to_owned(),
+                2 => "recovered answer".to_owned(),
+                _ => panic!("unexpected repeated model request"),
+            };
+            let events: Vec<Value> = match protocol {
+                "chat" => {
+                    assert!(request.path.ends_with("/chat/completions"));
+                    let reason = if step == 1 { "context_length_exceeded" } else { "stop" };
+                    vec![json!({"choices":[{"index":0,"delta":{"role":"assistant","content":text},"finish_reason":reason}],
+                        "usage":{"prompt_tokens":42,"completion_tokens":24}})]
+                }
+                "responses" => {
+                    assert!(request.path.ends_with("/responses"));
+                    if step == 1 {
+                        // The service explicitly refused the input before output.
+                        vec![json!({"type":"error","code":"context_length_exceeded"})]
+                    } else {
+                        vec![json!({"type":"response.completed","response":{"id":"fixture-response","status":"completed",
+                            "output":[{"type":"message","id":"fixture-message","role":"assistant","content":[{"type":"output_text","text":text}]}],
+                            "usage":{"input_tokens":42,"output_tokens":24}}})]
+                    }
+                }
+                "anthropic" => {
+                    assert!(request.path.ends_with("/messages"));
+                    let reason = if step == 1 { "model_context_window_exceeded" } else { "end_turn" };
+                    vec![
+                        json!({"type":"message_start","message":{"id":"fixture-message","type":"message","role":"assistant","content":[],
+                            "stop_reason":null,"usage":{"input_tokens":42,"output_tokens":0}}}),
+                        json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":text}}),
+                        json!({"type":"content_block_stop","index":0}),
+                        json!({"type":"message_delta","delta":{"stop_reason":reason},"usage":{"output_tokens":24}}),
+                        json!({"type":"message_stop"}),
+                    ]
+                }
+                _ => unreachable!(),
+            };
+            http::Reply::sse(events.iter().map(|event| format!("data: {event}\n\n")).collect())
+        })
+        .await;
+        let config = if protocol == "anthropic" {
+            ProductionModelConfig::Anthropic(
+                AnthropicModelConfig::custom(
+                    "fixture-model".into(),
+                    ModelAuth::None,
+                    1024,
+                    Duration::from_secs(2),
+                    Duration::from_secs(3),
+                    &peer.url("/v1"),
+                )
+                .unwrap(),
+            )
+        } else {
+            let protocol = if protocol == "chat" {
+                ModelProtocol::ChatCompletions
+            } else {
+                ModelProtocol::Responses
+            };
+            ProductionModelConfig::Custom(
+                ConfiguredModelConfig::new(
+                    "fixture-model",
+                    peer.url("/v1"),
+                    ModelAuth::None,
+                    Duration::from_secs(2),
+                    Duration::from_secs(3),
+                    1024,
+                    json!({}),
+                )
+                .unwrap()
+                .with_protocol(protocol),
+            )
+        };
+        let case = TemporaryCase::new(protocol);
+        let mut agent = Agent::with_tool_executor(
+            ProductionModel::new(config),
+            ScriptedTool::respond_with(ToolResult::success("must not execute")),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            identity("wire-overflow"),
+        )
+        .with_auto_compactor(
+            ModelCompactor::new(ScriptedModel::respond_with("compact history")),
+            900_000,
+        )
+        .unwrap()
+        .with_thread_store(create_thread(&case))
+        .unwrap();
+        agent.run_turn("seed history").await.unwrap();
+        let result = agent.run_turn("recover context").await.unwrap();
+        assert_eq!(result.content(), "recovered answer", "{protocol}");
+        let (_, tools, history, compactor) = agent.into_components();
+        assert!(tools.received_invocations().is_empty(), "{protocol}");
+        assert_eq!(
+            compactor.into_model().received_requests().len(),
+            1,
+            "{protocol}"
+        );
+        assert_eq!(peer.requests().len(), 3, "{protocol}");
+        let log = fs::read_to_string(case.thread_log()).unwrap();
+        assert!(
+            !log.contains("discarded intermediate generation"),
+            "{protocol}"
+        );
+        assert_eq!(
+            log.matches(r#""event":"input_compaction_checkpoint""#)
+                .count(),
+            1,
+            "{protocol}"
+        );
+        assert_eq!(
+            log.matches(r#""event":"model_usage_recorded""#).count(),
+            if protocol == "responses" { 2 } else { 3 },
+            "{protocol}"
+        );
+        let restored = JsonlThreadStore::open(case.thread_log()).unwrap();
+        assert_eq!(restored.restored_history().entries(), history.entries());
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn invalid_compaction_candidates_are_not_retried() {
     for response in [
