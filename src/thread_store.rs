@@ -1878,6 +1878,26 @@ mod task_kind_tests {
     }
 
     #[test]
+    fn malformed_historical_task_kind_is_skipped_without_reclassifying_as_regular() {
+        let header = serde_json::json!({"schema_version":1,"sequence":1,"thread_id":"thread","event":"thread_created","repository_root":"/test"});
+        let invalid = serde_json::json!({"schema_version":1,"sequence":2,"thread_id":"thread","event":"turn_started","task_kind":"future","session_id":"s","turn_id":1});
+        let next = serde_json::json!({"schema_version":1,"sequence":3,"thread_id":"thread","event":"turn_started","task_kind":"compact","session_id":"s","turn_id":2});
+        let parsed = record::parse_reader(std::io::Cursor::new(format!(
+            "{header}\n{invalid}\n{next}\n"
+        )))
+        .unwrap();
+        assert_eq!(parsed.records.len(), 2);
+        assert!(matches!(
+            parsed.records[1].event,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Compact,
+                ..
+            }
+        ));
+        assert!(!parsed.warnings.is_empty());
+    }
+
+    #[test]
     fn compact_classification_survives_terminal_and_interruption_projection() {
         for terminal in [
             serde_json::json!({"event": "turn_completed"}),

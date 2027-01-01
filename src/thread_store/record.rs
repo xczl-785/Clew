@@ -346,6 +346,9 @@ pub(super) fn parse_reader(
         }
         let record: ThreadRecord = match serde_json::from_slice(bytes) {
             Ok(record) => record,
+            // The first non-empty record establishes the ownership boundary.
+            // Unlike a damaged body line, a malformed header cannot be skipped.
+            Err(_) if result.records.is_empty() => return Err(ThreadStoreError::InvalidRecord),
             Err(_) => {
                 tracing::warn!(
                     event = "thread_record_skipped",
@@ -358,10 +361,22 @@ pub(super) fn parse_reader(
                 continue;
             }
         };
-        if let Some(first) = result.records.first()
-            && record.thread_id != first.thread_id
-        {
-            return Err(ThreadStoreError::ThreadMismatch);
+        if let Some(first) = result.records.first() {
+            if record.thread_id != first.thread_id {
+                return Err(ThreadStoreError::ThreadMismatch);
+            }
+            // These two known schemas describe different root/child ownership.
+            // A newer extension is compatible, but contradictory known ownership is not.
+            if matches!(
+                first.schema_version,
+                THREAD_SCHEMA_VERSION | SUBAGENT_SCHEMA_VERSION
+            ) && matches!(
+                record.schema_version,
+                THREAD_SCHEMA_VERSION | SUBAGENT_SCHEMA_VERSION
+            ) && first.schema_version != record.schema_version
+            {
+                return Err(ThreadStoreError::InvalidRecord);
+            }
         }
         if record.sequence <= previous {
             tracing::warn!(
