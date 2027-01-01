@@ -20,6 +20,12 @@
 
 本轮验证为隔离数据、合成模型、本机真实文件/Git/子进程与生产 Agent 循环定向回归，不代表真实供应商、Windows 原生锁占用/OneDrive/软链权限、可见 Desktop/TUI 或 LC 体验验收；不替换日常安装，不自动发版。具体合同见上述能力入口及[持久化契约](contracts/PERSISTENCE_CONTRACT.md)。
 
+## 工具、补丁与审批执行
+
+日常命令默认120秒，结果按JSON预算提供约16KiB内联输出；读取最多2000行仍受32KiB限制。宿主子进程保留普通开发环境并剥离敏感键名。补丁整Call先计算与预检全部操作再写入，内容/目录冲突在写前拒绝；磁盘Commit失败仍报告真实部分结果，不承诺跨文件事务。自动审单不可用转人工，最终权限、单次令牌及沙箱边界不变。详见[读取工具](../capabilities/bounded-repository-access.md)、[文件编辑](../capabilities/coding-edits.md)及[命令与审批](../capabilities/restricted-commands.md)。
+
+平台待验：Windows完整Rust→PowerShell→MXC启动链、离线SMB/未就绪卷与原生ACL/Job Object；独立PowerShell原生fixture及Windows交叉检查不替代完整客户端验收。真实供应商自动审单、可见TUI/Desktop人审和日常安装仍待体验。本轮不更改版本标签或替换日常应用。
+
 ## 浏览器边界待确认
 
 [浏览器原生边界审计](archive/deliveries/2026-12-31-browser-boundary-audit.md)已在Mac隔离环境完成：默认现有TUN Fake-IP下公开HTTPS/CDN/WSS和本机直连开发页/HMR通过；Stop保留手工状态及Agent新Guest origin生命周期回归通过；任务正常结束或Stop后归还页内同区跨源跳转权限。公开分区跟随Chromium系统代理，真实系统HTTP/SOCKS代理、PAC、Windows、整套可见UI/用户日常体验仍待确认。
