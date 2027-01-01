@@ -23,3 +23,5 @@ ui-sessions-failed = Could not read conversations: { $error }; Ctrl+L to retry, 
 ui-model-unavailable = Model unavailable: { $reason }
 
 ui-command-running = Finish or cancel the current task before using { $command }; your draft is preserved.
+
+ui-repeated-tool-calls = Repeated identical tool calls continued after a warning. This turn is paused; confirm whether to continue or provide a new direction.

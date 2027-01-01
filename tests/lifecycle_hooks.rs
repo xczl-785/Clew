@@ -427,7 +427,7 @@ async fn post_ask_waits_after_all_completed_results_are_durable_and_abort_is_dis
         match decision {
             Decision::Approved => assert_eq!(result.unwrap().content(), "done"),
             Decision::Denied => {
-                assert!(format!("{result:?}").contains("PostToolUse Hook confirmation denied"))
+                assert_eq!(result.unwrap().content(), "done");
             }
             Decision::Abort => assert!(matches!(result, Err(clew::TurnError::Cancelled))),
             _ => unreachable!(),
@@ -602,4 +602,36 @@ async fn rejected_initial_prompt_never_enters_model_history_or_reopen_and_edit_i
 // Exercise the platform's real Hook shell, not a mock command runner.
 fn shell(unix: &'static str, windows: &'static str) -> &'static str {
     if cfg!(windows) { windows } else { unix }
+}
+
+#[tokio::test]
+async fn stop_limit_retains_answer_and_next_turn_drops_old_feedback() {
+    let (dir, hooks) = setup();
+    std::fs::write(dir.path().join("home/hooks.json"), json!({"hooks":{"Stop":[{"hooks":[{"command":shell("echo fix-final >&2; exit 2", "[Console]::Error.WriteLine('fix-final'); exit 2")}]}]}}).to_string()).unwrap();
+    let responses = (0..6)
+        .map(|i| ModelResponse::final_text(format!("answer-{i}")))
+        .chain([ModelResponse::final_text("next turn")]);
+    let mut agent = Agent::new(
+        ScriptedModel::from_responses(responses),
+        AgentLimits::new(1, 1000000).unwrap(),
+        SessionIdentity::new("t", "s").unwrap(),
+    )
+    .with_hooks(hooks);
+    let answer = agent.run_turn("finish").await.unwrap();
+    assert!(answer.content().starts_with("answer-5"));
+    assert!(answer.content().contains("correction limit"));
+    std::fs::write(dir.path().join("home/hooks.json"), r#"{"hooks":{}}"#).unwrap();
+    assert_eq!(
+        agent.run_turn("new request").await.unwrap().content(),
+        "next turn"
+    );
+    let model = agent.into_model();
+    assert!(
+        !model
+            .received_requests()
+            .last()
+            .unwrap()
+            .instructions()
+            .contains("fix-final")
+    );
 }

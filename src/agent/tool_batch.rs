@@ -466,14 +466,17 @@ where
         if cancellation.is_cancelled() {
             return Err(TurnError::Cancelled);
         }
-        if denied {
-            return Err(TurnError::Model {
-                kind: ModelErrorKind::RequestRejected,
-                reason: None,
-                diagnostic:
-                    "PostToolUse Hook confirmation denied; executed tool results remain committed"
-                        .into(),
-                facts: None,
+        if denied || outcome.decision == crate::hooks::HookDecision::Deny {
+            let message = format!(
+                "PostToolUse Hook blocked continuation: {}. The tool has already finished; inspect its committed result and adjust the next action.",
+                outcome.message()
+            );
+            self.hook_feedback.push(message.clone());
+            self.observe_run(RunObservation::HookNotice {
+                notice: crate::hooks::HookNotice {
+                    event: "PostToolUse".into(),
+                    message,
+                },
             });
         }
         Ok(())

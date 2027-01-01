@@ -128,13 +128,16 @@ impl TurnInputHandle {
     pub fn has_pending_input(&self) -> bool {
         self.state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .active
             .as_ref()
             .is_some_and(|a| !a.pending.is_empty())
     }
     pub fn activity(&self) -> u64 {
-        self.state.lock().unwrap().generation
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .generation
     }
     pub async fn changed(&self, since: u64) {
         loop {
@@ -151,7 +154,7 @@ impl TurnInputHandle {
     pub fn active_turn_id(&self) -> Option<TurnId> {
         self.state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .active
             .as_ref()
             .filter(|active| active.accepting)
@@ -162,7 +165,7 @@ impl TurnInputHandle {
     pub fn active_task_kind(&self) -> Option<super::TaskKind> {
         self.state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .active
             .as_ref()
             .filter(|a| a.accepting)
@@ -171,7 +174,10 @@ impl TurnInputHandle {
 
     /// Success acknowledges admission only, not persistence or model visibility.
     pub fn steer(&self, expected: TurnId, input: TurnInput) -> Result<TurnId, SteerError> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let active = state
             .active
             .as_mut()
@@ -227,7 +233,10 @@ impl TurnInputHandle {
         images_supported: bool,
         initial_images: &[crate::user_image::PreparedUserImage],
     ) -> ActiveTurnInput {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         assert!(state.active.is_none(), "one active Turn per Agent");
         state.active = Some(ActiveInput {
             turn_id,
@@ -246,7 +255,10 @@ impl TurnInputHandle {
     }
 
     pub(super) fn close(&self) -> Vec<TurnInput> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(active) = state.active.as_mut() else {
             return Vec::new();
         };
@@ -261,7 +273,11 @@ pub(super) struct ActiveTurnInput {
 
 impl ActiveTurnInput {
     pub(super) fn close_if_empty(&self) -> bool {
-        let mut state = self.handle.state.lock().unwrap();
+        let mut state = self
+            .handle
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let active = state.active.as_mut().unwrap();
         if !active.pending.is_empty() {
             return false;
@@ -273,7 +289,7 @@ impl ActiveTurnInput {
         self.handle
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .active
             .as_mut()
             .unwrap()
@@ -286,7 +302,7 @@ impl ActiveTurnInput {
             .handle
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .active
             .as_ref()
             .unwrap()
@@ -298,6 +314,25 @@ impl ActiveTurnInput {
 impl Drop for ActiveTurnInput {
     fn drop(&mut self) {
         // Future drop, unwind and every error exit also invalidate admission.
-        self.handle.state.lock().unwrap().active = None;
+        self.handle
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .active = None;
     }
+}
+
+#[cfg(test)]
+#[test]
+fn poisoned_input_state_remains_observable_and_drop_does_not_panic() {
+    let handle = TurnInputHandle::default();
+    let state = handle.state.clone();
+    let _ = std::thread::spawn(move || {
+        let _guard = state.lock().unwrap();
+        panic!("fixture poisoning");
+    })
+    .join();
+    assert!(!handle.has_pending_input());
+    assert!(handle.active_turn_id().is_none());
+    let _ = handle.close();
 }

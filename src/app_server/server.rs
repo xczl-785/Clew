@@ -2523,6 +2523,7 @@ fn public_turn_failure(error: &TurnError) -> &'static str {
             ModelErrorKind::Authentication => "model_auth",
             ModelErrorKind::RateLimited => "model_rate_limited",
             ModelErrorKind::RequestRejected => "model_rejected",
+            ModelErrorKind::LocalRejected => "local_rejected",
             ModelErrorKind::Unavailable | ModelErrorKind::DeadlineExceeded => "model_unavailable",
             ModelErrorKind::InvalidResponse => "model_invalid_response",
         },
@@ -2540,6 +2541,7 @@ fn public_turn_failure(error: &TurnError) -> &'static str {
         TurnError::ThreadStore(_) | TurnError::SessionUnavailableAfterPersistenceFailure => {
             "persistence"
         }
+        TurnError::RepeatedToolCalls => "repeated_tool_calls",
         TurnError::Cancelled => "unknown",
     }
 }

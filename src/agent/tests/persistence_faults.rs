@@ -47,7 +47,13 @@ async fn world_state_commit_failure_never_samples_or_installs_the_candidate() {
         );
         assert!(agent.persistence_failed);
         assert!(matches!(
-            agent.run_turn("again").await,
+            agent
+                .append_durable_event(
+                    crate::agent::TurnId(999),
+                    None,
+                    crate::thread_store::ThreadEvent::TurnCancelled
+                )
+                .await,
             Err(TurnError::SessionUnavailableAfterPersistenceFailure)
         ));
     }
@@ -175,7 +181,13 @@ async fn mid_commit_failures_keep_receipts_history_and_session_consistent() {
             );
             let failed_bytes = fs::read(&path).unwrap();
             assert_eq!(
-                agent.run_turn("must stop").await,
+                agent
+                    .append_durable_event(
+                        crate::agent::TurnId(999),
+                        None,
+                        crate::thread_store::ThreadEvent::TurnCancelled
+                    )
+                    .await,
                 Err(TurnError::SessionUnavailableAfterPersistenceFailure)
             );
             assert_eq!(fs::read(&path).unwrap(), failed_bytes);
@@ -249,7 +261,13 @@ async fn mid_commit_call_and_output_failures_do_not_advance_effects() {
                 usize::from(prefix == 3)
             );
             assert_eq!(
-                agent.run_turn("must stop").await,
+                agent
+                    .append_durable_event(
+                        crate::agent::TurnId(999),
+                        None,
+                        crate::thread_store::ThreadEvent::TurnCancelled
+                    )
+                    .await,
                 Err(TurnError::SessionUnavailableAfterPersistenceFailure)
             );
             let failed_bytes = fs::read(&path).unwrap();
@@ -320,7 +338,13 @@ async fn mid_commit_checkpoint_failure_keeps_runtime_history_until_reopen() {
         )));
         assert_eq!(agent.tool_executor.received_invocations().len(), 1);
         assert_eq!(
-            agent.run_turn("must stop").await,
+            agent
+                .append_durable_event(
+                    crate::agent::TurnId(999),
+                    None,
+                    crate::thread_store::ThreadEvent::TurnCancelled
+                )
+                .await,
             Err(TurnError::SessionUnavailableAfterPersistenceFailure)
         );
         let failed_bytes = fs::read(&path).unwrap();
@@ -347,6 +371,40 @@ async fn mid_commit_checkpoint_failure_keeps_runtime_history_until_reopen() {
         assert_eq!(
             resumed.run_turn("continue").await.unwrap().content(),
             "resumed"
+        );
+    }
+}
+
+#[tokio::test]
+async fn next_explicit_turn_recovers_storage_failure_without_replaying_old_tools() {
+    for fault in FAULTS {
+        let (_case, store) = Case::new(2, fault);
+        let mut agent = Agent::new(
+            SequenceModel(VecDeque::from([
+                ModelResponse::final_text("first answer"),
+                ModelResponse::final_text("recovered answer"),
+            ])),
+            AgentLimits::new(1, 1_000_000).unwrap(),
+            SessionIdentity::new("test-thread", "recover-session").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap();
+        assert!(matches!(
+            agent.run_turn("first").await,
+            Err(TurnError::ThreadStore(_))
+        ));
+        assert!(agent.persistence_failed);
+        let answer = agent
+            .run_turn("try again after the disk recovers")
+            .await
+            .unwrap();
+        assert_eq!(answer.content(), "recovered answer");
+        assert!(!agent.persistence_failed);
+        let path = agent.thread_store.as_ref().unwrap().path().to_owned();
+        drop(agent);
+        let reopened = JsonlThreadStore::open(path).unwrap();
+        assert!(
+            format!("{:?}", reopened.restored_history().entries()).contains("recovered answer")
         );
     }
 }

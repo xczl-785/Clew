@@ -4661,6 +4661,7 @@ fn user_error_message(
     context: crate::access_diagnostics::AccessContext,
 ) -> clew::i18n::Message {
     match error {
+        TurnError::RepeatedToolCalls => messages::ui_repeated_tool_calls(),
         TurnError::Cancelled => messages::ui_cancelled(),
         TurnError::Model {
             kind,

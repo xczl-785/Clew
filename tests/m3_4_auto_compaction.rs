@@ -354,8 +354,8 @@ impl Model for FailingThenPendingModel {
 }
 
 #[tokio::test(start_paused = true)]
-async fn compaction_deadline_covers_backoff_and_all_attempts() {
-    for (millis, expected_attempts) in [(750, 1), (1500, 2)] {
+async fn compaction_each_attempt_has_its_own_deadline() {
+    for (millis, expected_attempts) in [(750, 2), (1500, 2)] {
         let case = TemporaryCase::new("deadline");
         let attempts = Arc::new(AtomicUsize::new(0));
         let compactor = ModelCompactor::new(FailingThenPendingModel(
@@ -370,7 +370,7 @@ async fn compaction_deadline_covers_backoff_and_all_attempts() {
                 error: CompactionError::DeadlineExceeded,
             })
         );
-        assert_eq!(started.elapsed(), Duration::from_millis(millis));
+        assert!(started.elapsed() >= Duration::from_millis(millis + 750));
         assert_eq!(attempts.load(Ordering::SeqCst), expected_attempts);
         assert_eq!(
             agent

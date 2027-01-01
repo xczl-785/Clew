@@ -107,7 +107,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
             // client copies remain unacknowledged/recoverable, not model history.
             self.turn_input.close();
             return Err(TurnError::Model {
-                kind: ModelErrorKind::RequestRejected,
+                kind: ModelErrorKind::LocalRejected,
                 reason: None,
                 diagnostic: format!("UserPromptSubmit Hook blocked: {}", outcome.message()),
                 facts: None,

@@ -1,4 +1,5 @@
 {
+  "diagnostics-local-rejected": {"args": {}, "context": "Local input/configuration/hook rejection distinct from service errors", "max_columns": null},
   "diagnostics-reasoning-effort": {
     "args": {},
     "context": "Model rejected an allowlisted reasoning effort parameter; no raw service text is shown",

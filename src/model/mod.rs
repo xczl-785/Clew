@@ -60,6 +60,8 @@ pub enum ModelErrorKind {
     Authentication,
     RateLimited,
     RequestRejected,
+    /// Local configuration, input or Hook rejection, not a provider response.
+    LocalRejected,
     Unavailable,
     InvalidResponse,
     DeadlineExceeded,
@@ -1130,6 +1132,7 @@ impl ModelErrorKind {
             Self::Authentication => "authentication",
             Self::RateLimited => "rate_limited",
             Self::RequestRejected => "request_rejected",
+            Self::LocalRejected => "local_rejected",
             Self::Unavailable => "unavailable",
             Self::InvalidResponse => "invalid_response",
             Self::DeadlineExceeded => "deadline_exceeded",

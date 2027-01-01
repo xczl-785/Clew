@@ -382,6 +382,8 @@ const failureHints = new Map([
     "model_images_unsupported",
     "当前模型不支持这些图片，本次未发送到模型服务；图片仍保留在草稿。",
   ],
+  ["local_rejected", "本地配置、输入或 Hook 拒绝了本次操作，并非模型服务报错。请检查对应设置与提示。"],
+  ["repeated_tool_calls", "模型收到提醒后仍重复相同操作，本轮已暂停。请确认是否继续，或补充新的方向。"],
   ["model_rejected", "模型服务拒绝了本次请求。请检查模型配置或调整输入。"],
   [
     "model_request_too_large",

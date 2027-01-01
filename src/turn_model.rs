@@ -118,13 +118,21 @@ impl TurnModelSource {
     ) -> Result<Option<PreparedTurn<ProductionModel, ModelCompactor<ProductionModel>>>, ModelError>
     {
         let snapshot = self.resolve(credentials).map_err(|error| {
-            *self.state.error.lock().unwrap() = Some(error);
+            *self
+                .state
+                .error
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error.clone());
             ModelError::new(
-                ModelErrorKind::RequestRejected,
-                "model configuration unavailable",
+                ModelErrorKind::LocalRejected,
+                format!("model configuration unavailable: {error}"),
             )
         })?;
-        let mut current = self.state.snapshot.lock().unwrap();
+        let mut current = self
+            .state
+            .snapshot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let changed = !snapshot.model.same_runtime_settings(&current.model)
             || snapshot.config != current.config;
         // Only model replacement needs an extra pre-installation projection.
@@ -135,12 +143,20 @@ impl TurnModelSource {
                 .config
                 .validate_history(history, true)
                 .map_err(|error| {
-                    *self.state.error.lock().unwrap() =
+                    *self
+                        .state
+                        .error
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
                         Some(messages::runtime_thread_model_reselect().into());
                     error
                 })?;
         }
-        *self.state.error.lock().unwrap() = None;
+        *self
+            .state
+            .error
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         let usage_identity = clew::usage::UsageModelIdentity {
             service: snapshot.model.service_id.clone(),
             model: snapshot.model.model.clone(),
@@ -188,14 +204,6 @@ pub(crate) fn resolve_downshift_source(
         .ok()?
         .with_config_source(path);
     let model = crate::apply_debug_model(model, debug_compact);
-    // This automatic old-route path has no durable credential, project, or
-    // location identity. Do not repurpose a Google connection for a background
-    // summary on the strength of a restored profile ID.
-    if model.backend() == crate::app_config::ServiceBackend::ChatgptSiwc
-        || model.backend().is_google()
-    {
-        return None;
-    }
     let validated = ModelSnapshot::prepare_with_credentials(model, credentials).ok()?;
     if validated.saved_identity() != old.model {
         return None;

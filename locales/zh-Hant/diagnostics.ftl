@@ -97,3 +97,5 @@ diagnostics-vertex-adc-invalid = 標準 Google 憑據來源無效或不支援，
 diagnostics-vertex-adc-token = Google ADC 無法提供存取權杖，請檢查應用程式預設憑據
 
 diagnostics-vertex-adc-retry = Google ADC 暫時無法更新權杖，驗證服務恢復後可重試
+
+diagnostics-local-rejected = 本機設定、輸入或 Hook 拒絕了本次操作；請檢查本機提示和設定

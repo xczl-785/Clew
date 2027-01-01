@@ -310,7 +310,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
             && (!agent.supports_user_images() || agent.thread_store.is_none())
         {
             return Err(TurnError::Model {
-                kind: ModelErrorKind::RequestRejected,
+                kind: ModelErrorKind::LocalRejected,
                 reason: Some(crate::ModelErrorReason::UnsupportedUserImages),
                 diagnostic: "selected model or thread cannot accept user image attachments".into(),
                 facts: None,
@@ -690,9 +690,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         receipt: &mut TurnExecutionReceipt,
     ) -> Result<TaskOutput, TurnError> {
         *receipt = TurnExecutionReceipt::default();
-        if self.persistence_failed {
-            return Err(TurnError::SessionUnavailableAfterPersistenceFailure);
-        }
+        self.recover_persistence()?;
         if cancellation.is_cancelled() {
             return Err(TurnError::Cancelled);
         }
@@ -895,6 +893,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
 impl TurnError {
     fn failure_kind(&self) -> TurnFailureKind {
         match self {
+            Self::RepeatedToolCalls => TurnFailureKind::RepeatedToolCalls,
             Self::Skills(_) => TurnFailureKind::Skills,
             Self::ProjectInstructions(_) => TurnFailureKind::ProjectInstructions,
             Self::Model { .. } => TurnFailureKind::Model,

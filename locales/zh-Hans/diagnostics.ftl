@@ -97,3 +97,5 @@ diagnostics-vertex-adc-invalid = 标准 Google 凭据来源无效或不受支持
 diagnostics-vertex-adc-token = Google ADC 未能提供访问令牌，请检查应用默认凭据
 
 diagnostics-vertex-adc-retry = Google ADC 暂时无法刷新令牌，认证服务恢复后可重试
+
+diagnostics-local-rejected = 本地配置、输入或 Hook 拒绝了本次操作；请检查本地提示和设置

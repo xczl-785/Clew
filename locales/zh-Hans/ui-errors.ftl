@@ -23,3 +23,5 @@ ui-sessions-failed = 会话列表读取失败：{ $error }；Ctrl+L 重试，Esc
 ui-model-unavailable = 模型不可用：{ $reason }
 
 ui-command-running = 请先结束或取消当前任务，再使用 { $command }；输入已保留。
+
+ui-repeated-tool-calls = 模型收到提醒后仍重复相同操作，本轮已暂停。请确认是否继续，或补充新的方向。

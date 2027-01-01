@@ -303,16 +303,30 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
     }
 }
 fn bounded_feedback(text: &str) -> String {
-    let mut end = text.len().min(16 * 1024);
-    while !text.is_char_boundary(end) {
-        end -= 1
+    const HALF: usize = 8 * 1024;
+    if text.len() <= HALF * 2 {
+        return text.into();
     }
-    if end < text.len() {
-        format!(
-            "{}\n[Feedback preview truncated; see saved evidence]",
-            &text[..end]
-        )
-    } else {
-        text.into()
+    let mut head = HALF;
+    let mut tail = text.len() - HALF;
+    while !text.is_char_boundary(head) {
+        head -= 1;
     }
+    while !text.is_char_boundary(tail) {
+        tail += 1;
+    }
+    format!(
+        "{}\n[Feedback middle truncated; see saved evidence]\n{}",
+        &text[..head],
+        &text[tail..]
+    )
+}
+
+#[test]
+fn feedback_keeps_both_ends_and_utf8() {
+    let s = format!("HEAD{}TAIL", "中".repeat(9000));
+    let result = bounded_feedback(&s);
+    assert!(result.starts_with("HEAD"));
+    assert!(result.ends_with("TAIL"));
+    assert!(result.len() < 17 * 1024);
 }

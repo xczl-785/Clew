@@ -51,8 +51,15 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
             if let Some(store) = self.thread_store.as_mut()
                 && let Err(error) = store.append_command_activity(activity.clone())
             {
-                self.persistence_failed = true;
-                return Err(TurnError::ThreadStore(error));
+                if store.requires_recovery() {
+                    self.persistence_failed = true;
+                    return Err(TurnError::ThreadStore(error));
+                }
+                tracing::warn!(
+                    event = "command_activity_not_saved",
+                    ?error,
+                    "command display update could not be saved; execution continues"
+                );
             }
             admitted.projected = Some(activity.clone());
             let direct = admitted.direct_delivery;

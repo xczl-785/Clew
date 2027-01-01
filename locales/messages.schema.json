@@ -1,4 +1,5 @@
 {
+  "ui-repeated-tool-calls": {"args": {}, "context": "Repeated identical tool loop paused after feedback", "max_columns": null},
   "runtime-optional-unavailable": { "args": { "component": "text", "error": "text" }, "context": "Optional session subsystem diagnostic", "max_columns": null },
   "runtime-profile-followed": { "args": { "profile": "text" }, "context": "Compatible saved profile edit notice", "max_columns": null },
   "settings-permission-title": { "args": {}, "context": "Global initial permission setting for new conversations", "max_columns": null },

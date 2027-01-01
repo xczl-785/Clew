@@ -41,7 +41,7 @@ async fn safe_facts_reach_turn_error_without_changing_trace_or_history() {
 }
 
 #[test]
-fn retry_policy_requires_positive_bounds_and_a_total_request_deadline() {
+fn retry_policy_requires_positive_bounds_and_an_attempt_deadline() {
     assert_eq!(
         ModelRetryPolicy::new(0, Duration::from_secs(1)),
         Err(ModelRetryPolicyError::ZeroAttempts)
@@ -96,7 +96,7 @@ async fn transient_model_failure_retries_the_same_step_without_new_history_facts
         TraceEvent::ModelRetryScheduled {
             failed_attempt: 1,
             kind: ModelErrorKind::RateLimited,
-            delay_millis: 1000
+            delay_millis: 750..=1250
         }
     )));
     assert!(
@@ -291,7 +291,7 @@ impl Model for FirstFailureThenPending {
 }
 
 #[tokio::test(start_paused = true)]
-async fn total_deadline_covers_retry_wait_and_the_next_attempt() {
+async fn each_retry_has_an_independent_attempt_deadline() {
     let attempts = Arc::new(AtomicUsize::new(0));
     let mut agent = Agent::new(
         FirstFailureThenPending {
@@ -319,41 +319,29 @@ async fn total_deadline_covers_retry_wait_and_the_next_attempt() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn deadline_during_backoff_prevents_the_second_attempt() {
+async fn long_backoff_does_not_spend_next_attempt_budget() {
     let model = ScriptedModel::from_results([
         Err(ModelError::new(
             ModelErrorKind::RateLimited,
             "temporary 429",
         )),
-        Ok(ModelResponse::final_text("must not be sampled")),
+        Ok(ModelResponse::final_text("recovered")),
     ]);
     let mut agent = Agent::new(
         model,
         AgentLimits::new(1, 1024 * 1024).unwrap(),
-        SessionIdentity::new("retry-thread", "backoff-deadline-session").unwrap(),
+        SessionIdentity::new("retry-thread", "independent-deadline").unwrap(),
     )
     .with_model_request_timing(
         ModelRequestTiming::new(Duration::from_millis(100), Duration::from_millis(750)).unwrap(),
     )
     .with_model_retry_policy(retry_policy())
     .unwrap();
-    let result = agent.run_turn("question").await;
-    assert!(matches!(
-        result,
-        Err(TurnError::Model {
-            kind: ModelErrorKind::DeadlineExceeded,
-            ..
-        })
-    ));
     assert_eq!(
-        agent
-            .trace_records()
-            .iter()
-            .filter(|record| matches!(record.event(), TraceEvent::ModelWaitThresholdReached { .. }))
-            .count(),
-        1
+        agent.run_turn("question").await.unwrap().content(),
+        "recovered"
     );
-    assert_eq!(agent.into_model().received_requests().len(), 1);
+    assert_eq!(agent.into_model().received_requests().len(), 2);
 }
 
 #[tokio::test(start_paused = true)]

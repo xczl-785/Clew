@@ -97,3 +97,5 @@ diagnostics-vertex-adc-invalid = The standard Google credential source is invali
 diagnostics-vertex-adc-token = Google ADC did not supply an access token; check your Application Default Credentials
 
 diagnostics-vertex-adc-retry = Google ADC could not refresh the token right now; retry when the authentication service is reachable
+
+diagnostics-local-rejected = Local configuration, input or Hook rejected this operation; check the local notice and settings

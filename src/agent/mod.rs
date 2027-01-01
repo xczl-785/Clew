@@ -23,6 +23,7 @@ mod context_compaction;
 use context_compaction::CompactionTrigger;
 mod context_limit;
 mod diagnostics;
+mod doom_loop;
 mod mcp_images;
 mod model_sampling;
 mod observations;
@@ -48,7 +49,9 @@ pub use observations::{
     CompactionFailureReason, ContentScope, ContextTokenSource, ObservationDeliveryError,
     ProcessContent, RunObservation, RunObserver, TraceEvent, TraceRecord,
 };
-use sampling_attempts::{ModelSamplingEvent, sample_compactor, sample_model};
+use sampling_attempts::{
+    CompactorSamplingEvent, ModelSamplingEvent, sample_compactor, sample_model,
+};
 pub use turn_input::{SteerError, TurnInput, TurnInputError, TurnInputHandle};
 use user_images::UserTurnImages;
 
@@ -461,6 +464,7 @@ impl EventSequence {
 #[derive(Debug, PartialEq, Eq)]
 pub enum TurnError {
     Cancelled,
+    RepeatedToolCalls,
     Skills(crate::skills::SkillError),
     ProjectInstructions(crate::project_instructions::InstructionLoadError),
     Model {
@@ -511,6 +515,7 @@ pub enum HistoryOperation {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnFailureKind {
+    RepeatedToolCalls,
     Skills,
     ProjectInstructions,
     Model,
@@ -524,6 +529,7 @@ pub enum TurnFailureKind {
 impl TurnFailureKind {
     fn as_persisted_str(self) -> &'static str {
         match self {
+            Self::RepeatedToolCalls => "repeated_tool_calls",
             Self::Skills => "skills",
             Self::ProjectInstructions => "project_instructions",
             Self::Model => "model",
@@ -1219,7 +1225,7 @@ where
                 .is_none_or(|store| store.subagent_origin().is_some())
         {
             return Err(TurnError::Model {
-                kind: ModelErrorKind::RequestRejected,
+                kind: ModelErrorKind::LocalRejected,
                 reason: None,
                 diagnostic: "invalid_peer_thread_input".into(),
                 facts: None,
@@ -1280,7 +1286,7 @@ where
         let operation_id = request.operation_id.clone();
         let input_id = request.input_id.clone();
         let reject = |error: crate::EditError| TurnError::Model {
-            kind: ModelErrorKind::RequestRejected,
+            kind: ModelErrorKind::LocalRejected,
             reason: None,
             diagnostic: error.code().into(),
             facts: None,
@@ -1431,6 +1437,8 @@ where
         }
         let mut use_compacted_request_once = false;
         let mut stop_hook_retries = 0usize;
+        let mut repetition = doom_loop::Repetition::default();
+        let mut repetition_warned = false;
         let mut verification_state = verification::GateTurn::new(self.history.entries());
 
         loop {
@@ -1477,12 +1485,8 @@ where
                 self.history.entries().to_vec(),
                 pending_tool_prefix.as_deref(),
             )?;
-            let mut plain = self.user_image_request(plain, plain_estimate, user_images)?;
-            let mut plain_estimate = if plain.request.has_user_images() {
-                self.model.estimate_request_tokens(&plain.request)
-            } else {
-                plain_estimate
-            };
+            let (mut plain, mut plain_estimate) =
+                self.user_image_request_with_estimate(plain, plain_estimate, user_images)?;
             if *step_sequence == 0
                 && let Some(input_range) = initial_input_range.take()
                 && self
@@ -1532,12 +1536,8 @@ where
                     self.history.entries().to_vec(),
                     pending_tool_prefix.as_deref(),
                 )?;
-                plain = self.user_image_request(request, estimate, user_images)?;
-                plain_estimate = if plain.request.has_user_images() {
-                    self.model.estimate_request_tokens(&plain.request)
-                } else {
-                    estimate
-                };
+                (plain, plain_estimate) =
+                    self.user_image_request_with_estimate(request, estimate, user_images)?;
             }
             let mut prepared = self
                 .mcp_image_request(
@@ -1549,8 +1549,9 @@ where
                 )
                 .unwrap_or(plain);
             self.record_prepared_context(turn_id, &prepared);
-            let allow_overflow_compaction =
-                !use_compacted_request_once && self.limits.auto_compact_threshold_bytes.is_some();
+            let allow_overflow_compaction = !use_compacted_request_once
+                && (self.limits.auto_compact_threshold_bytes.is_some()
+                    || self.limits.token_context.is_some());
             use_compacted_request_once = false;
             self.check_request_capacity(turn_id, &prepared)?;
             if cancellation.is_cancelled() {
@@ -1636,36 +1637,40 @@ where
                     if blocked {
                         let limit = self.hooks.as_ref().map_or(5, |h| h.stop_limit());
                         if stop_hook_retries >= limit {
-                            self.observe_run(RunObservation::HookNotice { notice: crate::hooks::HookNotice {event:"Stop".into(), message: format!("Stop Hook correction limit ({limit}) reached; ending without claiming Hook acceptance.")} });
-                            return Err(TurnError::Model {
-                                kind: ModelErrorKind::RequestRejected,
-                                reason: None,
-                                diagnostic: "Stop Hook correction limit reached".into(),
-                                facts: None,
+                            let message = format!(
+                                "Stop Hook correction limit ({limit}) reached. The answer is retained; Hook acceptance was not obtained."
+                            );
+                            self.observe_run(RunObservation::HookNotice {
+                                notice: crate::hooks::HookNotice {
+                                    event: "Stop".into(),
+                                    message: message.clone(),
+                                },
                             });
+                            content.push_str(&format!("\n\n{message}"));
+                        } else {
+                            stop_hook_retries += 1;
+                            self.persist_event(
+                                turn_id,
+                                Some(step_id),
+                                ThreadEvent::AssistantMessageCommitted {
+                                    content: content.clone(),
+                                    assistant_state: assistant_state.clone(),
+                                },
+                            )
+                            .await?;
+                            self.history.append_assistant_message_with_state(
+                                content.clone(),
+                                assistant_state.clone(),
+                            );
+                            self.observe_run(RunObservation::AssistantMessageCommitted {
+                                thread_id: self.identity.thread_id.clone(),
+                                session_id: self.identity.session_id.clone(),
+                                turn_id,
+                                step_id,
+                                content,
+                            });
+                            continue;
                         }
-                        stop_hook_retries += 1;
-                        self.persist_event(
-                            turn_id,
-                            Some(step_id),
-                            ThreadEvent::AssistantMessageCommitted {
-                                content: content.clone(),
-                                assistant_state: assistant_state.clone(),
-                            },
-                        )
-                        .await?;
-                        self.history.append_assistant_message_with_state(
-                            content.clone(),
-                            assistant_state.clone(),
-                        );
-                        self.observe_run(RunObservation::AssistantMessageCommitted {
-                            thread_id: self.identity.thread_id.clone(),
-                            session_id: self.identity.session_id.clone(),
-                            turn_id,
-                            step_id,
-                            content,
-                        });
-                        continue;
                     }
                     if !steerable {
                         return self
@@ -1740,6 +1745,18 @@ where
                         ));
                     }
 
+                    let mut repetition_warning = false;
+                    for call in &calls {
+                        match repetition.observe(call.tool_name(), call.arguments()) {
+                            3 => repetition_warning = true,
+                            4.. if repetition_warned => {
+                                self.observe_run(RunObservation::SessionNotice { message: "The same tool operation was repeated after a correction warning. Paused to avoid a loop; confirm by sending a new message if you want to continue.".into() });
+                                return Err(TurnError::RepeatedToolCalls);
+                            }
+                            _ => {}
+                        }
+                    }
+
                     self.commit_call_batch(turn_id, step_id, &calls, assistant_state)
                         .await?;
 
@@ -1761,6 +1778,14 @@ where
                         &self.history.entries()[first_output..],
                     );
                     executed?;
+                    if repetition_warning {
+                        repetition_warned = true;
+                        let message = "The same tool name and arguments have been called three consecutive times. Do not repeat the same operation again: change your approach or explain the blocker to the user. Another identical call will pause this turn.";
+                        self.hook_feedback.push(message.into());
+                        self.observe_run(RunObservation::SessionNotice {
+                            message: message.into(),
+                        });
+                    }
                     for call in &calls {
                         if self.tool_executor.may_modify_workspace(call.tool_name())
                             && self.history.entries()[first_output..].iter().any(
@@ -2411,7 +2436,7 @@ where
             Vec::new()
         } else {
             let store = self.thread_store.as_mut().ok_or_else(|| TurnError::Model {
-                kind: ModelErrorKind::RequestRejected,
+                kind: ModelErrorKind::LocalRejected,
                 reason: None,
                 diagnostic: "user image attachments require a persistent thread".into(),
                 facts: None,
@@ -2526,6 +2551,28 @@ where
             );
         }
         result
+    }
+
+    // A failed core write stops this turn. A later explicit user turn may reopen
+    // the same locked journal through its existing non-replaying recovery path.
+    fn recover_persistence(&mut self) -> Result<(), TurnError> {
+        if !self.persistence_failed {
+            return Ok(());
+        }
+        let store = self
+            .thread_store
+            .as_mut()
+            .ok_or(TurnError::SessionUnavailableAfterPersistenceFailure)?;
+        store
+            .recover_after_write_failure()
+            .map_err(TurnError::ThreadStore)?;
+        self.history = store.restored_history().clone();
+        self.next_call_id = store.next_call_id();
+        self.token_anchor = None;
+        self.command_deliveries = Default::default();
+        self.persistence_failed = false;
+        self.observe_run(RunObservation::SessionNotice { message: "Recovered the saved conversation after a storage failure. Interrupted work was not replayed; inspect existing changes before continuing.".into() });
+        Ok(())
     }
 
     async fn write_thread_store<R: Send + 'static>(
@@ -4145,7 +4192,13 @@ mod tests {
             Err(TurnError::ThreadStore(_))
         ));
         assert_eq!(
-            agent.run_turn("new question").await,
+            agent
+                .append_durable_event(
+                    crate::agent::TurnId(999),
+                    None,
+                    crate::thread_store::ThreadEvent::TurnCancelled
+                )
+                .await,
             Err(TurnError::SessionUnavailableAfterPersistenceFailure)
         );
         drop(agent);
@@ -4239,7 +4292,13 @@ mod tests {
             // Simulate loss of the owning future, not normal Stop cancellation.
         }
         assert_eq!(
-            agent.run_turn("new turn").await,
+            agent
+                .append_durable_event(
+                    crate::agent::TurnId(999),
+                    None,
+                    crate::thread_store::ThreadEvent::TurnCancelled
+                )
+                .await,
             Err(TurnError::SessionUnavailableAfterPersistenceFailure)
         );
         assert!(matches!(
@@ -4327,7 +4386,13 @@ mod tests {
             ));
             assert!(handle.active_turn_id().is_none());
             assert_eq!(
-                agent.run_turn("must stop").await,
+                agent
+                    .append_durable_event(
+                        crate::agent::TurnId(999),
+                        None,
+                        crate::thread_store::ThreadEvent::TurnCancelled
+                    )
+                    .await,
                 Err(TurnError::SessionUnavailableAfterPersistenceFailure)
             );
             let events = receipts.lock().unwrap();
@@ -4609,7 +4674,13 @@ mod tests {
                 .any(|record| matches!(record.event(), TraceEvent::ModelRetryScheduled { .. }))
         );
         assert_eq!(
-            agent.run_turn("must not continue").await,
+            agent
+                .append_durable_event(
+                    crate::agent::TurnId(999),
+                    None,
+                    crate::thread_store::ThreadEvent::TurnCancelled
+                )
+                .await,
             Err(TurnError::SessionUnavailableAfterPersistenceFailure)
         );
     }
@@ -4693,7 +4764,13 @@ mod tests {
         );
         assert_eq!(agent.tool_executor.received_invocations().len(), 1);
         assert_eq!(
-            agent.run_turn("cannot continue").await,
+            agent
+                .append_durable_event(
+                    crate::agent::TurnId(999),
+                    None,
+                    crate::thread_store::ThreadEvent::TurnCancelled
+                )
+                .await,
             Err(TurnError::SessionUnavailableAfterPersistenceFailure)
         );
         assert!(!agent.trace_records().iter().any(|record| matches!(
@@ -4761,7 +4838,13 @@ mod tests {
                 prefix
             );
             assert_eq!(
-                agent.run_turn("must stop").await,
+                agent
+                    .append_durable_event(
+                        crate::agent::TurnId(999),
+                        None,
+                        crate::thread_store::ThreadEvent::TurnCancelled
+                    )
+                    .await,
                 Err(TurnError::SessionUnavailableAfterPersistenceFailure)
             );
             drop(agent);
