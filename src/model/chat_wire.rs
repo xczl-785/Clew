@@ -378,6 +378,7 @@ impl SseDecoder {
         self.pending.is_empty() && self.data.is_empty() && self.event_name.is_empty()
     }
 
+    #[cfg(test)]
     pub(super) fn push(&mut self, bytes: &[u8]) -> Result<Vec<String>, ModelError> {
         let mut events = Vec::new();
         self.push_into(bytes, &mut events)?;
