@@ -950,7 +950,7 @@ async fn image_steer_turn_budget_counts_initial_and_pending_but_resets_next_turn
 }
 
 #[tokio::test]
-async fn explicit_input_rejection_compacts_once_unless_an_attempt_may_have_generated() {
+async fn explicit_input_rejection_compacts_once_even_after_transport_retry() {
     struct Interrupted(VecDeque<Result<ModelResponse, ModelError>>);
     impl Model for Interrupted {
         fn supports_user_images(&self) -> bool {
@@ -1004,16 +1004,15 @@ async fn explicit_input_rejection_compacts_once_unless_an_attempt_may_have_gener
         let result = agent
             .run_turn_with_steering(input(), &TurnCancellation::new())
             .await;
-        assert_eq!(result.is_err(), uncertain, "{result:?}");
+        assert_eq!(result.unwrap().content(), "done");
         let summarized = summarized.lock().unwrap();
-        assert_eq!(summarized.len(), usize::from(!uncertain));
-        if !uncertain {
-            assert!(
-                summarized[0]
-                    .history()
-                    .iter()
-                    .any(|entry| matches!(entry, HistoryEntry::FunctionCallOutput(_)))
-            );
-        }
+        assert_eq!(summarized.len(), 1);
+        assert!(
+            summarized[0]
+                .history()
+                .iter()
+                .any(|entry| matches!(entry, HistoryEntry::FunctionCallOutput(_)))
+        );
+        assert!(agent.model.0.is_empty());
     }
 }

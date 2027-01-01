@@ -208,12 +208,13 @@ pub(crate) fn approval_failure(error: crate::approvals::ApprovalError) -> ToolRe
         return ToolResult::failure(json!({
             "error":{"code":"InvalidTargetDirectory","message":"cwd must be an accessible existing absolute directory"},
             "started":false
-        }).to_string());
+        }).to_string()).not_started();
     }
     ToolResult::failure(
         json!({"error":{"code":"ApprovalRejected","reason":format!("{error:?}")},"started":false})
             .to_string(),
     )
+    .not_started()
 }
 
 /// Project only bounded, host-owned decision facts. The display receipt can
@@ -280,7 +281,7 @@ pub(crate) fn approval_failure_for_model(
         };
         detail["policy_message"] = json!(policy_message);
     }
-    ToolResult::failure(result.to_string())
+    ToolResult::failure(result.to_string()).not_started()
 }
 
 /// Read-only facts at admission. A job must own any snapshot it needs after preparation.
@@ -2195,6 +2196,50 @@ impl ToolExecutor for NoTools {
 #[cfg(test)]
 mod runner_tests {
     use super::*;
+
+    #[test]
+    fn rejected_approval_receipts_are_not_started() {
+        use crate::approvals::{
+            ApprovalError, ApprovalMode, ApprovalSource, Receipt, RejectedApproval,
+        };
+        use crate::history::FailedExecution;
+
+        for error in [
+            ApprovalError::Denied,
+            ApprovalError::InvalidTargetDirectory,
+            ApprovalError::TimedOut,
+            ApprovalError::Stale,
+        ] {
+            for failure in [
+                approval_failure(error.clone()),
+                approval_failure_for_model(error.clone(), None),
+            ] {
+                assert!(failure.is_error());
+                assert_eq!(failure.failed_execution, Some(FailedExecution::NotStarted));
+                let payload: Value = serde_json::from_str(failure.content()).unwrap();
+                assert_eq!(payload["started"], false);
+            }
+        }
+
+        let mut receipt = Receipt::from_error(ApprovalMode::Ask, 1, ApprovalError::Denied);
+        receipt.source = ApprovalSource::User;
+        let observed = RejectedApproval {
+            receipt,
+            requires_human: false,
+            command_restriction: None,
+        };
+        let failure = approval_failure_for_model(ApprovalError::Denied, Some(&observed));
+        assert!(failure.is_error());
+        assert_eq!(failure.failed_execution, Some(FailedExecution::NotStarted));
+        let payload: Value = serde_json::from_str(failure.content()).unwrap();
+        assert_eq!(payload["started"], false);
+        assert_eq!(payload["error"]["source"], "user");
+        assert!(
+            failure
+                .content()
+                .contains("the user denied this invocation")
+        );
+    }
 
     #[tokio::test]
     async fn mcp_registry_does_not_inherit_an_owner_from_a_different_baseline() {

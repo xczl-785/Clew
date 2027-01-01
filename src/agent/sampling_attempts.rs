@@ -102,6 +102,7 @@ pub(super) enum ModelSamplingEvent {
     Trace(TraceEvent),
     Started(u8),
     Sent,
+    AttemptUsage(crate::model::TokenUsage),
     Content {
         attempt: u8,
         update: crate::model::ModelContentUpdate,
@@ -158,7 +159,6 @@ pub(super) async fn sample_model<M: Model + Send>(
     };
 
     let max_attempts = retry_policy.map_or(1, |policy| policy.max_attempts);
-    let mut uncertain_attempt = false;
     for attempt in 1..=max_attempts {
         if tokio::time::Instant::now() >= deadline {
             return Err(deadline_error());
@@ -189,7 +189,13 @@ pub(super) async fn sample_model<M: Model + Send>(
             }
         };
         if tokio::time::Instant::now() >= deadline {
-            return Err(deadline_error());
+            // The candidate is too late to accept, but observed usage is
+            // still a provider receipt. Keep it on the final deadline error.
+            let usage = match result {
+                Ok(sample) => sample.into_parts().1,
+                Err(error) => error.usage().copied(),
+            };
+            return Err(deadline_error().with_usage(usage));
         }
         match result {
             Ok(sample) => return Ok(sample),
@@ -199,20 +205,15 @@ pub(super) async fn sample_model<M: Model + Send>(
                     .initial_backoff
                     .saturating_mul(1_u32 << (attempt - 1).min(31))
                     .max(error.retry_after().unwrap_or_default());
-                uncertain_attempt |= !matches!(
-                    error.facts(),
-                    Some(
-                        crate::model::ModelFailureFacts::HttpStatus(_)
-                            | crate::model::ModelFailureFacts::Gemini {
-                                status: Some(_),
-                                ..
-                            }
-                    )
-                );
                 if error.retry_after().is_some_and(|wait| {
                     wait >= deadline.saturating_duration_since(tokio::time::Instant::now())
                 }) {
                     return Err(error);
+                }
+                // Once we schedule another attempt, the failed candidate's
+                // usage must survive even cancellation or deadline during backoff.
+                if let Some(usage) = error.usage().copied() {
+                    events.lock().unwrap()(ModelSamplingEvent::AttemptUsage(usage));
                 }
                 let delay_millis = delay.as_millis().try_into().unwrap_or(u64::MAX);
                 events.lock().unwrap()(ModelSamplingEvent::Trace(
@@ -237,13 +238,162 @@ pub(super) async fn sample_model<M: Model + Send>(
                     }
                 }
             }
-            Err(mut error) => {
-                if uncertain_attempt {
-                    error.disable_overflow_recovery();
-                }
-                return Err(error);
-            }
+            Err(error) => return Err(error),
         }
     }
     unreachable!("bounded model attempts always return a response or error")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{ModelResponse, TokenUsage};
+    use std::{collections::VecDeque, time::Duration};
+
+    struct Fixture {
+        results: VecDeque<Result<ModelSample, ModelError>>,
+        blocking_delay: Option<Duration>,
+    }
+
+    impl Model for Fixture {
+        async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+            self.sample_with_usage(request)
+                .await
+                .map(|s| s.into_parts().0)
+        }
+
+        async fn sample_with_usage(&mut self, _: ModelRequest) -> Result<ModelSample, ModelError> {
+            if let Some(delay) = self.blocking_delay {
+                // Deliberately finish the current poll after the harness deadline.
+                // The result is already observed but too late to accept.
+                std::thread::sleep(delay);
+            }
+            self.results.pop_front().expect("unexpected extra attempt")
+        }
+    }
+
+    fn request() -> ModelRequest {
+        ModelRequest::new(String::new(), vec![], vec![])
+    }
+
+    fn transient(usage: TokenUsage) -> ModelError {
+        ModelError::transient(ModelErrorKind::Unavailable, "stream interrupted")
+            .with_usage(Some(usage))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn retry_reports_failed_usage_once_and_keeps_final_usage_on_result() {
+        let first = TokenUsage::new(10, 2);
+        let second = TokenUsage::new(11, 3);
+        let last = TokenUsage::new(12, 4);
+        for terminal_success in [false, true] {
+            let terminal = if terminal_success {
+                Ok(ModelSample::new(
+                    ModelResponse::final_text("done"),
+                    Some(last),
+                ))
+            } else {
+                Err(ModelError::input_overflow().with_usage(Some(last)))
+            };
+            let mut model = Fixture {
+                results: VecDeque::from([Err(transient(first)), Err(transient(second)), terminal]),
+                blocking_delay: None,
+            };
+            let mut observed = vec![];
+            let result = sample_model(
+                &mut model,
+                &request(),
+                Some(
+                    ModelRequestTiming::new(Duration::from_secs(1), Duration::from_secs(10))
+                        .unwrap(),
+                ),
+                Some(ModelRetryPolicy::new(3, Duration::from_millis(10)).unwrap()),
+                |event| {
+                    if let ModelSamplingEvent::AttemptUsage(usage) = event {
+                        observed.push(usage);
+                    }
+                },
+            )
+            .await;
+            assert_eq!(observed, [first, second]);
+            assert_eq!(result.is_ok(), terminal_success);
+            let direct = match result {
+                Ok(sample) => sample.into_parts().1,
+                Err(error) => {
+                    assert!(error.can_compact_input());
+                    error.usage().copied()
+                }
+            };
+            assert_eq!(direct, Some(last));
+            assert!(model.results.is_empty());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn failed_usage_survives_deadline_during_backoff() {
+        let usage = TokenUsage::new(10, 2);
+        let mut model = Fixture {
+            results: VecDeque::from([Err(transient(usage))]),
+            blocking_delay: None,
+        };
+        let mut observed = vec![];
+        let error = sample_model(
+            &mut model,
+            &request(),
+            Some(
+                ModelRequestTiming::new(Duration::from_millis(20), Duration::from_millis(100))
+                    .unwrap(),
+            ),
+            Some(ModelRetryPolicy::new(2, Duration::from_secs(1)).unwrap()),
+            |event| {
+                if let ModelSamplingEvent::AttemptUsage(usage) = event {
+                    observed.push(usage);
+                }
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.kind(), ModelErrorKind::DeadlineExceeded);
+        assert_eq!(observed, [usage]);
+        assert_eq!(error.usage(), None);
+        assert!(model.results.is_empty());
+    }
+
+    #[tokio::test]
+    async fn late_observed_receipt_survives_deadline_for_success_and_failure() {
+        let usage = TokenUsage::new(10, 2);
+        for terminal in [
+            Ok(ModelSample::new(
+                ModelResponse::final_text("late"),
+                Some(usage),
+            )),
+            Err(transient(usage)),
+        ] {
+            let mut model = Fixture {
+                results: VecDeque::from([terminal]),
+                blocking_delay: Some(Duration::from_millis(160)),
+            };
+            let mut observed = vec![];
+            let error = sample_model(
+                &mut model,
+                &request(),
+                Some(
+                    ModelRequestTiming::new(Duration::from_millis(20), Duration::from_millis(100))
+                        .unwrap(),
+                ),
+                Some(ModelRetryPolicy::new(2, Duration::from_millis(10)).unwrap()),
+                |event| {
+                    if let ModelSamplingEvent::AttemptUsage(usage) = event {
+                        observed.push(usage);
+                    }
+                },
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(error.kind(), ModelErrorKind::DeadlineExceeded);
+            assert_eq!(error.usage(), Some(&usage));
+            assert!(observed.is_empty());
+            assert!(model.results.is_empty());
+        }
+    }
 }
