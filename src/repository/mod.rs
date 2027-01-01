@@ -317,7 +317,13 @@ impl RepositoryAccess {
                 break;
             }
             visited_entries += 1;
-            let entry = entry.map_err(map_target_error)?;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(_) => {
+                    skipped_entries += 1;
+                    continue;
+                }
+            };
             let relative = path.relative_path.join(entry.file_name());
             let bytes = relative.as_os_str().len();
             if bytes > maximum_path_bytes.saturating_sub(path_bytes) {
@@ -339,9 +345,18 @@ impl RepositoryAccess {
                 Ok(_) => {}
                 // A dangling link may still be listed; recursive tools skip links.
                 Err(error) if error.kind() == ErrorKind::NotFound => {}
-                Err(error) => return Err(map_target_error(error)),
+                Err(_) => {
+                    skipped_entries += 1;
+                    continue;
+                }
             }
-            let file_type = entry.file_type().map_err(map_target_error)?;
+            let file_type = match entry.file_type() {
+                Ok(kind) => kind,
+                Err(_) => {
+                    skipped_entries += 1;
+                    continue;
+                }
+            };
             let kind = if file_type.is_symlink() {
                 RepositoryEntryKind::Symlink
             } else if file_type.is_dir() {

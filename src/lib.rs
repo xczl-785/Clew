@@ -8,6 +8,12 @@ pub mod collaboration_input;
 pub mod command_activity;
 pub mod execpolicy;
 
+#[cfg(any(windows, target_os = "macos"))]
+mod child_environment;
+// One pure predicate is shared with the standalone MXC helper.
+#[cfg(any(windows, target_os = "macos"))]
+#[path = "../crates/restricted-execution-mxc/src/environment_filter.rs"]
+mod child_environment_filter;
 mod compaction;
 mod conversation_catalog;
 pub mod desktop_display;

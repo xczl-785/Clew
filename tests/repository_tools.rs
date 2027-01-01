@@ -578,3 +578,55 @@ fn create_directory_link(target: &Path, link: &Path) {
         "junction test requires NTFS junction support"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn scans_skip_unreadable_children_but_report_invalid_root() {
+    use std::os::unix::fs::PermissionsExt;
+    let repository = TempRepository::new();
+    let locked_dir = repository.root.join("locked-dir");
+    let locked_file = repository.root.join("locked.txt");
+    fs::create_dir(&locked_dir).unwrap();
+    fs::write(locked_dir.join("hidden.txt"), "needle").unwrap();
+    fs::write(&locked_file, "needle").unwrap();
+    fs::write(repository.root.join("good.txt"), "needle").unwrap();
+    fs::set_permissions(&locked_dir, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&locked_file, fs::Permissions::from_mode(0)).unwrap();
+    let restricted = fs::read_dir(&locked_dir).is_err() && fs::read(&locked_file).is_err();
+    let mut registry = ToolRegistry::new(RepositoryBinding::new(&repository.root).unwrap());
+    let search = execute(&mut registry, "search_text", r#"{"query":"needle"}"#);
+    let find = execute(&mut registry, "find_files", "{}");
+    let root = execute(&mut registry, "find_files", r#"{"path":"locked-dir"}"#);
+    fs::set_permissions(&locked_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&locked_file, fs::Permissions::from_mode(0o600)).unwrap();
+    // Elevated accounts can bypass mode bits; never pretend that exercised EACCES.
+    assert!(
+        restricted,
+        "this fixture requires an unprivileged test account"
+    );
+    assert!(!search.0, "{}", search.1);
+    assert_eq!(search.1["returned"], 1);
+    assert_eq!(search.1["skipped_files"], 2);
+    assert!(!find.0, "{}", find.1);
+    assert_eq!(find.1["skipped_entries"], 1);
+    assert!(root.0);
+}
+
+#[cfg(windows)]
+#[test]
+fn search_skips_a_sharing_locked_file_and_keeps_other_hits() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let repository = TempRepository::new();
+    fs::write(repository.root.join("busy.txt"), "needle").unwrap();
+    fs::write(repository.root.join("good.txt"), "needle").unwrap();
+    let _lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(repository.root.join("busy.txt"))
+        .unwrap();
+    let mut registry = ToolRegistry::new(RepositoryBinding::new(&repository.root).unwrap());
+    let (error, result) = execute(&mut registry, "search_text", r#"{"query":"needle"}"#);
+    assert!(!error, "{result}");
+    assert_eq!(result["returned"], 1);
+    assert_eq!(result["skipped_files"], 1);
+}

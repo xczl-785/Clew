@@ -96,9 +96,9 @@ fn bounds_large_line_ranges_and_rejects_binary_files() {
     );
     let value: Value = serde_json::from_str(result.content()).unwrap();
     assert!(!result.is_error());
-    assert_eq!(value["lines"].as_array().unwrap().len(), 200);
-    assert_eq!(value["end_line"], 200);
-    assert_eq!(value["truncated"], true);
+    assert_eq!(value["lines"].as_array().unwrap().len(), 250);
+    assert_eq!(value["end_line"], 250);
+    assert_eq!(value["truncated"], false);
 
     let result = registry.execute(
         "read_file",
@@ -124,5 +124,43 @@ fn escaped_json_content_still_obeys_the_total_output_limit() {
 
     assert!(!result.is_error());
     assert!(result.content().len() <= 32 * 1024);
+    assert_eq!(value["truncated"], true);
+}
+
+#[test]
+fn empty_file_is_an_empty_success_and_null_cwd_is_the_default() {
+    let repository = TempRepository::new();
+    fs::write(repository.root.join("empty.txt"), "").unwrap();
+    let mut registry = ToolRegistry::new(RepositoryBinding::new(&repository.root).unwrap());
+    let result = registry.execute(
+        "read_file",
+        r#"{"cwd":null,"path":"empty.txt","start_line":1,"end_line":2000}"#,
+    );
+    assert!(!result.is_error(), "{}", result.content());
+    let value: Value = serde_json::from_str(result.content()).unwrap();
+    assert_eq!(value["lines"], serde_json::json!([]));
+    assert_eq!(value["end_line"], 0);
+    assert_eq!(value["truncated"], false);
+    let result = registry.execute(
+        "read_file",
+        r#"{"path":"empty.txt","start_line":2,"end_line":3}"#,
+    );
+    assert!(result.is_error());
+}
+
+#[test]
+fn expanded_line_budget_remains_within_serialized_byte_limit() {
+    let repository = TempRepository::new();
+    fs::write(repository.root.join("lines.txt"), "x\n".repeat(2200)).unwrap();
+    let mut registry = ToolRegistry::new(RepositoryBinding::new(&repository.root).unwrap());
+    let result = registry.execute(
+        "read_file",
+        r#"{"path":"lines.txt","start_line":1,"end_line":2200}"#,
+    );
+    assert!(!result.is_error());
+    assert!(result.content().len() <= 32 * 1024);
+    let value: Value = serde_json::from_str(result.content()).unwrap();
+    let returned = value["lines"].as_array().unwrap().len();
+    assert!(returned > 200 && returned <= 2000);
     assert_eq!(value["truncated"], true);
 }

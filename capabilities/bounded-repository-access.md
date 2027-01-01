@@ -70,7 +70,7 @@
 
 #### Repository tools
 
-应用中的四个工具都接受可选 `cwd`：一个可读取、已存在的本机绝对目录。省略时使用当前会话绑定根；显式无效、缺失、非目录或拒读时失败，不回落。调用内 `path` 和结果条目相对该目录，显式调用的结果另含规范化 `cwd`（元数据超出输出限额时可省略并标记截断）；分页须重复相同的 cwd、路径及过滤条件。只选本次工具目标，不切换项目、会话、指令来源、配置或权限，不从上次命令继承 cwd。独立只读库默认和审批审查器仍不能选择绑定根外的目录。
+应用中的四个工具都接受可选 `cwd`：一个可读取、已存在的本机绝对目录。省略或显式 `null` 时使用当前会话绑定根；显式无效、缺失、非目录或拒读时失败，不回落。调用内 `path` 和结果条目相对该目录，显式调用的结果另含规范化 `cwd`（元数据超出输出限额时可省略并标记截断）；分页须重复相同的 cwd、路径及过滤条件。只选本次工具目标，不切换项目、会话、指令来源、配置或权限，不从上次命令继承 cwd。独立只读库默认和审批审查器仍不能选择绑定根外的目录。
 
 ##### `list_files`
 
@@ -80,7 +80,7 @@
 
 在 `path` 指定的相对目录内递归查找普通文件，不读取内容。`path` 缺省为 `.`；`query` 缺省为空，按仓库相对路径（使用 `/` 分隔）执行区分大小写的字面子串匹配，不是 glob 或正则；`extensions` 缺省为空，非空时再按扩展名过滤，规则与 `search_text` 一致。空条件用于列举指定范围内的文件。
 
-按每层目录路径排序、深度优先遍历，结果不是全局路径排序。遍历中遇到的符号链接与特殊条目跳过，拒绝目录不进入；显式起始目录由 RepositoryAccess 解析、复验并检查权限。`skipped_entries` 只计本次已访问范围内的跳过项，不代表全仓库总数。工具不应用 `.gitignore` 或默认构建目录过滤。
+按每层目录路径排序、深度优先遍历，结果不是全局路径排序。遍历中遇到的符号链接、特殊条目、不可读/被占用/竞态消失的单个条目或子目录跳过并计数，拒绝目录不进入；显式起始目录由 RepositoryAccess 解析、复验并检查权限。`skipped_entries` 只计本次已访问范围内的跳过项，不代表全仓库总数。工具不应用 `.gitignore` 或默认构建目录过滤。
 
 `limit` 缺省为 200、范围为 `1..=500`；`offset` 缺省为 0，表示符合过滤条件的文件偏移。返回文件路径、实际数量、`truncated` 和 `next_offset`，最终 JSON 最多 32 KiB；路径按整项裁剪。达到一页数量后再发现一个匹配即可停止遍历，不为获取总数扫描余下仓库。该边界不限制无匹配扫描或单目录枚举的工作量。
 
@@ -90,11 +90,11 @@
 
 `path`指定相对目录，缺省为`.`；不支持单文件路径，传入文件返回`NotADirectory`。检查单文件使用`read_file`，目录搜索可通过`extensions`缩小范围。
 
-在可选相对范围和扩展名过滤内递归执行区分大小写的字面文本搜索，返回按路径和行号稳定排序的相对路径、行号和短文本。最多返回 50 个匹配，每行文本最多 300 个字符，包含查询和范围等元数据在内的最终序列化输出最多 32 KiB；匹配或元数据因上限被裁剪时返回成功并标记 `truncated`。搜索不跟随目录符号链接；二进制、超过 1 MiB 和被拒绝文件被跳过并计数。
+在可选相对范围和扩展名过滤内递归执行区分大小写的字面文本搜索，返回按路径和行号稳定排序的相对路径、行号和短文本。最多返回 50 个匹配，每行文本最多 300 个字符，包含查询和范围等元数据在内的最终序列化输出最多 32 KiB；匹配或元数据因上限被裁剪时返回成功并标记 `truncated`。扩展名在 Windows 上忽略 ASCII 大小写，其他平台区分大小写。搜索不跟随目录符号链接；二进制、超过 1 MiB、被拒绝、不可读、被占用或竞态消失的文件/子目录被跳过并计数；起始根目录无效仍返回错误。
 
 ##### `read_file`
 
-读取一个相对文件路径的 1-based 闭区间，保留原始行号。`start_line` 和 `end_line` 必须显式提供且顺序合法；单次最多返回 200 行和 32 KiB，受上限截断时返回成功并标记 `truncated`。起始行超过文件末尾返回 `LineRangeOutOfBounds`；二进制、超过 1 MiB 或被拒绝文件分别返回稳定失败。
+读取一个相对文件路径的 1-based 闭区间，保留原始行号。`start_line` 和 `end_line` 必须显式提供且顺序合法；单次最多返回 2000 行和 32 KiB，受上限截断时返回成功并标记 `truncated`。0 字节空文件从第 1 行读取返回空成功（`lines=[]`、`end_line=0`）；其他起始行超过文件末尾返回 `LineRangeOutOfBounds`；二进制、超过 1 MiB 或被拒绝文件分别返回稳定失败。
 
 **Evidence**:
 - implementation: `src/tools/mod.rs` — `ToolRegistry::list_files`, `ToolRegistry::search_text`, `ToolRegistry::read_file`, `serialize_bounded`
@@ -102,7 +102,7 @@
 
 ### RR-005: Tool errors remain model-visible data
 
-四个工具使用统一的稳定错误分类：`InvalidArguments`、`NotFound`、`NotAFile`、`NotADirectory`、`PathEscapesRepository`、`AccessDenied`、`BinaryFile`、`FileTooLarge`、`LineRangeOutOfBounds`、`Io` 和 `UnknownTool`。工具失败是可恢复 Output，不直接终止 Turn。
+四个工具使用统一的稳定错误分类：`InvalidArguments`、`NotFound`、`NotAFile`、`NotADirectory`、`PathEscapesRepository`、`AccessDenied`、`BinaryFile`、`FileTooLarge`、`LineRangeOutOfBounds`、`Io` 和 `UnknownTool`。不可缩减的序列化结果超限返回 `OutputTooLarge`，不触发 panic；`InvalidArguments` 保留有界 serde 字段/类型/位置原因。工具失败是可恢复 Output，不直接终止 Turn。
 
 **Evidence**:
 - implementation: `src/tools/mod.rs` — `ToolExecutor for ToolRegistry::prepare`, `failure`, `repository_failure`

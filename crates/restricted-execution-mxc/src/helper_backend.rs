@@ -107,17 +107,23 @@ fn native_environment(
     let Environment::Explicit(entries) = environment else {
         return Ok(Vec::new());
     };
-    let mut entries = entries.clone();
+    let mut entries: Vec<String> = entries
+        .iter()
+        .filter(|entry| {
+            entry
+                .split_once('=')
+                .is_some_and(|(key, _)| crate::environment_filter::allowed_environment_key(key))
+        })
+        .cloned()
+        .collect();
     for reserved in ["SystemDrive", "LOCALAPPDATA"] {
         let value = host(reserved)
             .filter(|value| !value.is_empty() && !value.contains('\0'))
             .ok_or(RequestError::MissingHostEnvironment)?;
         entries.retain(|entry| {
-            !entry
+            entry
                 .split_once('=')
-                .unwrap()
-                .0
-                .eq_ignore_ascii_case(reserved)
+                .is_none_or(|(key, _)| !key.eq_ignore_ascii_case(reserved))
         });
         entries.push(format!("{reserved}={value}"));
     }
@@ -157,6 +163,20 @@ mod tests {
             native_environment(&env, |_| Some(String::new())),
             Err(RequestError::MissingHostEnvironment)
         );
+    }
+
+    #[test]
+    fn explicit_environment_filters_credentials_but_retains_development_and_proxy() {
+        let environment = Environment::Explicit(vec![
+            "JAVA_HOME=C:\\Java".into(),
+            "GITHUB_TOKEN=not-real".into(),
+            "AWS_SECRET_ACCESS_KEY=not-real".into(),
+            "HTTPS_PROXY=http://proxy.test:7890".into(),
+        ]);
+        let actual = native_environment(&environment, |_| Some("host".into())).unwrap();
+        assert!(actual.contains(&"JAVA_HOME=C:\\Java".to_owned()));
+        assert!(actual.contains(&"HTTPS_PROXY=http://proxy.test:7890".to_owned()));
+        assert!(!actual.iter().any(|entry| entry.contains("not-real")));
     }
 
     fn valid_request() -> ExecutionRequest {

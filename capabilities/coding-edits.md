@@ -21,7 +21,7 @@
 - 文件编辑是宿主显式装配的能力。仅构造只读工具注册表不授予写入；显式启用编辑也不能越过其有效权限。模型、补丁文本、Skills和History都不能增加授权。
 - `apply_patch`正文为JSON对象`{"patch":"…"}`，其中是完整`*** Begin Patch`至`*** End Patch`文本。应用审批装配后可附权限契约规定的申请元数据，由统一准入层解释和剥离，不由补丁引擎自行扩权；可选 JSON 字段 `cwd` 与[仓库工具](bounded-repository-access.md#行为规则)同义。所有 hunk 与 Move to 必须是同一调用目录下的相对路径；不支持补丁正文指定 cwd、远程环境或跨多个根。
 - 本地开放Add File、Update File、Delete File及Update带Move to，包括同一Call中的多个文件及同文件多个片段。Delete只删除支持范围内的单个文本文件，不递归删除目录。Move的源和目标均须满足访问及写权限；目标可被覆盖，实际delta保留被覆盖内容。
-- Move沿引擎先写目标、再删除源的顺序执行，不是原子重命名；源删除失败时可能留下已写目标和原源文件。源目标相同或现存同对象别名须拒绝，Windows仅改大小写也拒绝。完整预检发现时整Call无副作用；每个Move应用前再次检查，处理前面操作新建对象的情况，届时失败保留已完成前缀。
+- 不同对象的 Move 仍按写目标、再删除源执行，不是原子重命名。整批预检先核对源非目录与可删性，计算所有应用后文本；同文件或已识别的大小写别名只更新原路径，不删除源、不承诺完成名称改大小写，实际 delta 不记录 Move。提交时仍复验对象关系；外部锁/权限竞态或真实 I/O 故障可能留下已写目标和原源文件，并回报真实部分结果。
 - 复用现成补丁的解析、上下文匹配及行尾处理。匹配包含其空白/字符容忍规则，不承诺唯一精确匹配或整文件版本锁；找不到所需上下文时返回冲突。模型须基于当前内容判断业务正确性，不能因补丁可应用就宣称任务正确。
 - Add可创建缺失父目录，也可写入已有目标；不把Add解释为create-only。对已有目标必须落实读写权限及受支持的文本边界，不以Add绕过拒读、大小或编码限制。
 
@@ -39,11 +39,11 @@
 ### 结果、部分失败与容量
 
 - 补丁格式错误在审批前返回 `InvalidPatch`，携带有界的解析原因（包含引擎提供的行号与格式要求）；输入超限返回 `PatchTooLarge`，参数不匹配返回 `InvalidArguments`。这些本地校验失败不进入审批、不产生文件副作用，也不附加审批拒绝回执；合法请求仍须通过原有路径、权限与最终启动门禁。
-- 多文件按引擎顺序应用。A成功而B冲突或写入失败时，保留A的变化和本Call的失败事实，不自动撤销。工具失败不意味着没有副作用。
+- 整批 Preflight 先完成路径/权限/类型/可删性检查与所有内容匹配，后项预检失败时前项也不写入。Commit 再按引擎顺序应用；真实 I/O 故障或提交期间取消仍可能留下已完成前缀，不自动撤销，不宣称磁盘事务。工具失败不意味着没有副作用。
 - 每个Call只有一个对应Output。编辑结果区分执行状态、写入尝试、实际变化路径/数量、单次差异、差异精度以及稳定错误信息；实际delta来自已发生的应用，不把模型请求当作成功结果。paths包含成功Move的源及目标，绑定根内路径按原方式相对显示，根外用绝对路径，显式调用另回报规范化 cwd；changed_count为引擎delta条目数，不等同路径数；write_attempted也覆盖删除尝试。
 - 模型普通回执保留实际路径、应用状态、计数、写入尝试、精确性和错误；`net_change` 区分本次净文本变化、无变化和无法确认。部分失败仍是失败，回报已确认的前缀；无净变化不否认实际写入尝试。收据已被旧版历史裁剪而不能核对时，不以片段作完整报告。用户审阅仍读取原 Output。
 - `exact=false`表示无法给出可靠完整的文本delta，可能已有部分写入；不能用空差异推导文件未变。失败、取消、目录变化和不精确结果都须结合当前文件核验。
-- Patch输入最多1 MiB，单个文件最多1 MiB。引擎受控源文本读取累计超过8 MiB时停止后续应用，保留已完成前缀及相应错误，不借Add容忍旧内容读取失败的路径继续写入。
+- Patch输入最多1 MiB，单个文件最多1 MiB。引擎受控源文本读取累计超过8 MiB时预检失败，整批不开始写入，不借Add容忍旧内容读取失败的路径继续写入。
 - 序列化Output最多32 KiB。结果超限时裁剪单次/累计差异及路径列表并标记`truncated=true`；裁剪不改变执行事实，`changed_count`不能被裁剪后的列表长度替代。`exact`表达来源精度，`truncated`表达本次展示是否完整，二者独立。
 
 ### 当前Turn累计净差异
@@ -107,11 +107,11 @@ Call/Output、持久化fail-stop和恢复未知语义沿[持久恢复契约](../
 | --- | --- |
 | 补丁格式错误与审批分类 | [editing_tests.rs](../src/tools/editing_tests.rs)：`malformed_patch_reports_parse_reason_before_approval_and_can_be_corrected`，覆盖 Ask/Auto/Full Access 的具体解析错误、无写入及纠正后继续执行；结果语义见[编辑规则](#结果部分失败与容量) |
 | 工具注册、宿主显式启用及权限 | [coding_tools.rs](../tests/coding_tools.rs)：`defaults_remain_readonly_and_editing_requires_explicit_host_opt_in`、`readonly_target_rejects_all_files_before_any_write_and_cancelled_job_does_not_start` |
-| 多文件、用户修改、操作预拒绝和部分失败 | 同文件：`multi_file_patch_preserves_user_changes_and_exposes_actual_diff`、`outside_source_or_move_target_rejects_the_whole_patch_before_writing`、`later_conflict_keeps_completed_file_and_turn_diff_cancels_reverted_changes` |
-| 删除、移动、覆盖及别名保护 | 同文件：`delete_and_move_report_actual_changes_and_preserve_overwritten_target_in_diff`、`added_then_moved_then_deleted_file_leaves_no_turn_diff`、`delete_and_move_require_source_and_destination_permissions_before_any_write`、`move_with_delete_locked_source_keeps_written_target_and_reports_precise_partial_failure`、`failed_delete_preserves_completed_prefix_and_never_removes_a_directory_tree`及两个`move_to_*`别名测试 |
+| 多文件、用户修改、操作预拒绝和部分失败 | 同文件：`multi_file_patch_preserves_user_changes_and_exposes_actual_diff`、`outside_source_or_move_target_rejects_the_whole_patch_before_writing`、`later_conflict_keeps_all_files_unchanged_and_reverted_changes_cancel_turn_diff` |
+| 删除、移动、覆盖及别名保护 | 同文件：`delete_and_move_report_actual_changes_and_preserve_overwritten_target_in_diff`、`added_then_moved_then_deleted_file_leaves_no_turn_diff`、`delete_and_move_require_source_and_destination_permissions_before_any_write`、`move_with_delete_locked_source_fails_preflight_without_writing_target`、`failed_delete_preflight_preserves_every_file_and_never_removes_a_directory_tree`及两个`move_to_*`别名测试 |
 | Turn作用域、持久事实和未知恢复 | 同文件：`actual_agent_outputs_and_durable_history_keep_diff_scoped_to_the_current_turn`、`interrupted_patch_call_is_unknown_and_never_replayed_on_recovery` |
 | 子方真实上下文及共享文件冲突 | [应用编码测试](../src/subagent_tools/coding_tests.rs)验证子Thread/Session/Turn和followup空累计；[库层冲突测试](../tests/multi_agent_patch_conflicts.rs)验证旧上下文冲突/回读修正与非重叠补丁，不宣称任务级锁 |
-| 真实I/O失败、外部变化及Call读取预算 | 同文件：`real_write_failure_preserves_previous_file_and_invalidates_cumulative_diff`、`intervening_external_content_invalidates_turn_diff_without_failing_the_next_patch`、`repeated_large_file_updates_stop_at_the_call_read_budget_with_actual_prefix_results` |
+| 真实I/O失败、外部变化及Call读取预算 | 同文件：`real_write_failure_preserves_previous_file_and_invalidates_cumulative_diff`、`intervening_external_content_invalidates_turn_diff_without_failing_the_next_patch`、`distinct_large_file_reads_fail_preflight_without_any_prefix_writes` |
 | 路径、readonly、链接、硬链接及原文字节 | [repository/edit.rs](../src/repository/edit.rs)中的`tests`：只读默认、更具体write、缺失readonly每Call物化、硬链接、Windows junction、UTF-8/BOM/CRLF及文件上限 |
 | 上游格式、匹配、delta和累计逻辑 | [组件测试](../crates/coding-patch/src/tests.rs)及其parser/seek_sequence等模块内测试：多文件前缀、失败精度、外部前像连续性和不同环境身份 |
 | 差异摘要、精度不足和语言投影 | [patch_details.rs](../src/tui/patch_details.rs)中的`tests`及[activity.rs](../src/tui/activity.rs)的编辑活动检查 |

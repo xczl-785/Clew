@@ -1,5 +1,4 @@
 //! Windows shell compatibility only; no permissions, MXC policy, or result classification.
-use base64::Engine;
 use std::{
     io,
     path::{Path, PathBuf},
@@ -45,24 +44,29 @@ impl WindowsPowerShell {
             .to_str()
             .ok_or("UnsupportedPathEncoding")?
             .to_owned();
-        // Initialize UTF-8 before parsing user text, including parser diagnostics.
-        // Save the final statement's status, then drain deferred object formatting
-        // before exiting. Exiting inside Invoke-Expression loses buffered objects.
-        // Default to failure if parsing prevents the status epilogue from running.
-        // Two newlines separate trailing comments/continuations from the epilogue.
-        let payload = base64::engine::general_purpose::STANDARD.encode(script);
+        // A literal (not encoded) script string keeps Unicode initialization
+        // ahead of user parsing, including parser diagnostics. Single-quote
+        // doubling is PowerShell quoting, never interpolation or obfuscation.
+        let literal = format!(
+            "{script}\n\n$script:__clewSucceeded=$?\n$script:__clewNativeExitCode=$LASTEXITCODE"
+        )
+        .replace('\'', "''");
         let script = format!(
-            "try {{ [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 }} catch {{}}\n$__cbaCommandExitCode = 1\nInvoke-Expression ([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{payload}')) + \"`n`n`$__cbaCommandExitCode = [int](-not `$?)\") | Out-Default\nexit $__cbaCommandExitCode"
+            "[Console]::InputEncoding=[System.Text.UTF8Encoding]::new($false)\n[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)\n$OutputEncoding=[System.Text.UTF8Encoding]::new($false)\n$global:LASTEXITCODE=0\n$script:__clewSucceeded=$false\n$script:__clewNativeExitCode=0\ntry {{ & ([ScriptBlock]::Create('{literal}')) | Out-Default }} catch {{ Write-Error $_ }}\nif ($script:__clewSucceeded) {{ exit 0 }}\nif ($script:__clewNativeExitCode -ne 0) {{ exit $script:__clewNativeExitCode }}\nexit 1"
         );
+        let argv = vec![
+            executable,
+            "-NoLogo".into(),
+            "-NoProfile".into(),
+            "-NonInteractive".into(),
+            "-Command".into(),
+            script,
+        ];
+        if windows_command_line_units(&argv) > 32_767 {
+            return Err("CommandTooLarge");
+        }
         Ok(PreparedCommand {
-            argv: vec![
-                executable,
-                "-NoLogo".into(),
-                "-NoProfile".into(),
-                "-NonInteractive".into(),
-                "-Command".into(),
-                script,
-            ],
+            argv,
             cwd,
             environment: self.environment.clone(),
         })
@@ -87,30 +91,38 @@ pub(crate) fn windows_directory() -> io::Result<PathBuf> {
     )))
 }
 
-fn environment(windows: &Path) -> Vec<String> {
-    // Explicit allowlist: never copy the application's full environment or credentials.
-    let mut entries = vec![
-        format!("SystemRoot={}", windows.display()),
-        format!("windir={}", windows.display()),
-    ];
-    for key in [
-        "SystemDrive",
-        "LOCALAPPDATA",
-        "APPDATA",
-        "USERPROFILE",
-        "HOMEDRIVE",
-        "HOMEPATH",
-        "TEMP",
-        "TMP",
-        "PATH",
-        "PATHEXT",
-        "ProgramData",
-        "ProgramFiles",
-        "ProgramFiles(x86)",
-    ] {
-        if let Ok(value) = std::env::var(key) {
-            entries.push(format!("{key}={value}"));
+// Mirrors the CRT escaping used by the native launcher, including quotes,
+// doubled trailing backslashes, argument separators and the final NUL.
+fn windows_command_line_units(argv: &[String]) -> usize {
+    let mut units = 1 + argv.len().saturating_sub(1);
+    for argument in argv {
+        units += 2;
+        let mut slashes = 0;
+        for character in argument.chars() {
+            if character == '\\' {
+                slashes += 1;
+                continue;
+            }
+            units += if character == '"' {
+                slashes * 2 + 1
+            } else {
+                slashes
+            };
+            slashes = 0;
+            units += character.len_utf16();
         }
+        units += slashes * 2;
+    }
+    units
+}
+
+fn environment(windows: &Path) -> Vec<String> {
+    let mut entries = crate::child_environment::inherited();
+    crate::child_environment::set(&mut entries, "SystemRoot", &windows.display().to_string());
+    crate::child_environment::set(&mut entries, "windir", &windows.display().to_string());
+    // Explicit host-computed proxies replace inherited variants, not vice versa.
+    for (key, value) in crate::network_policy::stdio_system_proxy_env() {
+        crate::child_environment::set(&mut entries, &key, &value);
     }
     entries
 }
@@ -161,7 +173,7 @@ mod tests {
             ("Write-Error 'EXPECTED'", 1),
             ("throw '中文错误'", 1),
             ("if ('中文解析错误'", 1),
-            ("cmd /d /c exit 7", 1),
+            ("cmd /d /c exit 7", 7),
             ("exit 7", 7),
             ("Write-Error 'EXPECTED'; Write-Output 'after'", 0),
         ] {
@@ -199,18 +211,41 @@ mod tests {
             &prepared.argv[1..5],
             ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]
         );
-        let encoded = prepared.argv[5]
-            .split("FromBase64String('")
-            .nth(1)
-            .unwrap()
-            .split('\'')
-            .next()
-            .unwrap();
-        assert_eq!(
-            base64::engine::general_purpose::STANDARD
-                .decode(encoded)
-                .unwrap(),
-            script.as_bytes()
+        assert!(prepared.argv[5].contains(&script.replace('\'', "''")));
+        assert!(!prepared.argv[5].contains("Invoke-Expression"));
+        assert!(!prepared.argv[5].contains("FromBase64String"));
+    }
+
+    #[test]
+    fn long_scripts_avoid_base64_expansion_and_final_argv_is_bounded() {
+        let shell = WindowsPowerShell::new().unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        let script = format!("# {}\nWrite-Output 'long'", "x".repeat(25_000));
+        let prepared = shell.prepare(&script, &cwd).unwrap();
+        assert!(windows_command_line_units(&prepared.argv) < 32_767);
+        assert!(matches!(
+            shell.prepare(&"x".repeat(32_767), &cwd),
+            Err("CommandTooLarge")
+        ));
+        assert!(matches!(
+            shell.prepare(&"\"".repeat(17_000), &cwd),
+            Err("CommandTooLarge")
+        ));
+        assert_eq!(windows_command_line_units(&["a".into(), "\"\\".into()]), 11);
+    }
+
+    #[test]
+    fn utf8_pipeline_to_native_child_roundtrips_chinese() {
+        // A second system PowerShell consumes raw stdin as a native process.
+        // This covers PS5.1's otherwise-ASCII $OutputEncoding pipe boundary.
+        let output = execute(
+            "'中文管道' | & $PSHOME\\powershell.exe -NoProfile -NonInteractive -Command \"[Console]::InputEncoding=[System.Text.UTF8Encoding]::new(`$false); [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new(`$false); [Console]::Write([Console]::In.ReadToEnd())\"",
+        );
+        assert!(output.status.success());
+        assert!(
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .contains("中文管道")
         );
     }
 }

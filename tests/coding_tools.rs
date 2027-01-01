@@ -278,31 +278,29 @@ fn intervening_external_content_invalidates_turn_diff_without_failing_the_next_p
 }
 
 #[test]
-fn repeated_large_file_updates_stop_at_the_call_read_budget_with_actual_prefix_results() {
+fn distinct_large_file_reads_fail_preflight_without_any_prefix_writes() {
     let f = Fixture::new();
-    std::fs::write(
-        f.0.join("large.txt"),
-        format!("version=0\n{}\n", "x".repeat(1024 * 1024 - 256)),
-    )
-    .unwrap();
-    let mut patch = "*** Begin Patch\n".to_owned();
+    let mut patch = "*** Begin Patch\n*** Add File: prefix.txt\n+not-written\n".to_owned();
     for index in 0..12 {
+        std::fs::write(
+            f.0.join(format!("large-{index}.txt")),
+            format!("old\n{}\n", "x".repeat(1024 * 1024 - 256)),
+        )
+        .unwrap();
         patch.push_str(&format!(
-            "*** Update File: large.txt\n@@\n-version={index}\n+version={}\n",
-            index + 1
+            "*** Update File: large-{index}.txt\n@@\n-old\n+new\n"
         ));
     }
     patch.push_str("*** End Patch");
-    let mut registry = f.registry();
-    let output = f.apply(&mut registry, &patch);
+    let output = f.apply(&mut f.registry(), &patch);
     assert_eq!(output["status"], "failed", "{output}");
     assert_eq!(output["error"]["code"], "PatchReadBudgetExceeded");
-    let completed = output["changed_count"].as_u64().unwrap();
-    assert!(completed > 0 && completed < 12);
+    assert_eq!(output["changed_count"], 0);
+    assert!(!f.0.join("prefix.txt").exists());
     assert!(
-        std::fs::read_to_string(f.0.join("large.txt"))
+        std::fs::read_to_string(f.0.join("large-0.txt"))
             .unwrap()
-            .starts_with(&format!("version={completed}\n"))
+            .starts_with("old\n")
     );
 }
 
@@ -600,7 +598,7 @@ fn delete_and_move_require_source_and_destination_permissions_before_any_write()
 }
 
 #[test]
-fn failed_delete_preserves_completed_prefix_and_never_removes_a_directory_tree() {
+fn failed_delete_preflight_preserves_every_file_and_never_removes_a_directory_tree() {
     for target in ["missing.txt", "directory"] {
         let f = Fixture::new();
         std::fs::create_dir(f.0.join("directory")).unwrap();
@@ -609,10 +607,8 @@ fn failed_delete_preserves_completed_prefix_and_never_removes_a_directory_tree()
         let output = f.apply(&mut registry, &format!("*** Begin Patch\n*** Add File: completed.txt\n+completed\n*** Delete File: {target}\n*** End Patch"));
         assert_eq!(output["status"], "failed", "{output}");
         assert!(output["error"].is_object());
-        assert_eq!(
-            std::fs::read_to_string(f.0.join("completed.txt")).unwrap(),
-            "completed\n"
-        );
+        assert!(!f.0.join("completed.txt").exists());
+        assert_eq!(output["changed_count"], 0);
         assert_eq!(
             std::fs::read_to_string(f.0.join("directory/keep.txt")).unwrap(),
             "keep\n"
@@ -622,7 +618,7 @@ fn failed_delete_preserves_completed_prefix_and_never_removes_a_directory_tree()
 
 #[cfg(windows)]
 #[test]
-fn move_with_delete_locked_source_keeps_written_target_and_reports_precise_partial_failure() {
+fn move_with_delete_locked_source_fails_preflight_without_writing_target() {
     use std::os::windows::fs::OpenOptionsExt;
     let f = Fixture::new();
     std::fs::write(f.0.join("source.txt"), "old\n").unwrap();
@@ -631,94 +627,78 @@ fn move_with_delete_locked_source_keeps_written_target_and_reports_precise_parti
         .share_mode(1)
         .open(f.0.join("source.txt"))
         .unwrap();
-    let mut registry = f.registry();
-    let output = f.apply(&mut registry, "*** Begin Patch\n*** Update File: source.txt\n*** Move to: target.txt\n@@\n-old\n+new\n*** End Patch");
+    let output = f.apply(&mut f.registry(), "*** Begin Patch\n*** Add File: prefix.txt\n+no\n*** Update File: source.txt\n*** Move to: target.txt\n@@\n-old\n+new\n*** End Patch");
     assert_eq!(output["status"], "failed", "{output}");
-    assert_eq!(output["exact"], true, "{output}");
-    assert_eq!(output["turn_diff_exact"], true);
-    assert!(output["error"].is_object());
+    assert_eq!(output["changed_count"], 0);
+    assert_eq!(output["write_attempted"], false);
     assert_eq!(
         std::fs::read_to_string(f.0.join("source.txt")).unwrap(),
         "old\n"
     );
+    assert!(!f.0.join("target.txt").exists());
+    assert!(!f.0.join("prefix.txt").exists());
+}
+
+#[test]
+fn move_to_same_path_updates_without_deleting_existing_or_staged_source() {
+    for existing in [false, true] {
+        let f = Fixture::new();
+        if existing {
+            std::fs::write(f.0.join("source.txt"), "old\n").unwrap();
+        }
+        let prefix = if existing {
+            ""
+        } else {
+            "*** Add File: source.txt\n+old\n"
+        };
+        let output = f.apply(&mut f.registry(), &format!("*** Begin Patch\n{prefix}*** Update File: source.txt\n*** Move to: source.txt\n@@\n-old\n+new\n*** End Patch"));
+        assert_eq!(output["status"], "applied", "{output}");
+        assert_eq!(
+            std::fs::read_to_string(f.0.join("source.txt")).unwrap(),
+            "new\n"
+        );
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn case_alias_move_never_deletes_the_source() {
+    let f = Fixture::new();
+    std::fs::write(f.0.join("source.txt"), "old\n").unwrap();
+    let case_insensitive = f.0.join("SOURCE.txt").exists();
+    let output = f.apply(&mut f.registry(), "*** Begin Patch\n*** Update File: source.txt\n*** Move to: SOURCE.txt\n@@\n-old\n+new\n*** End Patch");
+    assert_eq!(output["status"], "applied", "{output}");
     assert_eq!(
-        std::fs::read_to_string(f.0.join("target.txt")).unwrap(),
+        std::fs::read_to_string(f.0.join("SOURCE.txt")).unwrap(),
         "new\n"
     );
-    let diff = output["diff"].as_str().unwrap();
-    assert!(diff.contains("target.txt"), "{diff}");
-    assert!(diff.contains("+new"), "{diff}");
-    assert!(!diff.contains("source.txt"), "{diff}");
-    let result = registry.execute("get_turn_diff", "{}");
-    let current: Value = serde_json::from_str(result.content()).unwrap();
-    assert_eq!(current["diff"], output["turn_diff"]);
-    assert_eq!(current["exact"], true);
-}
-
-#[test]
-fn move_to_same_path_rejects_the_entire_patch_even_when_source_is_created_in_patch() {
-    for existing in [false, true] {
-        let f = Fixture::new();
-        if existing {
-            std::fs::write(f.0.join("source.txt"), "old\n").unwrap();
-        }
-        let mut registry = f.registry();
-        let prefix = if existing {
-            "*** Add File: prefix.txt\n+no\n"
-        } else {
-            "*** Add File: source.txt\n+old\n"
-        };
-        let output = f.apply(&mut registry, &format!("*** Begin Patch\n{prefix}*** Update File: source.txt\n*** Move to: source.txt\n@@\n-old\n+new\n*** End Patch"));
-        assert!(output["error"].is_object(), "{output}");
-        assert!(!f.0.join("prefix.txt").exists());
-        assert_eq!(f.0.join("source.txt").exists(), existing);
-        if existing {
-            assert_eq!(
-                std::fs::read_to_string(f.0.join("source.txt")).unwrap(),
-                "old\n"
-            );
-        }
-    }
-}
-
-#[cfg(windows)]
-#[test]
-fn move_to_case_alias_rejects_before_writing_existing_or_new_source() {
-    for existing in [false, true] {
-        let f = Fixture::new();
-        if existing {
-            std::fs::write(f.0.join("source.txt"), "old\n").unwrap();
-        }
-        let mut registry = f.registry();
-        let prefix = if existing {
-            "*** Add File: prefix.txt\n+no\n"
-        } else {
-            "*** Add File: source.txt\n+old\n"
-        };
-        let output = f.apply(&mut registry, &format!("*** Begin Patch\n{prefix}*** Update File: source.txt\n*** Move to: SOURCE.txt\n@@\n-old\n+new\n*** End Patch"));
-        assert!(output["error"].is_object(), "{output}");
-        assert!(!f.0.join("prefix.txt").exists());
-        assert_eq!(f.0.join("source.txt").exists(), existing);
-        if existing {
-            assert_eq!(
-                std::fs::read_to_string(f.0.join("source.txt")).unwrap(),
-                "old\n"
-            );
-        }
+    if case_insensitive {
+        assert!(f.0.join("source.txt").exists());
+        assert_eq!(output["paths"], json!(["source.txt"]));
+        assert!(
+            std::fs::read_dir(&f.0)
+                .unwrap()
+                .any(|entry| entry.unwrap().file_name() == "source.txt")
+        );
     }
 }
 
 #[test]
-fn later_conflict_keeps_completed_file_and_turn_diff_cancels_reverted_changes() {
+fn later_conflict_keeps_all_files_unchanged_and_reverted_changes_cancel_turn_diff() {
     let f = Fixture::new();
     std::fs::write(f.0.join("a.txt"), "old\n").unwrap();
     std::fs::write(f.0.join("b.txt"), "actual\n").unwrap();
     let mut registry = f.registry();
     let output = f.apply(&mut registry, "*** Begin Patch\n*** Update File: a.txt\n@@\n-old\n+new\n*** Update File: b.txt\n@@\n-missing\n+replacement\n*** End Patch");
     assert_eq!(output["status"], "failed", "{output}");
-    assert_eq!(output["exact"], true);
-    assert_eq!(std::fs::read_to_string(f.0.join("a.txt")).unwrap(), "new\n");
-    assert!(output["turn_diff"].as_str().unwrap().contains("+new"));
+    assert_eq!(output["changed_count"], 0);
+    assert_eq!(output["write_attempted"], false);
+    assert_eq!(std::fs::read_to_string(f.0.join("a.txt")).unwrap(), "old\n");
+    assert_eq!(output["turn_diff"], "");
+    f.apply(
+        &mut registry,
+        "*** Begin Patch\n*** Update File: a.txt\n@@\n-old\n+new\n*** End Patch",
+    );
     let output = f.apply(
         &mut registry,
         "*** Begin Patch\n*** Update File: a.txt\n@@\n-new\n+old\n*** End Patch",
@@ -844,7 +824,6 @@ fn explicit_invalid_missing_or_unauthorized_target_never_falls_back_to_a() {
         serde_json::from_str::<Value>(result.content()).unwrap()
     };
     for (cwd, code) in [
-        (json!(null), "InvalidArguments"),
         (json!("bad-relative"), "AccessDenied"),
         (json!(f.0.join("missing")), "NotFound"),
         (json!(a.join("same.txt")), "NotADirectory"),

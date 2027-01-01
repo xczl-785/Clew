@@ -84,7 +84,10 @@ impl ToolRegistry {
                 RepositoryEntryKind::Directory => {
                     let children = match repository.list_directory(path) {
                         Ok(entries) => entries,
-                        Err(error) => return repository_failure(error),
+                        Err(_) => {
+                            response.skipped_entries += 1;
+                            continue;
+                        }
                     };
                     response.skipped_entries += children.skipped_entries;
                     pending.push(children.entries.into_iter());
@@ -124,14 +127,14 @@ impl ToolRegistry {
             }
             shrink_string(&mut response.path) || response.cwd.take().is_some()
         });
-        ToolResult::success(content)
+        content.map_or_else(|error| error, ToolResult::success)
     }
 }
 
 pub(super) fn specification() -> ToolSpec {
     ToolSpec::new(
         "find_files",
-        "Recursively find regular files within a repository directory, without reading contents or following discovered symlinks. Prefer this to walking directories one call at a time when locating files. query is a case-sensitive literal substring of the call-relative slash-separated path (not a glob); empty matches all paths. extensions is an optional case-sensitive suffix filter (rs or .rs). Results use depth-first traversal with each directory sorted by path. If truncated, narrow the query or repeat with next_offset and identical filters. Offsets assume unchanged repository contents; skipped_entries counts only visited denied/link/other entries, not the whole repository. Output is limited to 32 KiB.",
+        "Recursively find regular files within a repository directory, without reading contents or following discovered symlinks. Prefer this to walking directories one call at a time when locating files. query is a case-sensitive literal substring of the call-relative slash-separated path (not a glob); empty matches all paths. extensions is an optional suffix filter (case-insensitive on Windows) (rs or .rs). Results use depth-first traversal with each directory sorted by path. If truncated, narrow the query or repeat with next_offset and identical filters. Offsets assume unchanged repository contents; skipped_entries counts only visited unreadable/denied/link/other entries, not the whole repository. Output is limited to 32 KiB.",
         json!({
             "type": "object",
             "properties": {

@@ -105,22 +105,68 @@ impl RepositoryEditAccess {
         fs::remove_file(path).map_err(map_target_error)
     }
 
-    /// Move uses write-then-remove in the patch engine. A source alias must never
-    /// be accepted as its own destination, including Windows case/short names.
-    pub fn validate_move(&self, source: &Path, destination: &Path) -> Result<(), RepositoryError> {
+    /// Read-only preflight. The commit still repeats ordinary OS checks; this
+    /// cannot prevent another process changing permissions or locks afterwards.
+    pub fn preflight_remove(&self, relative: &Path) -> Result<(), RepositoryError> {
+        let path = self.validate_write(relative)?;
+        let metadata = match fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            // A preceding Add may supply the source in this same patch.
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(map_target_error(error)),
+        };
+        if !metadata.is_file() {
+            return Err(RepositoryError::NotAFile);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::{
+                DELETE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+            };
+            if metadata.permissions().readonly() {
+                return Err(RepositoryError::AccessDenied);
+            }
+            // Request DELETE permission without FILE_FLAG_DELETE_ON_CLOSE or any
+            // write/delete operation. An existing handle denying delete is caught.
+            fs::OpenOptions::new()
+                .access_mode(DELETE)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+                .open(&path)
+                .map_err(map_target_error)?;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let parent = path.parent().ok_or(RepositoryError::NotAFile)?;
+            let parent = std::ffi::CString::new(parent.as_os_str().as_bytes())
+                .map_err(|_| RepositoryError::Io(ErrorKind::InvalidInput))?;
+            // access() only inspects the deletion parent; it never changes it.
+            if unsafe { libc::access(parent.as_ptr(), libc::W_OK | libc::X_OK) } != 0 {
+                return Err(map_target_error(std::io::Error::last_os_error()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Identity check after the normal permission/link checks, also for a source
+    /// staged by an earlier Add. Same-object moves must never write then remove.
+    pub fn paths_same_file(
+        &self,
+        source: &Path,
+        destination: &Path,
+    ) -> Result<bool, RepositoryError> {
         let source = self.validate_write(source)?;
         let destination = self.validate_write(destination)?;
         if same_move_spelling(&source, &destination) {
-            return Err(RepositoryError::Io(ErrorKind::InvalidInput));
+            return Ok(true);
         }
         match (fs::canonicalize(source), fs::canonicalize(destination)) {
-            (Ok(source), Ok(destination)) if source == destination => {
-                Err(RepositoryError::Io(ErrorKind::InvalidInput))
-            }
+            (Ok(source), Ok(destination)) => Ok(source == destination),
             (Err(error), _) | (_, Err(error)) if error.kind() != ErrorKind::NotFound => {
                 Err(map_target_error(error))
             }
-            _ => Ok(()),
+            _ => Ok(false),
         }
     }
 

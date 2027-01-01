@@ -134,7 +134,10 @@ impl EditingTools {
         }
         let scope = Scope::from_context(context);
         let changes = {
-            let mut current = self.current.lock().expect("patch scope lock poisoned");
+            let mut current = self
+                .current
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if current.as_ref().is_none_or(|value| value.scope != scope) {
                 *current = Some(CurrentTurn {
                     scope: scope.clone(),
@@ -168,7 +171,9 @@ impl EditingTools {
                 if value.as_object().is_none_or(|object| !object.is_empty()) {
                     return failure("InvalidArguments", "get_turn_diff accepts an empty object");
                 }
-                let changes = changes.lock().expect("patch changes lock poisoned");
+                let changes = changes
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 bounded_result(
                     json!({ "operation":"get_turn_diff", "scope":scope,
                     "diff":changes.tracker.get_unified_diff().or_else(|| changes.tracker.is_valid().then(String::new)),
@@ -192,7 +197,7 @@ pub(super) fn specifications() -> Vec<ToolSpec> {
     vec![
         ToolSpec::new(
             "apply_patch",
-            "Apply a standard *** Begin Patch / *** End Patch patch to repository UTF-8 text files. Supports Add File, Update File, Delete File and Update with Move to, including multiple files per call. Every Add File content line, including blank lines, must start with +. Moves require distinct source and destination files; same-file aliases and case-only renames are rejected. A move can overwrite an existing target and can partially fail after writing the target. Context matching follows the patch format; reread on conflict. Paths must be relative to this call's cwd, which defaults to the session workspace. Files and patch input are limited to 1 MiB. Results report actual changes and partial failures; failure or cancellation does not undo edits. Turn diff excludes shell and external changes.",
+            "Apply a standard *** Begin Patch / *** End Patch patch to repository UTF-8 text files. Supports Add File, Update File, Delete File and Update with Move to, including multiple files per call. Every Add File content line, including blank lines, must start with +. Same-file aliases and case-only moves update the original file without deleting it or changing its name. All file contents and operations are preflighted before any write. A move can overwrite an existing target and can partially fail after writing the target. Context matching follows the patch format; reread on conflict. Paths must be relative to this call's cwd, which defaults to the session workspace. Files and patch input are limited to 1 MiB. Results report actual changes and partial failures; failure or cancellation does not undo edits. Turn diff excludes shell and external changes.",
             json!({"type":"object","properties":{"cwd":tool_cwd_schema(),"patch":{"type":"string","description":"Complete apply_patch text, including Begin Patch and End Patch markers."}},"required":["patch"],"additionalProperties":false}),
         ),
         ToolSpec::new(
@@ -267,12 +272,11 @@ fn apply_patch(
             return repository_failure(error);
         }
         if let Hunk::UpdateFile {
-            path,
             move_path: Some(destination),
             ..
         } = hunk
         {
-            if let Err(error) = access.validate_move(path, destination) {
+            if let Err(error) = access.validate_write(destination) {
                 return repository_failure(error);
             }
         }
@@ -295,41 +299,20 @@ fn apply_patch(
         changes: changes.clone(),
         resolved: false,
     };
-    let mut delta = AppliedPatchDelta::default();
-    let mut error = None;
-    for hunk in &hunks {
-        // Earlier hunks can create a source or destination alias. Recheck before
-        // the engine writes the destination, while preserving the prior prefix.
-        if let Hunk::UpdateFile {
-            path,
-            move_path: Some(destination),
-            ..
-        } = hunk
-            && let Err(cause) = fs.access.validate_move(path, destination)
-        {
-            let _ = fs.capture::<()>(Err(cause));
-            let (code, message) = fs.last_error.lock().unwrap().take().unwrap();
-            error = Some(json!({"code":code,"message":message}));
-            break;
+    let (delta, error) = match coding_patch::apply_hunks(&hunks, repository.root(), &fs) {
+        Ok(applied) => (applied, None),
+        Err(failed) => {
+            let (cause, applied) = failed.into_parts();
+            let captured = fs
+                .last_error
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            let (code, message) = captured
+                .unwrap_or_else(|| ("PatchConflict", truncate_utf8(&cause.to_string(), 1024)));
+            (applied, Some(json!({"code":code,"message":message})))
         }
-        *fs.last_error.lock().unwrap() = None;
-        match coding_patch::apply_hunks(std::slice::from_ref(hunk), repository.root(), &fs) {
-            Ok(applied) => delta.append(applied),
-            Err(failed) => {
-                let (cause, applied) = failed.into_parts();
-                delta.append(applied);
-                let captured = fs
-                    .last_error
-                    .lock()
-                    .expect("patch I/O error lock poisoned")
-                    .take();
-                let (code, message) = captured
-                    .unwrap_or_else(|| ("PatchConflict", truncate_utf8(&cause.to_string(), 1024)));
-                error = Some(json!({"code":code,"message":message}));
-                break;
-            }
-        }
-    }
+    };
     let mut single = TurnDiffTracker::with_environment_display_roots([(
         ENVIRONMENT.into(),
         session_root.to_owned(),
@@ -347,7 +330,9 @@ fn apply_patch(
         })
         .map(|path| slash_path(path.strip_prefix(session_root).unwrap_or(path)))
         .collect();
-    let mut state = changes.lock().expect("patch changes lock poisoned");
+    let mut state = changes
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     state.accept(&delta, session_root);
     let mut result = json!({"operation":"apply_patch", "scope":scope,
         "status":if error.is_some() { "failed" } else { "applied" },
@@ -370,10 +355,12 @@ struct Attempt {
 }
 impl Drop for Attempt {
     fn drop(&mut self) {
-        if !self.resolved
-            && let Ok(mut changes) = self.changes.lock()
-        {
-            changes.tracker.invalidate();
+        if !self.resolved {
+            self.changes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .tracker
+                .invalidate();
         }
     }
 }
@@ -390,7 +377,10 @@ struct ControlledFileSystem {
 impl ControlledFileSystem {
     fn relative<'a>(&self, path: &'a Path) -> io::Result<&'a Path> {
         if self.cancellation.is_cancelled() {
-            *self.last_error.lock().unwrap() = Some((
+            *self
+                .last_error
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((
                 "ToolExecutionCancelled",
                 "patch stopped after cancellation; prior changes are preserved".into(),
             ));
@@ -433,7 +423,10 @@ impl ControlledFileSystem {
                     }
                     RepositoryError::Io(kind) => ("Io", kind),
                 };
-                *self.last_error.lock().unwrap() =
+                *self
+                    .last_error
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
                     Some((code, "controlled repository operation failed".into()));
                 Err(io::Error::new(kind, code))
             }
@@ -441,6 +434,54 @@ impl ControlledFileSystem {
     }
 }
 impl PatchFileSystem for ControlledFileSystem {
+    fn preflight_write(
+        &self,
+        path: &Path,
+        contents: &[u8],
+        _follow_symlinks: bool,
+    ) -> io::Result<()> {
+        let path = self.relative(path)?;
+        if contents.len() > MAXIMUM_FILE_BYTES as usize {
+            return self.capture(Err(RepositoryError::FileTooLarge));
+        }
+        if contents.contains(&0) || std::str::from_utf8(contents).is_err() {
+            return self.capture(Err(RepositoryError::BinaryFile));
+        }
+        let resolved = self.capture(self.access.validate_write(path))?;
+        match std::fs::metadata(&resolved) {
+            Ok(metadata) if !metadata.is_file() => self.capture(Err(RepositoryError::NotAFile)),
+            Ok(_) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+    fn preflight_remove(&self, path: &Path, _follow_symlinks: bool) -> io::Result<()> {
+        let path = self.relative(path)?;
+        self.capture(self.access.preflight_remove(path))
+    }
+    fn paths_same_file(
+        &self,
+        source: &Path,
+        destination: &Path,
+        _follow_symlinks: bool,
+    ) -> io::Result<bool> {
+        let source = self.relative(source)?;
+        let destination = self.relative(destination)?;
+        self.capture(self.access.paths_same_file(source, destination))
+    }
+    fn validate_move(
+        &self,
+        source: &Path,
+        destination: &Path,
+        _follow_symlinks: bool,
+    ) -> io::Result<()> {
+        let source = self.relative(source)?;
+        let destination = self.relative(destination)?;
+        self.capture(self.access.validate_write(source))?;
+        self.capture(self.access.validate_write(destination))?;
+        Ok(())
+    }
+
     fn read_file_text(&self, path: &Path, _follow_symlinks: bool) -> io::Result<String> {
         let path = self.relative(path)?;
         let file = self.capture(self.access.read_text(path, MAXIMUM_FILE_BYTES))?;
@@ -448,7 +489,7 @@ impl PatchFileSystem for ControlledFileSystem {
             .read_bytes
             .fetch_add(file.text().len(), Ordering::Relaxed);
         if bytes.saturating_add(file.text().len()) > MAXIMUM_CALL_READ_BYTES {
-            *self.last_error.lock().unwrap() = Some(("PatchReadBudgetExceeded", "patch stopped at its 8 MiB cumulative source-read budget; earlier changes are preserved".into()));
+            *self.last_error.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(("PatchReadBudgetExceeded", "patch preflight stopped at its 8 MiB cumulative source-read budget; no files were written".into()));
             return Err(io::Error::other("patch source-read budget exceeded"));
         }
         Ok(file.text().to_owned())
@@ -464,7 +505,10 @@ impl PatchFileSystem for ControlledFileSystem {
         self.write_attempted.store(true, Ordering::Relaxed);
         let result = self.capture(self.access.write(path, &contents));
         if result.is_ok() {
-            *self.last_error.lock().unwrap() = None;
+            *self
+                .last_error
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         }
         result
     }
@@ -479,12 +523,15 @@ impl PatchFileSystem for ControlledFileSystem {
     }
     fn get_metadata(&self, path: &Path, _follow_symlinks: bool) -> io::Result<FileMetadata> {
         let path = self.relative(path)?;
-        self.capture(self.access.metadata(path))
-            .map(|value| FileMetadata {
-                is_file: value.is_file(),
-                is_directory: value.is_dir(),
-                is_symlink: value.is_symlink(),
-            })
+        let metadata = match self.access.metadata(path) {
+            Err(RepositoryError::NotFound) => return Err(io::Error::from(io::ErrorKind::NotFound)),
+            value => self.capture(value)?,
+        };
+        Ok(FileMetadata {
+            is_file: metadata.is_file(),
+            is_directory: metadata.is_dir(),
+            is_symlink: metadata.is_symlink(),
+        })
     }
     fn remove(&self, path: &Path, _follow_symlinks: bool) -> io::Result<()> {
         let path = self.relative(path)?;

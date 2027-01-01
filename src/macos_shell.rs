@@ -20,15 +20,7 @@ impl MacShell {
                 "system shell unavailable",
             ));
         }
-        let mut environment: Vec<String> = std::env::vars_os()
-            .filter_map(|(name, value)| {
-                let name = name.into_string().ok()?;
-                if !allowed_environment(&name) {
-                    return None;
-                }
-                Some(format!("{name}={}", value.into_string().ok()?))
-            })
-            .collect();
+        let mut environment = crate::child_environment::inherited();
         if !environment.iter().any(|entry| entry.starts_with("PATH=")) {
             environment.push("PATH=/usr/bin:/bin:/usr/sbin:/sbin".into());
         }
@@ -44,30 +36,10 @@ impl MacShell {
     }
 }
 
-fn allowed_environment(name: &str) -> bool {
-    matches!(
-        name,
-        "PATH"
-            | "HOME"
-            | "USER"
-            | "LOGNAME"
-            | "TMPDIR"
-            | "TMP"
-            | "TEMP"
-            | "LANG"
-            | "LC_ALL"
-            | "LC_CTYPE"
-            | "TZ"
-            | "CARGO_HOME"
-            | "RUSTUP_HOME"
-            | "SDKROOT"
-            | "DEVELOPER_DIR"
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::child_environment_filter::allowed_environment_key as allowed_environment;
 
     #[test]
     fn script_is_a_single_argument_and_cwd_is_not_interpolated() {
@@ -80,7 +52,7 @@ mod tests {
     }
 
     #[test]
-    fn environment_allowlist_excludes_credentials_and_shell_startup_hooks() {
+    fn environment_blacklist_excludes_credentials_and_shell_startup_hooks() {
         let shell = MacShell {
             environment: vec!["PATH=/usr/bin:/bin".into()],
         };

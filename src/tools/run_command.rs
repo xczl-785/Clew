@@ -33,6 +33,7 @@ pub(super) struct CommandExecution {
 #[serde(deny_unknown_fields)]
 struct Arguments {
     command: String,
+    #[serde(default, deserialize_with = "super::deserialize_tool_cwd")]
     cwd: Option<PathBuf>,
     timeout: Option<u64>,
     yield_time_ms: Option<u64>,
@@ -185,6 +186,9 @@ impl CommandExecution {
                     "InvalidArguments" => {
                         "Command was not started: supply a nonempty command, optional cwd, timeout from 1 to 86400 seconds and optional yield_time_ms from 1 to 30000, and completion resume or notify; other fields are not supported."
                     }
+                    "CommandTooLarge" => {
+                        "Command was not started: the final Windows command line exceeds 32,767 UTF-16 code units. Split the script into smaller commands."
+                    }
                     "InvalidCommandCwd" => {
                         "Command was not started: cwd must resolve to an existing directory outside denied paths. Changing cwd does not grant access."
                     }
@@ -251,7 +255,9 @@ impl CommandExecution {
                     }
                     _ => failure(
                         "InvalidArguments",
-                        "Supply process_id, optional stdout/stderr, absolute nonnegative byte offset, and limit_bytes from 4 to 2048.",
+                        &format!(
+                            "Supply process_id, optional stdout/stderr, absolute nonnegative byte offset, and limit_bytes from 4 to {STREAM_BYTES}."
+                        ),
                     ),
                 }
             });
@@ -284,9 +290,11 @@ impl CommandExecution {
         arguments: &str,
     ) -> Result<(ExecutionRequest, ExecutionOptions), &'static str> {
         let args: Arguments = serde_json::from_str(arguments).map_err(|_| "InvalidArguments")?;
-        let seconds = args.timeout.unwrap_or(30);
+        let seconds = args.timeout.unwrap_or(120);
+        if args.command.len() > super::MAXIMUM_COMMAND_BYTES {
+            return Err("CommandTooLarge");
+        }
         if args.command.trim().is_empty()
-            || args.command.len() > super::MAXIMUM_COMMAND_BYTES
             || args.command.contains('\0')
             || !(1..=86_400).contains(&seconds)
             || args
@@ -387,7 +395,7 @@ fn specification_for(windows: bool) -> ToolSpec {
             "properties": {
                 "command": {"type": "string", "minLength": 1},
                 "cwd": {"type": "string"},
-                "timeout": {"type": "integer", "minimum": 1, "maximum": 86400, "default": 30},
+                "timeout": {"type": "integer", "minimum": 1, "maximum": 86400, "default": 120},
                 "yield_time_ms": {"type": "integer", "minimum": 1, "maximum": 30000},
                 "completion": {"type":"string","enum":["resume","notify"],"default":"resume","description":"For a yielded command: resume permits its result to continue the original live session; notify only updates its activity without starting a new turn."}
             },
@@ -536,7 +544,8 @@ mod tests {
             .request(&json!({"command":script}).to_string())
             .unwrap();
         assert_eq!(request.argv.len(), 6);
-        assert!(request.argv[5].contains("Invoke-Expression"));
+        assert!(!request.argv[5].contains("Invoke-Expression"));
+        assert!(request.argv[5].contains(&script.replace('\'', "''")));
         assert!(request.argv[5].contains("[Console]::OutputEncoding="));
         assert_eq!(std::fs::canonicalize(&request.cwd).unwrap(), workspace);
         assert!(!request.cwd.starts_with(r"\\?\"));
@@ -558,7 +567,7 @@ mod tests {
             ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]
         );
         assert!(Path::new(&request.argv[0]).is_absolute());
-        assert_eq!(options.execution_timeout, Duration::from_secs(30));
+        assert_eq!(options.execution_timeout, Duration::from_secs(120));
         assert_eq!(request.network, NetworkMode::Deny);
         assert!(request.filesystem.readonly_volume_snapshot.is_some());
         let Environment::Explicit(entries) = request.environment else {

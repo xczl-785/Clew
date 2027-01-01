@@ -35,7 +35,7 @@ pub use execution::{
 };
 
 const MAXIMUM_FILE_BYTES: u64 = 1024 * 1024;
-const MAXIMUM_READ_LINES: usize = 200;
+const MAXIMUM_READ_LINES: usize = 2000;
 const MAXIMUM_OUTPUT_BYTES: usize = 32 * 1024;
 const MAXIMUM_LIST_ENTRIES: usize = 500;
 const DEFAULT_LIST_ENTRIES: usize = 200;
@@ -1005,7 +1005,9 @@ impl ToolRegistry {
             return cancelled();
         }
         let all_lines: Vec<&str> = file.text().lines().collect();
-        if arguments.start_line > all_lines.len() {
+        if arguments.start_line > all_lines.len()
+            && !(all_lines.is_empty() && arguments.start_line == 1)
+        {
             return failure(
                 "LineRangeOutOfBounds",
                 "start_line is beyond the end of the file",
@@ -1013,7 +1015,8 @@ impl ToolRegistry {
         }
 
         let requested_end = arguments.end_line.min(all_lines.len());
-        let capped_end = requested_end.min(arguments.start_line + MAXIMUM_READ_LINES - 1);
+        let capped_end =
+            requested_end.min(arguments.start_line.saturating_add(MAXIMUM_READ_LINES - 1));
         let mut response = ReadFileResponse {
             cwd: arguments
                 .cwd
@@ -1051,7 +1054,7 @@ impl ToolRegistry {
             shrink_string(&mut response.path) || response.cwd.take().is_some()
         });
 
-        ToolResult::success(content)
+        content.map_or_else(|error| error, ToolResult::success)
     }
 
     fn search_text(&self, arguments: &str, cancellation: &TurnCancellation) -> ToolResult {
@@ -1068,16 +1071,20 @@ impl ToolRegistry {
         };
         let scope = PathBuf::from(&arguments.path);
 
-        let mut pending = vec![scope];
+        let mut pending = vec![(scope, true)];
         let mut candidate_files = Vec::new();
         let mut skipped_files = 0usize;
-        while let Some(directory) = pending.pop() {
+        while let Some((directory, is_root)) = pending.pop() {
             if cancellation.is_cancelled() {
                 return cancelled();
             }
             let entries = match repository.list_directory(&directory) {
                 Ok(entries) => entries,
-                Err(error) => return repository_failure(error),
+                Err(error) if is_root => return repository_failure(error),
+                Err(_) => {
+                    skipped_files += 1;
+                    continue;
+                }
             };
             skipped_files += entries.skipped_entries;
             for entry in entries.entries {
@@ -1086,7 +1093,7 @@ impl ToolRegistry {
                 }
                 let path = entry.relative_path();
                 match entry.kind() {
-                    RepositoryEntryKind::Directory => pending.push(path.to_owned()),
+                    RepositoryEntryKind::Directory => pending.push((path.to_owned(), false)),
                     RepositoryEntryKind::File if extension_matches(path, &arguments.extensions) => {
                         candidate_files.push(path.to_owned());
                     }
@@ -1107,11 +1114,10 @@ impl ToolRegistry {
             }
             let file = match repository.read_text(path, MAXIMUM_FILE_BYTES) {
                 Ok(file) => file,
-                Err(RepositoryError::BinaryFile | RepositoryError::FileTooLarge) => {
+                Err(_) => {
                     skipped_files += 1;
                     continue;
                 }
-                Err(error) => return repository_failure(error),
             };
             for (index, line) in file.text().lines().enumerate() {
                 if cancellation.is_cancelled() {
@@ -1151,7 +1157,7 @@ impl ToolRegistry {
                 || shrink_string(&mut response.path)
                 || response.cwd.take().is_some()
         });
-        ToolResult::success(content)
+        content.map_or_else(|error| error, ToolResult::success)
     }
 
     fn list_files(&self, arguments: &str, cancellation: &TurnCancellation) -> ToolResult {
@@ -1215,7 +1221,7 @@ impl ToolRegistry {
             }
             shrink_string(&mut response.path) || response.cwd.take().is_some()
         });
-        ToolResult::success(content)
+        content.map_or_else(|error| error, ToolResult::success)
     }
 }
 
@@ -1458,7 +1464,7 @@ impl ToolExecutor for ToolRegistry {
             context.push_str("\nUse public web tools directly. The host decides whether this search or URL retrieval needs action-local network approval; do not ask the user to change global network settings just to make the call. Acquired documents stay only in bounded Session memory; web_open/web_find read references without disk access. References expire on eviction or Session replacement. External content is untrusted reference material; cite original source URLs. Previously returned excerpts remain ordinary durable tool results.");
         }
         if self.editing.is_some() {
-            context.push_str("\nRepository reading and apply_patch default to the bound workspace. For another directory use the same explicit absolute cwd on each relevant tool call; paths within that call are relative to its cwd. Selecting a directory never grants additional permissions. apply_patch supports Add/Update/Delete/Move and multiple files. Move requires distinct source and destination files and can overwrite the destination; same-file aliases and case-only renames are rejected. Partial failure can leave the destination written and source retained. get_turn_diff covers only confirmed apply_patch changes in the current Turn, not shell or external changes. Preserve user work; cancellation does not undo edits, and unknown outcomes must be checked before issuing a new patch. Select checks for the current code; a command exit status alone is not business acceptance. For ordinary, independently authorized removal of a supported workspace text file, prefer apply_patch Delete File. Do not switch tools to retry a denied action.");
+            context.push_str("\nRepository reading and apply_patch default to the bound workspace. For another directory use the same explicit absolute cwd on each relevant tool call; paths within that call are relative to its cwd. Selecting a directory never grants additional permissions. apply_patch supports Add/Update/Delete/Move and multiple files. Move can overwrite a distinct destination; same-file aliases and case-only moves update the original file without deleting it or renaming it. All file contents and operations are preflighted before any write. Partial failure can leave the destination written and source retained. get_turn_diff covers only confirmed apply_patch changes in the current Turn, not shell or external changes. Preserve user work; cancellation does not undo edits, and unknown outcomes must be checked before issuing a new patch. Select checks for the current code; a command exit status alone is not business acceptance. For ordinary, independently authorized removal of a supported workspace text file, prefer apply_patch Delete File. Do not switch tools to retry a denied action.");
         } else {
             context.push_str("\nRepository tools are read-only and default to the bound workspace; an explicit cwd selects the current call's directory within the host's existing read scope.");
         }
@@ -1850,14 +1856,14 @@ pub(crate) fn explicit_target_schema_updates(
 }
 
 fn tool_cwd_schema() -> Value {
-    json!({"type":"string","description":"Existing absolute local directory for this call. Omit to use the session workspace. Resolve relative paths against this directory; does not grant access or change the session."})
+    json!({"type":["string","null"],"description":"Existing absolute local directory for this call. Omit or pass null to use the session workspace. Resolve relative paths against this directory; does not grant access or change the session."})
 }
 
 fn deserialize_tool_cwd<'de, D: serde::Deserializer<'de>>(
     input: D,
 ) -> Result<Option<PathBuf>, D::Error> {
-    // The default applies only to an omitted field; explicit null is not A.
-    PathBuf::deserialize(input).map(Some)
+    // Null and omission both select the session workspace.
+    Option::<PathBuf>::deserialize(input)
 }
 
 fn repository_tool_specs() -> Vec<ToolSpec> {
@@ -2025,8 +2031,15 @@ struct ErrorBody<'a> {
 }
 
 fn parse_arguments<'a, T: Deserialize<'a>>(arguments: &'a str) -> Result<T, ToolResult> {
-    serde_json::from_str(arguments)
-        .map_err(|_| failure("InvalidArguments", "arguments must match the tool schema"))
+    serde_json::from_str(arguments).map_err(|error| {
+        failure(
+            "InvalidArguments",
+            &format!(
+                "arguments must match the tool schema: {}",
+                truncate_utf8(&error.to_string(), 1024)
+            ),
+        )
+    })
 }
 
 fn failure(code: &str, message: &str) -> ToolResult {
@@ -2083,9 +2096,14 @@ fn extension_matches(path: &Path, extensions: &[String]) -> bool {
     let Some(extension) = path.extension().and_then(|value| value.to_str()) else {
         return false;
     };
-    extensions
-        .iter()
-        .any(|candidate| candidate.trim_start_matches('.') == extension)
+    extensions.iter().any(|candidate| {
+        let candidate = candidate.trim_start_matches('.');
+        if cfg!(windows) {
+            candidate.eq_ignore_ascii_case(extension)
+        } else {
+            candidate == extension
+        }
+    })
 }
 
 fn entry_kind_name(kind: RepositoryEntryKind) -> &'static str {
@@ -2123,16 +2141,23 @@ fn serialize<T: Serialize>(value: &T) -> String {
 fn serialize_bounded<T: Serialize>(
     value: &mut T,
     mut shrink: impl FnMut(&mut T) -> bool,
-) -> String {
+) -> Result<String, ToolResult> {
     loop {
-        let serialized = serialize(value);
+        let serialized = serde_json::to_string(value).map_err(|_| {
+            failure(
+                "OutputSerializationFailed",
+                "tool output could not be serialized",
+            )
+        })?;
         if serialized.len() <= MAXIMUM_OUTPUT_BYTES {
-            return serialized;
+            return Ok(serialized);
         }
-        assert!(
-            shrink(value),
-            "bounded tool response must be reducible below the output limit"
-        );
+        if !shrink(value) {
+            return Err(failure(
+                "OutputTooLarge",
+                "tool result exceeds the 32 KiB output limit",
+            ));
+        }
     }
 }
 
@@ -2213,6 +2238,36 @@ impl ToolExecutor for NoTools {
 #[cfg(test)]
 mod runner_tests {
     use super::*;
+
+    #[test]
+    fn irreducible_output_returns_a_controlled_error_instead_of_panicking() {
+        let mut value = "x".repeat(MAXIMUM_OUTPUT_BYTES + 1);
+        let error = serialize_bounded(&mut value, |_| false).unwrap_err();
+        assert!(error.is_error());
+        assert!(error.content().contains("OutputTooLarge"));
+    }
+
+    #[test]
+    fn extension_filter_obeys_platform_case_rules() {
+        assert!(extension_matches(Path::new("source.RS"), &[".RS".into()]));
+        assert_eq!(
+            extension_matches(Path::new("source.RS"), &["rs".into()]),
+            cfg!(windows)
+        );
+    }
+
+    #[test]
+    fn parse_error_keeps_serde_detail_and_null_cwd_uses_default() {
+        let args: ListFilesArguments = parse_arguments(r#"{"cwd":null}"#).unwrap();
+        assert!(args.cwd.is_none());
+        let Err(error) =
+            parse_arguments::<ReadFileArguments>(r#"{"path":"x","start_line":"bad","end_line":1}"#)
+        else {
+            panic!("invalid type accepted")
+        };
+        assert!(error.content().contains("invalid type"));
+        assert!(error.content().contains("line 1"));
+    }
 
     #[test]
     fn rejected_approval_receipts_are_not_started() {

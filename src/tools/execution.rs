@@ -93,7 +93,9 @@ impl ToolExecutionRuntime {
             if token.is_cancelled() {
                 return super::cancelled();
             }
-            *result_slot.lock().expect("host result lock") = Some(work(&token));
+            *result_slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(work(&token));
             ToolResult::success("")
         })));
         let receiver = self.start_in_context(
@@ -116,7 +118,10 @@ impl ToolExecutionRuntime {
         if cancellation.is_cancelled() {
             return Err(super::cancelled());
         }
-        let result = value.lock().expect("host result lock").take();
+        let result = value
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         result.ok_or_else(|| failure("HostPreparationFailed", "host worker did not return"))
     }
 }
@@ -191,7 +196,9 @@ impl ExecutionPermit {
 impl Drop for ExecutionPermit {
     fn drop(&mut self) {
         let state = self.state.clone();
-        let mut state = state.lock().expect("execution state lock poisoned");
+        let mut state = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.running -= 1;
         state.cancellations.remove(&self.id);
         state.owners.remove(&self.id);
@@ -256,7 +263,9 @@ fn supervise_workers(events: std::sync::mpsc::Receiver<WorkerEvent>) {
             WorkerEvent::CommandContinued(id) => {
                 if let Some(worker) = workers.get_mut(&id) {
                     let state = worker.permit.state.clone();
-                    let mut state = state.lock().expect("execution state lock poisoned");
+                    let mut state = state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     worker.permit.release_admission(&mut state);
                 }
             }
@@ -269,7 +278,7 @@ fn supervise_workers(events: std::sync::mpsc::Receiver<WorkerEvent>) {
                         .permit
                         .state
                         .lock()
-                        .expect("execution state lock poisoned")
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .detached_results += 1;
                 }
             }
@@ -288,7 +297,7 @@ fn supervise_workers(events: std::sync::mpsc::Receiver<WorkerEvent>) {
                 if worker.quarantine || (panicked && worker.managed) {
                     state
                         .lock()
-                        .expect("execution state lock poisoned")
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .quarantined += 1;
                     quarantined.push(worker.permit);
                 } else {
@@ -314,7 +323,9 @@ fn supervise_workers(events: std::sync::mpsc::Receiver<WorkerEvent>) {
                         }
                     })
                 });
-                let mut state = state.lock().expect("execution state lock poisoned");
+                let mut state = state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.panicked += u64::from(panicked);
                 state.detached_results += u64::from(detached);
                 state.completed += 1;
@@ -352,7 +363,10 @@ impl ToolExecutionRuntime {
     }
 
     pub fn snapshot(&self) -> ToolExecutionSnapshot {
-        let state = self.state.lock().expect("execution state lock poisoned");
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         ToolExecutionSnapshot {
             capacity: self.capacity,
             running: state.running,
@@ -373,7 +387,7 @@ impl ToolExecutionRuntime {
     pub fn has_exclusive_work(&self) -> bool {
         self.state
             .lock()
-            .expect("execution state lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .admissions
             .values()
             .any(|admission| admission.exclusive)
@@ -382,7 +396,7 @@ impl ToolExecutionRuntime {
     pub(crate) fn has_exclusive_work_for(&self, owner: &str) -> bool {
         self.state
             .lock()
-            .expect("execution state lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .admissions
             .get(&self.admission_scope(owner))
             .is_some_and(|admission| admission.exclusive)
@@ -392,7 +406,7 @@ impl ToolExecutionRuntime {
     pub(crate) fn has_retained_work_for(&self, owner: &str) -> bool {
         self.state
             .lock()
-            .expect("execution state lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .owners
             .values()
             .any(|current| current == owner)
@@ -410,7 +424,10 @@ impl ToolExecutionRuntime {
     /// The caller may stop waiting; worker permits remain until actual exit.
     pub fn request_shutdown(&self) {
         let tokens: Vec<_> = {
-            let mut state = self.state.lock().expect("execution state lock poisoned");
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.shutting_down = true;
             state.cancellations.values().cloned().collect()
         };
@@ -437,7 +454,7 @@ impl ToolExecutionRuntime {
     pub fn has_running_thread(&self, thread_id: &str) -> bool {
         self.state
             .lock()
-            .expect("execution state lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .owners
             .values()
             .any(|owner| owner == thread_id)
@@ -520,7 +537,10 @@ impl ToolExecutionRuntime {
         }
         let scope = self.admission_scope(thread_id);
         let id = {
-            let mut state = self.state.lock().expect("execution state lock poisoned");
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.shutting_down {
                 return Err(failure(
                     "ToolExecutionShuttingDown",
@@ -704,6 +724,38 @@ impl ToolExecutionRuntime {
 mod managed_tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn permit_drop_recovers_poisoned_state_without_double_panic() {
+        let state = Arc::new(Mutex::new(ExecutionState {
+            running: 1,
+            admitted: 1,
+            ..Default::default()
+        }));
+        state.lock().unwrap().admissions.insert(
+            AdmissionScope::Shared,
+            Admission {
+                calls: 1,
+                exclusive: false,
+            },
+        );
+        let poisoned = state.clone();
+        let _ = std::panic::catch_unwind(move || {
+            let _guard = poisoned.lock().unwrap();
+            panic!("test poison");
+        });
+        drop(ExecutionPermit {
+            state: state.clone(),
+            admission_scope: Some(AdmissionScope::Shared),
+            id: 1,
+        });
+        let state = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(state.running, 0);
+        assert_eq!(state.admitted, 0);
+        assert!(state.admissions.is_empty());
+    }
 
     struct Managed(Option<ManagedToolJob>);
     impl ToolExecutor for Managed {
