@@ -73,7 +73,7 @@ impl ModelReviewer {
     pub fn report(&self, request_id: u64) -> Option<ReviewReport> {
         self.reports
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .find(|report| report.request_id == request_id)
             .cloned()
@@ -109,7 +109,7 @@ impl ApprovalReviewer for ModelReviewer {
                 .with_permissions(self.permissions.clone())
             {
                 Ok(tools) => tools,
-                Err(_) => return Decision::ReviewFailed,
+                Err(_) => return Decision::FallbackToUser,
             };
             let report = review_with_model(
                 ProductionModel::new(self.config.clone()),
@@ -122,7 +122,10 @@ impl ApprovalReviewer for ModelReviewer {
             )
             .await;
             let decision = report.decision.clone();
-            let mut reports = self.reports.lock().unwrap();
+            let mut reports = self
+                .reports
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if reports.len() == MAX_REPORTS {
                 reports.pop_front();
             }
@@ -163,9 +166,17 @@ impl RunObserver for ReviewObserver {
                 output_tokens: *output_tokens,
             };
             if *ordinary {
-                self.0.lock().unwrap().usage.record(sample);
+                self.0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .usage
+                    .record(sample);
             } else {
-                self.0.lock().unwrap().usage.record_auxiliary(sample);
+                self.0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .usage
+                    .record_auxiliary(sample);
             }
         }
         Ok(())
@@ -177,6 +188,7 @@ struct PolicyModel<M> {
     inner: M,
     metrics: Arc<Mutex<ReviewMetrics>>,
     input_limit: usize,
+    deadline: tokio::time::Instant,
 }
 
 impl<M: Model + Send> Model for PolicyModel<M> {
@@ -197,7 +209,10 @@ impl<M: Model + Send> Model for PolicyModel<M> {
         )
         .with_conversation_thread_id(request.conversation_thread_id().map(str::to_owned));
         if request.encoded_size_bytes() > self.input_limit {
-            self.metrics.lock().unwrap().input_exceeded = true;
+            self.metrics
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .input_exceeded = true;
             return Err(ModelError::new(
                 ModelErrorKind::RequestRejected,
                 "review input budget exceeded",
@@ -206,32 +221,37 @@ impl<M: Model + Send> Model for PolicyModel<M> {
         loop {
             let result = self.inner.sample_with_usage(request.clone()).await;
             let retry = if let Err(error) = &result {
-                let mut metrics = self.metrics.lock().unwrap();
-                if error.is_retryable() && metrics.retries < 2 {
-                    metrics.retries += 1;
-                    true
-                } else {
-                    false
-                }
+                let metrics = self
+                    .metrics
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                error.is_retryable() && metrics.retries < 2
             } else {
                 false
             };
             if !retry {
                 return result;
             }
-            let wait = result
-                .as_ref()
-                .err()
-                .and_then(ModelError::retry_after)
-                .unwrap_or_default();
-            let Some(wake) =
-                tokio::time::Instant::now().checked_add(wait.max(Duration::from_millis(100)))
-            else {
+            let Some(wait) = retry_delay(
+                result.as_ref().err().and_then(ModelError::retry_after),
+                self.deadline,
+            ) else {
                 return result;
             };
-            tokio::time::sleep_until(wake).await;
+            tokio::time::sleep(wait).await;
+            self.metrics
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .retries += 1;
         }
     }
+}
+
+fn retry_delay(retry_after: Option<Duration>, deadline: tokio::time::Instant) -> Option<Duration> {
+    let wait = retry_after
+        .unwrap_or_default()
+        .clamp(Duration::from_millis(100), Duration::from_secs(10));
+    (wait < deadline.saturating_duration_since(tokio::time::Instant::now())).then_some(wait)
 }
 
 struct CancelOnDrop(TurnCancellation);
@@ -250,12 +270,13 @@ async fn review_with_model<M: Model + Send>(
     input_limit: usize,
     timeout: Duration,
 ) -> ReviewReport {
+    let deadline = tokio::time::Instant::now() + timeout;
     let metrics = Arc::new(Mutex::new(ReviewMetrics::default()));
     let mut report = ReviewReport {
         request_id: request.request_id,
         version: request.version,
         identity: request.identity.clone(),
-        decision: Decision::ReviewFailed,
+        decision: Decision::FallbackToUser,
         risk: None,
         authorization: None,
         rationale: "Automatic approval review could not complete.".into(),
@@ -303,6 +324,7 @@ async fn review_with_model<M: Model + Send>(
             inner: model,
             metrics: Arc::clone(&metrics),
             input_limit,
+            deadline,
         },
         tools,
         limits,
@@ -318,14 +340,14 @@ async fn review_with_model<M: Model + Send>(
         biased;
         _ = cancellation.cancelled() => {
             local_cancel.cancel();
-            let _ = run.await;
+            let _ = tokio::time::timeout(Duration::from_millis(250), &mut run).await;
             report.decision = Decision::Abort;
             report.rationale = "Automatic approval review was cancelled.".into();
             None
         }
-        _ = tokio::time::sleep(timeout) => {
+        _ = tokio::time::sleep_until(deadline) => {
             local_cancel.cancel();
-            let _ = run.await;
+            let _ = tokio::time::timeout(Duration::from_millis(250), &mut run).await;
             report.decision = Decision::TimedOut;
             report.rationale = "Automatic approval review timed out.".into();
             None
@@ -365,11 +387,16 @@ async fn review_with_model<M: Model + Send>(
             Err(_) => {}
         }
     }
-    let metrics = metrics.lock().unwrap();
-    if metrics.input_exceeded && report.decision == Decision::ReviewFailed {
+    let metrics = metrics
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if metrics.input_exceeded && report.decision == Decision::FallbackToUser {
         report.decision = Decision::FallbackToUser;
         report.rationale =
             "Complete action and minimum review context exceed the reviewer input budget.".into();
+    }
+    if matches!(report.decision, Decision::ReviewFailed | Decision::TimedOut) {
+        report.decision = Decision::FallbackToUser;
     }
     report.usage = metrics.usage.clone();
     report.attempts = metrics.retries + 1;
@@ -402,7 +429,6 @@ enum Outcome {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Assessment {
     outcome: Outcome,
     risk: Risk,
@@ -411,7 +437,9 @@ struct Assessment {
 }
 
 fn parse_assessment(text: &str) -> Result<Assessment, ()> {
-    let assessment: Assessment = serde_json::from_str(text).map_err(|_| ())?;
+    let start = text.find('{').ok_or(())?;
+    let end = text.rfind('}').filter(|end| *end >= start).ok_or(())?;
+    let assessment: Assessment = serde_json::from_str(&text[start..=end]).map_err(|_| ())?;
     if assessment.rationale.trim().is_empty() {
         return Err(());
     }
@@ -448,7 +476,10 @@ mod tests {
             &mut self,
             request: ModelRequest,
         ) -> Result<ModelSample, ModelError> {
-            self.seen.lock().unwrap().push(request);
+            self.seen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(request);
             self.results
                 .pop_front()
                 .expect("unexpected review sample")
@@ -510,6 +541,37 @@ mod tests {
         ModelResponse::final_text(json!({"outcome":outcome,"risk":"low","authorization":"unknown","rationale":"Task-scoped action."}).to_string())
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn retry_after_is_clamped_and_never_sleeps_past_remaining_budget() {
+        let now = tokio::time::Instant::now();
+        assert_eq!(
+            retry_delay(Some(Duration::MAX), now + REVIEW_TIMEOUT),
+            Some(Duration::from_secs(10))
+        );
+        assert_eq!(
+            retry_delay(None, now + REVIEW_TIMEOUT),
+            Some(Duration::from_millis(100))
+        );
+        assert_eq!(
+            retry_delay(Some(Duration::MAX), now + Duration::from_secs(9)),
+            None
+        );
+        assert_eq!(retry_delay(None, now), None);
+    }
+
+    #[test]
+    fn assessment_accepts_fences_and_forward_fields_but_not_missing_or_empty_fields() {
+        let body = r#"{"outcome":"allow","risk":"low","authorization":"unknown","rationale":"Scoped.","extra":true}"#;
+        for wrapped in [
+            format!("```json\n{body}\n```"),
+            format!("Assessment:\n{body}\nDone."),
+        ] {
+            assert_eq!(parse_assessment(&wrapped).unwrap().outcome, Outcome::Allow);
+        }
+        assert!(parse_assessment("```json\n{\"outcome\":\"allow\"}\n```").is_err());
+        assert!(parse_assessment("prose } then {").is_err());
+    }
+
     #[test]
     fn valid_decision_requires_complete_structured_assessment() {
         let allowed = parse_assessment(r#"{"outcome":"allow","risk":"low","authorization":"unknown","rationale":"Routine task-scoped read."}"#).unwrap();
@@ -541,7 +603,9 @@ mod tests {
         assert_eq!(report.decision, Decision::Approved);
         assert_eq!(report.usage.requests, 1);
         assert_eq!(report.usage.input_tokens, 100);
-        let seen = seen.lock().unwrap();
+        let seen = seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].instructions(), POLICY);
         assert_eq!(seen[0].conversation_thread_id(), Some("t"));
@@ -587,7 +651,9 @@ mod tests {
             )
             .await;
             assert_eq!(result.decision, Decision::Approved);
-            let seen = seen.lock().unwrap();
+            let seen = seen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             assert_eq!(seen.len(), 1);
             let action = seen[0]
                 .history()
@@ -636,10 +702,15 @@ mod tests {
         .await;
         assert_eq!(report.decision, Decision::Denied);
         assert_eq!(report.attempts, 3);
-        assert_eq!(seen.lock().unwrap().len(), 3);
+        assert_eq!(
+            seen.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len(),
+            3
+        );
         assert!(
             seen.lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .iter()
                 .all(|request| request.conversation_thread_id() == Some("t"))
         );
@@ -654,8 +725,13 @@ mod tests {
             REVIEW_TIMEOUT,
         )
         .await;
-        assert_eq!(report.decision, Decision::ReviewFailed);
-        assert_eq!(seen.lock().unwrap().len(), 1);
+        assert_eq!(report.decision, Decision::FallbackToUser);
+        assert_eq!(
+            seen.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len(),
+            1
+        );
         let (model, seen) = script((0..3).map(|_| {
             Err(ModelError::transient(
                 ModelErrorKind::Unavailable,
@@ -672,8 +748,13 @@ mod tests {
             REVIEW_TIMEOUT,
         )
         .await;
-        assert_eq!(report.decision, Decision::ReviewFailed);
-        assert_eq!(seen.lock().unwrap().len(), 3);
+        assert_eq!(report.decision, Decision::FallbackToUser);
+        assert_eq!(
+            seen.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len(),
+            3
+        );
     }
 
     #[tokio::test]
@@ -690,7 +771,11 @@ mod tests {
         )
         .await;
         assert_eq!(report.decision, Decision::FallbackToUser);
-        assert!(seen.lock().unwrap().is_empty());
+        assert!(
+            seen.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -719,7 +804,9 @@ mod tests {
         )
         .await;
         assert_eq!(report.decision, Decision::Denied);
-        let seen = seen.lock().unwrap();
+        let seen = seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         assert!(seen[1].history().iter().any(|entry| matches!(entry, HistoryEntry::FunctionCallOutput(output) if !output.is_error() && output.content().contains("clew"))));
         assert!(seen[2].history().iter().any(
             |entry| matches!(entry, HistoryEntry::FunctionCallOutput(output) if output.is_error())
@@ -735,6 +822,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn deadline_and_explicit_cancellation_have_distinct_results() {
+        let started = tokio::time::Instant::now();
         let report = review_with_model(
             HangingModel,
             tools(),
@@ -745,7 +833,8 @@ mod tests {
             Duration::from_secs(1),
         )
         .await;
-        assert_eq!(report.decision, Decision::TimedOut);
+        assert_eq!(report.decision, Decision::FallbackToUser);
+        assert!(started.elapsed() <= Duration::from_millis(1250));
         let cancellation = TurnCancellation::new();
         cancellation.cancel();
         let report = review_with_model(

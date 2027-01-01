@@ -236,25 +236,150 @@ fn classify(argv: &[String], platform: CommandPlatform, cmd: bool, depth: usize)
             return scan(action, platform, cmd, depth + 1);
         }
     }
-    if name == "env" {
-        let index = args.iter().position(|arg| {
-            !arg.contains('=') && !matches!(arg.as_str(), "-i" | "--ignore-environment" | "--")
-        });
-        if let Some(index) = index {
-            return classify(&args[index..], platform, cmd, depth + 1);
-        }
-    }
-    if name == "sudo" {
-        let mut index = 0;
-        while let Some(arg) = args.get(index) {
-            match arg.as_str() {
-                "-u" | "-g" | "--user" | "--group" => index += 2,
-                "-n" | "-E" | "-H" | "--" => index += 1,
-                _ => return classify(&args[index..], platform, cmd, depth + 1),
-            }
+    if matches!(name.as_str(), "env" | "sudo") {
+        if let Some(child) = wrapper_command(&name, args) {
+            return classify(&child, platform, cmd, depth + 1);
         }
     }
     CommandRisk::Ordinary
+}
+
+/// Peel only recognized wrapper flags. Shared by explicit rules and fallback.
+/// env -S splits its operand into argv, rather than dropping executable text.
+pub(crate) fn wrapper_command(name: &str, args: &[String]) -> Option<Vec<String>> {
+    let mut index = 0;
+    while let Some(arg) = args.get(index) {
+        if arg == "--" {
+            return Some(args[index + 1..].to_vec());
+        }
+        if name == "env"
+            && (arg == "-S"
+                || arg == "--split-string"
+                || arg.starts_with("--split-string=")
+                || (arg.starts_with("-S") && arg.len() > 2))
+        {
+            let (text, consumed) = if let Some(text) = arg
+                .strip_prefix("--split-string=")
+                .or_else(|| arg.strip_prefix("-S").filter(|s| !s.is_empty()))
+            {
+                (text, 1)
+            } else {
+                (args.get(index + 1)?.as_str(), 2)
+            };
+            let mut split = words(text, CommandPlatform::Posix);
+            split.extend_from_slice(&args[index + consumed..]);
+            return wrapper_command("env", &split);
+        }
+        let operand = match name {
+            "env" => ["-u", "-g", "--unset", "-C", "--chdir"].contains(&arg.as_str()),
+            "sudo" => [
+                "-u",
+                "-g",
+                "--user",
+                "--group",
+                "-h",
+                "--host",
+                "-p",
+                "--prompt",
+                "-C",
+                "--close-from",
+                "-T",
+                "--command-timeout",
+                "-R",
+                "--chroot",
+                "-D",
+                "--chdir",
+                "-r",
+                "--role",
+                "-t",
+                "--type",
+            ]
+            .contains(&arg.as_str()),
+            _ => return None,
+        };
+        if operand {
+            args.get(index + 1)?;
+            index += 2;
+            continue;
+        }
+        let flags: &[&str] = if name == "env" {
+            &[
+                "-i",
+                "--ignore-environment",
+                "-0",
+                "--null",
+                "-v",
+                "--debug",
+            ]
+        } else {
+            &[
+                "-k",
+                "-K",
+                "-v",
+                "-A",
+                "-n",
+                "-E",
+                "-H",
+                "-S",
+                "-b",
+                "-i",
+                "-s",
+                "--reset-timestamp",
+                "--remove-timestamp",
+                "--validate",
+                "--askpass",
+                "--non-interactive",
+                "--preserve-env",
+                "--set-home",
+                "--stdin",
+                "--background",
+                "--login",
+                "--shell",
+            ]
+        };
+        let long_value = if name == "env" {
+            &["--unset=", "--chdir="][..]
+        } else {
+            &[
+                "--user=",
+                "--group=",
+                "--host=",
+                "--prompt=",
+                "--close-from=",
+                "--command-timeout=",
+                "--chroot=",
+                "--chdir=",
+                "--role=",
+                "--type=",
+                "--preserve-env=",
+            ][..]
+        };
+        let short_value = if name == "env" {
+            &["-u", "-g", "-C"][..]
+        } else {
+            &["-u", "-g", "-h", "-p", "-C", "-T", "-R", "-D", "-r", "-t"][..]
+        };
+        if flags.contains(&arg.as_str())
+            || long_value.iter().any(|p| arg.starts_with(p))
+            || short_value
+                .iter()
+                .any(|p| arg.starts_with(p) && arg.len() > p.len())
+        {
+            index += 1;
+            continue;
+        }
+        if arg.starts_with('-') {
+            return None;
+        }
+        if arg.split_once('=').is_some_and(|(key, _)| {
+            !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        }) {
+            index += 1;
+            continue;
+        }
+        return Some(args[index..].to_vec());
+    }
+    None
 }
 
 fn has_url(value: &str) -> bool {
@@ -347,6 +472,39 @@ pub(crate) fn words(source: &str, platform: CommandPlatform) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrapper_options_do_not_hide_the_executable() {
+        for command in [
+            "env -u TOKEN rm -rf fixture",
+            "env --unset=TOKEN rm -rf fixture",
+            "env -C /tmp rm -rf fixture",
+            "env -g GROUP rm -rf fixture",
+            "env -S 'rm -rf' fixture",
+            "env --split-string='rm -rf' fixture",
+            "sudo -k rm -rf fixture",
+            "sudo -v -A -u nobody rm -rf fixture",
+        ] {
+            assert!(
+                matches!(
+                    assess(command, CommandPlatform::Posix),
+                    CommandRisk::Dangerous(_)
+                ),
+                "{command}"
+            );
+        }
+        for command in [
+            "env -u rm echo harmless",
+            "env -C /tmp echo harmless",
+            "sudo -k echo harmless",
+        ] {
+            assert_eq!(
+                assess(command, CommandPlatform::Posix),
+                CommandRisk::Ordinary,
+                "{command}"
+            );
+        }
+    }
 
     #[test]
     fn posix_forced_removal_is_found_in_commands_not_printed_text() {

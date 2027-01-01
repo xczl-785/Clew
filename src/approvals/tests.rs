@@ -438,13 +438,23 @@ async fn automatic_decisions_and_missing_reviewer_fail_closed() {
     for (decision, error) in [
         (Decision::Denied, ApprovalError::Denied),
         (Decision::Abort, ApprovalError::Abort),
-        (Decision::TimedOut, ApprovalError::TimedOut),
-        (Decision::ReviewFailed, ApprovalError::ReviewFailed),
     ] {
         broker.set_reviewer(Some(Arc::new(FixedReviewer(decision))));
         assert!(
             matches!(session.authorize(identity(2), action("build"), true, &cancellation).await, Err(actual) if actual == error)
         );
+    }
+    for decision in [Decision::TimedOut, Decision::ReviewFailed] {
+        broker.set_reviewer(Some(Arc::new(FixedReviewer(decision))));
+        let mut waiting =
+            Box::pin(session.authorize(identity(2), action("build"), true, &cancellation));
+        assert!(waiting.as_mut().now_or_never().is_none());
+        let pending = broker.pending()[0].clone();
+        assert_eq!(pending.mode, ApprovalMode::Ask);
+        broker
+            .respond(pending.request_id, Decision::Denied)
+            .unwrap();
+        assert!(matches!(waiting.await, Err(ApprovalError::Denied)));
     }
     broker.set_reviewer(Some(Arc::new(FixedReviewer(Decision::Approved))));
     session
@@ -985,4 +995,93 @@ async fn command_rule_management_keeps_unrelated_patch_approval_alive() {
         .respond(patch[0].request_id, Decision::ApprovedForSession)
         .unwrap();
     patch_task.await.unwrap().unwrap().commit_start().unwrap();
+}
+
+#[test]
+fn broker_policy_io_does_not_hold_global_state_and_poison_is_recoverable() {
+    let root = tempfile::tempdir().unwrap();
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+    broker.bind_policy_store(crate::execpolicy::PolicyStore::new(root.path()));
+    broker
+        .edit_policy(|store| {
+            assert!(broker.shared.state.try_lock().is_ok());
+            assert_eq!(broker.mode_snapshot().0, ApprovalMode::Ask);
+            let snapshot = broker.policy_snapshot().unwrap();
+            assert!(snapshot.rules.is_empty());
+            store.save_prefix(&["git".into(), "status".into()])
+        })
+        .unwrap();
+    assert_eq!(broker.policy_snapshot().unwrap().rules.len(), 1);
+    let clone = broker.clone();
+    assert!(
+        std::thread::spawn(move || {
+            let _state = clone.shared.state.lock().unwrap();
+            panic!("fixture poison");
+        })
+        .join()
+        .is_err()
+    );
+    assert_eq!(broker.mode_snapshot().0, ApprovalMode::Ask);
+    let session = broker.session("thread", "after-poison");
+    drop(session);
+    broker.invalidate();
+}
+
+#[tokio::test]
+async fn rule_revocation_serializes_with_start_but_not_unrelated_admission() {
+    let root = tempfile::tempdir().unwrap();
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+    broker.bind_policy_store(crate::execpolicy::PolicyStore::new(root.path()));
+    let session = broker.session("thread", "session");
+    let cancellation = TurnCancellation::new();
+    let mut command = session
+        .authorize(
+            identity(1),
+            action("git status")
+                .with_explicit_policy(broker.policy_snapshot().unwrap().revision, None),
+            false,
+            &cancellation,
+        )
+        .await
+        .unwrap();
+    let mut unrelated = session
+        .authorize(
+            identity(2),
+            Action::new("apply_patch", json!({"patch":"fixture"}), None, false),
+            false,
+            &cancellation,
+        )
+        .await
+        .unwrap();
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let clone = broker.clone();
+    let edit = std::thread::spawn(move || {
+        clone.edit_policy(|store| {
+            assert!(clone.shared.state.try_lock().is_ok());
+            entered_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            let file = store.read_file("default.rules")?;
+            store.save_file(
+                "default.rules",
+                &file.revision,
+                "prefix_rule(pattern=['git','status'], decision='forbidden')",
+            )
+        })
+    });
+    entered_rx.recv().unwrap();
+    // A policy write cannot hold the global lock or stall patch admission.
+    assert_eq!(broker.mode_snapshot().0, ApprovalMode::Ask);
+    unrelated.commit_start().unwrap();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let start = std::thread::spawn(move || done_tx.send(command.commit_start()).unwrap());
+    assert!(
+        done_rx
+            .recv_timeout(std::time::Duration::from_millis(20))
+            .is_err()
+    );
+    release_tx.send(()).unwrap();
+    edit.join().unwrap().unwrap();
+    assert_eq!(done_rx.recv().unwrap(), Err(ApprovalError::Stale));
+    start.join().unwrap();
 }

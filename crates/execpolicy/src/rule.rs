@@ -45,7 +45,10 @@ pub struct PrefixPattern {
 impl PrefixPattern {
     pub fn matches_prefix(&self, cmd: &[String]) -> Option<Vec<String>> {
         let pattern_length = self.rest.len() + 1;
-        if cmd.len() < pattern_length || cmd[0] != self.first.as_ref() {
+        if cmd.len() < pattern_length
+            || crate::executable_name::executable_lookup_key(&cmd[0])
+                != crate::executable_name::executable_lookup_key(&self.first)
+        {
             return None;
         }
 

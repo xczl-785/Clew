@@ -35,7 +35,7 @@ pub enum Decision {
     Abort,
     TimedOut,
     ReviewFailed,
-    /// Only the reviewer input-budget path may request manual fallback.
+    /// Reviewer unavailability, timeout, malformed output or input budget require human review.
     FallbackToUser,
 }
 
@@ -268,6 +268,9 @@ pub struct ApprovalBroker {
 }
 
 struct Shared {
+    // Serializes policy management and final command admission, never status,
+    // cancellation, unrelated approvals or the global state during disk IO.
+    policy_io: Mutex<()>,
     state: Mutex<State>,
     changed: Notify,
 }
@@ -343,7 +346,12 @@ struct PendingGuard {
 impl Drop for PendingGuard {
     fn drop(&mut self) {
         self.review_cancellation.cancel();
-        let mut state = self.broker.shared.state.lock().unwrap();
+        let mut state = self
+            .broker
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.pending.remove(&self.request_id);
         state.persistent_revisions.remove(&self.request_id);
         drop(state);
@@ -355,6 +363,7 @@ impl ApprovalBroker {
     pub fn new(mode: ApprovalMode, pending_limit: usize) -> Self {
         Self {
             shared: Arc::new(Shared {
+                policy_io: Mutex::new(()),
                 state: Mutex::new(State {
                     mode,
                     mode_store: None,
@@ -374,28 +383,57 @@ impl ApprovalBroker {
     }
 
     pub fn bind_policy_store(&self, store: crate::execpolicy::PolicyStore) {
-        let mut state = self.shared.state.lock().unwrap();
+        let _io = self
+            .shared
+            .policy_io
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.policy_store = Some(store);
         Self::update_state_policy(&mut state, None, None);
     }
-    pub fn policy_snapshot(&self) -> Option<crate::execpolicy::PolicySnapshot> {
+    fn policy_store(&self) -> Option<crate::execpolicy::PolicyStore> {
         self.shared
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .policy_store
-            .as_ref()
-            .map(|s| s.snapshot())
+            .clone()
+    }
+
+    pub fn policy_snapshot(&self) -> Option<crate::execpolicy::PolicySnapshot> {
+        let store = self.policy_store()?;
+        Some(store.snapshot())
     }
     pub fn read_policy_file(&self, name: &str) -> Result<crate::execpolicy::PolicyFile, String> {
-        self.shared
-            .state
-            .lock()
-            .unwrap()
-            .policy_store
-            .as_ref()
+        self.policy_store()
             .ok_or("rule store is unavailable")?
             .read_file(name)
+    }
+    fn edit_policy(
+        &self,
+        edit: impl FnOnce(&crate::execpolicy::PolicyStore) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let _io = self
+            .shared
+            .policy_io
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let store = self.policy_store().ok_or("rule store is unavailable")?;
+        edit(&store)?;
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Self::invalidate_command_rules(&mut state);
+        drop(state);
+        self.shared.changed.notify_waiters();
+        Ok(())
     }
     pub fn save_policy_file(
         &self,
@@ -403,40 +441,13 @@ impl ApprovalBroker {
         revision: &str,
         content: &str,
     ) -> Result<(), String> {
-        let mut state = self.shared.state.lock().unwrap();
-        state
-            .policy_store
-            .as_ref()
-            .ok_or("rule store is unavailable")?
-            .save_file(name, revision, content)?;
-        Self::invalidate_command_rules(&mut state);
-        drop(state);
-        self.shared.changed.notify_waiters();
-        Ok(())
+        self.edit_policy(|store| store.save_file(name, revision, content))
     }
     pub fn set_rule_enabled(&self, id: &str, enabled: bool) -> Result<(), String> {
-        let mut state = self.shared.state.lock().unwrap();
-        state
-            .policy_store
-            .as_ref()
-            .ok_or("rule store is unavailable")?
-            .set_enabled(id, enabled)?;
-        Self::invalidate_command_rules(&mut state);
-        drop(state);
-        self.shared.changed.notify_waiters();
-        Ok(())
+        self.edit_policy(|store| store.set_enabled(id, enabled))
     }
     pub fn remove_rule(&self, id: &str) -> Result<(), String> {
-        let mut state = self.shared.state.lock().unwrap();
-        state
-            .policy_store
-            .as_ref()
-            .ok_or("rule store is unavailable")?
-            .remove(id)?;
-        Self::invalidate_command_rules(&mut state);
-        drop(state);
-        self.shared.changed.notify_waiters();
-        Ok(())
+        self.edit_policy(|store| store.remove(id))
     }
     fn invalidate_command_rules(state: &mut State) {
         let ids = state
@@ -465,18 +476,34 @@ impl ApprovalBroker {
         request_id: u64,
         save: impl FnOnce(&crate::execpolicy::PolicyStore, &[String]) -> Result<(), String>,
     ) -> Result<(), ApprovalError> {
-        let mut state = self.shared.state.lock().unwrap();
-        let pending = state
-            .pending
-            .get(&request_id)
-            .ok_or(ApprovalError::UnknownRequest)?;
-        if pending.cancellation.is_cancelled() {
-            return Err(ApprovalError::Cancelled);
-        }
-        if pending.request.mode != ApprovalMode::Ask {
-            return Err(ApprovalError::WrongReviewer);
-        }
-        let action = &pending.request.action;
+        let _io = self
+            .shared
+            .policy_io
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (request, store, version) = {
+            let state = self
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let pending = state
+                .pending
+                .get(&request_id)
+                .ok_or(ApprovalError::UnknownRequest)?;
+            if pending.cancellation.is_cancelled() {
+                return Err(ApprovalError::Cancelled);
+            }
+            if pending.request.mode != ApprovalMode::Ask {
+                return Err(ApprovalError::WrongReviewer);
+            }
+            (
+                pending.request.clone(),
+                state.policy_store.clone().ok_or(ApprovalError::Denied)?,
+                state.version,
+            )
+        };
+        let action = &request.action;
         let prefix = action.persistent_prefix().ok_or(ApprovalError::Denied)?;
         let command = action
             .arguments()
@@ -486,7 +513,6 @@ impl ApprovalBroker {
         if crate::execpolicy::suggested_prefix(command, cfg!(windows)).as_deref() != Some(prefix) {
             return Err(ApprovalError::Denied);
         }
-        let store = state.policy_store.as_ref().ok_or(ApprovalError::Denied)?;
         // A human may repair a malformed rule file while this dialog remains open.
         // Re-check the concrete action rather than requiring a process restart;
         // a newly forbidden command can never be approved by this endpoint.
@@ -498,7 +524,7 @@ impl ApprovalBroker {
         {
             return Err(ApprovalError::Forbidden);
         }
-        save(store, prefix).map_err(|message| ApprovalError::RuleWriteFailed { message })?;
+        save(&store, prefix).map_err(|message| ApprovalError::RuleWriteFailed { message })?;
         // Another instance may add a forbidden rule after the write lock is
         // released. Only issue a receipt for the very snapshot we checked.
         let snapshot = store.snapshot();
@@ -510,10 +536,30 @@ impl ApprovalBroker {
         {
             return Err(ApprovalError::Forbidden);
         }
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.version != version {
+            return Err(ApprovalError::Stale);
+        }
+        let pending = state.pending.get(&request_id).ok_or(ApprovalError::Stale)?;
+        if pending.cancellation.is_cancelled() {
+            return Err(ApprovalError::Cancelled);
+        }
+        if pending.request.version != request.version
+            || pending.request.identity != request.identity
+        {
+            return Err(ApprovalError::Stale);
+        }
         state
             .persistent_revisions
             .insert(request_id, snapshot.revision);
-        let pending = state.pending.remove(&request_id).unwrap();
+        let pending = state
+            .pending
+            .remove(&request_id)
+            .ok_or(ApprovalError::UnknownRequest)?;
         pending
             .response
             .send(Ok(Decision::Approved))
@@ -524,17 +570,29 @@ impl ApprovalBroker {
     }
 
     pub fn mode_snapshot(&self) -> (ApprovalMode, u64) {
-        let state = self.shared.state.lock().unwrap();
+        let state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         (state.mode, state.version)
     }
 
     pub fn mode_status(&self) -> (ApprovalMode, u64, bool) {
-        let state = self.shared.state.lock().unwrap();
+        let state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         (state.mode, state.version, state.reviewer.is_some())
     }
 
     pub fn bind_mode_store(&self, store: crate::ThreadPermissionStore) {
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         assert_eq!(state.mode, store.mode());
         state.mode_store = Some(store);
     }
@@ -543,14 +601,18 @@ impl ApprovalBroker {
         self.shared
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .mode_store
             .as_ref()
             .map(|store| store.thread_id().to_owned())
     }
 
     pub fn set_mode(&self, mode: ApprovalMode) -> Result<(), String> {
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         Self::persist_mode(&mut state, mode).map_err(|error| format!("{error:?}"))?;
         drop(state);
         self.shared.changed.notify_waiters();
@@ -563,7 +625,11 @@ impl ApprovalBroker {
         mode: ApprovalMode,
         version: u64,
     ) -> Result<(ApprovalMode, u64, bool), &'static str> {
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.version != version {
             return Err("stale_permission_mode");
         }
@@ -603,7 +669,12 @@ impl ApprovalBroker {
     }
 
     pub fn has_reviewer(&self) -> bool {
-        self.shared.state.lock().unwrap().reviewer.is_some()
+        self.shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .reviewer
+            .is_some()
     }
 
     fn update_policy(
@@ -611,7 +682,11 @@ impl ApprovalBroker {
         mode: Option<ApprovalMode>,
         reviewer: Option<Option<Arc<dyn ApprovalReviewer>>>,
     ) {
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         Self::update_state_policy(&mut state, mode, reviewer);
         drop(state);
         self.shared.changed.notify_waiters();
@@ -643,7 +718,11 @@ impl ApprovalBroker {
         thread_id: impl Into<String>,
         session_id: impl Into<String>,
     ) -> ApprovalSession {
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let key = state.next_session;
         state.next_session += 1;
         state.sessions.insert(
@@ -668,7 +747,7 @@ impl ApprovalBroker {
         self.shared
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .pending
             .values()
             .filter(|p| !p.cancellation.is_cancelled())
@@ -693,7 +772,11 @@ impl ApprovalBroker {
     }
 
     pub fn respond(&self, request_id: u64, decision: Decision) -> Result<(), ApprovalError> {
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let pending = state
             .pending
             .get(&request_id)
@@ -705,7 +788,10 @@ impl ApprovalBroker {
         if pending.request.mode != ApprovalMode::Ask {
             return Err(ApprovalError::WrongReviewer);
         }
-        let pending = state.pending.remove(&request_id).unwrap();
+        let pending = state
+            .pending
+            .remove(&request_id)
+            .ok_or(ApprovalError::UnknownRequest)?;
         let result = pending
             .response
             .send(Ok(decision))
@@ -717,7 +803,11 @@ impl ApprovalBroker {
 
     /// Cancels the issuing turn, including a model-reviewed request. This never grants authority.
     pub fn cancel_request(&self, request_id: u64) -> Result<(), ApprovalError> {
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let pending = state
             .pending
             .remove(&request_id)
@@ -733,7 +823,13 @@ impl ApprovalBroker {
 impl ApprovalSession {
     /// Install the next Turn's reviewer without changing another live session's policy.
     pub fn set_turn_reviewer(&self, reviewer: Arc<dyn ApprovalReviewer>) {
-        let mut state = self.inner.broker.shared.state.lock().unwrap();
+        let mut state = self
+            .inner
+            .broker
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(session) = state.sessions.get_mut(&self.inner.key) {
             session.turn_reviewer = Some(reviewer);
             session.cache.clear();
@@ -745,7 +841,13 @@ impl ApprovalSession {
     }
 
     pub(crate) fn rejection_for(&self, identity: &Identity) -> Option<RejectedApproval> {
-        let state = self.inner.broker.shared.state.lock().unwrap();
+        let state = self
+            .inner
+            .broker
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state
             .sessions
             .get(&self.inner.key)?
@@ -763,7 +865,13 @@ impl ApprovalSession {
         action: &Action,
         requires_human: bool,
     ) {
-        let mut state = self.inner.broker.shared.state.lock().unwrap();
+        let mut state = self
+            .inner
+            .broker
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(session) = state.sessions.get_mut(&self.inner.key) {
             if session.failures.len() == MAX_RECENT_FAILURES {
                 session.failures.pop_front();
@@ -814,7 +922,7 @@ impl ApprovalSession {
             .shared
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .pending
             .values()
             .any(|entry| entry.session_key == self.inner.key && !entry.cancellation.is_cancelled())
@@ -822,7 +930,11 @@ impl ApprovalSession {
 
     pub fn close(&self) {
         let broker = &self.inner.broker;
-        let mut state = broker.shared.state.lock().unwrap();
+        let mut state = broker
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.sessions.remove(&self.inner.key);
         let ids: Vec<_> = state
             .pending
@@ -878,7 +990,11 @@ impl ApprovalSession {
             .expect("SHA-256 digest length");
         let broker = &self.inner.broker;
         let (request, receiver, reviewer, immediate) = {
-            let mut state = broker.shared.state.lock().unwrap();
+            let mut state = broker
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let session = state
                 .sessions
                 .get(&self.inner.key)
@@ -991,7 +1107,10 @@ impl ApprovalSession {
                     decision = reviewer.review(&request, &guard.review_cancellation) => Ok(decision),
                 };
                 review_receipt = reviewer.receipt(request.request_id);
-                decision
+                match decision {
+                    Ok(Decision::TimedOut | Decision::ReviewFailed) => Ok(Decision::FallbackToUser),
+                    other => other,
+                }
             } else {
                 tokio::select! {
                     biased;
@@ -1002,7 +1121,11 @@ impl ApprovalSession {
             let decision = if decision == Ok(Decision::FallbackToUser) {
                 source = ApprovalSource::User;
                 {
-                    let mut state = broker.shared.state.lock().unwrap();
+                    let mut state = broker
+                        .shared
+                        .state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let pending = state
                         .pending
                         .get_mut(&request.request_id)
@@ -1022,7 +1145,7 @@ impl ApprovalSession {
                 .shared
                 .state
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .persistent_revisions
                 .remove(&request.request_id);
             drop(guard);
@@ -1053,7 +1176,11 @@ impl ApprovalSession {
         if cancellation.is_cancelled() {
             return Err(ApprovalError::Cancelled);
         }
-        let state = broker.shared.state.lock().unwrap();
+        let state = broker
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut action = action;
         if let Some(revision) = saved_revision {
             action.policy_revision = Some(revision);
@@ -1113,22 +1240,24 @@ impl Authorization {
         self.forced_ask
     }
     pub fn commit_start(&mut self) -> Result<(), ApprovalError> {
-        let mut state = self.session.inner.broker.shared.state.lock().unwrap();
+        let broker = &self.session.inner.broker;
+        let _io = self.action.policy_revision.as_ref().map(|_| {
+            broker
+                .shared
+                .policy_io
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
         if self.consumed {
             return Err(ApprovalError::AlreadyConsumed);
         }
         if self.cancellation.is_cancelled() {
             return Err(ApprovalError::Cancelled);
         }
-        if state.version != self.version {
-            return Err(ApprovalError::Stale);
-        }
+        // Disk reads and Starlark parsing happen without the global state lock.
+        // The IO gate excludes in-process management writes through consumption.
         if let Some(revision) = &self.action.policy_revision {
-            let snapshot = state
-                .policy_store
-                .as_ref()
-                .ok_or(ApprovalError::Stale)?
-                .snapshot();
+            let snapshot = broker.policy_snapshot().ok_or(ApprovalError::Stale)?;
             if &snapshot.revision != revision {
                 return Err(ApprovalError::Stale);
             }
@@ -1142,6 +1271,17 @@ impl Authorization {
                     return Err(ApprovalError::Forbidden);
                 }
             }
+        }
+        let mut state = broker
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.cancellation.is_cancelled() {
+            return Err(ApprovalError::Cancelled);
+        }
+        if state.version != self.version {
+            return Err(ApprovalError::Stale);
         }
         let session = state
             .sessions
@@ -1169,7 +1309,7 @@ impl Drop for SessionInner {
             .shared
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .sessions
             .remove(&self.key);
     }

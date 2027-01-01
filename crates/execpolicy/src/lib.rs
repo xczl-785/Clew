@@ -1,7 +1,7 @@
 //! Apache-2.0 Codex execpolicy core. See SOURCES.md for the pinned source and adaptations.
 mod decision;
 mod error;
-mod executable_name;
+pub mod executable_name;
 mod parser;
 mod policy;
 pub mod rule;

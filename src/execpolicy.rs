@@ -347,12 +347,10 @@ pub fn valid_persistent_prefix(prefix: &[String]) -> bool {
     {
         return false;
     }
-    let basename = first
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(first)
-        .trim_end_matches(".exe")
-        .to_ascii_lowercase();
+    let basename = clew_execpolicy::executable_name::executable_lookup_key_for_platform(
+        first.rsplit(['/', '\\']).next().unwrap_or(first),
+        true,
+    );
     if matches!(basename.as_str(), "eval" | "env" | "sudo" | "cmd") {
         return false;
     }
@@ -494,11 +492,10 @@ fn segments_at(command: &str, windows: bool, depth: usize, cmd_shell: bool) -> V
             let name = argv
                 .first()
                 .map(|s| {
-                    s.rsplit(['/', '\\'])
-                        .next()
-                        .unwrap_or(s)
-                        .trim_end_matches(".exe")
-                        .to_ascii_lowercase()
+                    clew_execpolicy::executable_name::executable_lookup_key_for_platform(
+                        s.rsplit(['/', '\\']).next().unwrap_or(s),
+                        windows,
+                    )
                 })
                 .unwrap_or_default();
             let script = if matches!(name.as_str(), "sh" | "bash" | "zsh" | "dash" | "ksh") {
@@ -542,32 +539,16 @@ fn segments_at(command: &str, windows: bool, depth: usize, cmd_shell: bool) -> V
                         }));
             }
             if literal && matches!(name.as_str(), "env" | "sudo") {
-                let mut i = 1;
-                while i < argv.len() {
-                    if matches!(argv[i].as_str(), "-u" | "-g" | "--user" | "--group") {
-                        i += 2;
-                        continue;
-                    }
-                    if argv[i].contains('=')
-                        || matches!(
-                            argv[i].as_str(),
-                            "-i" | "--ignore-environment" | "-n" | "-E" | "-H" | "--"
-                        )
-                    {
-                        i += 1;
-                        continue;
-                    }
-                    if argv[i].starts_with('-') {
-                        break;
-                    }
-                    let child = argv[i..]
+                if let Some(child_argv) =
+                    crate::tools::command_policy::wrapper_command(&name, &argv[1..])
+                {
+                    let child = child_argv
                         .iter()
                         .map(|a| format!("'{}'", a.replace('\'', "'\\''")))
                         .collect::<Vec<_>>()
                         .join(" ");
                     result.extend(segments_at(&child, windows, depth + 1, cmd_shell));
                     expanded_wrapper = true;
-                    break;
                 }
             }
             result.push(CommandSegment {
@@ -744,6 +725,83 @@ pub fn check_shell(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mixed_case_windows_interpreters_cannot_be_saved_as_broad_prefixes() {
+        for program in [
+            "CMD.EXE",
+            "PowerShell.EXE",
+            "PYTHON.EXE",
+            "python.CMD",
+            "node.BAT",
+        ] {
+            assert!(!valid_persistent_prefix(&[program.into(), "-c".into()]));
+        }
+        for (command, expected) in [
+            ("CMD.EXE /c echo hello", "echo"),
+            ("PowerShell.EXE -Command Write-Output hello", "Write-Output"),
+        ] {
+            assert!(
+                segments(command, true)
+                    .iter()
+                    .any(|s| s.argv.first().is_some_and(|s| s == expected)),
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn wrapper_rules_and_fallback_see_the_same_child() {
+        for command in [
+            "env -u TOKEN git status",
+            "env -C /tmp git status",
+            "env -S 'git status'",
+            "sudo -k -A git status",
+        ] {
+            assert!(
+                segments(command, false)
+                    .iter()
+                    .any(|s| s.argv == ["git", "status"]),
+                "{command}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_rules_fold_program_identity_but_not_arguments() {
+        let (_root, store) = fixture(
+            "prefix_rule(pattern=['git', 'status'])\nprefix_rule(pattern=['git', 'reset', '--hard'], decision='forbidden')\nprefix_rule(pattern=['PYTHON.EXE', 'script.py'])",
+        );
+        let snapshot = store.snapshot();
+        assert_eq!(
+            snapshot
+                .evaluate(&["GIT.EXE".into(), "status".into()], Decision::Prompt)
+                .decision,
+            Decision::Allow
+        );
+        assert_eq!(
+            snapshot
+                .evaluate(
+                    &["git.exe".into(), "reset".into(), "--hard".into()],
+                    Decision::Prompt
+                )
+                .decision,
+            Decision::Forbidden
+        );
+        assert_eq!(
+            snapshot
+                .evaluate(&["python".into(), "script.py".into()], Decision::Prompt)
+                .decision,
+            Decision::Allow
+        );
+        assert_eq!(
+            snapshot
+                .evaluate(&["git.exe".into(), "STATUS".into()], Decision::Prompt)
+                .decision,
+            Decision::Prompt
+        );
+    }
+
     fn fixture(text: &str) -> (tempfile::TempDir, PolicyStore) {
         let root = tempfile::tempdir().unwrap();
         fs::write(root.path().join("default.rules"), text).unwrap();

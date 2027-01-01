@@ -78,8 +78,17 @@ impl Policy {
         network_rules: Vec<NetworkRule>,
         host_executables_by_name: HashMap<String, Arc<[AbsolutePathBuf]>>,
     ) -> Self {
+        let mut normalized = MultiMap::new();
+        for (_, rules) in rules_by_program.iter_all() {
+            for rule in rules {
+                normalized.insert(
+                    crate::executable_name::executable_lookup_key(rule.program()),
+                    rule.clone(),
+                );
+            }
+        }
         Self {
-            rules_by_program,
+            rules_by_program: normalized,
             network_rules,
             host_executables_by_name,
         }
@@ -158,7 +167,10 @@ impl Policy {
             justification: None,
         });
 
-        self.rules_by_program.insert(first_token.clone(), rule);
+        self.rules_by_program.insert(
+            crate::executable_name::executable_lookup_key(&first_token),
+            rule,
+        );
         Ok(())
     }
 
@@ -350,7 +362,7 @@ impl Policy {
         let first = cmd.first()?;
         Some(
             self.rules_by_program
-                .get_vec(first)
+                .get_vec(&crate::executable_name::executable_lookup_key(first))
                 .map(|rules| rules.iter().filter_map(|rule| rule.matches(cmd)).collect())
                 .unwrap_or_default(),
         )
@@ -375,7 +387,11 @@ impl Policy {
             return Vec::new();
         }
 
-        let basename_command = std::iter::once(basename)
+        let Some(raw_basename) = program.as_path().file_name().and_then(|name| name.to_str())
+        else {
+            return Vec::new();
+        };
+        let basename_command = std::iter::once(raw_basename.to_owned())
             .chain(cmd.iter().skip(1).cloned())
             .collect::<Vec<_>>();
         rules

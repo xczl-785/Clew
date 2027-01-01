@@ -499,11 +499,29 @@ fn add_rule(rules: &mut Vec<Rule>, path: PathBuf, access: Access) -> Result<(), 
 /// or unresolved future objects. Never use folding to grant a write override.
 fn ambiguous_case(left: &Path, right: &Path) -> bool {
     #[cfg(windows)]
-    for (left, right) in left.components().zip(right.components()) {
-        if left != right {
-            return left.as_os_str().to_string_lossy().to_uppercase()
-                == right.as_os_str().to_string_lossy().to_uppercase();
+    {
+        let mut alias = false;
+        for (left, right) in left.components().zip(right.components()) {
+            let fold = |component: std::path::Component<'_>| {
+                component.as_os_str().to_string_lossy().to_uppercase()
+            };
+            if fold(left) != fold(right) {
+                return false;
+            }
+            // Drive letter spelling is not an ambiguous directory alias.
+            if left != right
+                && !matches!(
+                    (left, right),
+                    (
+                        std::path::Component::Prefix(_),
+                        std::path::Component::Prefix(_)
+                    )
+                )
+            {
+                alias = true;
+            }
         }
+        return alias;
     }
     #[cfg(target_os = "macos")]
     for (left, right) in left.components().zip(right.components()) {
@@ -514,7 +532,10 @@ fn ambiguous_case(left: &Path, right: &Path) -> bool {
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     let _ = (left, right);
-    false
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 fn path_key(path: &Path) -> String {
@@ -674,6 +695,27 @@ fn metadata_paths(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn case_conflict_requires_a_complete_nested_prefix_not_only_drive_or_first_directory() {
+        use std::path::Path;
+        assert!(!super::ambiguous_case(
+            Path::new(r"C:\repo"),
+            Path::new(r"c:\other")
+        ));
+        assert!(!super::ambiguous_case(
+            Path::new(r"C:\Repo\a"),
+            Path::new(r"c:\repo\b")
+        ));
+        assert!(!super::ambiguous_case(
+            Path::new(r"C:\repo"),
+            Path::new(r"c:\repo")
+        ));
+        assert!(super::ambiguous_case(
+            Path::new(r"C:\Repo"),
+            Path::new(r"c:\repo\child")
+        ));
+    }
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
 

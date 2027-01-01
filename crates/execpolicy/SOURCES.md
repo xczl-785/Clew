@@ -15,3 +15,5 @@ strict decision aggregation remain upstream code. Clew owns file isolation, atom
 writes, current-session integration and UI.
 
 Clew adds `Policy::filter_prefix_rules` to apply user disable/revoke state without rewriting authored Starlark. Network-rule evaluation is not wired into command authorization.
+
+Clew normalizes only executable identity (ASCII case and one Windows executable suffix) for rule indexing and prefix matching on Windows, including parser examples. Arguments remain exact. The same helper is exported for host shell/wrapper analysis; source rule spelling is retained.
