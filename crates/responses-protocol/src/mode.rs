@@ -13,6 +13,19 @@ pub enum Mode {
 impl Mode {
     pub(crate) fn check_item(self, item: &Value) -> Result<(), String> {
         let kind = item["type"].as_str();
+        if kind.is_none() {
+            return Err("Responses item lacks type".into());
+        }
+        if !supported_item(item) {
+            if kind.is_some_and(|kind| kind.ends_with("_call"))
+                || (!item["call_id"].is_null()
+                    && (!item["arguments"].is_null() || !item["name"].is_null()))
+            {
+                return Err("unsupported Responses tool type".into());
+            }
+            tracing::debug!("ignored unsupported Responses output item fields");
+            return Ok(());
+        }
         if kind == Some("function_call")
             && !item["namespace"].is_null()
             && item["namespace"] != "functions"
@@ -49,20 +62,15 @@ impl Mode {
         {
             return Err("reasoning state is unsupported in Responses-Off".into());
         }
-        if kind != Some("function_call") && kind.is_some_and(|kind| kind.ends_with("_call")) {
-            return Err("unsupported Responses tool type".into());
-        }
-        if kind.is_none() {
-            return Err("Responses item lacks type".into());
-        }
         Ok(())
     }
     pub(crate) fn check_output(self, output: &[Value]) -> Result<(), String> {
         for item in output {
             self.check_item(item)?;
-            if item
-                .get("status")
-                .is_some_and(|status| status.as_str() != Some("completed"))
+            if supported_item(item)
+                && item
+                    .get("status")
+                    .is_some_and(|status| status.as_str() != Some("completed"))
             {
                 return Err("completed response contains an unfinished output item".into());
             }
@@ -145,7 +153,10 @@ pub fn validate_complete_response(mode: Mode, response: &Value) -> Result<(), Er
     let output = response["output"]
         .as_array()
         .ok_or_else(|| Error::Invalid("completed response lacks output array".into()))?;
-    if output.iter().any(|item| item["status"] == "incomplete") {
+    if output
+        .iter()
+        .any(|item| supported_item(item) && item["status"] == "incomplete")
+    {
         return Err(Error::Invalid(
             "completed response contains incomplete output".into(),
         ));
@@ -159,6 +170,9 @@ pub(crate) fn check_sample(mode: Mode, output: &[Value]) -> Result<(), Error> {
     let mut ids = std::collections::HashSet::new();
     let mut calls = std::collections::HashSet::new();
     for item in output {
+        if !supported_item(item) {
+            continue;
+        }
         let tool = item["type"] == "function_call";
         if tool {
             if let Some(id) = item["call_id"].as_str()
@@ -212,4 +226,11 @@ pub(crate) fn incomplete_error(response: &Value) -> Error {
         Some("max_output_tokens") => Error::OutputLimitReached,
         _ => Error::IncompleteUnknown,
     }
+}
+
+pub(crate) fn supported_item(item: &Value) -> bool {
+    matches!(
+        item["type"].as_str(),
+        Some("message" | "reasoning" | "function_call")
+    )
 }

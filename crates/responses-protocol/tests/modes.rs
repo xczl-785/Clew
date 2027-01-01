@@ -426,7 +426,9 @@ fn unknown_extension_does_not_create_a_phantom_stream_item() {
             json!({"type":"acme:trace_event","output_index":77,"data":"private"}),
             json!({"type":"response.content_part.added","output_index":0,"part":{"type":"new_display_block"}}),
             done(item.clone()),
-            terminal(json!([item.clone(), {"type":"future_display","id":"display"}])),
+            terminal(
+                json!([item.clone(), {"type":"future_display","id":"display","status":"vendor_completed"}]),
+            ),
         ];
         assert_eq!(run(mode, &events).unwrap()["output"][0], item);
     }

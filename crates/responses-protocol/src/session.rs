@@ -649,10 +649,9 @@ impl Session {
             .ok_or_else(|| invalid("completed response lacks complete output array"))?;
         if output.iter().any(|item| item["status"] == "incomplete")
             || self.items.values().any(|partial| {
-                partial
-                    .done
-                    .as_ref()
-                    .is_some_and(|item| item["status"] == "incomplete")
+                partial.done.as_ref().is_some_and(|item| {
+                    crate::mode::supported_item(item) && item["status"] == "incomplete"
+                })
             })
         {
             return Err(Error::Invalid(

@@ -98,10 +98,12 @@ impl ResponsesReplyState {
             return Err("Responses reply identity is missing".into());
         }
         for item in &output {
-            if item["type"]
-                .as_str()
-                .is_some_and(|kind| kind != "function_call" && kind.ends_with("_call"))
-            {
+            if item["type"].as_str().is_some_and(|kind| {
+                !matches!(kind, "message" | "reasoning" | "function_call")
+                    && (kind.ends_with("_call")
+                        || (!item["call_id"].is_null()
+                            && (!item["arguments"].is_null() || !item["name"].is_null())))
+            }) {
                 return Err("unsupported Responses tool type".into());
             }
             if item["type"] == "message"
