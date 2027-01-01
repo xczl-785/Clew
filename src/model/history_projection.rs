@@ -119,11 +119,8 @@ fn project_with_rules(
                 }
                 _ => Err("native state on unsupported History entry"),
             }
-            .inspect_err(|_| {
-                tracing::debug!("historical native state unavailable; using portable facts")
-            })
-            .ok()
-            .and(state.responses.as_ref())
+            .map_err(invalid)?;
+            state.responses.as_ref()
         } else {
             None
         };

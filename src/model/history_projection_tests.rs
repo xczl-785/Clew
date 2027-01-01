@@ -957,7 +957,7 @@ fn portable_ids_do_not_collide_with_existing_native_ids() {
 }
 
 #[test]
-fn malformed_or_unclosed_history_is_rejected_by_all_targets() {
+fn contradictory_history_is_rejected_by_all_targets() {
     let valid = native_batch(1, "a", "wire-a");
     let mut duplicate_output = valid.clone();
     duplicate_output.push(valid[1].clone());
@@ -975,13 +975,7 @@ fn malformed_or_unclosed_history_is_rejected_by_all_targets() {
             .with_state(batch.assistant_state().clone()),
         );
     }
-    for history in [
-        vec![valid[0].clone()],
-        vec![valid[1].clone()],
-        duplicate_output,
-        crossed,
-        mismatch,
-    ] {
+    for history in [vec![valid[1].clone()], duplicate_output, crossed, mismatch] {
         let before = history.clone();
         assert!(project(&history, None).is_err());
         assert!(responses_input(&history, Some(&scope())).is_err());
@@ -992,6 +986,37 @@ fn malformed_or_unclosed_history_is_rejected_by_all_targets() {
         );
         assert_eq!(history, before);
     }
+}
+
+#[test]
+fn unclosed_native_history_projects_interruption_across_targets_without_altering_source() {
+    let history = vec![native_batch(1, "a", "wire-a")[0].clone()];
+    let original = history.clone();
+    let req = request(history.clone());
+    for scope in [None, Some(scope())] {
+        let native = responses_input(&history, scope.as_ref()).unwrap();
+        assert_eq!(native.last().unwrap()["type"], "function_call_output");
+        assert_eq!(native.last().unwrap()["call_id"], "wire-a");
+        assert!(
+            native.last().unwrap()["output"]
+                .as_str()
+                .unwrap()
+                .contains("execution=unknown")
+        );
+    }
+    thinking().validate_history(&history, true).unwrap();
+    let chat =
+        crate::model::chat_wire::request_body(&req, "m", 100, &json!({}), &thinking()).unwrap();
+    let last = chat["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["role"], "tool");
+    assert_eq!(last["tool_call_id"], "wire-a");
+    assert!(
+        last["content"]
+            .as_str()
+            .unwrap()
+            .contains("execution=unknown")
+    );
+    assert_eq!(history, original);
 }
 
 #[test]
