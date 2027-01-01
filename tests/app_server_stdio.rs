@@ -3525,6 +3525,21 @@ async fn stdio_replays_model_failure_pairs_without_provider_payload() {
             "id":"fixture-response","status":"completed","model":"fixture-model","output":[call]
         }})])
     };
+    let incomplete = |item: Value, reason: &str| {
+        sse(vec![
+            json!({"type":"response.output_item.done","output_index":0,"item":item}),
+            json!({"type":"response.incomplete","response":{
+                "id":"fixture-response","status":"incomplete","output":[item],
+                "incomplete_details":{"reason":reason},
+                "usage":{"input_tokens":42,"output_tokens":1024}
+            }}),
+        ])
+    };
+    let partial_text = json!({"type":"message","id":"fixture-partial","status":"incomplete",
+        "role":"assistant","content":[{"type":"output_text","text":"partial answer"}]});
+    let partial_call = json!({"type":"function_call","id":"fixture-partial-call",
+        "call_id":"fixture-truncated-tool","status":"incomplete","name":"read_file",
+        "arguments":"{\"path\":\"PRIVATE_WIRE_PAYLOAD"});
     let anthropic = |details| {
         sse(vec![
             json!({"type":"error","error":{"type":"rate_limit_error",
@@ -3557,6 +3572,30 @@ async fn stdio_replays_model_failure_pairs_without_provider_payload() {
             response(json!({"type":"function_call",
             "id":"fixture-item","call_id":"fixture-tool","name":"read_file","arguments":"PRIVATE_WIRE_PAYLOAD"})),
             "model_malformed_tool_arguments",
+        ),
+        (
+            "responses",
+            "/v1/responses",
+            incomplete(partial_text.clone(), "max_output_tokens"),
+            "model_output_limit_reached",
+        ),
+        (
+            "responses",
+            "/v1/responses",
+            incomplete(partial_call, "max_output_tokens"),
+            "model_output_limit_reached",
+        ),
+        (
+            "responses",
+            "/v1/responses",
+            incomplete(partial_text.clone(), "model_context_window_exceeded"),
+            "model_context_window_exceeded",
+        ),
+        (
+            "responses",
+            "/v1/responses",
+            incomplete(partial_text, "content_filter"),
+            "model_refusal",
         ),
         (
             "anthropic_messages",
@@ -3606,11 +3645,27 @@ async fn stdio_replays_model_failure_pairs_without_provider_payload() {
         }))
         .await
         .unwrap_or_else(|error| panic!("{protocol} for {expected}: {error}"));
+        let mut usage_receipts = 0;
         let result = bounded(async {
             loop {
                 let event = client.next_event().await.expect("stdio event");
                 if let Frame::Event { event, .. } = event {
                     assert!(!event.to_string().contains("PRIVATE_WIRE_PAYLOAD"));
+                    assert_ne!(
+                        event["type"], "call_recorded",
+                        "failed samples must not admit calls"
+                    );
+                    assert_ne!(
+                        event["type"], "tool_started",
+                        "failed samples must not dispatch calls"
+                    );
+                    assert_ne!(
+                        event["type"], "assistant_committed",
+                        "failed samples must not commit a final answer"
+                    );
+                    if event["type"] == "model_usage_measured" {
+                        usage_receipts += 1;
+                    }
                     if event["type"] == "turn_result" {
                         break event;
                     }
@@ -3618,6 +3673,15 @@ async fn stdio_replays_model_failure_pairs_without_provider_payload() {
             }
         })
         .await;
+        let expected_usage = matches!(
+            expected,
+            "model_output_limit_reached" | "model_context_window_exceeded" | "model_refusal"
+        );
+        assert_eq!(
+            usage_receipts,
+            usize::from(expected_usage),
+            "{protocol}: {result}"
+        );
         assert!(!provider.requests().is_empty(), "{protocol}: {result}");
         assert_eq!(result["outcome"], "failed", "{protocol}: {result}");
         assert_eq!(result["failure_kind"], expected, "{protocol}: {result}");

@@ -9,15 +9,16 @@ A caller selects one fixed mode when creating a session:
 
 | Mode | Completion and stream rules |
 | --- | --- |
-| `ResponsesOff` | Complete terminal output is authoritative; incrementals may omit item IDs; finalized items use the existing selected-field comparison. Reasoning/signatures and native-only events remain unsupported. |
-| `Native` | Output identities are mandatory and consistent; reasoning ciphertext comes from `output_item.done` when present; every other finalized field, including phase, must match the terminal item exactly. Ciphertext must be absent, null, or a string. An empty terminal output may use actual done items only when all indexes are contiguous and complete. |
+| `ResponsesOff` | Complete terminal output is authoritative; incrementals may omit item IDs; core identity and tool consistency are validated. Reasoning/signatures remain unsupported. |
+| `Native` | Output identities are mandatory and consistent; reasoning ciphertext comes from `output_item.done` when present; core identity is consistent, without deep equality of all presentation fields; phase reconciliation preserves known source facts. Ciphertext must be absent, null, or a string. An empty terminal output may use actual done items only when all indexes are contiguous and complete. |
 
 ```rust
 use responses_protocol::{Mode, Session};
 let mut session = Session::new(Mode::ResponsesOff);
 // Feed each SSE data payload with session.push(data).
 // A successful terminal returns raw response JSON, including usage.
-// session.finish() rejects EOF before completion.
+// Explicit incomplete terminal errors retain observed usage via terminal_usage().
+// session.finish() rejects EOF before a valid completion.
 ```
 
 Production Custom Responses and fixed OpenAI adapters select `Native` when the
@@ -34,12 +35,14 @@ turn raw facts into application answers, execute tools, normalize arguments or
 save History. Off answer/tool projection stays in `model::responses`; native
 schema, call/answer agreement and durable replay remain in `responses_state`
 and `ResponsesReplyState`. Native item lifecycle forbids reopening a done item.
-Native `response.metadata` is ancillary and nonterminal: it creates no output
+`response.metadata` is ancillary and nonterminal: it creates no output
 item and does not enter the returned response. An optional `response_id` must
-be valid and consistent. ResponsesOff does not accept this native event.
-A completed envelope with failure details, EOF, contradiction, duplicate
-finalization or unknown event fails the turn;
-errors never include provider message text or arbitrary event names.
+be valid and consistent. Completed terminal body and presentation fields are authoritative. Independently closed argument values for the same call must agree as parsed JSON (not serialized whitespace or object key order). Unknown non-tool extensions are ignored without
+authorizing tools. Explicit incomplete responses are classified separately
+from errors for invalid JSON, missing terminal events, conflicting identities,
+malformed tool arguments, or duplicate finalization. Observed terminal usage
+is available independently of answer admission. Errors never include provider
+message text or arbitrary event names.
 
 ## Source and experimental baseline
 

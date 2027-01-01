@@ -13,7 +13,7 @@
 ## 本轮工程交付与待验边界
 
 - [TUI 大历史布局](guides/tui-performance.md)：移除重复行缓存，Mac release 三轮对照的整套基准峰值 RSS 中位下降约 329 MiB（25.7%），10,000 回合宽度重排下降约 7.4%；追加本已约 0.2ms，未将旧基准的 138ms 当本轮收益。全量网格、复制、选择与锚点等价回归已验；LC 已确认第一批 Windows 终审通过。真实终端传输/鼠标/系统剪贴板及 LC 观感不由无界面测试替代。
-- [上下文用量观测](guides/context-usage.md)：TUI/Desktop 显示最近 32 个已接纳普通请求的缓存趋势、前缀变化与四类客户端估算，旧记录缺项显示未知，缺缓存写入时不重复显示未报告。Mac 组件实跑已验；LC 供给 Windows usage lib 36/36、bin 12/12 及 Desktop typecheck/护栏终审通过。真实供应商缓存行为与估算准确度仍待验，不改变准入或累计账目。
+- [上下文用量观测](guides/context-usage.md)：TUI/Desktop 显示最近 32 个已计量普通请求的缓存趋势、前缀变化与四类客户端估算，旧记录缺项显示未知，缺缓存写入时不重复显示未报告。Mac 组件实跑已验；LC 供给 Windows usage lib 36/36、bin 12/12 及 Desktop typecheck/护栏终审通过。真实供应商缓存行为与估算准确度仍待验。独立计量已覆盖普通请求失败/重试的实报用量，不改变工具准入或上下文锚点。
 - [轻量编码 Eval](guides/coding-eval.md)：独立 `clew eval` 默认离线四题、baseline diff、错误续跑及合成 `--live --profile` 传输在 macOS arm64 已验；LC 已供给 Windows 构建真实 mxc-helper 后 13/13 终审结果；真实付费模型未验。缺 helper 明确分类，测试可用 MXC_TEST_HELPER。离线脚本与合成供应商不代表模型自主质量验收。
 - [架构热点复测](research/2026-12-31-architecture-hotspots.md)：双端基线已实测（Windows为LC提供），A03普通耐久提交单在途隔离、A02增量校验后原位append已在Mac回归；相邻实盘256项下Stop/Ping由约1.08秒降至约1.4/1.3ms，终态约1.10→1.07秒，首轮波动见实测记录；A02最大样本分配161.8MB→50KB。A08按LC确认不新增队列上限/丢弃。LC 供给 Windows 修复后终审通过：A03 Stop/Ping 197.5→3.0ms，A02 大样 2.89→0.094ms、161.8MiB→49.8KiB，A08 有序排空。A04/A09 不单独大拆。
 

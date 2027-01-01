@@ -6,7 +6,7 @@
 
 | 主题 | 现状与现场排查 / 审计边界 | 处理与关闭条件 |
 | --- | --- | --- |
-| GPT 账号（SIWC）偶发 Responses 未知事件 / 服务端 error 拒绝 | 曾两次复现（切回账号第二条消息及 `spawn` 后父方请求）：一次为未记录事件名的未知事件拒绝，一次为服务端 `error` 流事件未命中专用分类。公共 `responses_diagnostics` 已正式化（见 [日志规则](../capabilities/local-diagnostics.md#行为规则) 与 [日志指南](guides/LOGGING.md)），但真实服务端根因仍未定论。 | 再次复现时记录时间、切换顺序与第几条消息，先运行 `clew logs` 确认位置，再只读检查日志目录中的 `responses_diagnostics` 及对应 Thread 历史（必要时开 DEBUG），依据明确分支做最小复现并修源头；未定位前不关闭。 |
+| GPT 账号（SIWC）偶发 Responses 未知事件 / 服务端 error 拒绝 | 曾两次复现（切回账号第二条消息及 `spawn` 后父方请求）：一次为未记录事件名的未知事件拒绝，一次为服务端 `error` 流事件未命中专用分类。未知非工具事件准入已按[模型协议规则](../capabilities/model-protocols.md#行为规则)放宽，旧现场缺原始记录，仍待真实SIWC复验；真实服务端 error 的根因尚未定论。公共 `responses_diagnostics` 见 [日志规则](../capabilities/local-diagnostics.md#行为规则) 与 [日志指南](guides/LOGGING.md)。 | 再次复现时记录时间、切换顺序与第几条消息，先运行 `clew logs` 确认位置，再只读检查日志目录中的 `responses_diagnostics` 及对应 Thread 历史（必要时开 DEBUG），依据明确分支做最小复现并修源头；未定位前不关闭。 |
 | 模型适配器丢失原因与原始故障定位 | “你能干什么”截图仅能确认用户看不到失败原因。Desktop 和 TUI 已使用 Chat / Responses / SIWC / Messages / Gemini 的已知失败原因。未知或缺乏结构化依据的响应仍提示核对协议并查阅 `clew logs`，不展示供应商正文或工具参数。 | 取得时间、Thread/Turn 及脱敏协议日志后定位原请求。以该请求的脱敏样本回放核对具体失败。只在样本证实仍丢失可区分信号时扩充分类；不得从截图推断故障原因。 |
 | MiMo 思考探针 120s 未决验证 | MiMo 默认思考探针曾在 120 秒观察预算后超时停止，未确认是模型耗时还是服务端异常。 | 原场景复现并持续失败时，按新日志继续定位。 |
 

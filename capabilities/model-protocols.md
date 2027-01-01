@@ -25,7 +25,7 @@ MS编号沿用原model-services的稳定引用；本页MS-017/018分别拥有Cha
 
 #### 模型失败原因
 
-模型适配器已识别空响应、流缺少完成事件、工具调用格式错误、响应解析失败或会话历史转换失败时，TUI 提示与桌面失败回执应区分相应原因。服务在流中报告的限流和额度耗尽也应分别提示。原因未知时如实说明，不推测具体故障。对外仅投影固定分类及对应文案，不透传原始响应、凭据或工具参数。
+模型适配器已识别空响应、流缺少完成事件、工具调用格式错误、响应解析失败或会话历史转换失败时，TUI 提示与桌面失败回执应区分相应原因。服务在流中报告的限流和额度耗尽也应分别提示。共享终态分别表达输出触顶、上下文耗尽、显式拒答与真实协议坏流；明确触顶结束本轮，不自动续写、不提交不完整工具或假装成功。已报告的用量独立记账（见 MS-019）。本轮先接通 Responses 栈，Chat/Anthropic/Gemini 各自的终态适配仍按原分批边界推进。原因未知时如实说明，不推测具体故障。对外仅投影固定分类及对应文案，不透传原始响应、凭据或工具参数。
 
 #### SDK专项响应
 
@@ -141,7 +141,7 @@ MS编号沿用原model-services的稳定引用；本页MS-017/018分别拥有Cha
 #### OpenAI API 接入范围
 
 - OpenAI API SDK使用`https://api.openai.com/v1/`及Responses协议，认证沿现有环境来源或本机凭据引用，不增加ChatGPT登录。模型策略支持关闭、服务默认与开启（可选有效effort），`extra_body`仍为空；服务默认不发送effort，关闭发送none，已核对无思考的精确`gpt-4.1`/`gpt-4.1-2025-04-14`不发送思考参数。`store=false`，不使用远端会话或`previous_response_id`；历史保存、恢复和循环仍由本地Harness拥有。
-- 服务默认或开启时请求`reasoning.encrypted_content`，复用公共Native流校验及原生History准入；思考、过程消息与工具事实完整保存，按认证摘要、端点和精确模型作用域回放。密钥变化不复用旧密文，认证本身不写入状态。关闭继续使用ResponsesOff准入；未知/不透明项不得静默丢弃。主推理、恢复与压缩采用同一冻结策略及目标投影，输出预算仍为`max_output_tokens`，缓存key与用量口径不变。
+- 服务默认或开启时请求`reasoning.encrypted_content`，复用公共Native流校验及原生History准入；思考、过程消息与工具事实完整保存，按认证摘要、端点和精确模型作用域回放。密钥变化不复用旧密文，认证本身不写入状态。关闭继续使用ResponsesOff准入；未知非工具展示元数据可忽略，受支持的原生思考状态及工具身份按既有契约保护。主推理、恢复与压缩采用同一冻结策略及目标投影，输出预算仍为`max_output_tokens`，缓存key与用量口径不变。
 - HTTP400仅有界读取错误JSON；只将已知reasoning参数及拒绝代码映射为固定、可操作的三语错误，保留HTTP状态及既有不重试语义，不展示或记录服务端message和未知字段值。
 
 **Evidence**: `production::tests::api_and_custom_responses_round_trip_preserves_encrypted_state_and_cache_affinity` — 工具回传、压缩、缓存key与用量；`production::tests::openai_sdk_preserves_tool_batches_wire_ids_usage_and_stateless_budget`、`openai_sdk_non_reasoning_model_omits_reasoning_parameters`、`openai_sdk_rejects_incomplete_unknown_and_opaque_output_atomically`、`openai_sdk_runs_repository_tools_persists_and_replays_a_fresh_session`。
@@ -149,9 +149,9 @@ MS编号沿用原model-services的稳定引用；本页MS-017/018分别拥有Cha
 #### Responses协议
 
 - profile显式选择`responses`，发送完整本地History、instructions和函数工具；function_call_output使用原call_id。除上文标明不发送 store 的厂商外，请求使用`store=false`，不依赖previous_response_id或服务端会话。
-- 仅接受`response.completed`且status为completed、error/incomplete_details均缺省或为null的完整output；终态 output 是权威结果。added 和未闭合增量可修订，已闭合的身份、参数和正文不得冲突。完整终态中的所有工具调用都必须保留。
-- EOF、failed、incomplete、重复调用ID、畸形参数或矛盾增量明确失败，不提交部分批次。
-- 普通 SDK/Custom Responses 的 2xx 流内 `error`、`response.failed` 以结构化错误对象识别临时限流、硬配额和身份拒绝。格式正确但无法识别的服务错误非解析失败且不自动重试。坏 JSON、非法结构及无成功终态仍不接受；`response.incomplete` 不当作限流。HTTP 429 独立记录状态；若有界 JSON 明确给出硬配额或身份拒绝，不按临时 429 重试。诊断与回执都不传递原始供应商报文。
+- 只有合法完成终态才交付可执行批次或正式回答。终态 output 是权威结果；核心身份必须一致，added、暂态、非语义字段及正文以终态为准。仅同一个工具调用的两份完整闭合参数在解析为 JSON 后实质性语义矛盾时拒绝；空格和键序差异不构成矛盾。完整终态中的所有受支持工具调用都必须保留，原子验证完成后才允许派发。
+- `response.incomplete` 是已观察到的非自然终态：max_output_tokens 明确归输出触顶，已知上下文耗尽和拒答各自分类，未知原因不猜测。终态报告的用量独立记账；本次不完整内容不成为正式回答，不接纳或重放截断调用。无终态裸 EOF、畸形帧、重复JSON键/调用ID、缺失工具身份及不合法工具参数仍拒绝，不提交部分批次。未知非工具事件、item、内容块与额外展示属性（含 annotations/citations/logprobs）可安全忽略并记录脱敏debug；不因此接受未知工具类型或越过namespace隔离。
+- 普通 SDK/Custom Responses 的 2xx 流内 `error`、`response.failed` 以结构化错误对象识别临时限流、硬配额和身份拒绝。格式正确但无法识别的服务错误非解析失败且不自动重试。坏 JSON、非法结构及无明确终态仍不接受；`response.incomplete` 不是限流。HTTP 429 独立记录状态；若有界 JSON 明确给出硬配额或身份拒绝，不按临时 429 重试。诊断与回执都不传递原始供应商报文。
 - ResponsesOff模式支持关闭思考的assistant/output_text和function_call，发送reasoning.effort=none；refusal、reasoning项、签名及加密状态明确拒绝，不能在当前History中无损保存的状态不隐式丢弃。不请求summary/include等可选能力。
 
 协议选择不自动探测或回退；普通API与Custom Responses的Native思考状态遵循上文接入及下文有序状态准入。
@@ -168,9 +168,9 @@ ResponsesOff 以完整终态为准，增量可以省略 item ID，不接受 SIWC
 
 显式`accept_responses_reply`拥有严格原生响应准入，由SIWC生产适配器复用；`replay_responses_history`通过统一目标投影组装请求。普通Chat、自定义Responses与OpenAI API SDK的接收能力仍按上述范围运行，但可读取已有Responses记录并发送可移植表示；不得将发送侧兼容误当作放宽原生响应接受。
 
-- 仅接受completed回复及受支持的reasoning、assistant message和function_call项；保留顺序、item ID、phase、密文和允许的namespace，未知字段/类型及坏参数明确拒绝。S0a仅接受缺省/null/`functions`工具namespace，其他名称空间不能落到本地同名工具；扩展映射需独立实现。
-- 调用批次与回复状态整体校验；嵌套状态不能遮蔽内层原生状态。没有工具调用时，带 phase 的 commentary 与 partial_answer 不成为最终回答；有效final_answer或无phase普通最终消息才可交付，null phase等同未标注但原值保留，空最终正文拒绝。output_text可保留空logprobs数组，非空概率数据仍拒绝，不隐式丢字段。
-- 原生回放仅在连接、端点和精确模型scope相同，且原生item/call编号无跨历史冲突时复用完整原件。其他段保留全部受支持message（含commentary）、summary/content和真实工具事实，密文和原生item身份留在原件而不送给异源。Chat文字reasoning作为标注资料，不能冒充Responses原生状态。普通工具批次可编码成function_call/function_call_output，无须伪造原生item。
+- 仅将完成回复的受支持 reasoning、assistant message 和 function_call 项交付给原生History；保留其顺序、item ID、phase、密文及允许的namespace，未知非工具项/字段和非语义展示元数据在归档投影时忽略，未完成项、不支持的工具类型和坏参数明确拒绝。S0a仅接受缺省/null/`functions`工具namespace，其他名称空间不能落到本地同名工具；扩展映射需独立实现。
+- 调用批次与回复状态整体校验；嵌套状态不能遮蔽内层原生状态。没有工具调用时，带 phase 的 commentary 与 partial_answer 不成为最终回答；有效final_answer或无phase普通最终消息才可交付，null phase等同未标注但原值保留，空最终正文拒绝。output_text 可保留已有空展示数组用于兼容回放，非空 annotations/citations/logprobs 不进入已支持的原生状态或界面，不改变正文。
+- 原生回放仅在连接、端点和精确模型scope相同，且原生item/call编号无跨历史冲突时复用已校验的原生状态。其他段保留全部受支持message（含commentary）、summary/content和真实工具事实，密文和原生item身份留在原件而不送给异源。Chat文字reasoning作为标注资料，不能冒充Responses原生状态。普通工具批次可编码成function_call/function_call_output，无须伪造原生item。
 - 领域CallId及实际Output各自唯一并成对，ProviderCallId仅批内唯一。跨批编号碰撞时生成确定性wire ID并同步映射调用和结果；受冲突影响的原生段降为可移植表示，不改变其他无冲突原生段，不改持久编号。
 - 请求投影不得跨过未收口调用追加用户/助手消息，不得接受重复/未知Output、重复领域Call或未完成调用链；不制造工具执行结果。目标投影不修改原始历史，切回或重启仍重新按目标判断原生复用。
 - Chat及Responses-Off的本地token启发式基于目标实际请求表示，SIWC继续使用wire字节代理；两者都不冒充精确tokenizer。规范ModelRequest字节硬限保留；目标编码另限制为规范字节数的8倍加64KiB固定余量，防止意外超线性膨胀。
@@ -184,9 +184,9 @@ SIWC 在[公共 Responses 协议库](../crates/responses-protocol/README.md)中�
 
 #### SIWC 原生协议
 
-- 流中`error`或`response.failed`携带对象形式的error时，先沿已有服务错误分类处理；未识别的错误保留为独立服务错误事实，不伪装成协议解析失败，不自动重试，也不接受为成功回复。错误对象缺失/结构不合法及未知事件仍按协议失败处理。诊断仅保留error.code/type的有界标识符，不记录message、param或错误对象原文；缺失/非法字段如实标记，不能据此猜测根因。
+- 流中`error`或`response.failed`携带对象形式的error时，先沿已有服务错误分类处理；未识别的错误保留为独立服务错误事实，不伪装成协议解析失败，不自动重试，也不接受为成功回复。错误对象缺失/结构不合法仍按协议失败处理；未知非工具事件不阻断合法标准流。诊断仅保留error.code/type的有界标识符，不记录message、param或错误对象原文；缺失/非法字段如实标记，不能据此猜测根因。
 
-- 模型固定公开Responses端点，发送`store=false`、`stream=true`及完整本地有序输入；函数工具在`functions`命名空间，由原Agent执行和持久化。保留必要思考密文、item ID与phase，界面不展示思考正文。独立模块收集原生done项，终态与流中间状态必须一致；completed.output为空时，仅能按连续output_index使用真实、全部完成的done项，缺项/未done/矛盾均拒绝，不从delta补造完成结果。Native模式接收`response.metadata`附加元数据，但不将它作为输出项、History内容或完成信号；可选response_id须合法且一致，其他未知事件仍拒绝。非空终态output须与流事实一致；reasoning项的encrypted_content以output_item.done中真实值（含缺失或null）为回放依据，不要求与终态密文逐字节相等，两处密文均须为字符串、null或缺失；该项其他字段仍严格相等。无done项时保留终态原值。该规则适用于普通API与SIWC共用的Native模式，只有成功完成回复可接受。不发送SIWC不支持的输出token上限或采样参数，输出预算只作为本地预留。
+- 模型固定公开Responses端点，发送`store=false`、`stream=true`及完整本地有序输入；函数工具在`functions`命名空间，由原Agent执行和持久化。保留必要思考密文、item ID与phase，界面不展示思考正文。独立模块收集原生done项，核心身份与必要的工具事实须一致，非身份展示字段不作全对象深等比较；completed.output为空时，仅能按连续output_index使用真实、全部完成的done项，缺项/未done/矛盾均拒绝，不从delta补造完成结果。公共Session接收`response.metadata`附加元数据，但不将它作为输出项、History内容或完成信号；可选response_id须合法且一致，未知非工具事件可忽略。非空终态output以合法完成后的核心身份和完整调用为准；reasoning项的encrypted_content以output_item.done中真实值（含缺失或null）为回放依据，不要求与终态密文逐字节相等，两处密文均须为字符串、null或缺失；不再要求该项全对象逐字段相等。无done项时保留终态原值。该规则适用于普通API与SIWC共用的Native模式，只有成功完成回复可接受。不发送SIWC不支持的输出token上限或采样参数，输出预算只作为本地预留。
 
 **Stream evidence**: `crates/responses-protocol/tests/native_session.rs` — raw有序项/usage、queued、缺项/重复/矛盾、done后迟到added、仅done/仅终态、交错正文/思考与错误脱敏；`crates/responses-protocol/src/lib.rs` — 生产公开面编译拒绝回归；`src/model/siwc/stream.rs` — 直接Session调用与领域准入；`src/model/siwc/tests.rs::actual_http_empty_terminal_preserves_streamed_answer_tools_and_resumed_state` — 原实测格式的工具执行/回传/重开；`tests/responses_state.rs::nullable_phase_and_empty_probability_metadata_preserve_native_final_and_replay` — 合法空字段无损保留。
 
@@ -202,7 +202,7 @@ Go复用公共Responses终态、完整原生状态和工具批次准入，回放
 
 `TokenUsage` 独立表达缓存读 `cached_input_tokens` 与缓存写 `cache_write_input_tokens`，两者均为 `Option<u64>`。缺失、`null` 或类型不符的字段不提供计数，明确为零保留 `Some(0)`。输入和输出不齐时不推算完整花费，可信输入仍可校准上下文。用量字段缺失不改变接纳、重试或 History 语义。
 
-- Responses 和 SIWC 取完成响应 `usage.input_tokens_details` 的 `cached_tokens` 与 `cache_write_tokens`。
+- Responses 和 SIWC 取已观察的终态响应 `usage.input_tokens_details` 的 `cached_tokens` 与 `cache_write_tokens`。
 - Chat 取 `usage.prompt_tokens_details.cached_tokens`。该字段缺省时才查顶层 `prompt_cache_hit_tokens`、`cached_tokens` 和 `cache_read_input_tokens`。SDK Chat 写入优先 `cache_creation_tokens`，其次 `cache_write_tokens`；Custom 顺序相反。两者均可回退到顶层 `cache_created_input_tokens`。无缓存写指标时保持未报告，详见 `src/model/chat_wire/usage.rs` 与 `src/model/chat_wire.rs`。
 - [模型用量计量](model-services.md#模型用量计量)规定统计范围、缓存命中率和界面展示。[请求用量持久化](../docs/contracts/PERSISTENCE_CONTRACT.md#请求用量持久化)规定恢复范围。恢复计数与根 ThreadId 不保证服务端仍有缓存。
 
