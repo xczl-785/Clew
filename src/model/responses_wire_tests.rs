@@ -1304,3 +1304,34 @@ async fn responses_terminal_reconciles_semantic_arguments_and_revised_text() {
         worker.join().unwrap();
     }
 }
+
+#[tokio::test]
+async fn malformed_same_chunk_after_terminal_retains_usage_but_not_tool_batch() {
+    // A reqwest response from a byte body has a deterministic single data
+    // frame, unlike TCP which may split at the terminal/malformed boundary.
+    for native in [false, true] {
+        for complete in [false, true] {
+            let mut bytes = completed(json!([read_call("read")])).into_bytes();
+            if !complete {
+                bytes.truncate(bytes.len() - 2);
+            }
+            bytes.extend_from_slice(b"data: \xff\n\n");
+            let response = reqwest::Response::from(http::Response::new(bytes));
+            let scope = native.then(|| {
+                scoped_config("https://fixture.invalid/v1".into(), true).responses_scope()
+            });
+            let error = super::responses::read_stream_with_scope(
+                response,
+                &mut super::IgnoreModelContent,
+                scope,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(error.kind(), crate::ModelErrorKind::InvalidResponse);
+            assert_eq!(
+                error.usage().copied(),
+                complete.then(|| crate::TokenUsage::new(20, 5))
+            );
+        }
+    }
+}

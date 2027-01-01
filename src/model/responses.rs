@@ -278,9 +278,20 @@ pub(super) async fn read_stream_with_scope(
     let mut publisher = super::ContentPublisher::new(observer);
     let mut sequence = 0;
     while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
-        for data in decoder.push(&chunk).inspect_err(|error| {
-            diagnostics::failure("sse_decode", &error.diagnostic, None, sequence)
-        })? {
+        let mut events = Vec::new();
+        if let Err(error) = decoder.push_into(&chunk, &mut events) {
+            // A bad later byte cannot authorize an earlier terminal, but an
+            // already decoded terminal receipt still supplies reported usage.
+            for data in events {
+                sequence += 1;
+                if !matches!(turn.push(&data), Ok(None)) {
+                    break;
+                }
+            }
+            diagnostics::failure("sse_decode", &error.diagnostic, None, sequence);
+            return Err(error.with_usage(turn.terminal_usage().and_then(usage_value)));
+        }
+        for data in events {
             sequence += 1;
             let response = turn
                 .push(&data)

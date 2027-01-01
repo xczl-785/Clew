@@ -439,6 +439,14 @@ async fn send_native(
         .with_retry_headers(response.headers())
         .with_facts(super::ModelFailureFacts::HttpStatus(status)));
     }
+    read_native_stream(response, scope, observer).await
+}
+
+async fn read_native_stream(
+    mut response: reqwest::Response,
+    scope: ResponsesReplayScope,
+    observer: &mut dyn super::ModelContentObserver,
+) -> Result<ModelSample, ModelError> {
     let mut decoder = super::chat_wire::SseDecoder::default();
     let mut turn = stream::Stream::new(scope);
     let mut publisher = super::ContentPublisher::new(observer);
@@ -447,9 +455,19 @@ async fn send_native(
         .await
         .map_err(super::chat_wire::transport_error)?
     {
-        for data in decoder.push(&chunk).inspect_err(|error| {
+        let mut events = Vec::new();
+        if let Err(error) = decoder.push_into(&chunk, &mut events) {
+            // Preserve metering from complete prefix events without committing
+            // an answer or tools from a transport chunk known to be malformed.
+            for data in events {
+                if !matches!(turn.push(&data), Ok(None)) {
+                    break;
+                }
+            }
             diagnostics::failure("sse_decode", &error.diagnostic, None, 0);
-        })? {
+            return Err(error.with_usage(turn.terminal_usage()));
+        }
+        for data in events {
             let sample = turn.push(&data)?;
             publisher.responses(turn.content_preview());
             publisher.process(turn.process_preview());

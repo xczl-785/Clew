@@ -108,6 +108,11 @@ impl Stream {
             ModelSample::new(reply, usage).with_context_input(input),
         ))
     }
+    pub(super) fn terminal_usage(&self) -> Option<super::super::TokenUsage> {
+        self.session
+            .terminal_usage()
+            .and_then(super::super::responses::usage_value)
+    }
     pub(super) fn content_preview(&self) -> responses_protocol::ContentPreview {
         self.session.content_preview()
     }

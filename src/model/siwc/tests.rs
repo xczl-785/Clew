@@ -1180,3 +1180,33 @@ async fn verify_deferred_mcp_siwc(incremental: bool) {
         );
     }
 }
+
+#[tokio::test]
+async fn malformed_same_chunk_after_native_terminal_keeps_usage_without_reply() {
+    let scope = ResponsesReplayScope {
+        connection: "fixture".into(),
+        endpoint: "https://fixture.invalid".into(),
+        model: "fixture".into(),
+    };
+    for complete in [false, true] {
+        let terminal = json!({"type":"response.completed","response":{"id":"r","status":"completed","output":[{"type":"function_call","id":"f","call_id":"c","name":"read_file","arguments":"{}"}],"usage":{"input_tokens":42,"output_tokens":19}}});
+        let mut bytes = format!("data: {terminal}\n\n").into_bytes();
+        if !complete {
+            bytes.truncate(bytes.len() - 2);
+        }
+        bytes.extend_from_slice(b"data: \xff\n\n");
+        let response = reqwest::Response::from(http::Response::new(bytes));
+        let error = read_native_stream(
+            response,
+            scope.clone(),
+            &mut super::super::IgnoreModelContent,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.kind(), ModelErrorKind::InvalidResponse);
+        assert_eq!(
+            error.usage().copied(),
+            complete.then(|| crate::TokenUsage::new(42, 19))
+        );
+    }
+}
