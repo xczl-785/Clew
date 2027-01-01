@@ -88,11 +88,21 @@ impl ProtectedStore {
     }
     pub fn delete(&self, namespace: &str, key: &str) -> Result<(), String> {
         let path = self.path(namespace, key)?;
-        // Also clear a fallback after vault recovery; otherwise a deleted credential could reappear.
-        if self.mode != StorageMode::File {
-            native::delete(namespace, key)?;
-        }
-        remove_file(&path)
+        // Always attempt fallback cleanup, including rollback when the vault is
+        // still unavailable. Report a vault failure because a native record may remain.
+        let native_result = if self.mode != StorageMode::File {
+            native::delete(namespace, key)
+        } else {
+            Ok(())
+        };
+        finish_delete(&path, native_result)
+    }
+}
+fn finish_delete(path: &Path, native_result: Result<(), String>) -> Result<(), String> {
+    match (native_result, remove_file(path)) {
+        (Err(native), Err(file)) => Err(format!("{native}; {file}")),
+        (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+        (Ok(()), Ok(())) => Ok(()),
     }
 }
 fn io_error(e: std::io::Error) -> String {
@@ -412,6 +422,21 @@ mod tests {
                 0o600
             );
         }
+    }
+    #[test]
+    fn fallback_rollback_removes_file_even_when_native_delete_fails() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProtectedStore::new(root.path().to_path_buf(), StorageMode::File);
+        store.write("models", "key", b"synthetic").unwrap();
+        let path = store.path("models", "key").unwrap();
+        assert!(path.exists());
+        let failure = "synthetic vault unavailable";
+        assert_eq!(
+            finish_delete(&path, Err(failure.into())),
+            Err(failure.into())
+        );
+        assert!(!path.exists());
+        assert!(store.read("models", "key").unwrap().is_none());
     }
     #[cfg(unix)]
     #[test]
