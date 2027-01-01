@@ -421,6 +421,8 @@ const failureHints = new Map([
     "本轮响应达到模型上下文窗口上限。请缩短输入、整理上下文或切换更大容量的模型后继续。",
   ],
   ["model_refusal", "模型明确拒绝了本次响应。请调整请求后继续。"],
+  ["model_provider_paused", "模型服务明确暂停了本次响应，尚未完成。本次响应未派发工具调用，可以继续。"],
+  ["model_malformed_function_call", "模型服务报告函数调用格式有误。本次响应未派发工具调用，可以重试请求。"],
   [
     "model_history_projection_invalid",
     "会话历史无法转换为当前模型的请求格式。请切回原模型或新建会话。",

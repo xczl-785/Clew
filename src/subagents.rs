@@ -622,6 +622,14 @@ fn child_failure_code(error: &TurnError) -> &'static str {
             ..
         } => "model_refusal",
         TurnError::Model {
+            reason: Some(ModelErrorReason::ProviderPaused),
+            ..
+        } => "model_provider_paused",
+        TurnError::Model {
+            reason: Some(ModelErrorReason::MalformedFunctionCall),
+            ..
+        } => "model_malformed_function_call",
+        TurnError::Model {
             reason: Some(ModelErrorReason::ResponsesServiceFailure),
             ..
         } => "model_service_failed",

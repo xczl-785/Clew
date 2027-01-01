@@ -222,6 +222,16 @@
     "context": "Model terminal outcome from typed host data",
     "max_columns": null
   },
+  "diagnostics-provider-paused": {
+    "args": {},
+    "context": "Provider explicitly paused generation; no completed answer or tool call was admitted",
+    "max_columns": null
+  },
+  "diagnostics-malformed-function-call": {
+    "args": {},
+    "context": "Provider reported an invalid function call without specifying the bad field",
+    "max_columns": null
+  },
   "diagnostics-history-projection-invalid": {
     "args": {},
     "context": "Model failure reason from typed host data",

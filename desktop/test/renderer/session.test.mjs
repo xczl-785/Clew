@@ -623,6 +623,8 @@ test("model failure reasons survive the wire without exposing provider diagnosti
     ["model_output_limit_reached", /输出达到上限.*截断.*继续/],
     ["model_context_window_exceeded", /上下文窗口上限/],
     ["model_refusal", /明确拒绝/],
+    ["model_provider_paused", /服务明确暂停/],
+    ["model_malformed_function_call", /服务报告函数调用格式有误/],
     ["model_history_projection_invalid", /会话历史/],
     ["model_stream_rate_limited", /响应流中报告了限流/],
     ["model_quota_exhausted", /额度已耗尽/],
