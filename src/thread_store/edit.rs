@@ -316,15 +316,6 @@ fn input_parts(
     }
 }
 
-pub(super) fn draft_from_bytes(
-    path: &Path,
-    bytes: &[u8],
-    expected: Option<&EditInputAnchor>,
-) -> Result<Option<EditInputDraft>, EditError> {
-    let (raw, _) = parse_records(bytes).map_err(|_| EditError::Storage)?;
-    draft_from_records(path, &raw, expected)
-}
-
 pub(super) fn draft_from_records(
     path: &Path,
     raw: &[ThreadRecord],
@@ -362,18 +353,6 @@ pub(super) fn draft_from_records(
         unavailable_indexes,
         skills: skills.to_vec(),
     }))
-}
-
-pub(super) fn receipt_from_bytes(
-    bytes: &[u8],
-    operation_id: &str,
-    input_id: &str,
-) -> Result<Option<EditReceipt>, EditError> {
-    if !valid_operation_id(operation_id) || !valid_operation_id(input_id) {
-        return Err(EditError::InvalidInput);
-    }
-    let (raw, _) = parse_records(bytes).map_err(|_| EditError::Storage)?;
-    receipt_from_records(&raw, operation_id, input_id)
 }
 
 pub(super) fn receipt_from_records(
