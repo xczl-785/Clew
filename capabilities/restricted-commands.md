@@ -50,7 +50,7 @@ Mac后端为[独立Seatbelt crate](../crates/restricted-execution-seatbelt/READM
 - 同步输出保持每流2048字节头部；续接每次每流最多2048字节，stdout_chunk/stderr_chunk提供起止offset、available_end_offset和dropped区间，output_pending提示继续取。每层每流缓冲 64 KiB，溢出明确报告缺口；已交付字节若仍在同一保留区可按 ID 复读。退出与回收分开，停止不回滚副作用；最多保留32个身份，未取完终态不驱逐，满额需先排空输出。
 - UTF-8 初始化先于用户脚本解析，中文 ParserError 也纳入回归；末语句退出状态先保存，待对象格式化管线排空后才退出，避免命令退出0却仅有换行。截断显示省略末尾半个 UTF-8 字符，其他非法字节不隐藏。编码与截断的历史证据见解析与截断修复。
 - 取消、超时、helper 丢失沿既有执行域监管；清理未确认保留占位。恢复不重放旧命令。
-- 后端支持Windows MXC和macOS Seatbelt及同生命周期的显式无沙箱启动。支持严格Session授权复用及独立只读模型reviewer；无PTY、交互输入或跨应用后台／审批恢复。显式持久命令规则见[权限契约](../docs/contracts/PERMISSION_EXECUTION_CONTRACT.md#显式命令规则)。Session替换请求停止，应用退出有界等待回收；取消续接观察不等于停止进程。独立编辑入口见[文件编辑与差异](coding-edits.md)。
+- 后端支持Windows MXC和macOS Seatbelt及同生命周期的显式无沙箱启动。支持严格Session授权复用及独立只读模型reviewer；无PTY、交互输入或跨应用后台／具体动作审批恢复；已保存的显式命令规则独立加载，不恢复历史单次令牌或Session批准缓存。显式持久命令规则见[权限契约](../docs/contracts/PERMISSION_EXECUTION_CONTRACT.md#显式命令规则)。Session替换请求停止，应用退出有界等待回收；取消续接观察不等于停止进程。独立编辑入口见[文件编辑与差异](coding-edits.md)。
 - 畸形/无法安全解析的 gitdir 指针会拒绝建立权限，而非忽略保护。deny 子树内重新开放，以及不能证明同对象的歧义大小写规则不支持。
 - UNC、断开映射盘及新挂载卷未获完整原生验收；不把普通路径测试推广成这些环境已验证。
 

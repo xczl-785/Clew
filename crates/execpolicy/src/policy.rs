@@ -78,17 +78,21 @@ impl Policy {
         network_rules: Vec<NetworkRule>,
         host_executables_by_name: HashMap<String, Arc<[AbsolutePathBuf]>>,
     ) -> Self {
-        let mut normalized = MultiMap::new();
-        for (_, rules) in rules_by_program.iter_all() {
-            for rule in rules {
-                normalized.insert(
-                    crate::executable_name::executable_lookup_key(rule.program()),
-                    rule.clone(),
-                );
+        #[cfg(windows)]
+        let rules_by_program = {
+            let mut normalized = MultiMap::new();
+            for (_, rules) in rules_by_program.iter_all() {
+                for rule in rules {
+                    normalized.insert(
+                        crate::executable_name::executable_lookup_key(rule.program()),
+                        rule.clone(),
+                    );
+                }
             }
-        }
+            normalized
+        };
         Self {
-            rules_by_program: normalized,
+            rules_by_program,
             network_rules,
             host_executables_by_name,
         }
