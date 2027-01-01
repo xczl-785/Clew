@@ -14,6 +14,7 @@
 
 - [模型底层协议及终态计量](../capabilities/model-protocols.md)：四批按 LC 确认的成熟方案口径收口，Chat、Responses/SIWC/Go、Messages、GenerateContent 对明确输出触顶／拒答／上下文溢出等终态分类，保留已报告的计量和严格原子工具准入；普通 usage 按真实 attempt 持久去重。macOS 隔离定向 lib 223/223、终态投影 2/2、Responses 状态 17/17、实际本地压缩路径 2/2、真实 app-server stdio 17 场景回放通过（首次冷复跑曾超出原7秒测试期限，未降门槛，复跑通过），Desktop 16/16 与 typecheck、UI 边界通过。Windows 原 0.1.5 Caldera/Qwen 16384 token 现场日志与源码证据明确支持触顶误分类，但原始 SSE 未留存；真实 Windows、供应商服务、日常客户端及 LC 体验仍待实机验收，不用 synthetic provider 冒称真实账单或付费模型联调。
 
+- LC 委托的四协议离线终审确认原四批达标，补收口两处 Responses 尾项：未知非空 phase 安全按未标注处理并从原生回放丢弃，无明确 final_answer 时已完成正文不因另一条已知过程消息被隐藏；明确 response.incomplete 超窗原因允许既有一次压缩恢复并保留实报 usage，未改变普通已生成服务错误的既有分类。隔离定向协议47/47、宿主39/39、原生/冷回放18/18、实际压缩2/2（含新 Responses incomplete 恢复）及真实 stdio 17 场景复跑通过；首次冷运行仍曾达原7秒夹具期限，未降门槛。真实供应商、Windows 与日常UI未验边界不变。
 - [TUI 大历史布局](guides/tui-performance.md)：移除重复行缓存，Mac release 三轮对照的整套基准峰值 RSS 中位下降约 329 MiB（25.7%），10,000 回合宽度重排下降约 7.4%；追加本已约 0.2ms，未将旧基准的 138ms 当本轮收益。全量网格、复制、选择与锚点等价回归已验；LC 已确认第一批 Windows 终审通过。真实终端传输/鼠标/系统剪贴板及 LC 观感不由无界面测试替代。
 - [上下文用量观测](guides/context-usage.md)：TUI/Desktop 显示最近 32 个已计量普通请求的缓存趋势、前缀变化与四类客户端估算，旧记录缺项显示未知，缺缓存写入时不重复显示未报告。Mac 组件实跑已验；LC 供给 Windows usage lib 36/36、bin 12/12 及 Desktop typecheck/护栏终审通过。真实供应商缓存行为与估算准确度仍待验。独立计量已覆盖普通请求失败/重试的实报用量，不改变工具准入或上下文锚点。
 - [轻量编码 Eval](guides/coding-eval.md)：独立 `clew eval` 默认离线四题、baseline diff、错误续跑及合成 `--live --profile` 传输在 macOS arm64 已验；LC 已供给 Windows 构建真实 mxc-helper 后 13/13 终审结果；真实付费模型未验。缺 helper 明确分类，测试可用 MXC_TEST_HELPER。离线脚本与合成供应商不代表模型自主质量验收。
