@@ -14,6 +14,7 @@
 - **开放多厂商模型接入**：支持 OpenAI Responses、Chat Completions（含主流推理方言）、Google Gemini / Vertex AI 原生 GenerateContent、ChatGPT SIWC、OpenCode Go 及自定义服务；能力元数据与协议级 Lowering 分层，跨协议历史投影保持真实、不伪造签名或推理状态。
 - **权限与安全边界**：仓库读取工具保持只读；编辑与命令执行遵守[权限执行契约](contracts/PERMISSION_EXECUTION_CONTRACT.md)与[编辑规则](../capabilities/coding-edits.md#行为规则)，禁止绕过准入或静默扩权；显式 Full Access 仍受统一监督、取消与回收。
 - **双轨验证**：核心行为先由离线确定性测试（模型替身 / 回环 wire / 夹具）证明，再结合真实模型与本机实机体验收敛；如实区分已验证、未验证与未完成事项。
+- **底层引擎优先业内成熟方案**：Clew 是个人本地开发的 Agent 产品，差异化只在明确单独设计的产品特色上体现；底层通用引擎与协议基础能力（如模型 wire 协议、SSE 解析、终态语义、重试退避、基础运行时机制）优先对齐业内成熟方案（官方规范、Codex、OpenCode 等），不为底层基础设施发明自创设计或对抗式过度防御。
 - **外部参考边界**：可参考 Codex、OpenCode 等优秀实现的设计边界，但本工程保持完全独立（不作为他人 workspace 成员、submodule 或源码依赖）；确需复用第三方代码或资产时严格核对许可证、NOTICE 与来源标注。
 
 ## 明确非目标（Out of Scope）
