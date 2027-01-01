@@ -37,6 +37,11 @@ are outside its detection scope. Source/destination continuity is checked for mo
 
 Block3 local repairs: streaming increments return borrowed hunk views (owned
 snapshots only on demand/finish); pure renames and final CR are supported. Parsing
-accepts Markdown/strip-tab heredoc wrappers, unified range headers and section
-separators. Anchor-only insertion, single-blank matching, EOF fallback and UTF-8
+accepts Markdown/strip-tab heredoc wrappers, unified range headers (old source positions and counts retained,
+including context-free insertions) and section separators. Anchor-only insertion, single-blank matching, EOF fallback and UTF-8
 BOM preservation have deterministic regressions.
+
+The ordered preflight overlay records implicit parent directories, so a later
+file operation cannot treat a staged directory as absent. Same-spelling
+case variants are only unified after host identity confirmation, including
+ordinary updates rather than only moves.

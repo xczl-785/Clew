@@ -380,13 +380,40 @@ fn preflight_hunks(
     fs: &dyn PatchFileSystem,
     follow: bool,
 ) -> anyhow::Result<Vec<AppliedPatchChange>> {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
+    type PathIndex = BTreeMap<String, Vec<PathBuf>>;
+    fn indexed_path(
+        path: PathBuf,
+        index: &mut PathIndex,
+        fs: &dyn PatchFileSystem,
+        follow: bool,
+    ) -> io::Result<PathBuf> {
+        // Folding only narrows candidate lookup. Actual identity is host
+        // confirmed, so case-sensitive volumes keep separate paths.
+        let candidates = index
+            .entry(path.to_string_lossy().to_lowercase())
+            .or_default();
+        for candidate in candidates.iter() {
+            if candidate == &path || fs.paths_same_file(candidate, &path, follow)? {
+                return Ok(candidate.clone());
+            }
+        }
+        candidates.push(path.clone());
+        Ok(path)
+    }
     fn read(
         path: &Path,
         overlay: &BTreeMap<PathBuf, Option<String>>,
+        directories: &BTreeSet<PathBuf>,
         fs: &dyn PatchFileSystem,
         follow: bool,
     ) -> io::Result<Option<String>> {
+        if directories.contains(path) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "path is a planned directory",
+            ));
+        }
         if let Some(content) = overlay.get(path) {
             return Ok(content.clone());
         }
@@ -407,6 +434,8 @@ fn preflight_hunks(
         path: &Path,
         cwd: &Path,
         overlay: &BTreeMap<PathBuf, Option<String>>,
+        directories: &mut BTreeSet<PathBuf>,
+        index: &mut PathIndex,
         fs: &dyn PatchFileSystem,
         follow: bool,
     ) -> io::Result<()> {
@@ -414,16 +443,21 @@ fn preflight_hunks(
             if parent == cwd {
                 break;
             }
-            if let Some(content) = overlay.get(parent) {
+            let parent = indexed_path(parent.to_owned(), index, fs, follow)?;
+            if directories.contains(&parent) {
+                break;
+            }
+            if let Some(content) = overlay.get(&parent) {
                 if content.is_some() {
                     return Err(io::Error::new(
                         io::ErrorKind::NotADirectory,
                         "patch parent is a file",
                     ));
                 }
+                directories.insert(parent);
                 continue;
             }
-            match fs.get_metadata(parent, follow) {
+            match fs.get_metadata(&parent, follow) {
                 Ok(metadata) if !metadata.is_directory => {
                     return Err(io::Error::new(
                         io::ErrorKind::NotADirectory,
@@ -431,7 +465,9 @@ fn preflight_hunks(
                     ));
                 }
                 Ok(_) => break,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    directories.insert(parent);
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -446,18 +482,23 @@ fn preflight_hunks(
         })
     }
     let mut overlay = BTreeMap::<PathBuf, Option<String>>::new();
-    let mut aliases = BTreeMap::<PathBuf, PathBuf>::new();
+    let mut directories = BTreeSet::<PathBuf>::new();
+    let mut index = PathIndex::new();
     let mut prepared = Vec::with_capacity(hunks.len());
     for hunk in hunks {
-        let requested_path = hunk.resolve_path(cwd)?;
-        let path = aliases
-            .get(&requested_path)
-            .cloned()
-            .unwrap_or(requested_path);
-        let old = read(&path, &overlay, fs, follow)?;
+        let path = indexed_path(hunk.resolve_path(cwd)?, &mut index, fs, follow)?;
+        let old = read(&path, &overlay, &directories, fs, follow)?;
         let change = match hunk {
             Hunk::AddFile { contents, .. } => {
-                check_parents(&path, cwd, &overlay, fs, follow)?;
+                check_parents(
+                    &path,
+                    cwd,
+                    &overlay,
+                    &mut directories,
+                    &mut index,
+                    fs,
+                    follow,
+                )?;
                 fs.preflight_write(&path, contents.as_bytes(), follow)?;
                 overlay.insert(path.clone(), Some(contents.clone()));
                 AppliedPatchFileChange::Add {
@@ -478,24 +519,29 @@ fn preflight_hunks(
                     original_contents,
                     new_contents,
                 } = file_update::apply_chunks_to_contents(&path, required(old, &path)?, chunks)?;
-                let destination = move_path.as_ref().map(|dest| {
-                    let dest = cwd.join(dest);
-                    aliases.get(&dest).cloned().unwrap_or(dest)
-                });
+                let destination = move_path
+                    .as_ref()
+                    .map(|dest| indexed_path(cwd.join(dest), &mut index, fs, follow))
+                    .transpose()?;
                 // Same-object moves become in-place updates. Never write an alias
                 // and then unlink the very same object. Case spelling is retained.
                 let destination = match destination {
-                    Some(dest) if fs.paths_same_file(&path, &dest, follow)? => {
-                        aliases.insert(dest, path.clone());
-                        None
-                    }
+                    Some(dest) if fs.paths_same_file(&path, &dest, follow)? => None,
                     other => other,
                 };
                 let overwritten_move_content = if let Some(dest) = &destination {
                     fs.validate_move(&path, dest, follow)?;
                     fs.preflight_remove(&path, follow)?;
-                    let overwritten = read(dest, &overlay, fs, follow)?;
-                    check_parents(dest, cwd, &overlay, fs, follow)?;
+                    let overwritten = read(dest, &overlay, &directories, fs, follow)?;
+                    check_parents(
+                        dest,
+                        cwd,
+                        &overlay,
+                        &mut directories,
+                        &mut index,
+                        fs,
+                        follow,
+                    )?;
                     fs.preflight_write(dest, new_contents.as_bytes(), follow)?;
                     overlay.insert(path.clone(), None);
                     overlay.insert(dest.clone(), Some(new_contents.clone()));

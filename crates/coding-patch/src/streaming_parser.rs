@@ -48,26 +48,27 @@ enum StreamingParserMode {
     EndedPatch,
 }
 
-// Unified diff coordinates are advisory; content matching remains authoritative.
-fn is_unified_range_header(line: &str) -> bool {
-    fn range(token: &str, sign: char) -> bool {
-        let Some(token) = token.strip_prefix(sign) else {
-            return false;
+// Standard unified diff coordinates disambiguate content-free insertions.
+fn unified_range_header(line: &str) -> Option<(usize, usize)> {
+    fn range(token: &str, sign: char) -> Option<(usize, usize)> {
+        let mut parts = token.strip_prefix(sign)?.split(',');
+        let start = parts.next()?.parse().ok()?;
+        let count = match parts.next() {
+            Some(count) => count.parse().ok()?,
+            None => 1,
         };
-        let mut parts = token.split(',');
-        parts
-            .next()
-            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-            && parts
-                .next()
-                .is_none_or(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-            && parts.next().is_none()
+        if parts.next().is_some() || start == 0 && count != 0 {
+            return None;
+        }
+        Some((start, count))
     }
     let mut tokens = line.split_whitespace();
-    tokens.next() == Some("@@")
-        && tokens.next().is_some_and(|s| range(s, '-'))
-        && tokens.next().is_some_and(|s| range(s, '+'))
-        && tokens.next() == Some("@@")
+    if tokens.next()? != "@@" {
+        return None;
+    }
+    let old = range(tokens.next()?, '-')?;
+    range(tokens.next()?, '+')?;
+    (tokens.next()? == "@@").then_some(old)
 }
 
 impl StreamingPatchParser {
@@ -336,10 +337,12 @@ impl StreamingPatchParser {
                         });
                     }
 
-                    if update_line == EMPTY_CHANGE_CONTEXT_MARKER
-                        || is_unified_range_header(update_line)
-                    {
-                        chunks.push(UpdateFileChunk::default());
+                    let unified_range = unified_range_header(update_line);
+                    if update_line == EMPTY_CHANGE_CONTEXT_MARKER || unified_range.is_some() {
+                        chunks.push(UpdateFileChunk {
+                            unified_range,
+                            ..UpdateFileChunk::default()
+                        });
                         self.state.mode = StreamingParserMode::UpdateFile { hunk_line_number };
                         return Ok(());
                     }
@@ -469,6 +472,7 @@ mod tests {
                 move_path: Some(PathBuf::from("src/new.rs")),
                 chunks: vec![UpdateFileChunk {
                     change_context: None,
+                    unified_range: None,
                     old_lines: vec!["old".to_string()],
                     new_lines: vec!["new".to_string()],
                     context_line_indices: vec![],
@@ -667,6 +671,7 @@ mod tests {
                 chunks: vec![
                     UpdateFileChunk {
                         change_context: None,
+                        unified_range: None,
                         old_lines: vec!["old a".to_string(), "*** Update File: b.txt".to_string()],
                         new_lines: vec!["new a".to_string(), "*** Update File: b.txt".to_string()],
                         context_line_indices: vec![(1, 1)],
@@ -674,6 +679,7 @@ mod tests {
                     },
                     UpdateFileChunk {
                         change_context: None,
+                        unified_range: None,
                         old_lines: vec!["old b".to_string()],
                         new_lines: vec!["new b".to_string()],
                         context_line_indices: vec![],
@@ -706,6 +712,7 @@ mod tests {
                 move_path: None,
                 chunks: vec![UpdateFileChunk {
                     change_context: None,
+                    unified_range: None,
                     // The normal parser treats a bare empty line in an update hunk as an
                     // empty context line. Preserve that leniency in the streaming parser.
                     old_lines: vec![
@@ -737,6 +744,7 @@ mod tests {
                 move_path: None,
                 chunks: vec![UpdateFileChunk {
                     change_context: None,
+                    unified_range: None,
                     old_lines: Vec::new(),
                     new_lines: vec!["quux".to_string()],
                     context_line_indices: vec![],
@@ -756,6 +764,7 @@ mod tests {
                 move_path: None,
                 chunks: vec![UpdateFileChunk {
                     change_context: None,
+                    unified_range: None,
                     old_lines: vec!["old".to_string()],
                     new_lines: vec!["new".to_string()],
                     context_line_indices: vec![],
@@ -772,6 +781,7 @@ mod tests {
                 move_path: None,
                 chunks: vec![UpdateFileChunk {
                     change_context: None,
+                    unified_range: None,
                     old_lines: vec!["old\r".to_string()],
                     new_lines: vec!["new".to_string()],
                     context_line_indices: vec![],
@@ -813,6 +823,7 @@ mod tests {
                 move_path: None,
                 chunks: vec![UpdateFileChunk {
                     change_context: None,
+                    unified_range: None,
                     old_lines: vec!["old".to_string()],
                     new_lines: vec!["new".to_string()],
                     context_line_indices: vec![],
@@ -827,6 +838,7 @@ mod tests {
                 move_path: None,
                 chunks: vec![UpdateFileChunk {
                     change_context: None,
+                    unified_range: None,
                     old_lines: vec!["old".to_string()],
                     new_lines: vec!["new".to_string()],
                     context_line_indices: vec![],

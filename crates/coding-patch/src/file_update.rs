@@ -87,8 +87,25 @@ fn compute_replacements(
             }
         }
 
+        if let Some((start, count)) = chunk.unified_range {
+            let position = if count == 0 {
+                start
+            } else {
+                start.saturating_sub(1)
+            };
+            let end = position.checked_add(count);
+            if count != chunk.old_lines.len()
+                || position < line_index
+                || end.is_none_or(|end| end > original_lines.len())
+            {
+                return Err(ApplyPatchError::ComputeReplacements(format!(
+                    "Invalid unified diff range -{start},{count} in {path}"
+                )));
+            }
+            line_index = position;
+        }
         if chunk.old_lines.is_empty() {
-            let insertion = if chunk.change_context.is_some() {
+            let insertion = if chunk.change_context.is_some() || chunk.unified_range.is_some() {
                 line_index
             } else {
                 original_lines.len()
@@ -109,12 +126,25 @@ fn compute_replacements(
         // touching the end‑of‑file can be located reliably.
 
         let mut pattern: &[String] = &chunk.old_lines;
-        let mut found =
-            seek_sequence::seek_sequence(original_lines, pattern, line_index, chunk.is_end_of_file);
+        let mut found = if chunk.unified_range.is_some() {
+            seek_sequence::seek_sequence(
+                &original_lines[line_index..line_index + pattern.len()],
+                pattern,
+                0,
+                false,
+            )
+            .map(|_| line_index)
+        } else {
+            seek_sequence::seek_sequence(original_lines, pattern, line_index, chunk.is_end_of_file)
+        };
 
         let mut new_slice: &[String] = &chunk.new_lines;
 
-        if found.is_none() && pattern.len() > 1 && pattern.last().is_some_and(String::is_empty) {
+        if found.is_none()
+            && chunk.unified_range.is_none()
+            && pattern.len() > 1
+            && pattern.last().is_some_and(String::is_empty)
+        {
             // Retry without the trailing empty line which represents the final
             // newline in the file.
             pattern = &pattern[..pattern.len() - 1];

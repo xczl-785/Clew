@@ -488,3 +488,97 @@ fn case_only_alias_followed_by_update_uses_preflight_overlay() {
             .all(|change| change.path == root.join("Foo.rs"))
     );
 }
+
+#[test]
+fn preflight_detects_implicit_directory_conflicts_in_both_orders() {
+    let nested = "*** Add File: a/b.txt\n+nested";
+    let file = "*** Add File: a\n+file";
+    for operations in [
+        format!("{nested}\n{file}"),
+        format!("{file}\n{nested}"),
+        format!("{nested}\n*** Delete File: a/b.txt\n{file}"),
+    ] {
+        let root = root();
+        let fs = MemoryFileSystem::default();
+        let failure = apply_patch(
+            &format!("*** Begin Patch\n{operations}\n*** End Patch"),
+            &root,
+            &fs,
+        )
+        .unwrap_err();
+        assert!(failure.delta().is_exact());
+        assert!(failure.delta().is_empty());
+        assert!(fs.files.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn repeated_ordinary_update_of_case_aliases_uses_one_overlay() {
+    let root = root();
+    let fs = MemoryFileSystem {
+        case_insensitive: true,
+        ..Default::default()
+    };
+    fs.set(&root.join("Foo.rs"), "old\n");
+    let delta = apply_patch("*** Begin Patch\n*** Update File: Foo.rs\n@@\n-old\n+new\n*** Update File: foo.rs\n@@\n-new\n+latest\n*** End Patch", &root, &fs).unwrap();
+    assert_eq!(fs.text(&root.join("Foo.rs")), "latest\n");
+    assert_eq!(fs.files.lock().unwrap().len(), 1);
+    assert!(
+        delta
+            .changes()
+            .iter()
+            .all(|change| change.path == root.join("Foo.rs"))
+    );
+}
+
+#[test]
+fn similarly_spelled_files_on_case_sensitive_filesystem_are_distinct() {
+    let root = root();
+    let fs = MemoryFileSystem::default();
+    fs.set(&root.join("Foo.rs"), "old\n");
+    fs.set(&root.join("foo.rs"), "other\n");
+    apply_patch("*** Begin Patch\n*** Update File: Foo.rs\n@@\n-old\n+new\n*** Update File: foo.rs\n@@\n-other\n+latest\n*** End Patch", &root, &fs).unwrap();
+    assert_eq!(fs.text(&root.join("Foo.rs")), "new\n");
+    assert_eq!(fs.text(&root.join("foo.rs")), "latest\n");
+}
+
+#[test]
+fn unified_range_context_free_insert_uses_exact_coordinate() {
+    for (range, expected) in [
+        ("-1,0 +2,1", "one\ninserted\ntwo\n"),
+        ("-0,0 +1,1", "inserted\none\ntwo\n"),
+        ("-2,0 +3,1", "one\ntwo\ninserted\n"),
+    ] {
+        let root = root();
+        let fs = MemoryFileSystem::default();
+        fs.set(&root.join("a"), "one\ntwo\n");
+        apply_patch(
+            &format!(
+                "*** Begin Patch\n*** Update File: a\n@@ {range} @@\n+inserted\n*** End Patch"
+            ),
+            &root,
+            &fs,
+        )
+        .unwrap();
+        assert_eq!(fs.text(&root.join("a")), expected);
+    }
+}
+
+#[test]
+fn unified_range_matches_declared_position_and_invalid_range_fails_preflight() {
+    let root = root();
+    let fs = MemoryFileSystem::default();
+    fs.set(&root.join("a"), "repeat\nrepeat\n");
+    apply_patch(
+        "*** Begin Patch\n*** Update File: a\n@@ -2 +2 @@\n-repeat\n+updated\n*** End Patch",
+        &root,
+        &fs,
+    )
+    .unwrap();
+    assert_eq!(fs.text(&root.join("a")), "repeat\nupdated\n");
+    for range in ["-3,0 +4,1", "-1,1 +1,2"] {
+        let failure = apply_patch(&format!("*** Begin Patch\n*** Add File: b\n+first\n*** Update File: a\n@@ {range} @@\n+misplaced\n*** End Patch"), &root, &fs).unwrap_err();
+        assert!(failure.delta().is_empty());
+        assert!(fs.read_file_text(&root.join("b"), false).is_err());
+    }
+}

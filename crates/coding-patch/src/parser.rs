@@ -115,6 +115,10 @@ pub struct UpdateFileChunk {
     /// (this is usually a class, method, or function definition.)
     pub change_context: Option<String>,
 
+    /// Standard unified old range: (one-based start, count). For an
+    /// empty range the start is the number of preceding source lines.
+    pub unified_range: Option<(usize, usize)>,
+
     /// A contiguous block of lines that should be replaced with `new_lines`.
     /// `old_lines` must occur strictly after `change_context`.
     pub old_lines: Vec<String>,
@@ -378,6 +382,7 @@ fn test_parse_patch() {
                 move_path: Some(PathBuf::from("path/update2.py")),
                 chunks: vec![UpdateFileChunk {
                     change_context: Some("def f():".to_string()),
+                    unified_range: None,
                     old_lines: vec!["    pass".to_string()],
                     new_lines: vec!["    return 123".to_string()],
                     context_line_indices: vec![],
@@ -406,6 +411,7 @@ fn test_parse_patch() {
                 move_path: None,
                 chunks: vec![UpdateFileChunk {
                     change_context: None,
+                    unified_range: None,
                     old_lines: vec![],
                     new_lines: vec!["line".to_string()],
                     context_line_indices: vec![],
@@ -437,6 +443,7 @@ fn test_parse_patch() {
             move_path: None,
             chunks: vec![UpdateFileChunk {
                 change_context: None,
+                unified_range: None,
                 old_lines: vec!["import foo".to_string()],
                 new_lines: vec!["import foo".to_string(), "bar".to_string()],
                 context_line_indices: vec![(0, 0)],
@@ -458,6 +465,7 @@ fn test_parse_patch_preserves_end_of_file_marker() {
                 move_path: None,
                 chunks: vec![UpdateFileChunk {
                     change_context: None,
+                    unified_range: None,
                     old_lines: Vec::new(),
                     new_lines: vec!["quux".to_string()],
                     context_line_indices: vec![],
@@ -507,6 +515,7 @@ fn test_parse_patch_accepts_relative_and_absolute_hunk_paths() {
                 move_path: None,
                 chunks: vec![UpdateFileChunk {
                     change_context: None,
+                    unified_range: None,
                     old_lines: vec!["old".to_string()],
                     new_lines: vec!["new".to_string()],
                     context_line_indices: vec![],
@@ -586,6 +595,7 @@ fn test_parse_patch_lenient() {
         move_path: None,
         chunks: vec![UpdateFileChunk {
             change_context: None,
+            unified_range: None,
             old_lines: vec!["import foo".to_string()],
             new_lines: vec!["import foo".to_string(), "bar".to_string()],
             context_line_indices: vec![(0, 0)],
