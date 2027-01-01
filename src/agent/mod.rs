@@ -3629,6 +3629,32 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn hook_feedback_is_scoped_to_each_turn() {
+        let mut agent = Agent::new(
+            CaptureModel(None),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("hook-scope", "fixture").unwrap(),
+        );
+        for feedback in [
+            "previous Doom Loop warning",
+            "previous PostToolUse feedback",
+        ] {
+            agent.hook_feedback.push(feedback.into());
+            agent.run_turn("next question").await.unwrap();
+            assert!(agent.hook_feedback.is_empty());
+            assert!(
+                !agent
+                    .model
+                    .0
+                    .as_ref()
+                    .unwrap()
+                    .instructions()
+                    .contains(feedback)
+            );
+        }
+    }
+
     struct SequenceModel(VecDeque<ModelResponse>);
 
     impl Model for SequenceModel {

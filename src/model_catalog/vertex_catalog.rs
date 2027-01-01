@@ -280,10 +280,11 @@ fn models_dev_vertex(
         {
             continue;
         }
-        let mut model = parse(&json!({"data":[{"id":entry.id,"display_name":entry.name,
+        let Some(mut model) = parse(&json!({"data":[{"id":entry.id,"display_name":entry.name,
             "context_window_tokens":entry.context,"max_output_tokens":entry.output}]}))?
-        .pop()
-        .expect("valid public catalog row");
+        .pop() else {
+            continue;
+        };
         model.membership_origin = Some(origin.clone());
         if model.context.is_some() {
             model.context_source = "models.dev/google-vertex/limit/context".into();

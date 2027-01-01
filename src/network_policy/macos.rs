@@ -94,9 +94,114 @@ fn parse(values: &CFDictionary<CFString, CFType>) -> Result<Policy, RouteError> 
     })
 }
 
+#[link(name = "CFNetwork", kind = "framework")]
+unsafe extern "C" {
+    static kCFProxyTypeKey: system_configuration::core_foundation::string::CFStringRef;
+    static kCFProxyTypeNone: system_configuration::core_foundation::string::CFStringRef;
+    static kCFProxyTypeHTTP: system_configuration::core_foundation::string::CFStringRef;
+    static kCFProxyTypeHTTPS: system_configuration::core_foundation::string::CFStringRef;
+    static kCFProxyTypeSOCKS: system_configuration::core_foundation::string::CFStringRef;
+    static kCFProxyHostNameKey: system_configuration::core_foundation::string::CFStringRef;
+    static kCFProxyPortNumberKey: system_configuration::core_foundation::string::CFStringRef;
+}
+fn proxy_dictionary(value: &CFType) -> Option<CFDictionary<CFString, CFType>> {
+    // Core Foundation's runtime type ID covers only the dictionary, not
+    // its generic parameters. CFNetwork documents every proxy entry as a
+    // CFDictionary with CFString keys and CFType values. Check the runtime
+    // dictionary type, then retain it under that documented signature.
+    let dict = value.downcast::<CFDictionary>()?;
+    Some(unsafe { CFDictionary::wrap_under_get_rule(dict.as_concrete_TypeRef()) })
+}
+fn parse_proxies(proxies: &CFArray<CFType>) -> Result<Option<Url>, RouteError> {
+    for value in proxies.iter() {
+        let Some(dict) = proxy_dictionary(&value) else {
+            continue;
+        };
+        let key = |raw| unsafe { CFString::wrap_under_get_rule(raw) };
+        let kind = dict
+            .find(key(unsafe { kCFProxyTypeKey }))
+            .and_then(|v| v.downcast::<CFString>());
+        if kind.as_ref() == Some(&key(unsafe { kCFProxyTypeNone })) {
+            return Ok(None);
+        }
+        let scheme = if kind.as_ref() == Some(&key(unsafe { kCFProxyTypeSOCKS })) {
+            "socks5h"
+        } else if kind.as_ref() == Some(&key(unsafe { kCFProxyTypeHTTP }))
+            || kind.as_ref() == Some(&key(unsafe { kCFProxyTypeHTTPS }))
+        {
+            "http"
+        } else {
+            continue;
+        };
+        let Some(h) = dict
+            .find(key(unsafe { kCFProxyHostNameKey }))
+            .and_then(|v| v.downcast::<CFString>())
+        else {
+            continue;
+        };
+        let h = h.to_string();
+        let Some(port) = dict
+            .find(key(unsafe { kCFProxyPortNumberKey }))
+            .and_then(|v| v.downcast::<CFNumber>())
+            .and_then(|v| v.to_i32())
+        else {
+            continue;
+        };
+        let host = if h.parse::<std::net::Ipv6Addr>().is_ok() {
+            format!("[{h}]")
+        } else {
+            h
+        };
+        return proxy_url(&format!("{scheme}://{host}:{port}")).map(Some);
+    }
+
+    Err(RouteError::Discovery)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn proxy_array_skips_missing_host_or_port_and_keeps_later_routes() {
+        let key = |raw| unsafe { CFString::wrap_under_get_rule(raw) };
+        let http = (
+            key(unsafe { kCFProxyTypeKey }),
+            key(unsafe { kCFProxyTypeHTTP }).as_CFType(),
+        );
+        let host = (
+            key(unsafe { kCFProxyHostNameKey }),
+            CFString::new("fixture.invalid").as_CFType(),
+        );
+        let port = (
+            key(unsafe { kCFProxyPortNumberKey }),
+            CFNumber::from(8765).as_CFType(),
+        );
+        let missing_host = CFDictionary::from_CFType_pairs(&[http.clone(), port.clone()]);
+        let missing_port = CFDictionary::from_CFType_pairs(&[http.clone(), host.clone()]);
+        let valid = CFDictionary::from_CFType_pairs(&[http, host, port]);
+        let proxies = CFArray::from_CFTypes(&[
+            missing_host.as_CFType(),
+            missing_port.as_CFType(),
+            valid.as_CFType(),
+        ]);
+        let route = parse_proxies(&proxies).unwrap().unwrap();
+        assert_eq!(route.host_str(), Some("fixture.invalid"));
+        assert_eq!(route.port(), Some(8765));
+        let direct = CFDictionary::from_CFType_pairs(&[(
+            key(unsafe { kCFProxyTypeKey }),
+            key(unsafe { kCFProxyTypeNone }).as_CFType(),
+        )]);
+        assert!(
+            parse_proxies(&CFArray::from_CFTypes(&[
+                missing_port.as_CFType(),
+                direct.as_CFType()
+            ]))
+            .unwrap()
+            .is_none()
+        );
+        assert!(parse_proxies(&CFArray::from_CFTypes(&[missing_host.as_CFType()])).is_err());
+    }
+
     #[test]
     fn native_dictionary_reads_socks_bypass_and_ignores_unrelated_keys() {
         let exceptions =
@@ -173,13 +278,6 @@ fn resolve_with_pac(target: &str, override_pac: Option<&str>) -> Result<Option<U
     }
     #[link(name = "CFNetwork", kind = "framework")]
     unsafe extern "C" {
-        static kCFProxyTypeKey: CFStringRef;
-        static kCFProxyTypeNone: CFStringRef;
-        static kCFProxyTypeHTTP: CFStringRef;
-        static kCFProxyTypeHTTPS: CFStringRef;
-        static kCFProxyTypeSOCKS: CFStringRef;
-        static kCFProxyHostNameKey: CFStringRef;
-        static kCFProxyPortNumberKey: CFStringRef;
         static kCFProxyAutoConfigurationURLKey: CFStringRef;
         fn CFNetworkCopySystemProxySettings() -> CFDictionaryRef;
         fn CFNetworkCopyProxiesForURL(url: CFURLRef, settings: CFDictionaryRef) -> CFArrayRef;
@@ -189,55 +287,6 @@ fn resolve_with_pac(target: &str, override_pac: Option<&str>) -> Result<Option<U
             callback: extern "C" fn(*mut c_void, CFArrayRef, CFErrorRef),
             context: *mut Context,
         ) -> CFRunLoopSourceRef;
-    }
-    fn proxy_dictionary(value: &CFType) -> Option<CFDictionary<CFString, CFType>> {
-        // Core Foundation's runtime type ID covers only the dictionary, not
-        // its generic parameters. CFNetwork documents every proxy entry as a
-        // CFDictionary with CFString keys and CFType values. Check the runtime
-        // dictionary type, then retain it under that documented signature.
-        let dict = value.downcast::<CFDictionary>()?;
-        Some(unsafe { CFDictionary::wrap_under_get_rule(dict.as_concrete_TypeRef()) })
-    }
-    fn parse_proxies(proxies: &CFArray<CFType>) -> Result<Option<Url>, RouteError> {
-        for value in proxies.iter() {
-            let Some(dict) = proxy_dictionary(&value) else {
-                continue;
-            };
-            let key = |raw| unsafe { CFString::wrap_under_get_rule(raw) };
-            let kind = dict
-                .find(key(unsafe { kCFProxyTypeKey }))
-                .and_then(|v| v.downcast::<CFString>());
-            if kind.as_ref() == Some(&key(unsafe { kCFProxyTypeNone })) {
-                return Ok(None);
-            }
-            let scheme = if kind.as_ref() == Some(&key(unsafe { kCFProxyTypeSOCKS })) {
-                "socks5h"
-            } else if kind.as_ref() == Some(&key(unsafe { kCFProxyTypeHTTP }))
-                || kind.as_ref() == Some(&key(unsafe { kCFProxyTypeHTTPS }))
-            {
-                "http"
-            } else {
-                continue;
-            };
-            let h = dict
-                .find(key(unsafe { kCFProxyHostNameKey }))
-                .and_then(|v| v.downcast::<CFString>())
-                .ok_or(RouteError::Discovery)?
-                .to_string();
-            let port = dict
-                .find(key(unsafe { kCFProxyPortNumberKey }))
-                .and_then(|v| v.downcast::<CFNumber>())
-                .and_then(|v| v.to_i32())
-                .ok_or(RouteError::Discovery)?;
-            let host = if h.parse::<std::net::Ipv6Addr>().is_ok() {
-                format!("[{h}]")
-            } else {
-                h
-            };
-            return proxy_url(&format!("{scheme}://{host}:{port}")).map(Some);
-        }
-
-        Err(RouteError::Discovery)
     }
     extern "C" fn done(info: *mut c_void, proxies: CFArrayRef, error: CFErrorRef) {
         let output = unsafe { &mut *(info as *mut Option<Result<Option<Url>, RouteError>>) };
