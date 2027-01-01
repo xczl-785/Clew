@@ -4,9 +4,9 @@
 //! facts and resource reclamation. See README for the supported policy subset.
 
 pub mod backend;
+pub mod diagnostics;
 #[cfg(any(all(windows, feature = "helper-backend"), test))]
 mod environment_filter;
-pub mod diagnostics;
 #[cfg(windows)]
 pub mod execution;
 pub mod protocol;
