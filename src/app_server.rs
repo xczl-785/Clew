@@ -68,7 +68,14 @@ impl Host<'_, '_> {
             .await
             .map_err(|_| "session_unavailable")?;
         Ok(Some(
-            SessionPort::new(session.agent).with_turn_model(session.turn_model),
+            SessionPort::with_startup_notice(
+                session.agent,
+                session
+                    .instruction_notice
+                    .as_ref()
+                    .map(|text| self.locale.text(text)),
+            )
+            .with_turn_model(session.turn_model),
         ))
     }
 }
@@ -292,7 +299,16 @@ pub(crate) async fn run(
     let result = async {
         let already_open = if let Some(prepared) = app.runtime.take_prepared() {
             let session = app.attach(prepared, &mut owners, locale).await?;
-            Some(SessionPort::new(session.agent).with_turn_model(session.turn_model))
+            Some(
+                SessionPort::with_startup_notice(
+                    session.agent,
+                    session
+                        .instruction_notice
+                        .as_ref()
+                        .map(|text| locale.text(text)),
+                )
+                .with_turn_model(session.turn_model),
+            )
         } else {
             None
         };

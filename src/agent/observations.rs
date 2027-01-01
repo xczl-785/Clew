@@ -195,6 +195,10 @@ pub struct ProcessContent {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunObservation {
+    /// Non-blocking host/session configuration guidance, not a lifecycle Hook.
+    SessionNotice {
+        message: String,
+    },
     HookNotice {
         notice: crate::hooks::HookNotice,
     },

@@ -67,8 +67,9 @@ async fn steer_images_wire_checks_frozen_model_identity_and_durable_receipt() {
             .unwrap(),
         )
         .unwrap()
-        .with_turn_preparation(move || {
+        .with_turn_preparation(move |_| {
             Ok(Some(PreparedTurn {
+                notice: None,
                 model: current.take().unwrap(),
                 compactor: NoCompactor,
                 limits: AgentLimits::new(1, 1_000_000).unwrap(),

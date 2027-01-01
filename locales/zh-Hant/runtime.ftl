@@ -14,3 +14,6 @@ runtime-switch-restored = 對話切換失敗：{ $error }；已重新開啟原�
 runtime-switch-recovery = 對話切換失敗：{ $error }；原對話復原失敗：{ $fallback }。原路徑保留：{ $path }
 runtime-thread-create = 無法建立對話記錄：{ $error }
 runtime-no-fallback = 沒有可復原的已凍結模型
+
+runtime-optional-unavailable = { $component } 暫不可用，對話將不依賴它繼續執行。{ $error }
+runtime-profile-followed = 此對話已跟隨更新後的模型設定 { $profile }，歷史相容性檢查已通過。

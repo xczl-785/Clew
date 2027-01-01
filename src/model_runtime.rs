@@ -288,13 +288,21 @@ impl ModelRuntime {
             let mut store = catalog
                 .create(&crate::new_runtime_id("thread"))
                 .map_err(|error| messages::runtime_thread_create(format!("{error:?}")))?;
+            let mut discovery_notice = None;
             if let Some(environment) = &factory.skill_environment {
-                let cwd = std::fs::canonicalize(&environment.discovery_directory)
-                    .map_err(|error| Text::from(messages::skills_error(error.to_string())))?;
-                let directory = if cwd.starts_with(factory.repository.root()) {
-                    cwd
-                } else {
-                    factory.repository.root().to_owned()
+                let directory = match std::fs::canonicalize(&environment.discovery_directory) {
+                    Ok(cwd) if cwd.is_dir() && cwd.starts_with(factory.repository.root()) => cwd,
+                    Ok(_) => factory.repository.root().to_owned(),
+                    Err(error) => {
+                        discovery_notice = Some(
+                            messages::runtime_optional_unavailable(
+                                "Skills discovery directory",
+                                error.to_string(),
+                            )
+                            .into(),
+                        );
+                        factory.repository.root().to_owned()
+                    }
                 };
                 store
                     .ensure_skills_discovery_directory(&directory)
@@ -303,6 +311,16 @@ impl ModelRuntime {
             self.thread_path = Some(store.path().to_owned());
             self.thread_id = Some(store.thread_id().to_owned());
             factory.assemble(store, &snapshot).and_then(|mut prepared| {
+                if let Some(notice) = discovery_notice {
+                    prepared.instruction_notice = Some(Text::Lines(
+                        prepared
+                            .instruction_notice
+                            .take()
+                            .into_iter()
+                            .chain(Some(notice))
+                            .collect(),
+                    ));
+                }
                 prepared
                     .agent
                     .persist_working_model_selection(snapshot.saved_identity())
@@ -576,9 +594,14 @@ impl ModelRuntime {
             } else {
                 None
             };
-            if explicit && snapshot.is_none() {
-                return Err(Text::from(messages::runtime_thread_model_reselect()).into());
-            }
+            // Invalid history belongs to the destination too. Open it read-only,
+            // rather than silently restoring the previously active conversation.
+            let snapshot = snapshot.filter(|snapshot| {
+                snapshot
+                    .config
+                    .validate_history(store.restored_history().entries(), true)
+                    .is_ok()
+            });
             let Some(snapshot) = snapshot else {
                 // Keep the destination open for history and a deliberate
                 // reselection. Never fall back to a different model here.

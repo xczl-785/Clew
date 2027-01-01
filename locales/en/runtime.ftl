@@ -14,3 +14,6 @@ runtime-switch-restored = Conversation switch failed: { $error }; the original c
 runtime-switch-recovery = Conversation switch failed: { $error }; restoring the original also failed: { $fallback }. Original path retained: { $path }
 runtime-thread-create = Could not create conversation records: { $error }
 runtime-no-fallback = No frozen model is available to restore
+
+runtime-optional-unavailable = { $component } is unavailable; the conversation can continue without it. { $error }
+runtime-profile-followed = This conversation now follows the updated profile { $profile }. History compatibility was checked.

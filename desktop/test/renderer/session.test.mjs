@@ -644,3 +644,12 @@ test("model failure reasons survive the wire without exposing provider diagnosti
     assert.doesNotMatch(JSON.stringify(ended), /never shown/);
   }
 });
+
+test("optional session warnings stay visible without disabling submission", () => {
+  const before = initial();
+  const after = fromWire(before, ev(1, "session_notice", {message:"MCP unavailable; conversation can continue"}));
+  assert.ok(after.messages.some((item) => item.kind === "status" && item.text.includes("MCP unavailable")));
+  assert.equal(after.running, before.running);
+  assert.equal(after.failed, before.failed);
+  assert.deepEqual(fromWire(after, ev(1, "session_notice", {message:"duplicate"})), after);
+});

@@ -570,12 +570,13 @@ pub struct PreparedTurn<M, C> {
     pub model: M,
     pub compactor: C,
     pub limits: AgentLimits,
+    pub notice: Option<String>,
     pub model_request_timing: Option<ModelRequestTiming>,
     pub usage_model_identity: Option<crate::usage::UsageModelIdentity>,
 }
 
 type TurnPreparation<M, C> =
-    Box<dyn FnMut() -> Result<Option<PreparedTurn<M, C>>, ModelError> + Send>;
+    Box<dyn FnMut(&[HistoryEntry]) -> Result<Option<PreparedTurn<M, C>>, ModelError> + Send>;
 
 /// The still-authorized prior model, reconstructed by the application host.
 pub struct DownshiftSource<M> {
@@ -867,7 +868,9 @@ where
     /// it never falls back to sampling the previously installed model.
     pub fn with_turn_preparation(
         mut self,
-        preparation: impl FnMut() -> Result<Option<PreparedTurn<M, C>>, ModelError> + Send + 'static,
+        preparation: impl FnMut(&[HistoryEntry]) -> Result<Option<PreparedTurn<M, C>>, ModelError>
+        + Send
+        + 'static,
     ) -> Self {
         self.turn_preparation = Some(Box::new(preparation));
         self

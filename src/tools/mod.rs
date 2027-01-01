@@ -818,8 +818,11 @@ impl ToolRegistry {
             owner.revoke();
             self.mcp_source = None;
         }
-        self.reload_instruction_sources(false)
-            .map_err(|error| error.cause)?;
+        // Guidance may become unreadable independently of an authorized tool
+        // operation; dropping that guidance does not grant any new permission.
+        if let Err(error) = self.reload_instruction_sources(false) {
+            tracing::warn!(event = "project_instructions_unavailable", %error);
+        }
         if self.editing.is_some() {
             self.editing = Some(editing::EditingTools::new(self.repository.clone()));
         }
@@ -872,10 +875,24 @@ impl ToolRegistry {
         Ok(self)
     }
 
+    /// Optional guidance does not own filesystem or command authorization.
+    /// Retain its discovery source for the next turn, but never reuse stale text.
+    pub fn with_optional_instructions(
+        mut self,
+        source: GlobalInstructionSource,
+    ) -> (Self, Option<InstructionLoadError>) {
+        self.global_instruction_source = source;
+        self.instruction_provenance = Some(Vec::new());
+        let error = self.reload_instruction_sources(false).err();
+        (self, error)
+    }
+
     fn reload_instruction_sources(&mut self, task_entry: bool) -> Result<(), InstructionLoadError> {
         if self.instruction_provenance.is_none() {
             return Ok(());
         }
+        self.project_instructions = None;
+        self.instruction_provenance = Some(Vec::new());
         // Match assembly: the repository baseline authorizes host rules. A
         // per-action grant or the broker's dynamic FullAccess tool view does not.
         let permissions = self.repository.permissions();

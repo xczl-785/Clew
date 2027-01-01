@@ -26,6 +26,7 @@ impl Model for PreparedModel {
 
 fn prepared(model: PreparedModel) -> PreparedTurn<PreparedModel, NoCompactor> {
     PreparedTurn {
+        notice: None,
         model,
         compactor: NoCompactor,
         limits: AgentLimits::new(1, 1024 * 1024).unwrap(),
@@ -54,7 +55,7 @@ async fn preparation_runs_once_per_turn_and_keeps_internal_steps_frozen() {
         AgentLimits::new(1, 1024 * 1024).unwrap(),
         SessionIdentity::new("refresh-thread", "refresh-session").unwrap(),
     )
-    .with_turn_preparation(move || {
+    .with_turn_preparation(move |_| {
         *count.lock().unwrap() += 1;
         Ok(Some(prepared(PreparedModel {
             name: load_name.lock().unwrap().clone(),
@@ -171,7 +172,7 @@ async fn mapped_tools_preserve_the_preparation_and_unchanged_result_reuses_model
         AgentLimits::new(1, 1024 * 1024).unwrap(),
         SessionIdentity::new("mapped", "mapped-session").unwrap(),
     )
-    .with_turn_preparation(move || {
+    .with_turn_preparation(move |_| {
         *prepared_count.lock().unwrap() += 1;
         Ok(None)
     })
@@ -200,7 +201,7 @@ async fn preparation_failure_preserves_history_and_retries_without_old_model() {
         AgentLimits::new(1, 1024 * 1024).unwrap(),
         SessionIdentity::new("refresh-thread", "refresh-session").unwrap(),
     )
-    .with_turn_preparation(move || {
+    .with_turn_preparation(move |_| {
         let mut count = preparation_count.lock().unwrap();
         *count += 1;
         if *count == 1 {
@@ -256,7 +257,7 @@ async fn preparation_is_shared_by_initial_commit_and_collaboration_turns() {
         SessionIdentity::new("child", "child-session").unwrap(),
     )
     .with_collaboration_inbox(inbox.clone())
-    .with_turn_preparation(move || {
+    .with_turn_preparation(move |_| {
         *count.lock().unwrap() += 1;
         Ok(Some(prepared(PreparedModel {
             name: load_name.lock().unwrap().clone(),

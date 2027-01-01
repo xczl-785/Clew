@@ -62,8 +62,8 @@ impl TurnModelSource {
     fn resolve(&mut self, credentials: &impl CredentialStore) -> Result<ModelSnapshot, Text> {
         let settings = read_settings(&self.path)?;
         if let Some(choice) = &self.thread_choice {
-            // Re-read access, credential and capacity settings, but never let
-            // an edited profile silently retarget this thread's chosen model.
+            // Re-read this profile; validate history before installing an edited
+            // model/protocol. A different service still requires reselection.
             let model = crate::model_runtime::resolve_thread_working_model(
                 &settings,
                 Some(&self.path),
@@ -94,15 +94,27 @@ impl TurnModelSource {
     pub fn prepare(
         &mut self,
         startup_settings: &AppConfig,
+        history: &[clew::HistoryEntry],
     ) -> Result<Option<PreparedTurn<ProductionModel, ModelCompactor<ProductionModel>>>, ModelError>
     {
-        self.prepare_with_credentials(startup_settings, &SystemCredentials)
+        self.prepare_validated(startup_settings, &SystemCredentials, history)
     }
 
+    #[cfg(test)]
     fn prepare_with_credentials(
         &mut self,
         startup_settings: &AppConfig,
         credentials: &impl CredentialStore,
+    ) -> Result<Option<PreparedTurn<ProductionModel, ModelCompactor<ProductionModel>>>, ModelError>
+    {
+        self.prepare_validated(startup_settings, credentials, &[])
+    }
+
+    fn prepare_validated(
+        &mut self,
+        startup_settings: &AppConfig,
+        credentials: &impl CredentialStore,
+        history: &[clew::HistoryEntry],
     ) -> Result<Option<PreparedTurn<ProductionModel, ModelCompactor<ProductionModel>>>, ModelError>
     {
         let snapshot = self.resolve(credentials).map_err(|error| {
@@ -112,6 +124,14 @@ impl TurnModelSource {
                 "model configuration unavailable",
             )
         })?;
+        snapshot
+            .config
+            .validate_history(history, true)
+            .map_err(|error| {
+                *self.state.error.lock().unwrap() =
+                    Some(messages::runtime_thread_model_reselect().into());
+                error
+            })?;
         *self.state.error.lock().unwrap() = None;
         let mut current = self.state.snapshot.lock().unwrap();
         let changed = !snapshot.model.same_runtime_settings(&current.model)
@@ -120,7 +140,11 @@ impl TurnModelSource {
             service: snapshot.model.service_id.clone(),
             model: snapshot.model.model.clone(),
         };
+        let notice = (snapshot.model.model != current.model.model
+            || snapshot.model.access_settings().1 != current.model.access_settings().1)
+            .then(|| format!("This conversation now follows the updated model profile: {} ({}). History compatibility was checked.", snapshot.model.display_name, snapshot.model.model));
         let result = changed.then(|| PreparedTurn {
+            notice,
             model: ProductionModel::new(snapshot.config.clone()),
             compactor: ModelCompactor::new(ProductionModel::new(snapshot.config.clone()))
                 .with_usage_model_identity(usage_identity.clone()),
@@ -327,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn thread_choice_outlives_default_edits_but_does_not_follow_a_retargeted_profile() {
+    fn thread_choice_follows_profile_model_edits_but_not_another_service() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("config.json");
         let mut document: serde_json::Value =
@@ -355,7 +379,66 @@ mod tests {
         assert_eq!(current.model.display_name, "Updated title");
         document["models"]["profiles"]["strata"]["model"] = json!("different-model");
         save(&document);
+        let current = source.resolve(&keys).unwrap();
+        assert_eq!(current.model.model, "different-model");
+        document["models"]["services"]["replacement"] =
+            document["models"]["services"]["strata"].clone();
+        document["models"]["profiles"]["strata"]["service"] = json!("replacement");
+        save(&document);
         assert!(source.resolve(&keys).is_err());
+    }
+
+    #[test]
+    fn changed_profile_validates_history_before_installing_and_notifies_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.json");
+        let mut document: serde_json::Value =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        std::fs::write(&path, document.to_string()).unwrap();
+        let settings = read_settings(&path).unwrap();
+        let keys = Keys(Mutex::new("fixture-key".into()));
+        let initial = ModelSnapshot::prepare_with_credentials(
+            settings.resolve_model(Some("strata")).unwrap(),
+            &keys,
+        )
+        .unwrap();
+        let mut source =
+            TurnModelSource::new(path.clone(), &initial, false).with_thread_choice(&initial);
+        document["models"]["profiles"]["strata"]["model"] = json!("new-model");
+        document["models"]["profiles"]["strata"]["protocol"] = json!("responses");
+        std::fs::write(&path, document.to_string()).unwrap();
+        let invalid = vec![clew::HistoryEntry::FunctionCallBatch(
+            clew::FunctionCallBatch::new(vec![clew::FunctionCall::new(
+                clew::CallId::new(1),
+                clew::ProviderCallId::new("unclosed"),
+                "read_file",
+                "{}",
+            )]),
+        )];
+        assert!(
+            source
+                .prepare_validated(&settings, &keys, &invalid)
+                .is_err()
+        );
+        assert_eq!(
+            source.state.snapshot.lock().unwrap().model.model,
+            initial.model.model
+        );
+        let prepared = source
+            .prepare_validated(
+                &settings,
+                &keys,
+                &[clew::HistoryEntry::UserMessage("hi".into())],
+            )
+            .unwrap()
+            .unwrap();
+        assert!(prepared.notice.is_some());
+        assert!(
+            source
+                .prepare_validated(&settings, &keys, &[])
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

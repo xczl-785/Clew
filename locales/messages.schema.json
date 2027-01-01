@@ -1,4 +1,6 @@
 {
+  "runtime-optional-unavailable": { "args": { "component": "text", "error": "text" }, "context": "Optional session subsystem diagnostic", "max_columns": null },
+  "runtime-profile-followed": { "args": { "profile": "text" }, "context": "Compatible saved profile edit notice", "max_columns": null },
   "settings-permission-title": { "args": {}, "context": "Global initial permission setting for new conversations", "max_columns": null },
   "settings-permission-hint": { "args": {}, "context": "Global permission default scope and precedence", "max_columns": null },
   "settings-permission-saved": { "args": { "mode": "text" }, "context": "Global permission default was saved successfully", "max_columns": null },

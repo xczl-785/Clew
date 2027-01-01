@@ -722,8 +722,11 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         };
         let mut model_replaced = false;
         if let Some(prepare) = &mut self.turn_preparation
-            && let Some(prepared) = prepare().map_err(TurnError::from)?
+            && let Some(prepared) = prepare(self.history.entries()).map_err(TurnError::from)?
         {
+            if let Some(message) = prepared.notice {
+                self.observe_run(RunObservation::SessionNotice { message });
+            }
             self.model = prepared.model;
             self.compactor = prepared.compactor;
             self.limits = prepared.limits;
@@ -734,11 +737,15 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         }
         let _sampling_scope = self.model.sampling_scope();
         // Freeze once at the Task boundary. Retry, tool follow-ups and compaction
-        // in the same Task cannot observe a mid-turn edit. A failed refresh
-        // rejects the pending input rather than sampling stale guidance.
-        self.tool_executor
-            .refresh_project_instructions()
-            .map_err(TurnError::ProjectInstructions)?;
+        // in the same Task cannot observe a mid-turn edit. Unreadable optional
+        // guidance is dropped by the executor, never replayed as stale rules.
+        if let Err(error) = self.tool_executor.refresh_project_instructions() {
+            self.observe_run(RunObservation::SessionNotice {
+                message: format!(
+                    "Project instructions unavailable; continuing without them: {error}"
+                ),
+            });
+        }
         self.project_rules.prepare(
             self.tool_executor.project_instructions(),
             self.tool_executor.project_instruction_provenance(),

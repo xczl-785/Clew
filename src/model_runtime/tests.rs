@@ -582,7 +582,7 @@ fn project_rules_are_loaded_for_new_reopened_and_child_sessions() {
 }
 
 #[test]
-fn invalid_project_rules_stop_session_preparation_with_localized_error() {
+fn invalid_project_rules_do_not_block_session_and_can_recover() {
     let fixture = Fixture::new();
     fs::write(
         fixture.factory.repository.root().join("AGENTS.md"),
@@ -591,17 +591,33 @@ fn invalid_project_rules_stop_session_preparation_with_localized_error() {
     .unwrap();
     let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
     let store = fixture.catalog.create("invalid-rules").unwrap();
-    let error = fixture
-        .factory
-        .assemble(store, &snapshot)
-        .err()
-        .expect("invalid project rules must stop preparation");
+    let prepared = fixture.factory.assemble(store, &snapshot).unwrap();
+    let notice = prepared.instruction_notice.as_ref().unwrap();
     for language in ["en", "zh-Hans", "zh-Hant"] {
-        let locale = clew::i18n::LocaleSnapshot::new(language).unwrap();
-        let message = locale.text(&error.message());
+        let message = clew::i18n::LocaleSnapshot::new(language)
+            .unwrap()
+            .text(notice);
         assert!(message.contains("AGENTS.md"), "{message}");
         assert!(message.contains("BinaryFile"), "{message}");
     }
+    let (_, mut tools, _) = prepared.agent.into_parts();
+    assert!(tools.project_instructions().is_none());
+    fs::write(
+        fixture.factory.repository.root().join("AGENTS.md"),
+        "Recovered rules",
+    )
+    .unwrap();
+    tools.refresh_project_instructions().unwrap();
+    assert_eq!(
+        tools.project_instructions().unwrap().documents[0].content,
+        "Recovered rules"
+    );
+    fs::write(fixture.factory.repository.root().join("AGENTS.md"), [0]).unwrap();
+    assert!(tools.refresh_project_instructions().is_err());
+    assert!(
+        tools.project_instructions().is_none(),
+        "never replay stale rules"
+    );
 }
 
 #[test]
@@ -2304,4 +2320,121 @@ fn sdk_and_custom_keep_the_same_thread_and_failed_switch_restores_the_frozen_bac
     assert_eq!(runtime.thread_path, path);
     assert_eq!(runtime.thread_id, id);
     assert_eq!(fixture.catalog.list().unwrap().len(), 1);
+}
+
+#[test]
+fn missing_skills_directory_degrades_new_and_reopened_sessions() {
+    let mut fixture = Fixture::new();
+    let directory = fixture.root.join("repo/transient");
+    fs::create_dir(&directory).unwrap();
+    fixture.factory = fixture
+        .factory
+        .clone()
+        .with_skill_environment(SkillEnvironment {
+            application: clew::local_data_root::LocalDataRoot::new(fixture.root.join("app")),
+            home: fixture.root.join("home"),
+            discovery_directory: directory.clone(),
+            config_path: fixture.root.join("absent.json"),
+        });
+    let mut runtime = fixture.active();
+    fs::remove_dir(&directory).unwrap();
+    let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+    let prepared = fixture
+        .factory
+        .open(runtime.thread_path.as_ref().unwrap(), &snapshot)
+        .unwrap();
+    assert!(prepared.agent.skills_session().is_none());
+    assert!(prepared.instruction_notice.is_some());
+    drop(prepared);
+    runtime = ModelRuntime::new(Some(fixture.model.clone()));
+    runtime
+        .start_question(&fixture.factory, &fixture.catalog)
+        .unwrap();
+    let prepared = runtime.take_prepared().unwrap();
+    assert!(prepared.instruction_notice.is_some());
+    assert!(
+        prepared.agent.skills_session().is_some(),
+        "new sessions discover at the bound repository root"
+    );
+}
+
+#[test]
+fn invalid_optional_mcp_does_not_block_local_tools_or_relax_permissions() {
+    let mut fixture = Fixture::new();
+    fixture.factory.startup_settings = AppConfig::parse(
+        r#"{
+      "mcp":{"servers":{"bad":{"enabled":true,"transport":"streamable_http",
+        "url":"http://example.invalid/mcp","enabled_tools":["lookup"]}}}
+    }"#,
+    )
+    .unwrap();
+    let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+    let prepared = fixture
+        .factory
+        .assemble(fixture.catalog.create("invalid-mcp").unwrap(), &snapshot)
+        .unwrap();
+    let notice = clew::i18n::LocaleSnapshot::new("en")
+        .unwrap()
+        .text(prepared.instruction_notice.as_ref().unwrap());
+    assert!(notice.contains("MCP"));
+    let (_, tools, _) = prepared.agent.into_parts();
+    assert!(
+        tools
+            .specifications()
+            .iter()
+            .any(|spec| spec.name() == "read_file")
+    );
+    assert!(
+        !tools
+            .specifications()
+            .iter()
+            .any(|spec| spec.name().starts_with("mcp"))
+    );
+    assert!(AppConfig::parse(r#"{"permissions":{"readwrite":["relative"]}}"#).is_err());
+    assert!(
+        AppConfig::parse(r#"{"mcp":false}"#).is_err(),
+        "structural config corruption is not guessed away"
+    );
+}
+
+#[test]
+fn compatible_saved_profile_edit_follows_without_rewriting_history() {
+    let mut fixture = Fixture::new();
+    let original = fixture.active().thread_path.unwrap();
+    let bytes = fs::read(&original).unwrap();
+    let mut document: serde_json::Value =
+        serde_json::from_str(include_str!("../../config.example.json")).unwrap();
+    document["models"]["profiles"]["strata"]["model"] = "updated-local-model".into();
+    document["models"]["profiles"]["strata"]["protocol"] = "responses".into();
+    fixture.factory.startup_settings = AppConfig::parse(&document.to_string()).unwrap();
+    let mut runtime = ModelRuntime::new(Some(fixture.model.clone()));
+    runtime
+        .switch_thread(&fixture.factory, original.clone())
+        .unwrap();
+    assert!(runtime.ready());
+    assert_eq!(runtime.current().unwrap().model, "updated-local-model");
+    assert_eq!(
+        runtime.current().unwrap().access_settings().1,
+        clew::ModelProtocol::Responses
+    );
+    let prepared = runtime.take_prepared().unwrap();
+    assert!(prepared.instruction_notice.is_some());
+    drop(prepared);
+    assert_eq!(fs::read(&original).unwrap(), bytes);
+
+    document["models"]["profiles"]
+        .as_object_mut()
+        .unwrap()
+        .remove("strata");
+    fixture.factory.startup_settings = AppConfig::parse(&document.to_string()).unwrap();
+    let other = fixture.active().thread_path.unwrap();
+    runtime.switch_thread(&fixture.factory, other).unwrap();
+    drop(runtime.take_prepared());
+    runtime
+        .switch_thread(&fixture.factory, original.clone())
+        .unwrap();
+    assert_eq!(runtime.thread_path.as_deref(), Some(original.as_path()));
+    assert!(!runtime.ready());
+    assert!(runtime.error.is_some());
+    assert_eq!(fs::read(&original).unwrap(), bytes);
 }

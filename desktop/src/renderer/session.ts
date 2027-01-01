@@ -706,6 +706,10 @@ export function fromWire(s: Live, input: unknown): Live {
         return next;
       return { ...next, collaborationResultOffer: { session, resultId } };
     }
+    case "session_notice": {
+      const item: Item = {id:`session-notice-${seq ?? next.messages.length}`, kind:"status", text:String(e.message ?? "")};
+      return {...next, messages:[...next.messages, item]};
+    }
     case "hook_notice": {
       const item: Item = {id:"hook-latest", kind:"status", text:`Hook ${String(e.event ?? "")}: ${String(e.message ?? "")}`};
       return {...next, messages:[...next.messages.filter((m) => m.id !== "hook-latest"), item]};

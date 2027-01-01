@@ -659,10 +659,10 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
                 if session.closed.load(Ordering::SeqCst) {
                     return failed("SubagentSessionClosed");
                 }
-                let (child_id, instruction_truncation) = match session
+                let (child_id, instruction_truncation, session_notice) = match session
                     .resolve_child(&children, &target)
                 {
-                    Ok(ChildTarget::Live(child)) => (child.thread_id, None),
+                    Ok(ChildTarget::Live(child)) => (child.thread_id, None, None),
                     Ok(ChildTarget::Stored(entry)) => {
                         if let Err(error) = ensure_restorable(&entry) {
                             return error;
@@ -720,6 +720,9 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
                         }
                         if let Some(truncation) = instruction_truncation {
                             output["instruction_truncation"] = truncation;
+                        }
+                        if let Some(notice) = session_notice {
+                            output["session_notice"] = json!(notice);
                         }
                         ToolResult::success(output.to_string())
                     }

@@ -299,7 +299,15 @@ pub(crate) struct SessionPort<M, T, C> {
 
 impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
     pub(crate) fn new(agent: Agent<M, T, C>) -> Self {
-        let (observer, observations) = content_channel::observation_channel();
+        Self::with_startup_notice(agent, None)
+    }
+
+    pub(crate) fn with_startup_notice(agent: Agent<M, T, C>, notice: Option<String>) -> Self {
+        let (mut observer, observations) = content_channel::observation_channel();
+        if let Some(message) = notice {
+            use clew::RunObserver;
+            let _ = observer.observe(&clew::RunObservation::SessionNotice { message });
+        }
         if let Some(hooks) = agent.hook_manager() {
             let sink = observer.hook_sink();
             hooks.with_notice_observer(sink.clone());

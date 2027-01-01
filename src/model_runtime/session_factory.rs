@@ -59,8 +59,8 @@ impl SessionFactory {
         let runtime = self.tool_runtime.clone();
         let model_state = state.clone();
         let mut first_turn = true;
-        let agent = agent.with_turn_preparation(move || {
-            let prepared = source.prepare(&startup)?;
+        let agent = agent.with_turn_preparation(move |history| {
+            let prepared = source.prepare(&startup, history)?;
             if (first_turn || prepared.is_some())
                 && let (Some(session), Some(permissions)) = (&approval, &permissions)
             {
@@ -87,16 +87,7 @@ impl SessionFactory {
         let agent = agent.with_downshift_source(
             move || {
                 let snapshot = current_state.snapshot.lock().unwrap();
-                clew::SampledModelContext {
-                    model: snapshot.saved_identity(),
-                    input_capacity: crate::execution_limits_for_model(
-                        &current_startup,
-                        debug_compact,
-                        &snapshot.model,
-                    )
-                    .input_capacity_tokens()
-                    .expect("managed models have a known input capacity"),
-                }
+                sampled_context(&current_startup, debug_compact, &snapshot)
             },
             move |old, _capacity| {
                 let selected = prior_state.snapshot.lock().unwrap();
@@ -552,11 +543,10 @@ impl SessionFactory {
         if entry.state != SubagentRecordState::Restorable {
             return Err(format!("subagent is not restorable: {:?}", entry.state).into());
         }
-        if entry
-            .model
-            .as_ref()
-            .is_none_or(|saved| saved.profile_name != snapshot.model.profile_name)
-        {
+        if entry.model.as_ref().is_none_or(|saved| {
+            saved.profile_name != snapshot.model.profile_name
+                || saved.service_id != snapshot.model.service_id
+        }) {
             return Err("saved child model identity changed".to_owned().into());
         }
         let store = JsonlThreadStore::open(&entry.path)
@@ -572,7 +562,26 @@ impl SessionFactory {
                 .to_owned()
                 .into());
         }
-        self.assemble_with_identity(store, snapshot, identity, ThreadPermissionSource::Saved)
+        let followed = entry.model.as_ref().is_some_and(|saved| {
+            saved.model != snapshot.model.model
+                || saved.protocol != snapshot.model.access_settings().1
+        });
+        let mut prepared =
+            self.assemble_with_identity(store, snapshot, identity, ThreadPermissionSource::Saved)?;
+        if followed {
+            prepared.instruction_notice = Some(Text::Lines(
+                prepared
+                    .instruction_notice
+                    .take()
+                    .into_iter()
+                    .chain(Some(
+                        messages::runtime_profile_followed(snapshot.model.display_name.clone())
+                            .into(),
+                    ))
+                    .collect(),
+            ));
+        }
+        Ok(prepared)
     }
 
     pub(super) fn assemble(
@@ -614,6 +623,20 @@ impl SessionFactory {
             self.debug_compact,
             &snapshot.model,
         );
+        let mut notices: Vec<Text> = Vec::new();
+        if store
+            .working_model_selection()
+            .or_else(|| store.last_sampled_model_identity())
+            .is_some_and(|saved| {
+                saved.profile_name == snapshot.model.profile_name
+                    && (saved.model != snapshot.model.model
+                        || saved.protocol != snapshot.model.access_settings().1)
+            })
+        {
+            notices.push(
+                messages::runtime_profile_followed(snapshot.model.display_name.clone()).into(),
+            );
+        }
         let tools = if let Some(environment) = &self.skill_environment {
             if store.skills_discovery_directory().is_none() {
                 // Legacy records intentionally use the repository root, never this process cwd.
@@ -622,9 +645,15 @@ impl SessionFactory {
                     .ensure_skills_discovery_directory(&directory)
                     .map_err(|error| format!("skills discovery metadata failed: {error:?}"))?;
             }
-            ToolRegistry::new(self.repository.clone())
-                .with_skills(environment.session(&store, &self.startup_settings)?)
-                .with_project_memory(&environment.application)
+            let tools = ToolRegistry::new(self.repository.clone())
+                .with_project_memory(&environment.application);
+            match environment.session(&store, &self.startup_settings) {
+                Ok(skills) => tools.with_skills(skills),
+                Err(error) => {
+                    notices.push(messages::runtime_optional_unavailable("Skills", error).into());
+                    tools
+                }
+            }
         } else {
             ToolRegistry::new(self.repository.clone())
         };
@@ -667,13 +696,18 @@ impl SessionFactory {
             .with_command_execution(permissions.clone(), command_adapter)
             .map_err(|_| "command execution environment unavailable".to_owned())?;
         let instruction_discovery = self.instruction_discovery()?;
-        let tools = tools
+        let (tools, instruction_error) = tools
             .with_instruction_discovery(instruction_discovery.clone())
-            .with_global_instruction_source(self.global_instruction_source.clone())
-            .map_err(|error| {
-                Text::from(messages::runtime_project_instructions(error.to_string()))
-            })?;
-        let instruction_notice = instruction_notice(tools.project_instructions());
+            .with_optional_instructions(self.global_instruction_source.clone());
+        if let Some(error) = instruction_error {
+            notices.push(
+                messages::runtime_optional_unavailable("Project instructions", error.to_string())
+                    .into(),
+            );
+        }
+        if let Some(notice) = instruction_notice(tools.project_instructions()) {
+            notices.push(notice);
+        }
         let tools = self.install_approvals(
             tools,
             &identity,
@@ -684,126 +718,146 @@ impl SessionFactory {
         );
         // Managed children use the parent's trusted settings and policy, but
         // each Session owns its connections, catalog tickets and approvals.
-        let tools = if store.subagent_origin().is_none()
-            || (self.inherited_permissions.is_some() && self.inherited_approval_broker.is_some())
-        {
-            if let Some(environment) = &self.skill_environment {
-                let config = crate::config_store::ConfigStore::new(
-                    &environment.config_path,
-                    Some(self.repository.root()),
-                )
-                .map_err(|_| "MCP configuration unavailable".to_owned())?;
-                let auth = std::sync::Arc::new(crate::mcp_auth::McpAuthVault::system(
-                    &environment.application,
-                    &config,
-                ));
-                // Only root-session directory publication reads current
-                // authorization state. Immediate tool-admission checks must
-                // not query the credential store for display-only facts.
-                let application = environment.application.clone();
-                // Managed children may use granted services, but never change
-                // their parent's plugin installation through the model.
-                let tools = if store.subagent_origin().is_none() {
-                    tools.with_plugin_management(crate::plugin_management::agent_management(
-                        config.clone(),
-                        application.clone(),
-                    ))
-                } else {
-                    tools
-                };
-                let hints: Option<clew::mcp::McpDirectoryHintsSource> =
-                    store.subagent_origin().is_none().then(|| {
-                        let config = config.clone();
-                        let application = application.clone();
-                        let auth = auth.clone();
-                        std::sync::Arc::new(move || {
-                            config
-                                .ensure_writable()
-                                .ok()
-                                .and_then(|()| config.load_unobserved().ok())
-                                .and_then(|snapshot| snapshot.document.ok())
-                                .map_or_else(Vec::new, |doc| {
-                                    crate::plugin_management::mcp_directory_hints(
-                                        &doc,
-                                        &application,
-                                        &auth,
-                                    )
-                                })
-                        }) as clew::mcp::McpDirectoryHintsSource
+        let base_tools = tools.clone();
+        let tools_result = (|| -> Result<ToolRegistry, SessionPreparationError> {
+            let tools = if store.subagent_origin().is_none()
+                || (self.inherited_permissions.is_some()
+                    && self.inherited_approval_broker.is_some())
+            {
+                if let Some(environment) = &self.skill_environment {
+                    let config = crate::config_store::ConfigStore::new(
+                        &environment.config_path,
+                        Some(self.repository.root()),
+                    )
+                    .map_err(|_| "MCP configuration unavailable".to_owned())?;
+                    let auth = std::sync::Arc::new(crate::mcp_auth::McpAuthVault::system(
+                        &environment.application,
+                        &config,
+                    ));
+                    // Only root-session directory publication reads current
+                    // authorization state. Immediate tool-admission checks must
+                    // not query the credential store for display-only facts.
+                    let application = environment.application.clone();
+                    // Managed children may use granted services, but never change
+                    // their parent's plugin installation through the model.
+                    let tools = if store.subagent_origin().is_none() {
+                        tools.with_plugin_management(crate::plugin_management::agent_management(
+                            config.clone(),
+                            application.clone(),
+                        ))
+                    } else {
+                        tools
+                    };
+                    let hints: Option<clew::mcp::McpDirectoryHintsSource> =
+                        store.subagent_origin().is_none().then(|| {
+                            let config = config.clone();
+                            let application = application.clone();
+                            let auth = auth.clone();
+                            std::sync::Arc::new(move || {
+                                config
+                                    .ensure_writable()
+                                    .ok()
+                                    .and_then(|()| config.load_unobserved().ok())
+                                    .and_then(|snapshot| snapshot.document.ok())
+                                    .map_or_else(Vec::new, |doc| {
+                                        crate::plugin_management::mcp_directory_hints(
+                                            &doc,
+                                            &application,
+                                            &auth,
+                                        )
+                                    })
+                            }) as clew::mcp::McpDirectoryHintsSource
+                        });
+                    let trial_config = config.clone();
+                    let trial_root = application.clone();
+                    let source = std::sync::Arc::new(move || {
+                        use clew::mcp::McpError;
+                        config
+                            .ensure_writable()
+                            .map_err(|_| McpError::InvalidConfig)
+                            .and_then(|()| {
+                                config.load_unobserved().map_err(|_| McpError::Unavailable)
+                            })
+                            .and_then(|snapshot| {
+                                snapshot.document.map_err(|_| McpError::InvalidConfig)
+                            })
+                            .map(|doc| {
+                                crate::plugin_management::effective_mcp(&doc, Some(&application))
+                            })
                     });
-                let trial_config = config.clone();
-                let trial_root = application.clone();
-                let source = std::sync::Arc::new(move || {
-                    use clew::mcp::McpError;
-                    config
-                        .ensure_writable()
-                        .map_err(|_| McpError::InvalidConfig)
-                        .and_then(|()| config.load_unobserved().map_err(|_| McpError::Unavailable))
-                        .and_then(|snapshot| snapshot.document.map_err(|_| McpError::InvalidConfig))
-                        .map(|doc| {
-                            crate::plugin_management::effective_mcp(&doc, Some(&application))
-                        })
-                });
-                let mcp = source().unwrap_or(mcp);
-                tools
-                    .with_mcp_config_source(mcp, Some(auth), source)
-                    .map(|tools| {
-                        let tools = tools.with_plugin_trials(std::sync::Arc::new(
-                            move |server, binding| {
-                                let clew::mcp::McpOwner::ExternalPlugin(id) = &binding.owner else {
-                                    return None;
-                                };
-                                let doc = trial_config.load_unobserved().ok()?.document.ok()?;
-                                let installed = doc.plugins.external.get(id)?;
-                                if installed.recovery.is_none()
-                                    || !installed.enabled
-                                    || crate::plugin_management::effective_mcp(
-                                        &doc,
-                                        Some(&trial_root),
-                                    )
-                                    .servers
-                                    .get(server)
-                                        != Some(binding)
-                                {
-                                    return None;
-                                }
-                                let (id, digest, server, root) = (
-                                    id.clone(),
-                                    installed.digest.clone(),
-                                    server.to_owned(),
-                                    trial_root.clone(),
-                                );
-                                Some(Box::new(move || {
-                                    if clew::plugins::record_external_success(
-                                        &root, &id, &digest, &server,
-                                    )
-                                    .is_err()
+                    let mcp = source().unwrap_or(mcp);
+                    tools
+                        .with_mcp_config_source(mcp, Some(auth), source)
+                        .map(|tools| {
+                            let tools = tools.with_plugin_trials(std::sync::Arc::new(
+                                move |server, binding| {
+                                    let clew::mcp::McpOwner::ExternalPlugin(id) = &binding.owner
+                                    else {
+                                        return None;
+                                    };
+                                    let doc = trial_config.load_unobserved().ok()?.document.ok()?;
+                                    let installed = doc.plugins.external.get(id)?;
+                                    if installed.recovery.is_none()
+                                        || !installed.enabled
+                                        || crate::plugin_management::effective_mcp(
+                                            &doc,
+                                            Some(&trial_root),
+                                        )
+                                        .servers
+                                        .get(server)
+                                            != Some(binding)
                                     {
-                                        tracing::warn!(event = "external_plugin_trial_not_saved");
+                                        return None;
                                     }
-                                }))
-                            },
-                        ));
-                        if let Some(hints) = hints {
-                            tools.with_mcp_directory_hints(hints)
-                        } else {
-                            tools
-                        }
-                    })
-            } else if mcp.has_enabled_servers() {
-                tools.with_mcp_config(mcp)
+                                    let (id, digest, server, root) = (
+                                        id.clone(),
+                                        installed.digest.clone(),
+                                        server.to_owned(),
+                                        trial_root.clone(),
+                                    );
+                                    Some(Box::new(move || {
+                                        if clew::plugins::record_external_success(
+                                            &root, &id, &digest, &server,
+                                        )
+                                        .is_err()
+                                        {
+                                            tracing::warn!(
+                                                event = "external_plugin_trial_not_saved"
+                                            );
+                                        }
+                                    }))
+                                },
+                            ));
+                            if let Some(hints) = hints {
+                                tools.with_mcp_directory_hints(hints)
+                            } else {
+                                tools
+                            }
+                        })
+                } else if mcp.has_enabled_servers() {
+                    tools.with_mcp_config(mcp)
+                } else {
+                    Ok(tools)
+                }
+                .map_err(|error| {
+                    SessionPreparationError::from(format!(
+                        "MCP configuration unavailable ({})",
+                        error.code()
+                    ))
+                })?
             } else {
-                Ok(tools)
+                tools
+            };
+            Ok(tools)
+        })();
+        let tools = match tools_result {
+            Ok(tools) => tools,
+            Err(error) => {
+                notices.push(messages::runtime_optional_unavailable("MCP", error.message()).into());
+                base_tools
             }
-            .map_err(|error| {
-                SessionPreparationError::from(format!(
-                    "MCP configuration unavailable ({})",
-                    error.code()
-                ))
-            })?
-        } else {
-            tools
         };
+        let instruction_notice = (!notices.is_empty()).then_some(Text::Lines(notices));
         let cache_root_thread_id = self
             .cache_root_thread_id
             .clone()
@@ -844,5 +898,36 @@ impl SessionFactory {
             instruction_notice,
             instruction_discovery,
         })
+    }
+}
+
+/// Some discovered providers have no token budget yet. Keep startup usable with
+/// the conservative 200k context / 32k output reservation, rather than panicking.
+fn sampled_context(
+    settings: &AppConfig,
+    debug_compact: bool,
+    snapshot: &ModelSnapshot,
+) -> clew::SampledModelContext {
+    clew::SampledModelContext {
+        model: snapshot.saved_identity(),
+        input_capacity: crate::execution_limits_for_model(settings, debug_compact, &snapshot.model)
+            .input_capacity_tokens()
+            .unwrap_or(200_000 - 32_000),
+    }
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::*;
+    #[test]
+    fn unknown_capacity_keeps_a_safe_sampling_context() {
+        let settings = AppConfig::parse(include_str!("../../config.example.json")).unwrap();
+        let mut model = settings.resolve_model(Some("strata")).unwrap();
+        model.context_window_tokens = 0;
+        let snapshot = ModelSnapshot::prepare(model).unwrap();
+        assert_eq!(
+            sampled_context(&settings, false, &snapshot).input_capacity,
+            168_000
+        );
     }
 }

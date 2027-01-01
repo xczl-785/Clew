@@ -177,9 +177,10 @@ async fn fixture(
     .with_auto_compactor(ModelCompactor::new(model(Role::OldNormal)), 900_000)
     .unwrap()
     .with_usage_model_identity(usage("old"))
-    .with_turn_preparation(move || {
+    .with_turn_preparation(move |_| {
         starts += 1;
         Ok((starts == 2).then(|| PreparedTurn {
+            notice: None,
             model: target.clone(),
             compactor: ModelCompactor::new(target.clone()),
             limits: limits(target_capacity),

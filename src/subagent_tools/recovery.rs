@@ -98,32 +98,25 @@ impl SubagentSession {
         settings: &AppConfig,
         accounts_root: std::path::PathBuf,
         cancellation: &TurnCancellation,
-    ) -> Result<(String, Option<serde_json::Value>), ToolResult> {
+    ) -> Result<(String, Option<serde_json::Value>, Option<String>), ToolResult> {
         ensure_restorable(&entry)?;
         let saved = entry
             .model
             .ok_or_else(|| failed("InvalidSubagentHistory"))?;
-        settings
-            .resolve_model(Some(&saved.profile_name))
-            .map_err(|_| failed("SubagentModelUnavailable"))?;
-        // Keep the child's explicit working policy while resolving its current service.
-        let model = settings
-            .resolve_model_with_reasoning(&saved.profile_name, &saved.reasoning)
+        let model = crate::model_runtime::resolve_thread_working_model(settings, None, &saved)
             .map(|model| {
                 self.factory
                     .lock()
                     .unwrap()
                     .bind_model_source(model.with_accounts_root(accounts_root))
             })
-            .and_then(|model| {
-                ModelSnapshot::prepare(model)
-                    .map_err(|text| clew::i18n::LocaleSnapshot::new("en").unwrap().text(&text))
-            })
+            .and_then(ModelSnapshot::prepare)
             .map_err(|_| failed("SubagentModelUnavailable"))?;
         let identity = SessionIdentity::new(&entry.thread_id, crate::new_runtime_id("session"))
             .map_err(|_| failed("InvalidSubagentHistory"))?;
         let parent_inbox = self.inbox();
         let mut instruction_truncation = None;
+        let mut session_notice = None;
         let mut initial_task = None;
         children.make_room_for_child_turn().await.map_err(|error| {
             use clew::subagents::SubagentCreationError::*;
@@ -147,6 +140,10 @@ impl SubagentSession {
                     .unwrap()
                     .reopen_subagent(&self.catalog, &self.parent, identity, &model)
                     .map(|prepared| {
+                        session_notice = prepared
+                            .instruction_notice
+                            .as_ref()
+                            .map(|text| clew::i18n::LocaleSnapshot::new("en").unwrap().text(text));
                         initial_task = prepared
                             .agent
                             .restored_session_view()
@@ -189,7 +186,7 @@ impl SubagentSession {
             detail.task_inspected = true;
             detail.clear_diagnostic();
         }
-        Ok((entry.thread_id, instruction_truncation))
+        Ok((entry.thread_id, instruction_truncation, session_notice))
     }
 }
 

@@ -4091,6 +4091,10 @@ impl TuiState {
     }
     fn observe(&mut self, observation: RunObservation) {
         match observation {
+            RunObservation::SessionNotice { message } => {
+                self.conversation
+                    .push_product(MessagePresentation::LocalNotice, message.into());
+            }
             RunObservation::HookNotice { notice } => {
                 let text: Text = format!("Hook {}: {}", notice.event, notice.message).into();
                 if let Some(id) = self.hook_notice_entry.take() {

@@ -870,8 +870,9 @@ async fn start_images_checks_fresh_turn_capability_not_connection_snapshot() {
         )
         .with_thread_store(store)
         .unwrap()
-        .with_turn_preparation(move || {
+        .with_turn_preparation(move |_| {
             Ok(Some(PreparedTurn {
+                notice: None,
                 model: ImagesModel {
                     supported: turn_ready,
                     samples: calls.clone(),

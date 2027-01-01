@@ -39,14 +39,18 @@ pub(crate) fn resolve_thread_working_model(
     config_path: Option<&Path>,
     choice: &clew::subagent_catalog::SavedModelIdentity,
 ) -> Result<ResolvedModel, Text> {
-    let mut model =
-        settings.resolve_model_with_reasoning_text(&choice.profile_name, &choice.reasoning)?;
-    if model.service_id != choice.service_id
-        || model.model != choice.model
-        || model.access_settings().1 != choice.protocol
-    {
+    let configured = settings.resolve_model_text(Some(&choice.profile_name))?;
+    // Follow edits within the selected profile, not an unrelated account/provider.
+    // History compatibility is checked by the caller before installing this model.
+    if configured.service_id != choice.service_id {
         return Err(messages::runtime_thread_model_reselect().into());
     }
+    let mut model =
+        if configured.model != choice.model || configured.access_settings().1 != choice.protocol {
+            configured
+        } else {
+            settings.resolve_model_with_reasoning_text(&choice.profile_name, &choice.reasoning)?
+        };
     if let Some(source) = config_path {
         model = model.with_config_source(source);
     }

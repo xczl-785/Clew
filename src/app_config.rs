@@ -1087,12 +1087,9 @@ impl AppConfig {
     pub(crate) fn parse_text(contents: &str) -> Result<Self, Text> {
         let file: ConfigFile = serde_json::from_str(contents)
             .map_err(|error| Text::from(messages::config_json_invalid(error.to_string())))?;
-        file.mcp.validate().map_err(|error| {
-            Text::from(format!(
-                "Invalid MCP server configuration ({})",
-                error.code()
-            ))
-        })?;
+        // Semantic MCP errors disable that optional subsystem at session assembly,
+        // where they can be shown without blocking the conversation. JSON shape
+        // and permission configuration errors still fail parsing normally.
         file.permissions
             .validate()
             .map_err(|error| Text::from(error.to_string()))?;
@@ -1560,10 +1557,22 @@ mod tests {
 
         let mut unsafe_address = sane.clone();
         unsafe_address["mcp"]["servers"]["local"]["url"] = "http://example.invalid/mcp".into();
-        assert!(super::AppConfig::parse(&unsafe_address.to_string()).is_err());
+        assert!(
+            super::AppConfig::parse(&unsafe_address.to_string())
+                .unwrap()
+                .mcp()
+                .validate()
+                .is_err()
+        );
         let mut no_allowlist = sane;
         no_allowlist["mcp"]["servers"]["local"]["enabled_tools"] = serde_json::json!([]);
-        assert!(super::AppConfig::parse(&no_allowlist.to_string()).is_err());
+        assert!(
+            super::AppConfig::parse(&no_allowlist.to_string())
+                .unwrap()
+                .mcp()
+                .validate()
+                .is_err()
+        );
     }
 
     #[test]
