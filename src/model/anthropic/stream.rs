@@ -160,7 +160,14 @@ impl OpenBlock {
                         .ok_or_else(tool_arguments)?,
                 }
             }
-            Some("refusal") => return Err(ModelError::refusal()),
+            Some("refusal") => {
+                // Refusal is an explicit non-executable signal. Keep reading
+                // the terminal envelope so its cumulative usage is not lost.
+                return Ok(Self {
+                    block: None,
+                    tool_json: String::new(),
+                });
+            }
             Some(_) => {
                 tracing::debug!("ignored unsupported Anthropic server content block");
                 return Ok(Self {
@@ -245,6 +252,7 @@ struct Turn {
     open: Option<OpenBlock>,
     next_index: u64,
     block_error: Option<ModelError>,
+    refused: bool,
     blocks: Vec<AnthropicBlock>,
     calls: HashSet<String>,
     text: String,
@@ -303,6 +311,10 @@ impl Turn {
                     && event["index"].as_u64() == Some(self.next_index) =>
             {
                 let open = OpenBlock::parse(&event["content_block"])?;
+                if event["content_block"]["type"] == "refusal" {
+                    self.refused = true;
+                    update = Some(ModelContentUpdate::Withdrawn);
+                }
                 match open.block.as_ref() {
                     Some(AnthropicBlock::ToolUse { id, .. }) => {
                         if !self.calls.insert(id.clone()) {
@@ -315,7 +327,7 @@ impl Turn {
                         update = Some(ModelContentUpdate::Withdrawn);
                     }
                     Some(AnthropicBlock::Text { text })
-                        if self.calls.is_empty() && !text.is_empty() =>
+                        if !self.refused && self.calls.is_empty() && !text.is_empty() =>
                     {
                         self.text.push_str(text);
                         update = Some(ModelContentUpdate::Snapshot(self.text.clone()));
@@ -329,7 +341,7 @@ impl Turn {
                     && event["index"].as_u64() == Some(self.next_index) =>
             {
                 let open = self.open.as_mut().ok_or_else(order)?;
-                if open.delta(&event["delta"])? && self.calls.is_empty() {
+                if open.delta(&event["delta"])? && !self.refused && self.calls.is_empty() {
                     self.text.push_str(string(&event["delta"]["text"])?);
                     update = Some(ModelContentUpdate::Snapshot(self.text.clone()));
                 }
@@ -388,6 +400,13 @@ impl Turn {
     }
 
     fn validate_terminal(&self) -> Result<(), ModelError> {
+        if self.refused
+            && self
+                .stop_reason
+                .is_some_and(|reason| reason != StopReason::Unsupported)
+        {
+            return Err(ModelError::refusal());
+        }
         // Non-natural terminals discard partial blocks without letting malformed
         // truncated arguments mask the provider's explicit termination and usage.
         match self.stop_reason {

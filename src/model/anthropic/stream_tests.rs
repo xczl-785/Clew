@@ -366,3 +366,40 @@ fn citations_and_server_tool_extensions_preserve_text_and_local_call_indexes() {
         assert!(matches!(&turn.blocks[0], AnthropicBlock::Text { text } if text == "answer"));
     }
 }
+
+#[test]
+fn explicit_refusal_block_keeps_terminal_usage_and_never_accepts_local_tools() {
+    for reason in ["end_turn", "tool_use"] {
+        let mut turn = Turn::default();
+        let updates = feed(&mut turn, [
+            start(),
+            begin(0, json!({"type":"text","text":"partial answer"})),
+            close(0),
+            begin(1, json!({"type":"refusal","refusal":"private provider text"})),
+            close(1),
+            begin(2, json!({"type":"tool_use","id":"must_not_run","name":"write","input":{}})),
+            close(2),
+            stop(reason),
+            json!({"type":"message_delta","delta":{"stop_reason":null},"usage":{"output_tokens":23}}),
+        ]).unwrap();
+        assert_eq!(
+            updates.first(),
+            Some(&ModelContentUpdate::Snapshot("partial answer".into()))
+        );
+        assert_eq!(updates.last(), Some(&ModelContentUpdate::Withdrawn));
+        assert!(
+            turn.phase != Phase::Done,
+            "only message_stop may end the stream"
+        );
+        // The refusal itself is not retained as a replayable block.
+        assert_eq!(turn.blocks.len(), 2);
+        let error = feed(&mut turn, [complete()]).unwrap_err();
+        assert_eq!(error.reason(), Some(ModelErrorReason::ModelRefusal));
+        assert_eq!(
+            error.usage(),
+            Some(&TokenUsage::with_cached_and_write(11, Some(0), Some(7), 23))
+        );
+        assert!(!error.is_retryable());
+        assert!(turn.phase != Phase::Done, "no tool batch can be returned");
+    }
+}
