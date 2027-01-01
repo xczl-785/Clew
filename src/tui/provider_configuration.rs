@@ -3028,7 +3028,7 @@ mod tests {
         let profile = edit.model.unwrap().1;
         assert_eq!(
             (profile.context_window_tokens, profile.max_output_tokens),
-            (262144, 4096)
+            (262144, 32768)
         );
         form.focus = 5;
         form.paste("65536");
