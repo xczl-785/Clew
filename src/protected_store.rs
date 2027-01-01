@@ -391,6 +391,18 @@ fn crypt(bytes: &[u8], encrypt: bool) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
     #[test]
+    fn file_diagnostics_preserve_category_and_code_not_raw_details() {
+        let diagnostic = io_error(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "secret-key at /private/sensitive/path?token=secret-key",
+        ));
+        assert!(diagnostic.contains("PermissionDenied"));
+        assert!(!diagnostic.contains("secret-key"));
+        assert!(!diagnostic.contains("/private"));
+        let diagnostic = io_error(std::io::Error::from_raw_os_error(13));
+        assert!(diagnostic.contains("Some(13)"));
+    }
+    #[test]
     fn private_file_roundtrip_update_and_namespaces() {
         let root = tempfile::tempdir().unwrap();
         let store = ProtectedStore::new(root.path().to_path_buf(), StorageMode::File);

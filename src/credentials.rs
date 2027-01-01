@@ -16,6 +16,8 @@ fn valid_native_reference(reference: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
+/// Errors are user-displayable diagnostics: fixed descriptions and numeric OS codes only.
+/// Implementations and wrappers must never return secret values, raw external errors, or paths.
 pub(crate) trait CredentialStore {
     fn read(&self, reference: &str) -> Result<Option<String>, String>;
     fn create(&self, secret: &str) -> Result<String, String>;
