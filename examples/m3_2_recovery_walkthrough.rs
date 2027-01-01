@@ -264,6 +264,9 @@ fn history_entry_json(entry: &HistoryEntry) -> Value {
 
 fn recovery_event_json(event: &ThreadRecoveryEvent) -> Value {
     match event {
+        ThreadRecoveryEvent::CompatibilityWarning { line } => {
+            json!({ "kind": "compatibility_warning", "line": line })
+        }
         ThreadRecoveryEvent::TailBytesDiscarded { bytes } => {
             json!({ "kind": "tail_bytes_discarded", "bytes": bytes })
         }
