@@ -985,7 +985,7 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                     .map(|model| crate::model_management::desktop_working_model(&model))
                 });
             Ok(
-                json!({"entries":entries, "workingModel":working_model, "before":(from>0).then_some(from), "partialTail":s.partial_tail,
+                json!({"entries":entries, "workingModel":working_model, "before":(from>0).then_some(from), "compatibilityWarning":s.compatibility_warning,"partialTail":s.partial_tail,
                 "authority":"read_only_snapshot","sequence":s.sequence,
                 "archiveState":catalog::observed_archive_state(&path),
                 "occupied":clew::is_thread_occupied(&path),
@@ -1690,13 +1690,6 @@ fn root_snapshot(
 ) -> Result<(ThreadDisplaySnapshot, PathBuf), &'static str> {
     let repo = binding(repo)?;
     let path = catalog::selected_path(root, &repo, id).map_err(error)?;
-    if fs::metadata(&path)
-        .map_err(|_| "history_unavailable")?
-        .len()
-        > MAX_SNAPSHOT_BYTES
-    {
-        return Err("snapshot_too_large");
-    }
     let s = JsonlThreadStore::read_display_snapshot(&path).map_err(|_| "history_unavailable")?;
     if s.thread_id != id || s.repository != repo || s.subagent_origin.is_some() {
         return Err("protected_path");

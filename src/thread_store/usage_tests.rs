@@ -268,19 +268,15 @@ fn ordinary_usage_attempt_identity_is_backward_readable_and_dedupes_live_and_col
                 .collect::<String>(),
         )
         .unwrap();
-        assert_eq!(
-            JsonlThreadStore::inspect(&path).unwrap_err(),
-            ThreadStoreError::InvalidRecord
-        );
-        assert_eq!(
-            JsonlThreadStore::open(&path).unwrap_err(),
-            ThreadStoreError::InvalidRecord
-        );
+        assert!(JsonlThreadStore::inspect(&path).is_ok());
+        let recovered = JsonlThreadStore::open(&path).unwrap();
+        assert!(recovered.usage_snapshot().history_incomplete);
+        assert_eq!(recovered.usage_snapshot().requests, expected.requests);
     }
 }
 
 #[test]
-fn duplicate_durable_identity_is_rejected_on_inspection_and_open() {
+fn duplicate_durable_identity_is_deduplicated_on_inspection_and_open() {
     let (dir, binding, path) = fixture();
     let mut store = JsonlThreadStore::create(&path, "usage", &binding).unwrap();
     record_turn(&mut store, "session", sample(Some(80), None));
@@ -303,14 +299,11 @@ fn duplicate_durable_identity_is_rejected_on_inspection_and_open() {
             .collect::<String>(),
     )
     .unwrap();
-    assert_eq!(
-        JsonlThreadStore::inspect(&path).unwrap_err(),
-        ThreadStoreError::InvalidRecord
-    );
-    assert_eq!(
-        JsonlThreadStore::open(&path).unwrap_err(),
-        ThreadStoreError::InvalidRecord
-    );
+    assert!(JsonlThreadStore::inspect(&path).is_ok());
+    let recovered = JsonlThreadStore::open(&path).unwrap();
+    assert!(recovered.usage_snapshot().history_incomplete);
+    assert_eq!(recovered.usage_snapshot().requests, 1);
+    drop(recovered);
     drop(dir);
 }
 
@@ -470,7 +463,7 @@ fn compaction_receipts_dedupe_by_trigger_without_replacing_ordinary_usage() {
 }
 
 #[test]
-fn cold_read_rejects_stale_or_duplicate_post_compaction_links() {
+fn cold_read_ignores_stale_or_duplicate_observation_links_but_new_writes_reject_them() {
     for duplicate in [false, true] {
         let (dir, binding, path) = fixture();
         let mut store = JsonlThreadStore::create(&path, "usage", &binding).unwrap();
@@ -525,14 +518,8 @@ fn cold_read_rejects_stale_or_duplicate_post_compaction_links() {
         .unwrap();
         lines.push(b'\n');
         fs::write(&path, lines).unwrap();
-        assert!(matches!(
-            JsonlThreadStore::open(&path),
-            Err(ThreadStoreError::InvalidRecord)
-        ));
-        assert!(matches!(
-            JsonlThreadStore::inspect(&path),
-            Err(ThreadStoreError::InvalidRecord)
-        ));
+        assert!(JsonlThreadStore::open(&path).is_ok());
+        assert!(JsonlThreadStore::inspect(&path).is_ok());
         assert!(matches!(
             JsonlThreadStore::read_display_snapshot(&path),
             Err(ThreadStoreError::InvalidRecord)

@@ -245,7 +245,7 @@ fn opening_forged_state_inside_repository_does_not_create_a_lock_file() {
 }
 
 #[test]
-fn invalid_sequence_fails_closed() {
+fn sequence_gap_is_reported_without_renumbering() {
     let sequence_case = TemporaryCase::new("invalid-sequence");
     let repository = create_repository(&sequence_case.repository());
     drop(
@@ -262,13 +262,10 @@ fn invalid_sequence_fails_closed() {
             "event": "turn_started"
         })],
     );
-    assert_eq!(
-        JsonlThreadStore::open(sequence_case.thread_log()).unwrap_err(),
-        ThreadStoreError::InvalidSequence {
-            expected: 2,
-            actual: 3
-        }
-    );
+    let recovered = JsonlThreadStore::open(sequence_case.thread_log()).unwrap();
+    assert!(!recovered.recovery_events().is_empty());
+    let records = fs::read_to_string(sequence_case.thread_log()).unwrap();
+    assert!(records.contains("\"sequence\":3"));
 }
 
 #[tokio::test]

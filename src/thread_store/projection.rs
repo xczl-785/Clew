@@ -45,6 +45,9 @@ fn project_history(
     let mut submitted_images = Vec::<super::PreservedImageInput>::new();
 
     for (index, record) in records.iter().enumerate() {
+        if record.event.unknown_context_transition() {
+            continue;
+        }
         super::images::validate_event(&record.event)?;
         if let ThreadEvent::ImageUserMessageSubmitted {
             content,
@@ -470,6 +473,7 @@ fn project_history(
                 }
                 pending.push(record.clone());
             }
+            ThreadEvent::Unknown => {}
             ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
             _ => {
                 ensure_active_scope(record, active_turn.as_ref())?;
@@ -737,7 +741,8 @@ pub(super) fn project_display_details(
                     sequence: record.sequence,
                 })
             }
-            ThreadEvent::WorldState { .. }
+            ThreadEvent::Unknown
+            | ThreadEvent::WorldState { .. }
             | ThreadEvent::ThreadCreated { .. }
             | ThreadEvent::ModelUsageRecorded { .. }
             | ThreadEvent::DownshiftUsageRecorded { .. }
@@ -967,7 +972,7 @@ fn replay_turn(
             ThreadEvent::CommandCompletions { commands } => {
                 history.append_command_completions(commands.clone())
             }
-            ThreadEvent::CommandActivity { .. } => {}
+            ThreadEvent::CommandActivity { .. } | ThreadEvent::Unknown => {}
             ThreadEvent::WorldState { update } => {
                 if !update.is_valid() {
                     return Err(ThreadStoreError::InvalidRecord);
@@ -1148,4 +1153,131 @@ fn replay_turn(
         }
     }
     Ok(())
+}
+
+/// Used only after damaged old records fail normal typed replay. Keep readable
+/// conversation and complete Call/Output pairs, never reconstruct permission or
+/// opaque provider state from damaged metadata. The physical journal is untouched.
+pub(super) fn recover_readable_history(
+    records: &[ThreadRecord],
+    origin: Option<&crate::subagent_context::SubagentOrigin>,
+) -> (InMemoryHistory, u64) {
+    let mut history = origin.map_or_else(InMemoryHistory::new, |o| o.initial_history());
+    let mut next_id = 1;
+    let mut pending = HashMap::<(String, u64, u64), CallId>::new();
+    fn close(history: &mut InMemoryHistory, pending: &mut HashMap<(String, u64, u64), CallId>) {
+        for (_, id) in pending.drain() {
+            let _ = history.append_output(FunctionCallOutput::failure(id, OUTCOME_UNKNOWN_CONTENT));
+        }
+    }
+    let completed: HashSet<_> = records
+        .iter()
+        .filter(|r| matches!(r.event, ThreadEvent::TurnCompleted { .. }))
+        .map(|r| (r.session_id.clone(), r.turn_id))
+        .collect();
+    for record in records {
+        let scope = record.session_id.clone().zip(record.turn_id);
+        match &record.event {
+            ThreadEvent::TurnStarted { .. }
+            | ThreadEvent::Interrupted { .. }
+            | ThreadEvent::TurnCompleted { .. }
+            | ThreadEvent::TurnFailed { .. }
+            | ThreadEvent::TurnCancelled
+            | ThreadEvent::TurnRevised => close(&mut history, &mut pending),
+            ThreadEvent::UserMessage { content }
+            | ThreadEvent::UserMessageSubmitted { content, .. }
+            | ThreadEvent::SkillUserMessageSubmitted { content, .. } => {
+                history.append_user_message(content.clone())
+            }
+            ThreadEvent::ImageUserMessageSubmitted { content, .. } => history.append_user_message(
+                format!("{content}\n[Historical image metadata unavailable]"),
+            ),
+            ThreadEvent::AssistantMessageCommitted { content, .. } => {
+                close(&mut history, &mut pending);
+                history.append_assistant_message_with_state(content.clone(), Default::default());
+            }
+            ThreadEvent::AssistantMessage { content, .. }
+                if completed.contains(&(record.session_id.clone(), record.turn_id)) =>
+            {
+                close(&mut history, &mut pending);
+                history.append_assistant_message_with_state(content.clone(), Default::default());
+            }
+            ThreadEvent::FunctionCallBatch { calls, .. } => {
+                close(&mut history, &mut pending);
+                let Some((session, turn)) = scope else {
+                    continue;
+                };
+                let mut restored = Vec::new();
+                let mut keys = Vec::new();
+                let mut seen = HashSet::new();
+                for call in calls {
+                    if !seen.insert(call.call_id) {
+                        continue;
+                    }
+                    let id = CallId::new(next_id);
+                    next_id += 1;
+                    restored.push(FunctionCall::new(
+                        id,
+                        ProviderCallId::new(call.provider_call_id.clone()),
+                        call.tool_name.clone(),
+                        call.arguments.clone(),
+                    ));
+                    keys.push(((session.clone(), turn, call.call_id), id));
+                }
+                if history
+                    .append_call_batch(FunctionCallBatch::new(restored))
+                    .is_ok()
+                {
+                    pending.extend(keys);
+                }
+            }
+            ThreadEvent::FunctionCallOutput {
+                call_id,
+                content,
+                is_error,
+                failed_execution,
+                ..
+            } => {
+                if let Some((session, turn)) = scope
+                    && let Some(id) = pending.remove(&(session, turn, *call_id))
+                {
+                    let mut output = if *is_error {
+                        FunctionCallOutput::failure(id, content.clone())
+                    } else {
+                        FunctionCallOutput::success(id, content.clone())
+                    };
+                    if *is_error {
+                        output.failed_execution = *failed_execution;
+                    }
+                    let _ = history.append_output(output);
+                }
+            }
+            ThreadEvent::SkillFunctionCallOutput {
+                call_id, content, ..
+            } => {
+                if let Some((session, turn)) = scope
+                    && let Some(id) = pending.remove(&(session, turn, *call_id))
+                {
+                    let _ = history.append_output(FunctionCallOutput::success(id, content.clone()));
+                }
+            }
+            ThreadEvent::CallOutcomeUnknown {
+                interrupted_session_id,
+                interrupted_turn_id,
+                call_id,
+            } => {
+                if let Some(id) = pending.remove(&(
+                    interrupted_session_id.clone(),
+                    *interrupted_turn_id,
+                    *call_id,
+                )) {
+                    let _ = history
+                        .append_output(FunctionCallOutput::failure(id, OUTCOME_UNKNOWN_CONTENT));
+                }
+            }
+            _ => {}
+        }
+    }
+    close(&mut history, &mut pending);
+    (history, next_id)
 }

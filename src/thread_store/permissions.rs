@@ -28,7 +28,6 @@ struct PermissionFile {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct PermissionData {
     schema_version: u32,
     thread_id: String,
@@ -52,7 +51,11 @@ impl ThreadPermissionStore {
     pub fn open(store: &JsonlThreadStore) -> Result<Self, ThreadStoreError> {
         let owner = Self::owner(store, ApprovalMode::Ask)?;
         let data = owner.read()?;
-        *owner.inner.mode.lock().unwrap() = data.mode;
+        *owner
+            .inner
+            .mode
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = data.mode;
         Ok(owner)
     }
 
@@ -100,7 +103,11 @@ impl ThreadPermissionStore {
     }
 
     pub fn mode(&self) -> ApprovalMode {
-        *self.inner.mode.lock().unwrap()
+        *self
+            .inner
+            .mode
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn thread_id(&self) -> &str {
@@ -113,7 +120,11 @@ impl ThreadPermissionStore {
 
     /// Persist first, then publish the new value to every clone.
     pub fn set_mode(&self, mode: ApprovalMode) -> Result<(), ThreadStoreError> {
-        let mut current = self.inner.mode.lock().unwrap();
+        let mut current = self
+            .inner
+            .mode
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let thread = fs::symlink_metadata(&self.inner.thread_path).map_err(io_error)?;
         if !thread.file_type().is_file() {
             return Err(ThreadStoreError::InvalidRecord);
@@ -134,16 +145,13 @@ impl ThreadPermissionStore {
     }
 
     fn read(&self) -> Result<PermissionData, ThreadStoreError> {
-        let metadata = fs::symlink_metadata(self.path()).map_err(io_error)?;
+        let metadata = fs::metadata(self.path()).map_err(io_error)?;
         if !metadata.file_type().is_file() {
             return Err(ThreadStoreError::InvalidRecord);
         }
-        let bytes = fs::read(self.path()).map_err(io_error)?;
+        let bytes = super::file_io::retry_io(|| fs::read(self.path())).map_err(io_error)?;
         let data: PermissionData =
             serde_json::from_slice(&bytes).map_err(|_| ThreadStoreError::InvalidRecord)?;
-        if data.schema_version != SCHEMA_VERSION {
-            return Err(ThreadStoreError::InvalidRecord);
-        }
         if data.thread_id != self.thread_id() {
             return Err(ThreadStoreError::ThreadMismatch);
         }
@@ -165,11 +173,13 @@ impl ThreadPermissionStore {
                 .unwrap_or_default()
                 .as_nanos()
         ));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .map_err(io_error)?;
+        let mut file = super::file_io::retry_io(|| {
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temporary)
+        })
+        .map_err(io_error)?;
         let written = file.write_all(&bytes).and_then(|_| file.sync_all());
         drop(file);
         #[cfg(test)]
@@ -186,7 +196,9 @@ impl ThreadPermissionStore {
                 Ok(())
             }
         });
-        let result = written.and_then(|()| crate::state_files::replace(&temporary, self.path()));
+        let result = written.and_then(|()| {
+            super::file_io::retry_io(|| crate::state_files::replace(&temporary, self.path()))
+        });
         if result.is_err() {
             let _ = fs::remove_file(&temporary);
         }

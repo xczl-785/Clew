@@ -16,7 +16,6 @@ use std::{
 
 type Reply = Result<Value, &'static str>;
 const MAX_VISIBLE_CHILDREN: usize = 256;
-const MAX_SNAPSHOT_BYTES: u64 = 64 * 1024 * 1024;
 
 pub(crate) fn skills(root: &LocalDataRoot, repo: &RepositoryBinding) -> Reply {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
@@ -178,9 +177,6 @@ pub(crate) fn child_history(
     if !m.is_file() {
         return Err("protected_path");
     }
-    if m.len() > MAX_SNAPSHOT_BYTES {
-        return Err("snapshot_too_large");
-    }
     let s =
         JsonlThreadStore::read_display_snapshot(&row.path).map_err(|_| "history_unavailable")?;
     if &s.repository != repo
@@ -199,7 +195,7 @@ pub(crate) fn child_history(
     let from = end.saturating_sub(limit);
     let entries = crate::app_server::activity::history_page(&s.entries, from, end);
     Ok(
-        json!({"entries":entries,"before":(from>0).then_some(from),"partialTail":s.partial_tail,"authority":"read_only_snapshot","sequence":s.sequence}),
+        json!({"entries":entries,"before":(from>0).then_some(from),"compatibilityWarning":s.compatibility_warning,"partialTail":s.partial_tail,"authority":"read_only_snapshot","sequence":s.sequence}),
     )
 }
 #[cfg(test)]

@@ -1,13 +1,32 @@
 //! File boundary for the writer lease and file-backed state.
 use super::*;
 use std::fs::TryLockError;
+use std::io::BufReader;
+
+/// Retry only operations which have no partially-applied append semantics.
+pub(super) fn retry_io<T>(mut operation: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    for attempt in 0..4 {
+        match operation() {
+            Err(error) if attempt < 3 && transient_io(&error) => {
+                std::thread::sleep(std::time::Duration::from_millis(10 << attempt))
+            }
+            result => return result,
+        }
+    }
+    unreachable!("bounded retry returns on last attempt")
+}
+
+fn transient_io(error: &std::io::Error) -> bool {
+    error.kind() == ErrorKind::Interrupted
+        || (cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33)))
+}
 
 #[cfg(test)]
 pub(super) use fault_injection::FaultFile as StoreFile;
 #[cfg(not(test))]
 pub(super) type StoreFile = File;
 
-fn buffered_writer(file: File) -> BufWriter<StoreFile> {
+pub(super) fn buffered_writer(file: File) -> BufWriter<StoreFile> {
     #[cfg(test)]
     let file = StoreFile::new(file);
     BufWriter::new(file)
@@ -15,13 +34,15 @@ fn buffered_writer(file: File) -> BufWriter<StoreFile> {
 
 pub(crate) fn acquire_thread_lock(path: &Path) -> Result<File, ThreadStoreError> {
     let lock_path = thread_lock_path(path);
-    let file = OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .truncate(false)
-        .open(lock_path)
-        .map_err(|error| ThreadStoreError::Io(error.kind()))?;
+    let file = retry_io(|| {
+        OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)
+    })
+    .map_err(|error| ThreadStoreError::Io(error.kind()))?;
     file.try_lock().map_err(|error| match error {
         TryLockError::WouldBlock => ThreadStoreError::ThreadAlreadyActive,
         TryLockError::Error(error) => ThreadStoreError::Io(error.kind()),
@@ -65,7 +86,7 @@ pub(super) fn ensure_state_outside_repository(
         let file_name = path.file_name().ok_or(ThreadStoreError::InvalidRecord)?;
         parent.join(file_name)
     };
-    if candidate.starts_with(repository.root()) {
+    if dunce::simplified(&candidate).starts_with(dunce::simplified(repository.root())) {
         return Err(ThreadStoreError::StateInsideRepository);
     }
     Ok(())
@@ -169,6 +190,7 @@ impl JsonlThreadStore {
             usage_snapshot: UsageSnapshot::default(),
             usage_samples: HashSet::new(),
             pending_compaction_observation: None,
+            compaction_read_cache: Default::default(),
             active_turn: None,
             sampled_models: SampledModelProjection::default(),
             working_model_selection: None,
@@ -220,18 +242,18 @@ impl JsonlThreadStore {
 
     fn open_inner(path: impl AsRef<Path>) -> Result<Self, ThreadStoreError> {
         let path = path.as_ref().to_path_buf();
-        let inspected = Self::inspect(&path)?;
+        let inspected = Self::inspect_header(&path)?;
         let canonical =
             fs::canonicalize(&path).map_err(|error| ThreadStoreError::Io(error.kind()))?;
-        let managed_root = inspected.subagent_origin().is_none()
+        let managed_root = inspected.subagent_origin.is_none()
             && crate::conversation_catalog::is_managed_root_path(
                 &canonical,
-                inspected.repository(),
-                inspected.thread_id(),
+                &inspected.repository,
+                &inspected.thread_id,
             );
         // A managed pathname and any alias must use the exact same writer
         // lock and marker, before opening a writable handle or repairing.
-        let path = if managed_root { canonical } else { path };
+        let path = dunce::simplified(&canonical).to_owned();
         let lock = Arc::new(acquire_thread_lock(&path)?);
         if managed_root {
             use crate::conversation_catalog::{ConversationCatalog, ConversationCatalogError};
@@ -241,48 +263,100 @@ impl JsonlThreadStore {
                 _ => ThreadStoreError::InvalidArchiveState,
             })?;
         }
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&path)
-            .map_err(|error| match error.kind() {
+        Self::open_locked(path, lock)
+    }
+
+    /// Reconcile after an uncertain write without dropping the existing writer lease.
+    /// No tool is replayed. The caller must install the recovered history before a new turn.
+    pub(crate) fn recover_after_write_failure(&mut self) -> Result<(), ThreadStoreError> {
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.into_parts();
+        }
+        let mut recovered = Self::open_locked(self.path.clone(), self._lock.clone())?;
+        if recovered.thread_id != self.thread_id || recovered.repository != self.repository {
+            return Err(ThreadStoreError::ThreadMismatch);
+        }
+        self.read_handle
+            .reset(recovered.read_handle.committed_byte_length());
+        recovered.read_handle = self.read_handle.clone();
+        *self = recovered;
+        Ok(())
+    }
+
+    fn open_locked(path: PathBuf, lock: Arc<File>) -> Result<Self, ThreadStoreError> {
+        let mut file = retry_io(|| OpenOptions::new().read(true).write(true).open(&path)).map_err(
+            |error| match error.kind() {
                 ErrorKind::NotFound => ThreadStoreError::NotFound,
                 kind => ThreadStoreError::Io(kind),
-            })?;
-        let mut content = Vec::new();
-        file.read_to_end(&mut content)
-            .map_err(|error| ThreadStoreError::Io(error.kind()))?;
-        let (records, valid_length) = parse_records(&content)?;
+            },
+        )?;
+        let parsed = record::parse_reader(BufReader::new(&mut file))?;
+        let records = parsed.records;
+        let valid_length = parsed.valid_length;
         let (thread_id, repository) = validate_thread_header(&records, &path)?;
         let subagent_origin = header_origin(&records).cloned();
         let selected_model =
             working_model::observe(&path, &repository, &thread_id, subagent_origin.is_some());
-        let mut recovery_events = Vec::new();
-        if valid_length < content.len() {
+        let mut recovery_events = parsed.warnings;
+        if valid_length < parsed.total_length {
             recovery_events.push(ThreadRecoveryEvent::TailBytesDiscarded {
-                bytes: (content.len() - valid_length) as u64,
+                bytes: parsed.total_length - valid_length,
             });
-            file.set_len(valid_length as u64)
+            retry_io(|| file.set_len(valid_length))
                 .map_err(|error| ThreadStoreError::Io(error.kind()))?;
             file.sync_data()
                 .map_err(|error| ThreadStoreError::Io(error.kind()))?;
             tracing::warn!(
                 event = "thread_tail_repaired",
                 thread_id = thread_id.as_str(),
-                bytes = content.len() - valid_length
+                bytes = parsed.total_length - valid_length
             );
         }
         file.seek(SeekFrom::End(0))
             .map_err(|error| ThreadStoreError::Io(error.kind()))?;
         let mut virtual_records = edit::effective_records(&records)?.into_owned();
-        let repair = find_incomplete_turn(&virtual_records[1..])?;
+        let repair = match find_incomplete_turn(&virtual_records[1..]) {
+            Ok(repair) => repair,
+            Err(_) if !recovery_events.is_empty() => None,
+            Err(error) => return Err(error),
+        };
         if let Some(repair) = &repair {
             extend_with_repair_records(&mut virtual_records, &thread_id, repair);
         }
         let (restored_history, next_call_id) =
-            restore_history(&virtual_records[1..], subagent_origin.as_ref())?;
+            match restore_history(&virtual_records[1..], subagent_origin.as_ref()) {
+                Ok(history) => history,
+                Err(_) if !recovery_events.is_empty() => {
+                    tracing::warn!(event = "thread_history_compatibility_projection");
+                    recovery_events.push(ThreadRecoveryEvent::CompatibilityWarning { line: 0 });
+                    projection::recover_readable_history(
+                        &virtual_records[1..],
+                        subagent_origin.as_ref(),
+                    )
+                }
+                Err(error) => return Err(error),
+            };
         let display_history = project_display_history(&virtual_records[1..]);
         let (usage_snapshot, usage_samples) = restore_usage(&records)?;
+        let pending_compaction_observation = match pending_compaction_observation(&virtual_records)
+        {
+            Ok(pending) => pending,
+            Err(_) => {
+                recovery_events.push(ThreadRecoveryEvent::CompatibilityWarning { line: 0 });
+                None
+            }
+        };
+        // One light notice, not one UI row for every skipped extension.
+        let mut notice_seen = false;
+        recovery_events.retain(|event| {
+            if matches!(event, ThreadRecoveryEvent::CompatibilityWarning { .. }) {
+                let keep = !notice_seen;
+                notice_seen = true;
+                keep
+            } else {
+                true
+            }
+        });
         let responses_state_seen = responses_state_seen(&virtual_records);
         let sampled_models = sampled_model_projection(&virtual_records);
         let mut store = Self {
@@ -310,12 +384,13 @@ impl JsonlThreadStore {
             restored_history,
             display_history,
             recovery_events,
-            next_sequence: records.len() as u64 + 1,
+            next_sequence: records.last().map_or(1, |r| r.sequence.saturating_add(1)),
             responses_state_seen,
             next_call_id,
             usage_snapshot,
             usage_samples,
-            pending_compaction_observation: pending_compaction_observation(&virtual_records)?,
+            pending_compaction_observation,
+            compaction_read_cache: Default::default(),
             active_turn: None,
             sampled_models,
             working_model_selection: selected_model.selection,
@@ -351,22 +426,30 @@ impl JsonlThreadStore {
                     interrupted_turn_id: repair.turn_id,
                 });
         }
-        images::cleanup_orphans(&store.path, &records);
+        if !store
+            .recovery_events
+            .iter()
+            .any(|e| matches!(e, ThreadRecoveryEvent::CompatibilityWarning { .. }))
+        {
+            images::cleanup_orphans(&store.path, &records);
+        }
         Ok(store)
     }
 
     pub fn inspect(path: impl AsRef<Path>) -> Result<ThreadInspection, ThreadStoreError> {
         let path = path.as_ref().to_path_buf();
-        let content = fs::read(&path).map_err(|error| match error.kind() {
+        let file = retry_io(|| File::open(&path)).map_err(|error| match error.kind() {
             ErrorKind::NotFound => ThreadStoreError::NotFound,
             kind => ThreadStoreError::Io(kind),
         })?;
-        let (records, valid_length) = parse_records(&content)?;
+        let parsed = record::parse_reader(BufReader::new(file))?;
+        let records = parsed.records;
+        let valid_length = parsed.valid_length;
         let (thread_id, repository) = validate_thread_header(&records, &path)?;
         let effective = edit::effective_records(&records)?;
-        pending_compaction_observation(&effective)?;
-        let repair = find_incomplete_turn(&effective[1..])?;
-        let recovery_required = valid_length < content.len() || repair.is_some();
+        let repair = find_incomplete_turn(&effective[1..]).unwrap_or(None);
+        let mut recovery_required =
+            valid_length < parsed.total_length || !parsed.warnings.is_empty() || repair.is_some();
         let user_messages = effective
             .iter()
             .filter_map(|record| match &record.event {
@@ -384,7 +467,14 @@ impl JsonlThreadStore {
         if let Some(repair) = &repair {
             extend_with_repair_records(&mut virtual_records, &thread_id, repair);
         }
-        let (history, _) = restore_history(&virtual_records[1..], header_origin(&virtual_records))?;
+        let (history, _) = restore_history(&virtual_records[1..], header_origin(&virtual_records))
+            .unwrap_or_else(|_| {
+                recovery_required = true;
+                projection::recover_readable_history(
+                    &virtual_records[1..],
+                    header_origin(&virtual_records),
+                )
+            });
         restore_usage(&records)?;
         let selected_model = working_model::observe(
             &path,

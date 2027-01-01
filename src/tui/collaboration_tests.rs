@@ -71,6 +71,7 @@ fn snapshot(id: &str) -> ChildViewSnapshot {
             usage: Default::default(),
             active_turn: true,
             partial_tail: false,
+            compatibility_warning: false,
             initial_task: Some(
                 "Inspect persisted tool results and report the actual source.".into(),
             ),

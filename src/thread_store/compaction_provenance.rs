@@ -159,11 +159,7 @@ pub(super) fn resolve(
             }
             HistoryEntry::PeerThread(input.clone())
         } else if let Some((head, tail)) = reference.excerpt {
-            if head >= tail
-                || !content.is_char_boundary(head)
-                || !content.is_char_boundary(tail)
-                || head + (content.len() - tail) > RECENT_TEXT_BYTES
-            {
+            if head >= tail || !content.is_char_boundary(head) || !content.is_char_boundary(tail) {
                 return Err(ThreadStoreError::InvalidRecord);
             }
             HistoryEntry::UserMessage(format!(
@@ -228,10 +224,18 @@ impl super::JsonlThreadStore {
         Ok((users, recent))
     }
 
-    fn compaction_records(&self) -> Result<Vec<ThreadRecord>, ThreadStoreError> {
-        let bytes = self.read_handle.committed_payload()?;
-        let (raw, valid) = super::parse_records(&bytes)?;
-        if valid != bytes.len()
+    fn compaction_records(&self) -> Result<std::sync::Arc<[ThreadRecord]>, ThreadStoreError> {
+        if let Some((sequence, records)) = &*self
+            .compaction_read_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            && *sequence == self.next_sequence
+        {
+            return Ok(records.clone());
+        }
+        let parsed = self.read_handle.committed_records()?;
+        let raw = parsed.records;
+        if parsed.valid_length != parsed.total_length
             || raw.last().and_then(|record| record.sequence.checked_add(1))
                 != Some(self.next_sequence)
         {
@@ -241,6 +245,11 @@ impl super::JsonlThreadStore {
         if thread_id != self.thread_id || repository != self.repository {
             return Err(ThreadStoreError::ThreadMismatch);
         }
+        let raw: std::sync::Arc<[ThreadRecord]> = raw.into();
+        *self
+            .compaction_read_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some((self.next_sequence, raw.clone()));
         Ok(raw)
     }
 

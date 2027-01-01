@@ -516,6 +516,7 @@
     "context": "timeline presentation",
     "max_columns": null
   },
+  "timeline-recovery-compatibility": {"args": {}, "context": "timeline presentation", "max_columns": null},
   "timeline-recovery-tail": {
     "args": {
       "bytes": "number"

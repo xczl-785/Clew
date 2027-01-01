@@ -32,7 +32,7 @@ pub(super) async fn read(
             }
             let from = end.saturating_sub(16);
             Ok(
-                json!({"child":child(snapshot.child),"entries":super::activity::history_page(&snapshot.history.entries,from,end),"before":(from>0).then_some(from),"authority":"parent_runtime_view","sequence":snapshot.history.sequence,"partialTail":snapshot.history.partial_tail}),
+                json!({"child":child(snapshot.child),"entries":super::activity::history_page(&snapshot.history.entries,from,end),"before":(from>0).then_some(from),"authority":"parent_runtime_view","sequence":snapshot.history.sequence,"compatibilityWarning":snapshot.history.compatibility_warning,"partialTail":snapshot.history.partial_tail}),
             )
         } else {
             let rows = view.list().await.map_err(|_| "child_catalog_unavailable")?;

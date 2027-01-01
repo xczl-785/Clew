@@ -214,9 +214,25 @@ pub(crate) enum ThreadEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model_context: Option<ModelContextTransition>,
     },
+    #[serde(other)]
+    Unknown,
 }
 
 impl ThreadEvent {
+    pub(super) fn unknown_context_transition(&self) -> bool {
+        match self {
+            Self::InputCompactionCheckpoint { model_context, .. }
+            | Self::ImageCompactionCheckpoint { model_context, .. }
+            | Self::WorldStateCompactionCheckpoint { model_context, .. }
+            | Self::CompactionCheckpoint { model_context, .. }
+            | Self::SkillsCompactionCheckpoint { model_context, .. }
+            | Self::CollaborationCompactionCheckpoint { model_context, .. } => {
+                *model_context == Some(ModelContextTransition::Unknown)
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn usage_sample(&self) -> Option<(&UsageSample, UsageSource<'_>)> {
         match self {
             Self::ModelUsageRecorded {
@@ -281,49 +297,164 @@ impl PersistedCall {
     }
 }
 
+/// Line-oriented decoding keeps the original sequence anchors and raw file intact.
+/// Only the invalid final suffix is eligible for truncation by an exclusive writer.
+#[derive(Debug)]
+pub(super) struct ParsedRecords {
+    pub(super) records: Vec<ThreadRecord>,
+    pub(super) valid_length: u64,
+    pub(super) total_length: u64,
+    pub(super) warnings: Vec<ThreadRecoveryEvent>,
+}
+
+pub(super) fn parse_reader(
+    mut reader: impl std::io::BufRead,
+) -> Result<ParsedRecords, ThreadStoreError> {
+    let mut result = ParsedRecords {
+        records: Vec::new(),
+        valid_length: 0,
+        total_length: 0,
+        warnings: Vec::new(),
+    };
+    let mut line = Vec::new();
+    let mut line_number = 0u64;
+    let mut previous = 0u64;
+    loop {
+        line.clear();
+        let count = reader
+            .read_until(b'\n', &mut line)
+            .map_err(|e| ThreadStoreError::Io(e.kind()))?;
+        if count == 0 {
+            break;
+        }
+        line_number += 1;
+        result.total_length += count as u64;
+        if line.last() != Some(&b'\n') {
+            break;
+        }
+        let bytes = if line_number == 1 {
+            line.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&line)
+        } else {
+            &line
+        };
+        if bytes.iter().all(u8::is_ascii_whitespace) {
+            // Do not accidentally commit an earlier damaged tail with blank padding.
+            if result.valid_length == result.total_length - count as u64 {
+                result.valid_length = result.total_length;
+            }
+            continue;
+        }
+        let record: ThreadRecord = match serde_json::from_slice(bytes) {
+            Ok(record) => record,
+            Err(_) => {
+                tracing::warn!(
+                    event = "thread_record_skipped",
+                    line = line_number,
+                    reason = "decode"
+                );
+                result
+                    .warnings
+                    .push(ThreadRecoveryEvent::CompatibilityWarning { line: line_number });
+                continue;
+            }
+        };
+        if let Some(first) = result.records.first()
+            && record.thread_id != first.thread_id
+        {
+            return Err(ThreadStoreError::ThreadMismatch);
+        }
+        if record.sequence <= previous {
+            tracing::warn!(
+                event = "thread_record_skipped",
+                line = line_number,
+                reason = "non_monotonic_sequence"
+            );
+            result
+                .warnings
+                .push(ThreadRecoveryEvent::CompatibilityWarning { line: line_number });
+            continue;
+        }
+        if record.sequence != previous.saturating_add(1)
+            || matches!(record.event, ThreadEvent::Unknown)
+            || record.event.unknown_context_transition()
+            || !matches!(
+                record.schema_version,
+                THREAD_SCHEMA_VERSION | SUBAGENT_SCHEMA_VERSION
+            )
+        {
+            result
+                .warnings
+                .push(ThreadRecoveryEvent::CompatibilityWarning { line: line_number });
+        }
+        previous = record.sequence;
+        result.valid_length = result.total_length;
+        result.records.push(record);
+    }
+    Ok(result)
+}
+
 pub(super) fn parse_records(
     content: &[u8],
 ) -> Result<(Vec<ThreadRecord>, usize), ThreadStoreError> {
-    let valid_length = content
-        .iter()
-        .rposition(|byte| *byte == b'\n')
-        .map_or(0, |index| index + 1);
-    let complete = std::str::from_utf8(&content[..valid_length])
-        .map_err(|_| ThreadStoreError::InvalidRecord)?;
-    let mut records = Vec::new();
-    let mut thread_id: Option<String> = None;
-    for (expected_sequence, line) in (1_u64..).zip(complete.lines()) {
-        if line.trim().is_empty() {
-            return Err(ThreadStoreError::InvalidRecord);
-        }
-        let record: ThreadRecord =
-            serde_json::from_str(line).map_err(|_| ThreadStoreError::InvalidRecord)?;
-        if !matches!(
-            record.schema_version,
-            THREAD_SCHEMA_VERSION | SUBAGENT_SCHEMA_VERSION
-        ) {
-            return Err(ThreadStoreError::UnsupportedSchema(record.schema_version));
-        }
-        if records
-            .first()
-            .is_some_and(|first: &ThreadRecord| first.schema_version != record.schema_version)
-        {
-            return Err(ThreadStoreError::InvalidRecord);
-        }
-        if record.sequence != expected_sequence {
-            return Err(ThreadStoreError::InvalidSequence {
-                expected: expected_sequence,
-                actual: record.sequence,
-            });
-        }
-        if let Some(expected_thread_id) = thread_id.as_deref() {
-            if record.thread_id != expected_thread_id {
-                return Err(ThreadStoreError::ThreadMismatch);
-            }
-        } else {
-            thread_id = Some(record.thread_id.clone());
-        }
-        records.push(record);
+    let parsed = parse_reader(std::io::Cursor::new(content))?;
+    Ok((parsed.records, parsed.valid_length as usize))
+}
+
+#[cfg(test)]
+mod compatibility_tests {
+    use super::*;
+    fn line(sequence: u64, event: &str) -> String {
+        format!(r#"{{"schema_version":1,"sequence":{sequence},"thread_id":"t","event":"{event}"}}"#)
     }
-    Ok((records, valid_length))
+    #[test]
+    fn streaming_reader_accepts_bom_blank_unknown_and_sequence_gap() {
+        let input = format!(
+            "\u{feff}{}\n\n{}\n",
+            line(1, "future_header"),
+            line(4, "future_event")
+        );
+        let parsed = parse_reader(std::io::Cursor::new(input.as_bytes())).unwrap();
+        assert_eq!(parsed.records.len(), 2);
+        assert_eq!(parsed.records[1].sequence, 4);
+        assert_eq!(parsed.valid_length, input.len() as u64);
+        assert!(!parsed.warnings.is_empty());
+    }
+    #[test]
+    fn damaged_final_complete_line_is_a_repairable_tail() {
+        let first = format!("{}\n", line(1, "future_event"));
+        let input = format!("{first}{{broken\n");
+        let parsed = parse_reader(std::io::Cursor::new(input.as_bytes())).unwrap();
+        assert_eq!(parsed.valid_length, first.len() as u64);
+        assert_eq!(parsed.total_length, input.len() as u64);
+    }
+    #[test]
+    fn damaged_middle_does_not_drop_later_facts_or_renumber() {
+        let input = format!(
+            "{}\nnot-json\n{}\n",
+            line(1, "future_event"),
+            line(3, "future_event")
+        );
+        let parsed = parse_reader(std::io::Cursor::new(input.as_bytes())).unwrap();
+        assert_eq!(
+            parsed
+                .records
+                .iter()
+                .map(|r| r.sequence)
+                .collect::<Vec<_>>(),
+            vec![1, 3]
+        );
+        assert_eq!(parsed.valid_length, input.len() as u64);
+    }
+    #[test]
+    fn foreign_thread_is_still_rejected() {
+        let input = format!(
+            "{}\n{}\n",
+            line(1, "future_event"),
+            line(2, "future_event").replace("\"t\"", "\"foreign\"")
+        );
+        assert!(matches!(
+            parse_reader(std::io::Cursor::new(input)),
+            Err(ThreadStoreError::ThreadMismatch)
+        ));
+    }
 }

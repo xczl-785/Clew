@@ -16,6 +16,9 @@ pub(super) fn find_incomplete_turn(
     let mut repair_started = false;
 
     for record in records {
+        if record.event.unknown_context_transition() {
+            continue;
+        }
         match &record.event {
             ThreadEvent::TurnStarted { .. } => {
                 if active_turn.is_some() {
@@ -114,7 +117,7 @@ pub(super) fn find_incomplete_turn(
                     return Err(ThreadStoreError::InvalidRecord);
                 }
             }
-            ThreadEvent::CommandActivity { .. } => {}
+            ThreadEvent::CommandActivity { .. } | ThreadEvent::Unknown => {}
             ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
             _ => {
                 if repair_started {
@@ -174,7 +177,8 @@ fn unresolved_call_ids(
                     return Err(ThreadStoreError::InvalidRecord);
                 }
             }
-            ThreadEvent::WorldState { .. }
+            ThreadEvent::Unknown
+            | ThreadEvent::WorldState { .. }
             | ThreadEvent::UserMessage { .. }
             | ThreadEvent::ModelUsageRecorded { .. }
             | ThreadEvent::DownshiftUsageRecorded { .. }
@@ -224,7 +228,7 @@ pub(super) fn extend_with_repair_records(
     for call_id in &repair.unresolved_call_ids {
         records.push(ThreadRecord {
             schema_version,
-            sequence: records.len() as u64 + 1,
+            sequence: records.last().map_or(1, |r| r.sequence.saturating_add(1)),
             thread_id: thread_id.to_owned(),
             session_id: None,
             turn_id: None,
@@ -238,7 +242,7 @@ pub(super) fn extend_with_repair_records(
     }
     records.push(ThreadRecord {
         schema_version,
-        sequence: records.len() as u64 + 1,
+        sequence: records.last().map_or(1, |r| r.sequence.saturating_add(1)),
         thread_id: thread_id.to_owned(),
         session_id: None,
         turn_id: None,

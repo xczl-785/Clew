@@ -32,6 +32,7 @@ const copy: Record<string, [string, string]> = {
   "诊断：": ["Diagnostic: ", "診斷："],
   初始任务: ["Initial task", "初始任務"],
   "没有已保存的消息。": ["No saved messages.", "沒有已儲存的訊息。"],
+  "已跳过部分新版或损坏的历史记录，原始记录仍保留。": ["Some newer or damaged historical records were skipped. Original records are preserved.", "已略過部分新版或損壞的歷史記錄，原始記錄仍保留。"],
   "末尾有未完成记录，未将其显示为完成。": [
     "The incomplete tail is not shown as completed.",
     "末尾有未完成記錄，未將其顯示為完成。",

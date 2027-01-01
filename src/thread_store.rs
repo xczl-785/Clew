@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod approval_tests;
 mod compaction_provenance;
+#[cfg(test)]
+mod compatibility_tests;
 pub(crate) use compaction_provenance::{CompactionInputRef, CompactionUserInputs};
 pub(crate) mod compaction_window;
 pub(crate) use compaction_window::{CompactionToolWindow, CompactionToolWindowRef};
@@ -106,6 +108,8 @@ pub(crate) enum ModelContextTransition {
     RetainedPublicWindow,
     // Older builds must not silently ignore cuts and replay the omitted text.
     ExcerptedPublicWindow,
+    #[serde(other)]
+    Unknown,
 }
 
 impl ModelContextTransition {
@@ -234,6 +238,7 @@ pub struct JsonlThreadStore {
     usage_snapshot: UsageSnapshot,
     usage_samples: HashSet<UsageKey>,
     pending_compaction_observation: Option<u64>,
+    compaction_read_cache: std::sync::Mutex<Option<(u64, Arc<[ThreadRecord]>)>>,
     active_turn: Option<(String, u64)>,
     sampled_models: SampledModelProjection,
     working_model_selection: Option<SavedModelIdentity>,
@@ -311,6 +316,10 @@ pub struct ThreadToolCall {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThreadRecoveryEvent {
+    /// A newer or damaged historical record was skipped; original bytes remain auditable.
+    CompatibilityWarning {
+        line: u64,
+    },
     TailBytesDiscarded {
         bytes: u64,
     },
@@ -894,6 +903,10 @@ impl JsonlThreadStore {
         &self.restored_history
     }
 
+    pub(crate) fn requires_recovery(&self) -> bool {
+        self.writer.is_none()
+    }
+
     pub(crate) fn next_call_id(&self) -> u64 {
         self.next_call_id
     }
@@ -1174,6 +1187,7 @@ impl JsonlThreadStore {
             step_id,
             event,
         };
+        let display_only = matches!(record.event, ThreadEvent::CommandActivity { .. });
         let mut encoded =
             serde_json::to_vec(&record).map_err(|_| ThreadStoreError::InvalidRecord)?;
         encoded.push(b'\n');
@@ -1197,20 +1211,42 @@ impl JsonlThreadStore {
             writer
                 .flush()
                 .map_err(|error| ThreadStoreError::Io(error.kind()))?;
-            writer
-                .get_ref()
-                .sync_data()
-                .map_err(|error| ThreadStoreError::Io(error.kind()))
+            if !display_only {
+                file_io::retry_io(|| writer.get_ref().sync_data())
+                    .map_err(|error| ThreadStoreError::Io(error.kind()))?;
+            }
+            Ok(())
         })();
         if let Err(error) = result {
             // BufWriter::drop would retry any buffered suffix after a short write.
             // Preserve only bytes already written; recovery owns the on-disk tail.
-            let (_file, _unwritten) = writer.into_parts();
+            let (file, _unwritten) = writer.into_parts();
+            drop(file);
+            if display_only {
+                // A failed presentation append may be discarded only after its
+                // exact tail has been rolled back under the existing writer lease.
+                if let Ok(mut file) =
+                    file_io::retry_io(|| OpenOptions::new().read(true).write(true).open(&self.path))
+                {
+                    let rollback = file_io::retry_io(|| {
+                        file.set_len(self.read_handle.committed_byte_length())
+                    })
+                    .and_then(|_| file.seek(SeekFrom::End(0)).map(|_| ()))
+                    .and_then(|_| file_io::retry_io(|| file.sync_data()));
+                    if rollback.is_ok() {
+                        self.writer = Some(file_io::buffered_writer(file));
+                    }
+                }
+            }
             return Err(error);
         }
         self.read_handle.publish(encoded.len() as u64);
         self.writer = Some(writer);
         self.next_sequence += 1;
+        *self
+            .compaction_read_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
         self.sampled_models.record(&record);
         match &record.event {
             ThreadEvent::TurnStarted { .. } | ThreadEvent::InputReplacement { .. } => {
@@ -1439,24 +1475,31 @@ fn restore_usage(
         if let Some(observation) = record.event.post_compaction_observation()
             && (observation.checkpoint_sequence >= record.sequence
                 || records
-                    .get(observation.checkpoint_sequence.saturating_sub(1) as usize)
-                    .is_none_or(|cp| {
-                        cp.sequence != observation.checkpoint_sequence
-                            || !cp.event.is_compaction_checkpoint()
-                    }))
+                    .iter()
+                    .find(|cp| cp.sequence == observation.checkpoint_sequence)
+                    .is_none_or(|cp| !cp.event.is_compaction_checkpoint()))
         {
-            return Err(ThreadStoreError::InvalidRecord);
+            snapshot.history_incomplete = true;
+            tracing::warn!(event = "usage_observation_reference_unavailable");
         }
         if let Some((sample, source)) = record.event.usage_sample() {
-            let key = usage_identity(
+            let key = match usage_identity(
                 record.session_id.as_deref(),
                 record.turn_id,
                 record.step_id,
                 sample,
                 source,
-            )?;
+            ) {
+                Ok(key) => key,
+                Err(_) => {
+                    snapshot.history_incomplete = true;
+                    continue;
+                }
+            };
             if !samples.insert(key) {
-                return Err(ThreadStoreError::InvalidRecord);
+                snapshot.history_incomplete = true;
+                tracing::warn!(event = "duplicate_historical_usage_skipped");
+                continue;
             }
             if !matches!(source, UsageSource::Compaction(_)) {
                 if matches!(source, UsageSource::Ordinary(_)) {
@@ -1498,7 +1541,9 @@ fn validate_thread_header(
     else {
         return Err(ThreadStoreError::MissingThreadCreated);
     };
-    if (first.schema_version == SUBAGENT_SCHEMA_VERSION) != subagent_origin.is_some() {
+    if first.schema_version <= SUBAGENT_SCHEMA_VERSION
+        && (first.schema_version == SUBAGENT_SCHEMA_VERSION) != subagent_origin.is_some()
+    {
         return Err(ThreadStoreError::InvalidRecord);
     }
     if let Some(origin) = subagent_origin {
@@ -1519,7 +1564,7 @@ fn validate_thread_header(
     }
     let repository = RepositoryBinding::for_history(repository_root)
         .map_err(ThreadStoreError::RepositoryUnavailable)?;
-    if repository.root() != repository_root {
+    if dunce::simplified(repository.root()) != dunce::simplified(repository_root) {
         return Err(ThreadStoreError::RepositoryMismatch);
     }
     ensure_state_outside_repository(path, &repository, true)?;

@@ -14,7 +14,6 @@ const SCHEMA_VERSION: u32 = 1;
 const MAX_BYTES: u64 = 16 * 1024;
 
 #[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 struct WorkingModelData {
     schema_version: u32,
     thread_id: String,
@@ -71,16 +70,16 @@ fn read(
     let thread_path = fs::canonicalize(thread_path).map_err(io_error)?;
     let path = path(&thread_path);
     ensure_state_outside_repository(&path, repository, false)?;
-    let meta = match fs::symlink_metadata(&path) {
+    let meta = match fs::metadata(&path) {
         Ok(meta) => meta,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(io_error(error)),
     };
-    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > MAX_BYTES {
+    if !meta.is_file() || meta.len() > MAX_BYTES {
         return Err(ThreadStoreError::InvalidRecord);
     }
     let mut content = Vec::new();
-    File::open(&path)
+    super::file_io::retry_io(|| File::open(&path))
         .map_err(io_error)?
         .take(MAX_BYTES + 1)
         .read_to_end(&mut content)
@@ -90,15 +89,13 @@ fn read(
     }
     let data = serde_json::from_slice::<WorkingModelData>(&content)
         .map_err(|_| ThreadStoreError::InvalidRecord)?;
-    if data.schema_version != SCHEMA_VERSION
-        || !super::valid_working_model_selection(&data.selection)
-    {
+    if !super::valid_working_model_selection(&data.selection) {
         return Err(ThreadStoreError::InvalidRecord);
     }
     if data.thread_id != thread_id {
         return Err(ThreadStoreError::ThreadMismatch);
     }
-    if data.repository_root != repository.root() {
+    if dunce::simplified(&data.repository_root) != dunce::simplified(repository.root()) {
         return Err(ThreadStoreError::RepositoryMismatch);
     }
     Ok(Some(data.selection))
@@ -112,7 +109,7 @@ pub(super) fn write(
 ) -> Result<(), ThreadStoreError> {
     // The caller holds the writer lease; do not let an unmanaged filename
     // symlink reach a different Thread's settings path under a different lease.
-    if !fs::symlink_metadata(thread_path)
+    if !fs::metadata(thread_path)
         .map_err(io_error)?
         .file_type()
         .is_file()
@@ -122,7 +119,7 @@ pub(super) fn write(
     let thread_path = fs::canonicalize(thread_path).map_err(io_error)?;
     let path = path(&thread_path);
     ensure_state_outside_repository(&path, repository, false)?;
-    match fs::symlink_metadata(&path) {
+    match fs::metadata(&path) {
         Ok(metadata) if metadata.file_type().is_file() => {}
         Ok(_) => return Err(ThreadStoreError::InvalidRecord),
         Err(error) if error.kind() == ErrorKind::NotFound => {}
@@ -138,7 +135,16 @@ pub(super) fn write(
     if bytes.len() as u64 > MAX_BYTES {
         return Err(ThreadStoreError::InvalidRecord);
     }
-    write_atomic(&path, &bytes, crate::state_files::replace).map_err(io_error)
+    let target = if path.exists() {
+        fs::canonicalize(&path).map_err(io_error)?
+    } else {
+        path
+    };
+    ensure_state_outside_repository(&target, repository, false)?;
+    write_atomic(&target, &bytes, |a, b| {
+        super::file_io::retry_io(|| crate::state_files::replace(a, b))
+    })
+    .map_err(io_error)
 }
 
 fn write_atomic(
@@ -154,10 +160,12 @@ fn write_atomic(
             .unwrap_or_default()
             .as_nanos()
     ));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)?;
+    let mut file = super::file_io::retry_io(|| {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+    })?;
     let written = file.write_all(bytes).and_then(|_| file.sync_all());
     drop(file);
     let result = written.and_then(|_| replace(&temporary, path));
@@ -166,7 +174,11 @@ fn write_atomic(
     }
     result?;
     #[cfg(unix)]
-    File::open(path.parent().expect("canonical thread has a parent"))?.sync_all()?;
+    File::open(
+        path.parent()
+            .ok_or_else(|| io::Error::from(ErrorKind::InvalidInput))?,
+    )?
+    .sync_all()?;
     Ok(())
 }
 

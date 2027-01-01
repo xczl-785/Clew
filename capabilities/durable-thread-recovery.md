@@ -5,7 +5,7 @@
 - **id**: `durable-thread-recovery`
 - **name**: 持久 Thread 与崩溃恢复
 - **summary**: 将 Turn 以 JSONL 事实追加到 Thread，并在独占写权下修复中断尾部、写入显式或活跃 Turn 内自动 checkpoint、为新 Session 重建 History 和 Repository Binding。
-- **scope**: 包含 Thread 创建、成功/失败/取消 Turn 提交、崩溃尾部修复、显式及活跃 Turn 内自动 compaction checkpoint、顺序与 schema 校验、独占写入、仓库复验和新 Session 投影；不包含自动重试，自动摘要候选生成由 Agent 与 Compactor 负责，本能力只持久化调用者已接受的完整摘要。
+- **scope**: 包含 Thread 创建、成功/失败/取消 Turn 提交、崩溃尾部修复、显式及活跃 Turn 内自动 compaction checkpoint、兼容读取、顺序锚点与身份校验、独占写入、仓库复验和新 Session 投影；只对幂等文件操作作有限短退避；自动摘要候选生成由 Agent 与 Compactor 负责，本能力只持久化调用者已接受的完整摘要。
 - **entry_points**:
   - `JsonlThreadStore::create`
   - `JsonlThreadStore::open`
@@ -58,7 +58,7 @@ Thread 日志持久化领域事实、全局记录顺序及来源作用域；新 
 
 ### DTR-002: Persistence precedes externally meaningful progress
 
-TurnStarted 与用户输入在对应 Model 请求前写入；FunctionCallBatch 和 FunctionCallOutput 先持久化、再应用到运行态 History。可 Steer 入口使用带身份的 `UserMessageSubmitted` 与独立 `AssistantMessageCommitted`，完整助手消息可先提交而 Turn 继续；旧入口保留 `UserMessage`/`AssistantMessage` 与终态解释。每条 JSONL 追加都会 flush 并同步数据。任一追加或同步失败都会毒化当前 Session，后续 Turn 必须通过重新打开 Thread 恢复，不能沿用可能与持久事实分歧的运行态。逐消息事实与旧事件兼容边界以[持久契约](../docs/contracts/PERSISTENCE_CONTRACT.md)为准。
+TurnStarted 与用户输入在对应 Model 请求前写入；FunctionCallBatch 和 FunctionCallOutput 先持久化、再应用到运行态 History。可 Steer 入口使用带身份的 `UserMessageSubmitted` 与独立 `AssistantMessageCommitted`，完整助手消息可先提交而 Turn 继续；旧入口保留 `UserMessage`/`AssistantMessage` 与终态解释。核心事实及实报用量追加仍先 flush、sync，再公布水位。CommandActivity 展示记录只 flush；失败时在同一写锁下回滚该次尾部，回滚成功不阻断会话。核心写入不确定时结束当前轮，可持原写锁重新读取并恢复后开始下一轮，不能盲重试整条追加或沿用可能与持久事实分歧的运行态。逐消息事实与旧事件兼容边界以[持久契约](../docs/contracts/PERSISTENCE_CONTRACT.md)为准。
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `Agent::run_turn`, `persist_event`; `src/thread_store.rs` — `JsonlThreadStore::append_scoped`
@@ -89,11 +89,11 @@ TurnStarted 与用户输入在对应 Model 请求前写入；FunctionCallBatch �
 
 ### DTR-005: Torn final records and durable corruption are distinguished
 
-没有换行终止的最后一段字节不构成持久事实，恢复在独占写权下将其修剪。已形成完整行的坏记录、未知 schema、顺序断裂、身份混杂、孤立事件或非法引用稳定失败，不从损坏位置继续恢复。
+JSONL 逐行流式读取，不设单会话 64 MiB 上限。兼容 UTF-8 BOM、空行、附加字段和未知事件；序号缺口保留原锚点并告警，不重编号。损坏的尾行（包括已有换行）仅在独占写权下修剪；中间坏行保留原字节、跳过并提示。Thread 身份混杂和无有效头仍拒绝。只读展示不依赖整段模型回放成功；有明确解析损坏时，执行恢复保留可读文本和成对工具事实，未确认结果以未知错误占位，不重放工具，不从损坏元数据还原权限或原生供应商状态。
 
 **Evidence**:
 - implementation: `src/thread_store.rs` — `parse_records`; `src/thread_store/projection.rs` — `restore_history`, `ensure_active_scope`, `replay_turn`
-- tests: `tests/m3_1_thread_recovery.rs` — `invalid_sequence_fails_closed`; `tests/m3_2_crash_recovery.rs` — `an_unterminated_final_json_fragment_is_discarded_before_recovery_appends`, `a_complete_but_invalid_final_line_is_not_treated_as_a_torn_write`
+- tests: `src/thread_store/compatibility_tests.rs` — 序号缺口、损坏中间行、冷读无锁及写失败恢复； `tests/m3_2_crash_recovery.rs` — `an_unterminated_final_json_fragment_is_discarded_before_recovery_appends`, `a_complete_but_invalid_final_line_is_not_treated_as_a_torn_write`
 
 ### DTR-006: Unknown call outcomes are repaired once and never retried
 
@@ -114,7 +114,7 @@ TurnStarted 与用户输入在对应 Model 请求前写入；FunctionCallBatch �
 
 ### DTR-008: Inspection is a read-only projection
 
-`JsonlThreadStore::inspect`以只读方式检查日志，并通过`recovery_required`表示是否需要恢复；它可计算恢复后的History条目数，但不取得写锁、不修剪末尾、不追加事实，只有`open`执行恢复。协作详情使用单独的`ThreadDisplaySnapshot`真实事实投影：活跃写方的水位句柄与离线完整行读取按[只读展示契约](../docs/contracts/PERSISTENCE_CONTRACT.md#只读展示快照)区分，不用inspect计算出的恢复结果冒充已提交事实。
+旧日志没有 `.lock` 不阻断只读打开，也不为查看创建锁文件；实际执行/编辑仍取得原独占写锁。`JsonlThreadStore::inspect`以只读方式检查日志，并通过`recovery_required`表示是否需要恢复；它可计算恢复后的History条目数，但不取得写锁、不修剪末尾、不追加事实，只有`open`执行恢复。协作详情使用单独的`ThreadDisplaySnapshot`真实事实投影：活跃写方的水位句柄与离线完整行读取按[只读展示契约](../docs/contracts/PERSISTENCE_CONTRACT.md#只读展示快照)区分，不用inspect计算出的恢复结果冒充已提交事实。
 
 **Evidence**:
 - implementation: `src/thread_store.rs` — `JsonlThreadStore::inspect`, `ThreadInspection`
@@ -188,3 +188,5 @@ Responses新上下文摘要通过`compact_new_model_context`提交显式`model_c
 | Agent runtime | 在控制面边界提交持久事实并取得恢复 History | `src/agent/mod.rs` — `Agent::with_thread_store`, `persist_event` |
 | Collaboration read-only view | 读取子方提交水位或离线显示事实，复验身份且不恢复执行 | `src/subagent_tools/view.rs` — `CollaborationView::read`；`src/subagent_catalog.rs` — `lookup_for_view` |
 | CLI composition root | 创建、查看和恢复 JSONL Thread | `src/main.rs` — `run`, `run_thread_command` |
+
+本轮新增回归入口：`src/thread_store/record.rs::compatibility_tests`、`src/thread_store/compatibility_tests.rs`。测试执行由集成树串行完成；Windows 原生文件占用/OneDrive/NTFS junction、日常双端 UI 和真实用户恢复体验仍需对应平台验证。

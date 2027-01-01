@@ -18,6 +18,7 @@ struct Detail {
     child: ChildViewEntry,
     sequence: u64,
     partial_tail: bool,
+    compatibility_warning: bool,
     ui: Box<TuiState>,
     information: bool,
     base: Conversation,
@@ -133,6 +134,7 @@ impl CollaborationUi {
                 child,
                 sequence: 0,
                 partial_tail: false,
+                compatibility_warning: false,
                 ui: Box::new(ui),
                 information: false,
                 base: Conversation::default(),
@@ -219,6 +221,7 @@ impl CollaborationUi {
                     if detail.has_history
                         && detail.sequence == snapshot.history.sequence
                         && detail.partial_tail == snapshot.history.partial_tail
+                        && detail.compatibility_warning == snapshot.history.compatibility_warning
                     {
                         return true;
                     }
@@ -279,6 +282,7 @@ impl CollaborationUi {
                         child: snapshot.child,
                         sequence: snapshot.history.sequence,
                         partial_tail: snapshot.history.partial_tail,
+                        compatibility_warning: snapshot.history.compatibility_warning,
                         ui: Box::new(ui),
                         information,
                         base,
@@ -763,6 +767,13 @@ impl CollaborationUi {
                         ))
                         .style(Style::default().fg(theme::ERROR)),
                         self.diagnostic_area,
+                    );
+                    top += 1;
+                } else if detail.compatibility_warning {
+                    frame.render_widget(
+                        Paragraph::new(locale.format(&messages::timeline_recovery_compatibility()))
+                            .style(Style::default().fg(theme::WARNING)),
+                        Rect::new(header.x, top, header.width, 1),
                     );
                     top += 1;
                 } else if detail.partial_tail {

@@ -191,6 +191,7 @@ export type ForkChoices = {
 };
 export type ForkResult = { threadId: string; cutoff: number };
 export type History = {
+  compatibilityWarning?: boolean;
   workingModel?: WorkingModel | null;
   forkOrigin?: {
     threadId: string;

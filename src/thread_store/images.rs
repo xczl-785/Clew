@@ -71,8 +71,8 @@ pub(super) fn validate_event(event: &ThreadEvent) -> Result<(), ThreadStoreError
     }
 }
 
-// Only the exact sibling directory is owned. In particular, never follow a
-// symlink supplied in app data to read, create or recursively remove elsewhere.
+// Linked storage is valid for explicit reads/writes. Destructive cleanup below
+// never recursively follows a link to a directory outside the owned sibling.
 fn linked(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
@@ -89,19 +89,12 @@ fn linked(meta: &fs::Metadata) -> bool {
 
 fn checked_directory(thread: &Path) -> Result<PathBuf, ThreadStoreError> {
     let dir = directory(thread);
-    let meta = fs::symlink_metadata(&dir).map_err(io)?;
-    if !meta.is_dir() || linked(&meta) {
+    let meta = fs::metadata(&dir).map_err(io)?;
+    if !meta.is_dir() {
         return Err(ThreadStoreError::InvalidRecord);
     }
-    let parent = thread
-        .parent()
-        .ok_or(ThreadStoreError::InvalidRecord)?
-        .canonicalize()
-        .map_err(io)?;
     let actual = dir.canonicalize().map_err(io)?;
-    if actual.parent() != Some(parent.as_path()) {
-        return Err(ThreadStoreError::InvalidRecord);
-    }
+    let actual = dunce::simplified(&actual).to_owned();
     Ok(actual)
 }
 
@@ -143,28 +136,15 @@ pub(super) fn read_blob(
     }
     let dir = checked_directory(thread)?;
     let path = dir.join(&reference.id);
-    let meta = fs::symlink_metadata(&path).map_err(io)?;
-    if !meta.is_file() || linked(&meta) || meta.len() != reference.byte_len as u64 {
+    let meta = fs::metadata(&path).map_err(io)?;
+    if !meta.is_file() || meta.len() != reference.byte_len as u64 {
         return Err(ThreadStoreError::InvalidRecord);
     }
     let mut options = OpenOptions::new();
     options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    let file = options.open(&path).map_err(io)?;
+    let file = file_io::retry_io(|| options.open(&path)).map_err(io)?;
     let opened = file.metadata().map_err(io)?;
-    if !opened.is_file() || linked(&opened) || opened.len() != reference.byte_len as u64 {
-        return Err(ThreadStoreError::InvalidRecord);
-    }
-    if path.canonicalize().map_err(io)?.parent() != Some(dir.as_path()) {
+    if !opened.is_file() || opened.len() != reference.byte_len as u64 {
         return Err(ThreadStoreError::InvalidRecord);
     }
     let mut bytes = Vec::with_capacity(reference.byte_len);
@@ -218,11 +198,11 @@ impl JsonlThreadStore {
                     use std::os::unix::fs::OpenOptionsExt;
                     options.mode(0o600);
                 }
-                let mut file = options.open(&temporary).map_err(io)?;
+                let mut file = file_io::retry_io(|| options.open(&temporary)).map_err(io)?;
                 file.write_all(image.bytes()).map_err(io)?;
                 file.sync_all().map_err(io)?;
                 drop(file);
-                fs::rename(&temporary, &target).map_err(io)?;
+                file_io::retry_io(|| fs::rename(&temporary, &target)).map_err(io)?;
                 sync_directory(&dir)
             })();
             // The temporary path was never referenced. Do not delete final names
@@ -247,24 +227,13 @@ impl JsonlThreadStore {
         ref_id: &str,
     ) -> Result<PreparedUserImage, ThreadStoreError> {
         let path = path.as_ref();
-        const MAX_HISTORY_BYTES: u64 = 64 * 1024 * 1024;
-        let mut bytes = Vec::new();
-        File::open(path)
-            .map_err(io)?
-            .take(MAX_HISTORY_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(io)?;
-        if bytes.len() as u64 > MAX_HISTORY_BYTES {
-            return Err(ThreadStoreError::InvalidRecord);
-        }
-        // Validate scope and history against these same bytes. The current
-        // display excludes a replaced input, but its original committed image
-        // remains owned by this thread and viewable as historical evidence.
-        let snapshot = read::display_snapshot(path, &bytes)?;
-        if snapshot.thread_id != thread_id || &snapshot.repository != repository {
+        let file = file_io::retry_io(|| File::open(path)).map_err(io)?;
+        let parsed = record::parse_reader(std::io::BufReader::new(file))?;
+        let records = parsed.records;
+        let (saved_thread, saved_repository) = validate_thread_header(&records, path)?;
+        if saved_thread != thread_id || &saved_repository != repository {
             return Err(ThreadStoreError::ThreadMismatch);
         }
-        let (records, _) = parse_records(&bytes)?;
         let reference = records
             .iter()
             .find_map(|record| match &record.event {
@@ -282,8 +251,11 @@ impl JsonlThreadStore {
 }
 
 /// Called only under a thread writer lease after fully validated recovery.
-/// Work is capped, and errors never turn readable text into a broken thread.
+/// Errors never turn readable text into a broken thread. Linked directories are not owned.
 pub(super) fn cleanup_orphans(thread: &Path, records: &[ThreadRecord]) {
+    if fs::symlink_metadata(directory(thread)).is_ok_and(|m| linked(&m)) {
+        return;
+    }
     let Ok(dir) = checked_directory(thread) else {
         return;
     };
@@ -305,7 +277,7 @@ pub(super) fn cleanup_orphans(thread: &Path, records: &[ThreadRecord]) {
     let Ok(entries) = fs::read_dir(&dir) else {
         return;
     };
-    for entry in entries.take(256).flatten() {
+    for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
         let owned_name = (name.len() == 64

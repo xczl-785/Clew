@@ -1081,6 +1081,11 @@ export function Conversation({
               className="transcript mx-auto w-[min(100%,calc(var(--ui-reading-width)+var(--workbench-gutter)*2))] min-w-0 px-[var(--workbench-gutter)] pt-6 pb-5 [&_[data-conversation-find-row]]:block [&_[data-conversation-find-row]]:min-w-0 [&_[data-conversation-find-active=true]]:rounded-[4px] [&_[data-conversation-find-active=true]]:outline [&_[data-conversation-find-active=true]]:outline-offset-[3px] [&_[data-conversation-find-active=true]]:outline-focus [@media(max-width:750px)_and_(max-height:550px)]:[.review-on_&]:py-2"
               ref={content}
             >
+              {v?.base?.compatibilityWarning && (
+                <p role="status" className="mb-2 text-sm text-warn">
+                  {translate("已跳过部分新版或损坏的历史记录，原始记录仍保留。", "Some newer or damaged historical records were skipped. Original records are preserved.", "已略過部分新版或損壞的歷史記錄，原始記錄仍保留。")}
+                </p>
+              )}
               {v?.base?.forkOrigin && (
                 <div
                   className="read-badge mb-2 flex min-h-[30px] items-center gap-2 rounded-[9px] border border-solid border-subtle bg-surface px-2 py-1 text-xs leading-[18px] text-muted tabular-nums [&>span]:flex-1 [&>button]:whitespace-nowrap"

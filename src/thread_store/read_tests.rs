@@ -145,7 +145,7 @@ fn failed_write_never_publishes_uncommitted_bytes_to_live_reader() {
 }
 
 #[test]
-fn offline_read_rejects_complete_corrupt_records() {
+fn offline_read_reports_complete_corrupt_records() {
     let fixture = Fixture::new();
     let store = fixture.store();
     let path = store.path().to_path_buf();
@@ -156,10 +156,9 @@ fn offline_read_rejects_complete_corrupt_records() {
         .unwrap()
         .write_all(b"{broken}\n")
         .unwrap();
-    assert_eq!(
-        JsonlThreadStore::read_display_snapshot(&path).unwrap_err(),
-        ThreadStoreError::InvalidRecord
-    );
+    let snapshot = JsonlThreadStore::read_display_snapshot(&path).unwrap();
+    assert!(snapshot.partial_tail && snapshot.compatibility_warning);
+    assert!(fs::read_to_string(&path).unwrap().contains("{broken}"));
 }
 
 #[test]
@@ -178,10 +177,9 @@ fn header_read_validates_identity_without_reading_corrupt_body() {
     assert_eq!(header.thread_id, "thread");
     assert_eq!(header.repository, repository);
     assert!(header.subagent_origin.is_none());
-    assert_eq!(
-        JsonlThreadStore::read_display_snapshot(&path).unwrap_err(),
-        ThreadStoreError::InvalidRecord
-    );
+    let snapshot = JsonlThreadStore::read_display_snapshot(&path).unwrap();
+    assert!(snapshot.partial_tail && snapshot.compatibility_warning);
+    assert!(fs::read_to_string(&path).unwrap().contains("{broken}"));
 }
 
 #[test]

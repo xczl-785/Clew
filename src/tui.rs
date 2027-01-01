@@ -2724,6 +2724,9 @@ impl TuiState {
         }
         for event in metadata.recovery_events {
             let message = match event {
+                ThreadRecoveryEvent::CompatibilityWarning { .. } => {
+                    messages::timeline_recovery_compatibility()
+                }
                 ThreadRecoveryEvent::TailBytesDiscarded { bytes } => {
                     messages::timeline_recovery_tail(bytes as u64)
                 }

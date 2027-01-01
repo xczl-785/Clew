@@ -423,7 +423,7 @@ fn inline_checkpoint_survives_a_crash_before_the_turn_terminal() {
 }
 
 #[test]
-fn a_complete_but_invalid_final_line_is_not_treated_as_a_torn_write() {
+fn a_complete_but_invalid_final_line_is_repaired_as_a_tail() {
     let case = TemporaryCase::new("invalid-complete-line");
     create_thread(&case);
     let mut file = fs::OpenOptions::new()
@@ -433,9 +433,17 @@ fn a_complete_but_invalid_final_line_is_not_treated_as_a_torn_write() {
     file.write_all(b"not-json\n").unwrap();
     drop(file);
 
-    assert_eq!(
-        JsonlThreadStore::open(case.thread_log()).unwrap_err(),
-        ThreadStoreError::InvalidRecord
+    let store = JsonlThreadStore::open(case.thread_log()).unwrap();
+    assert!(
+        store
+            .recovery_events()
+            .iter()
+            .any(|e| matches!(e, ThreadRecoveryEvent::TailBytesDiscarded { bytes: 9 }))
+    );
+    assert!(
+        !fs::read_to_string(case.thread_log())
+            .unwrap()
+            .contains("not-json")
     );
 }
 

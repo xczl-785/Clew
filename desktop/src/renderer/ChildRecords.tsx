@@ -270,6 +270,11 @@ function ChildLog({
               {b("没有已保存的消息。")}
             </p>
           )}
+          {res.value.compatibilityWarning && (
+            <p role="status" className="m-0 text-sm text-warn">
+              {b("已跳过部分新版或损坏的历史记录，原始记录仍保留。")}
+            </p>
+          )}
           {res.value.partialTail && (
             <p className="ext-notice ext-warning m-0 rounded-lg border border-warn-edge bg-warn-tint px-3 py-2.5 text-sm text-warn wrap-anywhere">
               {b("末尾有未完成记录，未将其显示为完成。")}

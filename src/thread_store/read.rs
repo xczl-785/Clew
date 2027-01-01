@@ -47,6 +47,8 @@ pub struct ThreadDisplaySnapshot {
     pub active_turn: bool,
     /// Only an offline read can observe and ignore an incomplete trailing line.
     pub partial_tail: bool,
+    /// Original bytes remain available; some newer or damaged records were omitted.
+    pub compatibility_warning: bool,
     /// The first input recorded by this thread, excluding inherited background.
     pub initial_task: Option<String>,
     /// Explicit root Thread settings, never inferred from a sampled response.
@@ -86,15 +88,10 @@ impl ThreadReadHandle {
         &self,
         anchor: Option<&EditInputAnchor>,
     ) -> Result<Option<EditInputDraft>, EditError> {
-        let (bytes, _lease) = self
-            .fork_source_bytes(
-                &self.path,
-                &self.thread_id,
-                &self.repository,
-                64 * 1024 * 1024,
-            )
+        let (parsed, _lease) = self
+            .fork_source_records(&self.path, &self.thread_id, &self.repository)
             .map_err(|_| EditError::Storage)?;
-        edit::draft_from_bytes(&self.path, &bytes, anchor)
+        edit::draft_from_records(&self.path, &parsed.records, anchor)
     }
 
     pub fn edit_receipt(
@@ -102,49 +99,10 @@ impl ThreadReadHandle {
         operation_id: &str,
         input_id: &str,
     ) -> Result<Option<EditReceipt>, EditError> {
-        let (bytes, _lease) = self
-            .fork_source_bytes(
-                &self.path,
-                &self.thread_id,
-                &self.repository,
-                64 * 1024 * 1024,
-            )
+        let (parsed, _lease) = self
+            .fork_source_records(&self.path, &self.thread_id, &self.repository)
             .map_err(|_| EditError::Storage)?;
-        edit::receipt_from_bytes(&bytes, operation_id, input_id)
-    }
-
-    pub(super) fn fork_source_bytes(
-        &self,
-        path: &Path,
-        id: &str,
-        repo: &RepositoryBinding,
-        maximum: u64,
-    ) -> Result<(Vec<u8>, Arc<File>), ConversationForkError> {
-        if self.path != path
-            || self.thread_id != id
-            || &self.repository != repo
-            || self.subagent_origin.is_some()
-        {
-            return Err(ConversationForkError::InvalidSource);
-        }
-        // Upgrade only for the short copy. Ordinary display readers never keep
-        // the writer lease alive, but source removal cannot race this fork.
-        let lock = self
-            .writer_lock
-            .upgrade()
-            .ok_or(ConversationForkError::Busy)?;
-        let length = self.committed_bytes.load(Ordering::Acquire);
-        if length > maximum {
-            return Err(ConversationForkError::TooLarge);
-        }
-        let mut bytes = Vec::new();
-        File::open(path)
-            .and_then(|file| file.take(length).read_to_end(&mut bytes))
-            .map_err(|_| ConversationForkError::SourceUnavailable)?;
-        if bytes.len() as u64 != length || bytes.last() != Some(&b'\n') {
-            return Err(ConversationForkError::SourceUnavailable);
-        }
-        Ok((bytes, lock))
+        edit::receipt_from_records(&parsed.records, operation_id, input_id)
     }
 
     /// A Peer claim is not a terminal, and an interrupted recovery is not a
@@ -159,18 +117,10 @@ impl ThreadReadHandle {
         if dispatch_id.is_empty() || session_id.is_empty() || turn_id == 0 {
             return Err(ThreadStoreError::InvalidRecord);
         }
-        let (bytes, _lease) = self
-            .fork_source_bytes(
-                &self.path,
-                &self.thread_id,
-                &self.repository,
-                64 * 1024 * 1024,
-            )
+        let (parsed, _lease) = self
+            .fork_source_records(&self.path, &self.thread_id, &self.repository)
             .map_err(|_| ThreadStoreError::InvalidRecord)?;
-        let (records, valid_len) = parse_records(&bytes)?;
-        if valid_len != bytes.len() {
-            return Err(ThreadStoreError::InvalidRecord);
-        }
+        let records = parsed.records;
         let (thread_id, repository) = validate_thread_header(&records, &self.path)?;
         if thread_id != self.thread_id || repository != self.repository {
             return Err(ThreadStoreError::ThreadMismatch);
@@ -247,6 +197,10 @@ impl ThreadReadHandle {
         }
     }
 
+    pub(super) fn reset(&self, bytes: u64) {
+        self.committed_bytes.store(bytes, Ordering::Release);
+    }
+
     pub(super) fn publish(&self, bytes: u64) {
         self.committed_bytes.fetch_add(bytes, Ordering::Release);
     }
@@ -256,22 +210,35 @@ impl ThreadReadHandle {
         self.committed_bytes.load(Ordering::Acquire)
     }
 
-    pub(super) fn committed_payload(&self) -> Result<Vec<u8>, ThreadStoreError> {
-        let length = self.committed_byte_length();
-        let mut bytes = Vec::new();
-        File::open(&self.path)
-            .map_err(read_error)?
-            .take(length)
-            .read_to_end(&mut bytes)
-            .map_err(read_error)?;
-        if bytes.len() as u64 != length {
-            return Err(ThreadStoreError::Io(ErrorKind::UnexpectedEof));
+    pub(super) fn committed_records(&self) -> Result<record::ParsedRecords, ThreadStoreError> {
+        read_records_prefix(&self.path, self.committed_byte_length())
+    }
+
+    pub(super) fn fork_source_records(
+        &self,
+        path: &Path,
+        id: &str,
+        repo: &RepositoryBinding,
+    ) -> Result<(record::ParsedRecords, Arc<File>), ConversationForkError> {
+        if self.path != path
+            || self.thread_id != id
+            || &self.repository != repo
+            || self.subagent_origin.is_some()
+        {
+            return Err(ConversationForkError::InvalidSource);
         }
-        Ok(bytes)
+        let lease = self
+            .writer_lock
+            .upgrade()
+            .ok_or(ConversationForkError::Busy)?;
+        let parsed = self
+            .committed_records()
+            .map_err(|_| ConversationForkError::SourceUnavailable)?;
+        Ok((parsed, lease))
     }
 
     pub fn snapshot(&self) -> Result<ThreadDisplaySnapshot, ThreadStoreError> {
-        let snapshot = display_snapshot(&self.path, &self.committed_payload()?)?;
+        let snapshot = display_snapshot_parsed(&self.path, self.committed_records()?)?;
         if snapshot.thread_id != self.thread_id
             || snapshot.repository != self.repository
             || snapshot.subagent_origin != self.subagent_origin
@@ -294,9 +261,24 @@ impl JsonlThreadStore {
         path: impl AsRef<Path>,
     ) -> Result<ThreadHeaderSnapshot, ThreadStoreError> {
         let path = path.as_ref();
-        let mut reader = BufReader::new(File::open(path).map_err(read_error)?);
+        let mut reader =
+            BufReader::new(file_io::retry_io(|| File::open(path)).map_err(read_error)?);
         let mut bytes = Vec::new();
-        reader.read_until(b'\n', &mut bytes).map_err(read_error)?;
+        loop {
+            let before = bytes.len();
+            if reader.read_until(b'\n', &mut bytes).map_err(read_error)? == 0 {
+                break;
+            }
+            let line = &bytes[before..];
+            let line = if before == 0 {
+                line.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(line)
+            } else {
+                line
+            };
+            if !line.iter().all(u8::is_ascii_whitespace) {
+                break;
+            }
+        }
         let (records, _) = parse_records(&bytes)?;
         let (thread_id, repository) = validate_thread_header(&records, path)?;
         Ok(ThreadHeaderSnapshot {
@@ -317,8 +299,8 @@ impl JsonlThreadStore {
         path: impl AsRef<Path>,
     ) -> Result<ThreadDisplaySnapshot, ThreadStoreError> {
         let path = path.as_ref();
-        let bytes = fs::read(path).map_err(read_error)?;
-        display_snapshot(path, &bytes)
+        let file = file_io::retry_io(|| File::open(path)).map_err(read_error)?;
+        display_snapshot_parsed(path, record::parse_reader(BufReader::new(file))?)
     }
 
     /// Read effective history across control-plane processes without opening a
@@ -329,24 +311,14 @@ impl JsonlThreadStore {
         path: &Path,
         writer_boundary: Option<u64>,
     ) -> Result<ThreadDisplaySnapshot, ThreadStoreError> {
-        let bytes = if let Some(length) = writer_boundary {
-            read_committed_prefix(path, length)?
+        let parsed = if let Some(length) = writer_boundary {
+            read_records_prefix(path, length)?
         } else {
-            let lock_path = thread_lock_path(path);
-            if !fs::symlink_metadata(&lock_path)
-                .map_err(read_error)?
-                .is_file()
-            {
-                return Err(ThreadStoreError::InvalidRecord);
-            }
-            let lock = File::open(lock_path).map_err(read_error)?;
-            lock.try_lock_shared().map_err(|error| match error {
-                TryLockError::WouldBlock => ThreadStoreError::ThreadAlreadyActive,
-                TryLockError::Error(error) => read_error(error),
-            })?;
-            read_committed_prefix(path, fs::metadata(path).map_err(read_error)?.len())?
+            let _lock = shared_read_lock(path)?;
+            let file = file_io::retry_io(|| File::open(path)).map_err(read_error)?;
+            record::parse_reader(BufReader::new(file))?
         };
-        display_snapshot(path, &bytes)
+        display_snapshot_parsed(path, parsed)
     }
 
     /// Inspect one submitted input after the original writer has released its
@@ -359,42 +331,14 @@ impl JsonlThreadStore {
         runtime_session_id: &str,
         turn: u64,
         input_id: &str,
-        max_bytes: u64,
+        _max_bytes: u64,
     ) -> Result<bool, ThreadStoreError> {
-        let bytes = {
-            let lock_path = thread_lock_path(path);
-            if !fs::symlink_metadata(&lock_path)
-                .map_err(read_error)?
-                .is_file()
-            {
-                return Err(ThreadStoreError::InvalidRecord);
-            }
-            let lock = File::open(lock_path).map_err(read_error)?;
-            lock.try_lock_shared().map_err(|error| match error {
-                TryLockError::WouldBlock => ThreadStoreError::ThreadAlreadyActive,
-                TryLockError::Error(error) => read_error(error),
-            })?;
-            let metadata = fs::symlink_metadata(path).map_err(read_error)?;
-            if !metadata.is_file() || metadata.len() > max_bytes {
-                return Err(ThreadStoreError::InvalidRecord);
-            }
-            let mut bytes = Vec::new();
-            File::open(path)
-                .map_err(read_error)?
-                .take(max_bytes.saturating_add(1))
-                .read_to_end(&mut bytes)
-                .map_err(read_error)?;
-            if bytes.len() as u64 != metadata.len() {
-                return Err(ThreadStoreError::InvalidRecord);
-            }
-            // Hold the shared lock only while capturing bytes, not decoding.
-            // A later resume gets a different runtime-session identity.
-            bytes
+        let parsed = {
+            let _lock = shared_read_lock(path)?;
+            let file = file_io::retry_io(|| File::open(path)).map_err(read_error)?;
+            record::parse_reader(BufReader::new(file))?
         };
-        let (records, length) = parse_records(&bytes)?;
-        if length != bytes.len() {
-            return Err(ThreadStoreError::InvalidRecord);
-        }
+        let records = parsed.records;
         let (saved_id, saved_repository) = validate_thread_header(&records, path)?;
         if saved_id != thread_id || header_origin(&records).is_some() {
             return Err(ThreadStoreError::ThreadMismatch);
@@ -419,20 +363,31 @@ impl JsonlThreadStore {
     }
 }
 
-fn read_committed_prefix(path: &Path, length: u64) -> Result<Vec<u8>, ThreadStoreError> {
-    if length == 0 || length > 64 * 1024 * 1024 {
+/// No sidecar on an old, cold conversation is not proof of a live writer.
+/// Read-only browsing never creates files; write operations still acquire a lease.
+fn shared_read_lock(path: &Path) -> Result<Option<File>, ThreadStoreError> {
+    let lock = match file_io::retry_io(|| File::open(thread_lock_path(path))) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(read_error(error)),
+    };
+    lock.try_lock_shared().map_err(|error| match error {
+        TryLockError::WouldBlock => ThreadStoreError::ThreadAlreadyActive,
+        TryLockError::Error(error) => read_error(error),
+    })?;
+    Ok(Some(lock))
+}
+
+fn read_records_prefix(
+    path: &Path,
+    length: u64,
+) -> Result<record::ParsedRecords, ThreadStoreError> {
+    let file = file_io::retry_io(|| File::open(path)).map_err(read_error)?;
+    let parsed = record::parse_reader(BufReader::new(file.take(length)))?;
+    if parsed.total_length != length || parsed.valid_length != length {
         return Err(ThreadStoreError::InvalidRecord);
     }
-    let mut bytes = Vec::new();
-    File::open(path)
-        .map_err(read_error)?
-        .take(length)
-        .read_to_end(&mut bytes)
-        .map_err(read_error)?;
-    if bytes.len() as u64 != length || bytes.last() != Some(&b'\n') {
-        return Err(ThreadStoreError::InvalidRecord);
-    }
-    Ok(bytes)
+    Ok(parsed)
 }
 
 fn read_error(error: std::io::Error) -> ThreadStoreError {
@@ -454,7 +409,15 @@ pub(super) fn display_snapshot(
     path: &Path,
     bytes: &[u8],
 ) -> Result<ThreadDisplaySnapshot, ThreadStoreError> {
-    let (records, length) = parse_records(bytes)?;
+    display_snapshot_parsed(path, record::parse_reader(std::io::Cursor::new(bytes))?)
+}
+
+pub(super) fn display_snapshot_parsed(
+    path: &Path,
+    parsed: record::ParsedRecords,
+) -> Result<ThreadDisplaySnapshot, ThreadStoreError> {
+    let records = parsed.records;
+    let length = parsed.valid_length;
     let (thread_id, repository) = validate_thread_header(&records, path)?;
     let subagent_origin = header_origin(&records).cloned();
     let (active_turn, usage) =
@@ -487,7 +450,9 @@ pub(super) fn display_snapshot(
         actions,
         usage,
         active_turn,
-        partial_tail: length < bytes.len(),
+        partial_tail: length < parsed.total_length,
+        compatibility_warning: !parsed.warnings.is_empty()
+            || find_incomplete_turn(&effective[1..]).is_err(),
         initial_task,
         working_model_selection: selected_model.selection,
         working_model_selection_invalid: selected_model.invalid,
@@ -502,24 +467,11 @@ fn validate_display_body(
     thread_id: &str,
     origin: Option<&SubagentOrigin>,
 ) -> Result<(bool, UsageSnapshot), ThreadStoreError> {
-    // Existing recovery validation checks causality without changing disk.
-    // Synthetic suffixes are never read as the user's submitted input.
+    let _ = (thread_id, origin);
     let effective = edit::effective_records(records)?;
-    pending_compaction_observation(&effective)?;
-    let repair = find_incomplete_turn(&effective[1..])?;
-    let active_turn = repair.is_some();
-    let repaired;
-    let validation = if let Some(repair) = repair {
-        repaired = {
-            let mut suffix = effective.to_vec();
-            extend_with_repair_records(&mut suffix, thread_id, &repair);
-            suffix
-        };
-        repaired.as_slice()
-    } else {
-        effective.as_ref()
-    };
-    restore_history(&validation[1..], origin)?;
+    let active_turn = find_incomplete_turn(&effective[1..])
+        .map(|r| r.is_some())
+        .unwrap_or(true);
     let (usage, _) = restore_usage(records)?;
     Ok((active_turn, usage))
 }
