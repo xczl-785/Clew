@@ -252,6 +252,32 @@ fn unknown_message_phase_is_ignored_without_losing_text_or_known_progress() {
             session.content_preview(),
             responses_protocol::ContentPreview::Text("A".into())
         );
+        // A known process item is not a reason to hide a distinct ordinary
+        // final message whose future phase was ignored.
+        let mut commentary = message("commentary");
+        commentary["id"] = json!("process");
+        commentary["content"][0]["text"] = json!("checking");
+        let mut mixed = Session::new(mode);
+        mixed
+            .push(&terminal(json!([commentary, future.clone()])).to_string())
+            .unwrap();
+        assert_eq!(
+            mixed.content_preview(),
+            responses_protocol::ContentPreview::Text("A".into())
+        );
+        if mode == Mode::Native {
+            let mut explicit = message("final_answer");
+            explicit["id"] = json!("final");
+            explicit["content"][0]["text"] = json!("definitive");
+            let mut session = Session::new(mode);
+            session
+                .push(&terminal(json!([future.clone(), explicit])).to_string())
+                .unwrap();
+            assert_eq!(
+                session.content_preview(),
+                responses_protocol::ContentPreview::Text("definitive".into())
+            );
+        }
 
         let reply = run(
             mode,

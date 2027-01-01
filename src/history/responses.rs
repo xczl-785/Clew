@@ -279,14 +279,19 @@ impl ResponsesReplyState {
             .filter(|item| item["type"] == "function_call")
     }
     pub(crate) fn text(&self) -> String {
-        let phased = self
+        let explicit_final = self
             .output
             .iter()
-            .any(|item| item["type"] == "message" && item["phase"].is_string());
+            .any(|item| item["type"] == "message" && item["phase"] == "final_answer");
         self.output
             .iter()
             .filter(|item| {
-                item["type"] == "message" && (!phased || item["phase"] == "final_answer")
+                item["type"] == "message"
+                    && !matches!(
+                        item["phase"].as_str(),
+                        Some("commentary" | "partial_answer")
+                    )
+                    && (!explicit_final || item["phase"] == "final_answer")
             })
             .flat_map(|item| item["content"].as_array().into_iter().flatten())
             .filter_map(|part| part["text"].as_str())

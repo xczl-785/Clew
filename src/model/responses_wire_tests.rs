@@ -1324,9 +1324,10 @@ async fn responses_terminal_reconciles_semantic_arguments_and_revised_text() {
 #[tokio::test]
 async fn unknown_phase_delivers_answer_in_both_custom_responses_modes() {
     for native in [false, true] {
-        let body = completed(
-            json!([{"type":"message","id":"m","role":"assistant","phase":"future_display_phase","content":[{"type":"output_text","text":"answer"}]}]),
-        );
+        let body = completed(json!([
+            {"type":"message","id":"process","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"checking"}]},
+            {"type":"message","id":"m","role":"assistant","phase":"future_display_phase","content":[{"type":"output_text","text":"answer"}]}
+        ]));
         let (url, worker) = mock(body, 200);
         let reply = ConfiguredModel::new(scoped_config(url, native))
             .sample(request())
@@ -1335,7 +1336,7 @@ async fn unknown_phase_delivers_answer_in_both_custom_responses_modes() {
         let (reply, state) = reply.into_assistant_parts();
         assert_eq!(reply, ModelResponse::final_text("answer"));
         if native {
-            assert!(state.responses.unwrap().output()[0].get("phase").is_none());
+            assert!(state.responses.unwrap().output()[1].get("phase").is_none());
         }
         worker.join().unwrap();
     }

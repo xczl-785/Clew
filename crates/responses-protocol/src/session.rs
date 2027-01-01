@@ -850,15 +850,15 @@ fn preview_output(output: &[Value], mode: Mode) -> ContentPreview {
     if output.iter().any(|item| item["type"] == "function_call") {
         return ContentPreview::ToolCalls;
     }
-    let phased = mode == Mode::Native
+    let explicit_final = mode == Mode::Native
         && output
             .iter()
-            .any(|item| item["type"] == "message" && message_phase(item).is_some());
+            .any(|item| item["type"] == "message" && message_phase(item) == Some("final_answer"));
     let mut text = String::new();
     for item in output {
         if item["type"] != "message"
             || progress(item["phase"].as_str())
-            || phased && item["phase"] != "final_answer"
+            || explicit_final && item["phase"] != "final_answer"
         {
             continue;
         }

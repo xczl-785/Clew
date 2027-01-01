@@ -54,9 +54,10 @@ fn nullable_phase_and_empty_probability_metadata_preserve_native_final_and_repla
 #[test]
 fn unknown_native_phase_does_not_hide_final_text_or_pollute_replay() {
     let item = json!({"type":"message","id":"m","role":"assistant","status":"completed","phase":"future_display_phase","content":[{"type":"output_text","text":"answer"}]});
+    let commentary = json!({"type":"message","id":"process","role":"assistant","status":"completed","phase":"commentary","content":[{"type":"output_text","text":"checking"}]});
     let reply = accept_responses_reply(
         scope(),
-        json!({"id":"reply","status":"completed","output":[item]}),
+        json!({"id":"reply","status":"completed","output":[commentary,item]}),
     )
     .unwrap();
     let (reply, state) = reply.into_assistant_parts();
@@ -65,18 +66,18 @@ fn unknown_native_phase_does_not_hide_final_text_or_pollute_replay() {
     };
     assert_eq!(content, "answer");
     let mut saved = serde_json::to_value(&state).unwrap();
-    assert!(saved["responses"]["output"][0].get("phase").is_none());
-    saved["responses"]["output"][0]["phase"] = json!("future_display_phase");
+    assert!(saved["responses"]["output"][1].get("phase").is_none());
+    saved["responses"]["output"][1]["phase"] = json!("future_display_phase");
     let restored: AssistantState = serde_json::from_value(saved.clone()).unwrap();
     let history = [HistoryEntry::AssistantMessageWithState {
         content,
         state: restored,
     }];
     let replay = replay_responses_history(&scope(), &history).unwrap();
-    assert_eq!(replay[0]["content"][0]["text"], "answer");
-    assert!(replay[0].get("phase").is_none());
+    assert_eq!(replay[1]["content"][0]["text"], "answer");
+    assert!(replay[1].get("phase").is_none());
     for invalid in [json!(""), json!(7)] {
-        saved["responses"]["output"][0]["phase"] = invalid;
+        saved["responses"]["output"][1]["phase"] = invalid;
         assert!(serde_json::from_value::<AssistantState>(saved.clone()).is_err());
     }
 }

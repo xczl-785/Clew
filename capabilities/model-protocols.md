@@ -169,7 +169,7 @@ ResponsesOff 以完整终态为准，增量可以省略 item ID，不接受 SIWC
 显式`accept_responses_reply`拥有严格原生响应准入，由SIWC生产适配器复用；`replay_responses_history`通过统一目标投影组装请求。普通Chat、自定义Responses与OpenAI API SDK的接收能力仍按上述范围运行，但可读取已有Responses记录并发送可移植表示；不得将发送侧兼容误当作放宽原生响应接受。
 
 - 仅将完成回复的受支持 reasoning、assistant message 和 function_call 项交付给原生History；保留其顺序、item ID、phase、密文及允许的namespace，未知非工具项/字段和非语义展示元数据在归档投影时忽略，未完成项、不支持的工具类型和坏参数明确拒绝。S0a仅接受缺省/null/`functions`工具namespace，其他名称空间不能落到本地同名工具；扩展映射需独立实现。
-- 调用批次与回复状态整体校验；嵌套状态不能遮蔽内层原生状态。没有工具调用时，带 phase 的 commentary 与 partial_answer 不成为最终回答；有效final_answer或无phase普通最终消息才可交付，null phase 等同未标注但原值保留，未知非空字符串 phase 等同未标注且不进入回放原生状态；不让未知 phase 本身遮蔽正文。空最终正文拒绝。output_text 可保留已有空展示数组用于兼容回放，非空 annotations/citations/logprobs 不进入已支持的原生状态或界面，不改变正文。
+- 调用批次与回复状态整体校验；嵌套状态不能遮蔽内层原生状态。没有工具调用时，带 phase 的 commentary 与 partial_answer 不成为最终回答；若已有明确 final_answer，则优先以它为最终正文；无明确 final_answer 时，合法完成的普通无 phase 消息可交付，明确 commentary/partial_answer 仍不成为最终回答。null phase 等同未标注但原值保留，未知非空字符串 phase 等同未标注且不进入回放原生状态；不让未知 phase 或另一条 process 消息遮蔽普通最终正文。空最终正文拒绝。output_text 可保留已有空展示数组用于兼容回放，非空 annotations/citations/logprobs 不进入已支持的原生状态或界面，不改变正文。
 - 原生回放仅在连接、端点和精确模型scope相同，且原生item/call编号无跨历史冲突时复用已校验的原生状态。其他段保留全部受支持message（含commentary）、summary/content和真实工具事实，密文和原生item身份留在原件而不送给异源。Chat文字reasoning作为标注资料，不能冒充Responses原生状态。普通工具批次可编码成function_call/function_call_output，无须伪造原生item。
 - 领域CallId及实际Output各自唯一并成对，ProviderCallId仅批内唯一。跨批编号碰撞时生成确定性wire ID并同步映射调用和结果；受冲突影响的原生段降为可移植表示，不改变其他无冲突原生段，不改持久编号。
 - 请求投影不得跨过未收口调用追加用户/助手消息，不得接受重复/未知Output、重复领域Call或未完成调用链；不制造工具执行结果。目标投影不修改原始历史，切回或重启仍重新按目标判断原生复用。
