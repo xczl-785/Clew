@@ -609,14 +609,26 @@ async fn stop_limit_retains_answer_and_next_turn_drops_old_feedback() {
     let (dir, hooks) = setup();
     std::fs::write(dir.path().join("home/hooks.json"), json!({"hooks":{"Stop":[{"hooks":[{"command":shell("echo fix-final >&2; exit 2", "[Console]::Error.WriteLine('fix-final'); exit 2")}]}]}}).to_string()).unwrap();
     let responses = (0..6)
-        .map(|i| ModelResponse::final_text(format!("answer-{i}")))
+        .map(|i| {
+            let text = format!("answer-{i}");
+            let accepted = clew::accept_responses_reply(
+                clew::ResponsesReplayScope { connection: "offline".into(), endpoint: "https://example.invalid/responses".into(), model: "test".into() },
+                json!({"id":format!("r-{i}"),"status":"completed","output":[{"type":"message","id":format!("m-{i}"),"role":"assistant","status":"completed","content":[{"type":"output_text","text":text,"annotations":[]}]}]}),
+            ).unwrap();
+            let (response, state) = accepted.into_assistant_parts();
+            response.with_state(state)
+        })
         .chain([ModelResponse::final_text("next turn")]);
+    let binding = clew::RepositoryBinding::new(dir.path().join("repo")).unwrap();
+    let log = dir.path().join("stop-native.jsonl");
     let mut agent = Agent::new(
         ScriptedModel::from_responses(responses),
         AgentLimits::new(1, 1000000).unwrap(),
         SessionIdentity::new("t", "s").unwrap(),
     )
-    .with_hooks(hooks);
+    .with_hooks(hooks)
+    .with_thread_store(clew::JsonlThreadStore::create(&log, "t", &binding).unwrap())
+    .unwrap();
     let answer = agent.run_turn("finish").await.unwrap();
     assert!(answer.content().starts_with("answer-5"));
     assert!(answer.content().contains("correction limit"));
@@ -626,6 +638,8 @@ async fn stop_limit_retains_answer_and_next_turn_drops_old_feedback() {
         "next turn"
     );
     let model = agent.into_model();
+    let restored = clew::JsonlThreadStore::open(&log).unwrap();
+    assert!(format!("{:?}", restored.restored_history().entries()).contains("correction limit"));
     assert!(
         !model
             .received_requests()

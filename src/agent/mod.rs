@@ -49,9 +49,7 @@ pub use observations::{
     CompactionFailureReason, ContentScope, ContextTokenSource, ObservationDeliveryError,
     ProcessContent, RunObservation, RunObserver, TraceEvent, TraceRecord,
 };
-use sampling_attempts::{
-    CompactorSamplingEvent, ModelSamplingEvent, sample_compactor, sample_model,
-};
+use sampling_attempts::{ModelSamplingEvent, sample_compactor, sample_model};
 pub use turn_input::{SteerError, TurnInput, TurnInputError, TurnInputHandle};
 use user_images::UserTurnImages;
 
@@ -1606,6 +1604,8 @@ where
             match response {
                 ModelResponse::WithState { .. } => unreachable!("assistant state normalized"),
                 ModelResponse::FinalText(mut content) => {
+                    let mut assistant_state = assistant_state;
+                    let model_content = content.clone();
                     if self
                         .verify_candidate(
                             turn_id,
@@ -1617,6 +1617,11 @@ where
                         .await?
                     {
                         continue;
+                    }
+                    // Host verification may append a status. Native signed/opaque
+                    // reply items still describe the unmodified provider text.
+                    if content != model_content {
+                        assistant_state = assistant_state.public_transcript(false);
                     }
                     let hook = self.run_hooks(crate::hooks::HookEvent::Stop, None, serde_json::json!({"last_assistant_message": &content, "stop_hook_active": stop_hook_retries > 0}), cancellation).await;
                     let blocked = hook.decision == crate::hooks::HookDecision::Deny
@@ -1647,6 +1652,7 @@ where
                                 },
                             });
                             content.push_str(&format!("\n\n{message}"));
+                            assistant_state = assistant_state.public_transcript(false);
                         } else {
                             stop_hook_retries += 1;
                             self.persist_event(
