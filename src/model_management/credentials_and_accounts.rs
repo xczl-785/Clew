@@ -60,7 +60,7 @@ impl ModelManagement {
             AccountCommand::Refresh => self.accounts.refresh(),
             AccountCommand::Cancel => {
                 self.accounts.cancel();
-                self.account_version = None;
+                self.account_registration = None;
             }
             AccountCommand::AcknowledgeUsage => {
                 self.store.ensure_writable()?;
@@ -73,7 +73,7 @@ impl ModelManagement {
                 }) {
                     return Err(failure(messages::management_service_removed().into()));
                 }
-                self.account_version = Some(self.snapshot.version());
+                self.account_registration = registration.clone();
                 self.accounts.login(registration).map_err(failure)?;
             }
             AccountCommand::Disconnect(registration) => {
@@ -195,7 +195,7 @@ impl ModelManagement {
     pub(super) fn collect_accounts(&mut self) -> bool {
         let (changed, completion) = self.accounts.poll();
         if let Some(result) = completion {
-            self.account_version.take();
+            let login_registration = self.account_registration.take();
             if let Ok(crate::siwc_management::Completion::LoggedIn {
                 registration,
                 status,
@@ -205,6 +205,14 @@ impl ModelManagement {
                 if let Err(error) = self.reload_file() {
                     self.accounts.message(error.message());
                 } else {
+                    if login_registration
+                        .as_deref()
+                        .is_some_and(|prior| self.bound_account_services(prior).next().is_none())
+                    {
+                        self.accounts
+                            .message(messages::management_service_removed());
+                        return changed;
+                    }
                     if let Err(error) =
                         self.bind_siwc_registration(&registration, &SystemCredentials)
                     {

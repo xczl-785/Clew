@@ -262,7 +262,7 @@ struct CatalogJob {
 }
 pub(crate) struct ModelManagement {
     accounts: crate::siwc_management::Accounts,
-    account_version: Option<ConfigVersion>,
+    account_registration: Option<String>,
     desktop: bool,
     store: ConfigStore,
     snapshot: ConfigSnapshot,
@@ -382,7 +382,7 @@ impl ModelManagement {
                     store.path(),
                 ))
             },
-            account_version: None,
+            account_registration: None,
             desktop,
             store,
             snapshot,
@@ -896,7 +896,7 @@ impl ModelManagement {
             }
             Command::CancelActivity => {
                 self.accounts.cancel();
-                self.account_version = None;
+                self.account_registration = None;
                 self.cancel_draft_probe();
                 for job in &self.background_catalogs {
                     job.cancellation.cancel();

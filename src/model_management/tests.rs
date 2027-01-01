@@ -928,7 +928,6 @@ async fn siwc_late_login_merges_unrelated_config_changes_without_changing_workin
     let fixture = Fixture::new(Some(include_str!("../../config.example.json")));
     let mut manager = fixture.management();
     let before = manager.document().unwrap();
-    manager.account_version = Some(manager.snapshot.version());
     manager.accounts.inject_login_result(
         "late-registration",
         clew::siwc_auth::ConnectionStatus::Ready,
@@ -967,7 +966,6 @@ async fn siwc_identity_only_login_binds_independent_connection_without_model_or_
     let fixture = Fixture::new(Some(include_str!("../../config.example.json")));
     let mut manager = fixture.management();
     let before = manager.document().unwrap();
-    manager.account_version = Some(manager.snapshot.version());
     manager.accounts.inject_login_result(
         "identity-registration",
         clew::siwc_auth::ConnectionStatus::IdentityOnly,
@@ -4608,4 +4606,20 @@ async fn foundation_discovery_is_exclusive_per_service_not_global() {
         manager.memory.catalogs["second"].models[0].id,
         "second-model"
     );
+}
+
+#[tokio::test]
+async fn foundation_existing_oauth_login_does_not_resurrect_removed_binding() {
+    let fixture = Fixture::new(Some(include_str!("../../config.example.json")));
+    let mut manager = fixture.management();
+    // An existing registration was selected, but its service was deleted while OAuth ran.
+    manager.account_registration = Some("removed-registration".into());
+    let before = manager.document().unwrap();
+    manager.accounts.inject_login_result(
+        "removed-registration",
+        clew::siwc_auth::ConnectionStatus::Ready,
+    );
+    manager.collect_accounts();
+    assert!(manager.document().unwrap().models.services == before.models.services);
+    assert!(manager.background_catalogs.is_empty());
 }
