@@ -1001,7 +1001,14 @@ mod tests {
             value["stderr"].as_str().unwrap().len(),
             JSON_STREAM_BUDGET - 2
         );
-        assert_eq!(value["stderr_chunk"]["start_offset"], 25);
+        let retained_end = (STREAM_BYTES + 25) as u64;
+        let returned_bytes = value["stderr"].as_str().unwrap().len() as u64;
+        assert_eq!(value["stderr_chunk"]["end_offset"], retained_end);
+        assert_eq!(
+            value["stderr_chunk"]["start_offset"],
+            retained_end - returned_bytes
+        );
+        assert_eq!(value["stderr_chunk"]["has_more"], false);
         assert_eq!(command.data.lock().unwrap().stderr.consumed, 0);
         let output = sessions
             .control(&id, "owner", false, Duration::ZERO, TurnCancellation::new())
