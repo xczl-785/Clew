@@ -336,23 +336,60 @@ fn resolve_with_pac(target: &str, override_pac: Option<&str>) -> Result<Option<U
 #[cfg(test)]
 mod pac_tests {
     use super::*;
-    #[test]
-    fn native_cfnetwork_executes_private_pac_without_changing_system_proxy() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn native_cfnetwork_executes_private_pac_without_changing_system_proxy() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("fixture.pac");
-        std::fs::write(&path,"function FindProxyForURL(url, host) { return url.indexOf('/direct') >= 0 ? 'DIRECT' : 'PROXY fixture.invalid:8765'; }").unwrap();
-        let pac = Url::from_file_path(&path).unwrap();
-        assert_eq!(
-            resolve_with_pac("https://example.invalid/proxy", Some(pac.as_str()))
-                .unwrap()
-                .unwrap()
-                .port(),
-            Some(8765)
-        );
+        std::fs::write(
+            &path,
+            "function FindProxyForURL(url, host) { return host == 'direct.invalid' ? 'DIRECT' : 'PROXY fixture.invalid:8765'; }",
+        )
+        .unwrap();
+        // CFNetwork's URL executor on current macOS rejects file:// PAC
+        // with -1002 (unsupported URL). Serve the private fixture over
+        // loopback HTTP, as for a normal system PAC URL. The target URLs
+        // are synthetic inputs to evaluation, not business HTTP requests.
+        let script = std::fs::read(&path).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let pac = format!("http://{}/fixture.pac", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = [0; 4096];
+                if stream.read(&mut request).await.unwrap_or(0) == 0 {
+                    continue;
+                }
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/x-ns-proxy-autoconfig\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    script.len()
+                );
+                if stream.write_all(header.as_bytes()).await.is_ok() {
+                    let _ = stream.write_all(&script).await;
+                }
+            }
+        });
+        let proxy = {
+            let pac = pac.clone();
+            tokio::task::spawn_blocking(move || {
+                resolve_with_pac("https://proxy.invalid/", Some(&pac))
+            })
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+        };
+        assert_eq!(proxy.host_str(), Some("fixture.invalid"));
+        assert_eq!(proxy.port(), Some(8765));
         assert!(
-            resolve_with_pac("https://example.invalid/direct", Some(pac.as_str()))
-                .unwrap()
-                .is_none()
+            tokio::task::spawn_blocking(move || {
+                resolve_with_pac("https://direct.invalid/", Some(&pac))
+            })
+            .await
+            .unwrap()
+            .unwrap()
+            .is_none()
         );
+        server.abort();
     }
 }

@@ -524,22 +524,35 @@ fn invalid_proxy_and_bypass_entries_do_not_poison_other_settings() {
 #[tokio::test]
 async fn successful_policy_expires_and_clears_old_automatic_routes() {
     let owner = PolicyOwner::new(config(&[("HTTP_PROXY", "new.test:8080")]));
-    owner.state.lock().unwrap().policy = Some(
-        futures::future::ready((
-            Instant::now() - Duration::from_secs(31),
-            Ok(Arc::new(Policy {
-                settings: Settings {
-                    http: Some(proxy_url("old.test:80").unwrap()),
-                    ..Settings::default()
-                },
-                environment: true,
-                automatic: None,
-                scope: "old",
-            })),
-        ))
-        .boxed()
-        .shared(),
-    );
+    let stale_policy = futures::future::ready((
+        Instant::now() - Duration::from_secs(31),
+        Ok(Arc::new(Policy {
+            settings: Settings {
+                http: Some(proxy_url("old.test:80").unwrap()),
+                ..Settings::default()
+            },
+            environment: true,
+            automatic: Some("old-pac".into()),
+            scope: "old",
+        })),
+    ))
+    .boxed()
+    .shared();
+    let stale_route =
+        futures::future::ready((Instant::now(), Ok(Some(proxy_url("old.test:80").unwrap()))))
+            .boxed()
+            .shared();
+    // Shared::peek() is populated only after the future is polled, just
+    // as a production result is settled by the driver.
+    let _ = stale_policy.clone().await;
+    let _ = stale_route.clone().await;
+    {
+        let mut state = owner.state.lock().unwrap();
+        state.policy = Some(stale_policy);
+        state
+            .routes
+            .insert("http://origin.test/".into(), stale_route);
+    }
     assert_eq!(
         owner
             .route(&Url::parse("http://origin.test/").unwrap())
@@ -549,4 +562,5 @@ async fn successful_policy_expires_and_clears_old_automatic_routes() {
             .host_str(),
         Some("new.test")
     );
+    assert!(owner.state.lock().unwrap().routes.is_empty());
 }
