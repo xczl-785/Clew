@@ -222,7 +222,9 @@ pub(crate) fn check_sample(mode: Mode, output: &[Value]) -> Result<(), Error> {
 pub(crate) fn incomplete_error(response: &Value) -> Error {
     match response["incomplete_details"]["reason"].as_str() {
         Some("content_filter") => Error::Refusal,
-        Some("context_length_exceeded" | "context_window_exceeded") => Error::ContextExhausted,
+        Some(
+            "context_length_exceeded" | "context_window_exceeded" | "model_context_window_exceeded",
+        ) => Error::ContextExhausted,
         Some("max_output_tokens") => Error::OutputLimitReached,
         _ => Error::IncompleteUnknown,
     }

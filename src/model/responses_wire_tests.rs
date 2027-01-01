@@ -986,7 +986,8 @@ async fn responses_batch_admission_precedes_all_tool_execution() {
             let mut stream =
                 sse(json!({"type":"response.output_item.done","output_index":0,"item":done}));
             if case == "extensions" {
-                stream += &sse(json!({"type":"acme:trace_event","output_index":99,"text":"ignored"}));
+                stream +=
+                    &sse(json!({"type":"acme:trace_event","output_index":99,"text":"ignored"}));
             }
             if case == "reopened" {
                 stream +=
@@ -1134,28 +1135,35 @@ fn response_tool_bytes_are_strict_even_when_a_utf8_scalar_crosses_chunks() {
 #[tokio::test]
 async fn responses_incomplete_terminal_preserves_usage_without_admitting_calls() {
     for native in [true, false] {
-        let truncated = json!({"type":"function_call","id":"f","call_id":"c","name":"read_file","arguments":"{\"path\":","status":"incomplete"});
-        for (reason, expected) in [
-            (
-                "max_output_tokens",
-                crate::ModelErrorReason::OutputLimitReached,
-            ),
-            ("content_filter", crate::ModelErrorReason::ModelRefusal),
+        for truncated in [
+            json!({"type":"function_call","id":"f","call_id":"c","name":"read_file","arguments":"{\"path\":","status":"incomplete"}),
+            json!({"type":"message","id":"m","role":"assistant","content":[{"type":"output_text","text":"partial answer"}],"status":"incomplete"}),
         ] {
-            let body = sse(
-                json!({"type":"response.output_item.done","output_index":0,"item":truncated}),
-            ) + &sse(json!({
-                "type":"response.incomplete","response":{"id":"r","status":"incomplete","output":[truncated],
-                "incomplete_details":{"reason":reason},"usage":{"input_tokens":42,"output_tokens":16384}}
-            }));
-            let (url, worker) = mock(body, 200);
-            let error = ConfiguredModel::new(scoped_config(url, native))
-                .sample(request())
-                .await
-                .unwrap_err();
-            assert_eq!(error.reason(), Some(expected));
-            assert!(error.usage().is_some());
-            worker.join().unwrap();
+            for (reason, expected) in [
+                (
+                    "max_output_tokens",
+                    crate::ModelErrorReason::OutputLimitReached,
+                ),
+                ("content_filter", crate::ModelErrorReason::ModelRefusal),
+            ] {
+                let body = sse(
+                    json!({"type":"response.output_item.done","output_index":0,"item":truncated}),
+                ) + &sse(json!({
+                    "type":"response.incomplete","response":{"id":"r","status":"incomplete","output":[truncated],
+                    "incomplete_details":{"reason":reason},"usage":{"input_tokens":42,"output_tokens":16384}}
+                }));
+                let (url, worker) = mock(body, 200);
+                let error = ConfiguredModel::new(scoped_config(url, native))
+                    .sample(request())
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.reason(), Some(expected));
+                assert_eq!(
+                    error.usage().copied(),
+                    Some(crate::TokenUsage::new(42, 16384))
+                );
+                worker.join().unwrap();
+            }
         }
     }
 }
@@ -1203,5 +1211,47 @@ async fn incomplete_batch_leaves_no_call_in_next_turn_request_or_persistent_hist
         let log = std::fs::read_to_string(temp.path().join("thread.jsonl")).unwrap();
         assert!(!log.contains("completed-but-unaccepted"));
         assert!(!log.contains("truncated-unaccepted"));
+    }
+}
+
+#[tokio::test]
+async fn failed_completed_response_admission_retains_exact_usage_without_returning_calls() {
+    use crate::{ModelErrorReason, TokenUsage};
+    for native in [true, false] {
+        let duplicate_key = json!({"type":"function_call","id":"f","call_id":"c","name":"read_file","arguments":"{\"path\":1,\"path\":2}"});
+        // Native requires an item id in its persisted replay; Off validates the
+        // assistant role during projection. These fail after Session completion.
+        let invalid_final = if native {
+            json!({"type":"function_call","call_id":"c","name":"read_file","arguments":"{}"})
+        } else {
+            json!({"type":"message","role":"user","content":[{"type":"output_text","text":"not assistant"}]})
+        };
+        for (item, expected) in [
+            (duplicate_key, ModelErrorReason::MalformedToolArguments),
+            (
+                invalid_final,
+                if native {
+                    ModelErrorReason::IncompleteToolIdentity
+                } else {
+                    ModelErrorReason::ProviderResponseParse
+                },
+            ),
+        ] {
+            let body = sse(
+                json!({"type":"response.completed","response":{"id":"r","status":"completed","output":[item],"usage":{"input_tokens":42,"output_tokens":19,"input_tokens_details":{"cached_tokens":11,"cache_write_tokens":2}}}}),
+            );
+            let (url, worker) = mock(body, 200);
+            let error = ConfiguredModel::new(scoped_config(url, native))
+                .sample(request())
+                .await
+                .unwrap_err();
+            assert_eq!(error.reason(), Some(expected));
+            assert_eq!(
+                error.usage().copied(),
+                Some(TokenUsage::with_cached_and_write(42, Some(11), Some(2), 19))
+            );
+            assert!(!error.is_retryable());
+            worker.join().unwrap();
+        }
     }
 }

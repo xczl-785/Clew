@@ -376,8 +376,34 @@ fn overflow_requires_matching_identity_and_no_generation_or_metering() {
                 failure
             ]
         ),
-        Err(responses_protocol::Error::ServiceFailure(_))
+        Err(responses_protocol::Error::ContextExhausted)
     ));
+}
+
+#[test]
+fn explicit_context_window_reason_distinguishes_input_rejection_from_generation() {
+    for mode in [Mode::Native, Mode::ResponsesOff] {
+        let failure = json!({"type":"response.failed","response":{"id":"reply","status":"failed","error":{"code":"model_context_window_exceeded"}}});
+        assert!(matches!(
+            run(mode, &[failure.clone()]),
+            Err(responses_protocol::Error::InputOverflow)
+        ));
+        let extension = json!({"type":"acme:trace_event","text":"not generated","delta":"also not generated","usage":{"output_tokens":99}});
+        assert!(matches!(
+            run(mode, &[extension, failure.clone()]),
+            Err(responses_protocol::Error::InputOverflow)
+        ));
+        let partial = start(message("final_answer"));
+        assert!(matches!(
+            run(mode, &[partial, failure]),
+            Err(responses_protocol::Error::ContextExhausted)
+        ));
+        let incomplete = json!({"type":"response.incomplete","response":{"id":"reply","status":"incomplete","incomplete_details":{"reason":"model_context_window_exceeded"}}});
+        assert!(matches!(
+            run(mode, &[incomplete]),
+            Err(responses_protocol::Error::ContextExhausted)
+        ));
+    }
 }
 
 #[test]
@@ -426,11 +452,14 @@ fn unknown_extension_does_not_create_a_phantom_stream_item() {
             json!({"type":"acme:trace_event","output_index":77,"data":"private"}),
             json!({"type":"response.content_part.added","output_index":0,"part":{"type":"new_display_block"}}),
             done(item.clone()),
+            json!({"type":"response.output_item.done","output_index":1,"item":{"type":"future_display","id":"display","status":"incomplete"}}),
             terminal(
-                json!([item.clone(), {"type":"future_display","id":"display","status":"vendor_completed"}]),
+                json!([item.clone(), {"type":"future_display","id":"display","status":"incomplete"}]),
             ),
         ];
-        assert_eq!(run(mode, &events).unwrap()["output"][0], item);
+        let response = run(mode, &events).unwrap();
+        assert_eq!(response["output"][0], item);
+        responses_protocol::validate_complete_response(mode, &response).unwrap();
     }
 }
 

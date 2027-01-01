@@ -1,7 +1,6 @@
 //! Thin bridge from the independent protocol session to application History facts.
 use super::{ModelError, ModelErrorKind, ModelErrorReason, ModelSample, ResponsesReplayScope};
 use responses_protocol::ServiceFailure;
-use serde_json::Value;
 
 pub(super) struct Stream {
     scope: ResponsesReplayScope,
@@ -86,44 +85,25 @@ impl Stream {
                     .terminal_usage()
                     .and_then(super::super::responses::usage_value),
             );
-            super::diagnostics::failure(
-                "stream_event",
-                &error.diagnostic,
-                Some(data),
-                self.sequence,
-            );
+            super::diagnostics::sample_failure("stream_event", &error, Some(data), self.sequence);
             error
         })?
         else {
             return Ok(None);
         };
         let input = response["usage"]["input_tokens"].as_u64();
-        let usage = response.get("usage").and_then(|usage| {
-            let cached_input_tokens = usage
-                .get("input_tokens_details")
-                .and_then(|details| details.get("cached_tokens"))
-                .and_then(Value::as_u64);
-            let cache_write_input_tokens = usage
-                .get("input_tokens_details")
-                .and_then(|details| details.get("cache_write_tokens"))
-                .and_then(Value::as_u64);
-            Some(super::super::TokenUsage::with_cached_and_write(
-                usage["input_tokens"].as_u64()?,
-                cached_input_tokens,
-                cache_write_input_tokens,
-                usage["output_tokens"].as_u64()?,
-            ))
-        });
+        let usage = super::super::responses::response_usage(&response);
         let reply =
             super::super::responses_state::admit_completed_response(self.scope.clone(), response)
+                .map_err(|error| error.with_usage(usage))
                 .inspect_err(|error| {
-                super::diagnostics::failure(
-                    "final_admission",
-                    &error.diagnostic,
-                    Some(data),
-                    self.sequence,
-                );
-            })?;
+                    super::diagnostics::sample_failure(
+                        "final_admission",
+                        error,
+                        Some(data),
+                        self.sequence,
+                    );
+                })?;
         Ok(Some(
             ModelSample::new(reply, usage).with_context_input(input),
         ))
@@ -253,10 +233,42 @@ mod tests {
     }
 
     #[test]
-    fn malformed_error_and_unknown_event_remain_protocol_failures() {
-        for event in [
-            serde_json::json!({"type":"error","error":"bad"}),
-            serde_json::json!({"type":"response.unknown"}),
+    fn malformed_error_remains_failure_but_unknown_event_is_not_terminal() {
+        let mut stream = Stream::new(ResponsesReplayScope {
+            connection: "fixture".into(),
+            endpoint: "https://fixture.invalid".into(),
+            model: "m".into(),
+        });
+        assert!(
+            stream
+                .push(r#"{"type":"response.unknown"}"#)
+                .unwrap()
+                .is_none()
+        );
+        assert!(stream.finish().is_err());
+        let error = stream
+            .push(r#"{"type":"error","error":"bad"}"#)
+            .unwrap_err();
+        assert_eq!(error.kind(), ModelErrorKind::InvalidResponse);
+    }
+
+    #[test]
+    fn incomplete_refused_and_invalid_final_admission_keep_reported_usage() {
+        use serde_json::json;
+        let usage = json!({"input_tokens":42,"output_tokens":16384,"input_tokens_details":{"cached_tokens":11,"cache_write_tokens":2}});
+        for (event, reason) in [
+            (
+                json!({"type":"response.incomplete","response":{"id":"r","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":usage}}),
+                ModelErrorReason::OutputLimitReached,
+            ),
+            (
+                json!({"type":"response.completed","response":{"id":"r","status":"completed","output":[{"type":"message","id":"m","role":"assistant","content":[{"type":"refusal","refusal":"private"}]}],"usage":usage}}),
+                ModelErrorReason::ModelRefusal,
+            ),
+            (
+                json!({"type":"response.completed","response":{"id":"r","status":"completed","output":[{"type":"function_call","call_id":"c","name":"read_file","arguments":"{}"}],"usage":usage}}),
+                ModelErrorReason::IncompleteToolIdentity,
+            ),
         ] {
             let mut stream = Stream::new(ResponsesReplayScope {
                 connection: "fixture".into(),
@@ -264,7 +276,17 @@ mod tests {
                 model: "m".into(),
             });
             let error = stream.push(&event.to_string()).unwrap_err();
-            assert_eq!(error.kind(), ModelErrorKind::InvalidResponse);
+            assert_eq!(error.reason(), Some(reason));
+            assert_eq!(
+                error.usage().copied(),
+                Some(super::super::super::TokenUsage::with_cached_and_write(
+                    42,
+                    Some(11),
+                    Some(2),
+                    16384
+                ))
+            );
+            assert!(!error.is_retryable());
         }
     }
     #[test]

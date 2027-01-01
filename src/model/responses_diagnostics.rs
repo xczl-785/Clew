@@ -272,10 +272,44 @@ fn event_shape(event: &Value) -> String {
 
 pub(super) fn failure(stage: &'static str, diagnostic: &str, data: Option<&str>, sequence: u64) {
     let parsed = data.and_then(|data| serde_json::from_str::<Value>(data).ok());
-    emit_failure(stage, diagnostic, parsed.as_ref(), sequence);
+    emit_failure(stage, diagnostic, parsed.as_ref(), sequence, None);
 }
 
-fn emit_failure(stage: &'static str, diagnostic: &str, event: Option<&Value>, sequence: u64) {
+/// Non-natural model termination is not a structural parser failure.
+pub(super) fn sample_failure(
+    stage: &'static str,
+    error: &super::ModelError,
+    data: Option<&str>,
+    sequence: u64,
+) {
+    let terminal_reason = match error.reason() {
+        Some(super::ModelErrorReason::OutputLimitReached) => Some("output_limit_reached"),
+        Some(super::ModelErrorReason::ModelRefusal) => Some("model_refusal"),
+        Some(super::ModelErrorReason::ContextWindowExceeded) => Some("context_window_exceeded"),
+        _ if error.diagnostic
+            == "Responses stream ended incompletely without a recognized reason" =>
+        {
+            Some("unknown_incomplete_reason")
+        }
+        _ => None,
+    };
+    let parsed = data.and_then(|data| serde_json::from_str::<Value>(data).ok());
+    emit_failure(
+        stage,
+        &error.diagnostic,
+        parsed.as_ref(),
+        sequence,
+        terminal_reason,
+    );
+}
+
+fn emit_failure(
+    stage: &'static str,
+    diagnostic: &str,
+    event: Option<&Value>,
+    sequence: u64,
+    terminal_reason: Option<&'static str>,
+) {
     let kind = event
         .and_then(|event| event["type"].as_str())
         .map(event_kind)
@@ -304,7 +338,9 @@ fn emit_failure(stage: &'static str, diagnostic: &str, event: Option<&Value>, se
         "status={status} incomplete={incomplete} {}",
         service_error_shape(error.unwrap_or(&Value::Null))
     );
-    let event_name = if matches!(kind, "response.failed" | "response.incomplete" | "error") {
+    let event_name = if terminal_reason.is_some() {
+        "responses_terminal"
+    } else if matches!(kind, "response.failed" | "response.incomplete" | "error") {
         "responses_service_failure"
     } else {
         "responses_protocol_failure"
@@ -312,7 +348,7 @@ fn emit_failure(stage: &'static str, diagnostic: &str, event: Option<&Value>, se
     tracing::warn!(
         event = event_name,
         stage,
-        reason = code(diagnostic),
+        reason = terminal_reason.unwrap_or_else(|| code(diagnostic)),
         kind,
         result = summary.as_str(),
         sequence
@@ -395,6 +431,7 @@ pub(super) fn service_failure(event: &Value, sequence: u64) {
         "model service returned error",
         Some(event),
         sequence,
+        None,
     );
 }
 

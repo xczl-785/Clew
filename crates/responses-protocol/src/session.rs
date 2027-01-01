@@ -155,20 +155,26 @@ impl Session {
             if !matches!(
                 failure,
                 ServiceFailure::QuotaExhausted | ServiceFailure::Authentication
-            ) && !self.generated
-                && overflow(&event)
+            ) && overflow(&event)
             {
-                return Err(Error::InputOverflow);
+                return Err(if self.generated {
+                    Error::ContextExhausted
+                } else {
+                    Error::InputOverflow
+                });
             }
             return Err(Error::ServiceFailure(failure));
         }
-        if !self.generated
-            && overflow(&event)
+        if overflow(&event)
             && (event["type"] == "response.error"
                 || (event["type"] == "response.completed"
                     && event["response"]["status"] == "failed"))
         {
-            return Err(Error::InputOverflow);
+            return Err(if self.generated {
+                Error::ContextExhausted
+            } else {
+                Error::InputOverflow
+            });
         }
         let response = self.push_event(&event)?;
         if response.is_some() {
@@ -647,7 +653,9 @@ impl Session {
         let output = response["output"]
             .as_array_mut()
             .ok_or_else(|| invalid("completed response lacks complete output array"))?;
-        if output.iter().any(|item| item["status"] == "incomplete")
+        if output
+            .iter()
+            .any(|item| crate::mode::supported_item(item) && item["status"] == "incomplete")
             || self.items.values().any(|partial| {
                 partial.done.as_ref().is_some_and(|item| {
                     crate::mode::supported_item(item) && item["status"] == "incomplete"
@@ -814,7 +822,9 @@ fn overflow(event: &Value) -> bool {
     };
     matches!(
         detail["code"].as_str(),
-        Some("context_length_exceeded" | "context_window_exceeded")
+        Some(
+            "context_length_exceeded" | "context_window_exceeded" | "model_context_window_exceeded"
+        )
     )
 }
 
@@ -823,9 +833,11 @@ fn generated_output(event: &Value) -> bool {
         value.as_str().is_some_and(|text| !text.is_empty())
     }
     fn generated_part(part: &Value) -> bool {
-        ["text", "refusal", "encrypted_content"]
-            .iter()
-            .any(|field| nonempty(&part[*field]))
+        (matches!(
+            part["type"].as_str(),
+            Some("output_text" | "summary_text" | "reasoning_text" | "refusal")
+        ) && nonempty(&part["text"]))
+            || nonempty(&part["refusal"])
     }
     fn generated_item(item: &Value) -> bool {
         match item["type"].as_str() {
@@ -837,29 +849,64 @@ fn generated_output(event: &Value) -> bool {
                             .is_some_and(|parts| parts.iter().any(generated_part))
                     })
             }
-            _ => ["id", "call_id", "name", "arguments"]
+            Some("function_call") => ["id", "call_id", "name", "arguments"]
                 .iter()
                 .any(|key| nonempty(&item[*key])),
+            _ => false,
         }
     }
-    let usage = event["response"]
-        .get("usage")
-        .filter(|v| !v.is_null())
-        .unwrap_or(&event["usage"]);
-    [
-        &usage["output_tokens"],
-        &usage["output_tokens_details"]["reasoning_tokens"],
-    ]
-    .iter()
-    .any(|v| v.as_u64().is_some_and(|n| n > 0))
-        || generated_item(&event["item"])
-        || generated_part(&event["part"])
-        || generated_part(event)
-        || nonempty(&event["delta"])
-        || nonempty(&event["arguments"])
-        || event["response"]["output"]
-            .as_array()
-            .is_some_and(|items| items.iter().any(generated_item))
+    // The content of an ignored extension is not a generation observation.
+    // Only protocol-owned output events and reported usage are evidence.
+    match event["type"].as_str() {
+        Some("response.output_item.added" | "response.output_item.done") => {
+            generated_item(&event["item"])
+        }
+        Some(
+            "response.content_part.added"
+            | "response.content_part.done"
+            | "response.reasoning_summary_part.added"
+            | "response.reasoning_summary_part.done",
+        ) => generated_part(&event["part"]),
+        Some(
+            "response.function_call_arguments.delta"
+            | "response.function_call_arguments.done"
+            | "response.refusal.delta"
+            | "response.refusal.done"
+            | "response.output_text.delta"
+            | "response.output_text.done"
+            | "response.reasoning_summary_text.delta"
+            | "response.reasoning_text.delta"
+            | "response.reasoning_summary_text.done"
+            | "response.reasoning_text.done",
+        ) => ["delta", "text", "arguments", "refusal"]
+            .iter()
+            .any(|key| nonempty(&event[*key])),
+        Some(
+            "response.created"
+            | "response.queued"
+            | "response.in_progress"
+            | "response.completed"
+            | "response.incomplete"
+            | "response.failed"
+            | "error"
+            | "response.error",
+        ) => {
+            let usage = event["response"]
+                .get("usage")
+                .filter(|v| !v.is_null())
+                .unwrap_or(&event["usage"]);
+            [
+                &usage["output_tokens"],
+                &usage["output_tokens_details"]["reasoning_tokens"],
+            ]
+            .iter()
+            .any(|v| v.as_u64().is_some_and(|n| n > 0))
+                || event["response"]["output"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(generated_item))
+        }
+        _ => false,
+    }
 }
 
 fn index(event: &Value, key: &str) -> Result<u64, Error> {

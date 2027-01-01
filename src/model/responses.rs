@@ -288,22 +288,23 @@ pub(super) async fn read_stream_with_scope(
                     protocol_error(error).with_usage(turn.terminal_usage().and_then(usage_value))
                 })
                 .inspect_err(|error| {
-                    diagnostics::failure("stream_event", &error.diagnostic, Some(&data), sequence)
+                    diagnostics::sample_failure("stream_event", error, Some(&data), sequence)
                 })?;
             publisher.responses(turn.content_preview());
             publisher.process(turn.process_preview());
             if let Some(response) = response {
+                let usage = response_usage(&response);
                 let sample = if let Some(scope) = &scope {
-                    let usage = response_usage(&response);
                     ModelSample::new(
                         super::responses_state::admit_completed_response(
                             scope.clone(),
                             response.clone(),
                         )
+                        .map_err(|error| error.with_usage(usage))
                         .inspect_err(|error| {
-                            diagnostics::failure(
+                            diagnostics::sample_failure(
                                 "final_admission",
-                                &error.diagnostic,
+                                error,
                                 Some(&data),
                                 sequence,
                             )
@@ -311,14 +312,16 @@ pub(super) async fn read_stream_with_scope(
                         usage,
                     )
                 } else {
-                    project_response(&response).inspect_err(|error| {
-                        diagnostics::failure(
-                            "final_admission",
-                            &error.diagnostic,
-                            Some(&data),
-                            sequence,
-                        )
-                    })?
+                    project_response(&response)
+                        .map_err(|error| error.with_usage(usage))
+                        .inspect_err(|error| {
+                            diagnostics::sample_failure(
+                                "final_admission",
+                                error,
+                                Some(&data),
+                                sequence,
+                            )
+                        })?
                 };
                 publisher.process_completed(
                     response["output"].as_array().expect("validated output"),

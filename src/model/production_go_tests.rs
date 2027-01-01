@@ -95,3 +95,48 @@ async fn go_generation_uses_gateway_path_own_ua_and_thread_session_across_model_
         assert_eq!(body["model"], "gateway-model");
     }
 }
+
+#[tokio::test]
+async fn go_responses_terminal_length_and_refusal_keep_usage() {
+    use crate::{ModelErrorReason, TokenUsage};
+    let usage =
+        json!({"input_tokens":42,"output_tokens":19,"input_tokens_details":{"cached_tokens":11}});
+    let truncated = json!({"type":"message","id":"m","role":"assistant","status":"incomplete","content":[{"type":"output_text","text":"partial"}]});
+    let limit = sse(json!({"type":"response.output_item.done","output_index":0,"item":truncated}))
+        + &sse(
+            json!({"type":"response.incomplete","response":{"id":"r","status":"incomplete","output":[truncated],"incomplete_details":{"reason":"max_output_tokens"},"usage":usage}}),
+        );
+    let refusal = sse(
+        json!({"type":"response.completed","response":{"id":"r","status":"completed","output":[{"type":"message","id":"m","role":"assistant","content":[{"type":"refusal","refusal":"private"}]}],"usage":usage}}),
+    );
+    let (url, worker) = mock_sse_sequence(vec![limit, refusal]);
+    let request = ModelRequest::new(
+        "instructions".into(),
+        vec![HistoryEntry::UserMessage("hello".into())],
+        vec![],
+    )
+    .with_conversation_thread_id(Some("thread-main".into()));
+    for reason in [
+        ModelErrorReason::OutputLimitReached,
+        ModelErrorReason::ModelRefusal,
+    ] {
+        let mut model = ProductionModel::new(ProductionModelConfig::Sdk(config(
+            &url,
+            ReasoningPolicy::ServiceDefault,
+        )));
+        let error = model.sample(request.clone()).await.unwrap_err();
+        assert_eq!(error.reason(), Some(reason));
+        assert_eq!(
+            error.usage().copied(),
+            Some(TokenUsage::with_cached(42, Some(11), 19))
+        );
+        assert!(!error.is_retryable());
+    }
+    for (headers, _) in worker.join().unwrap() {
+        assert!(
+            headers
+                .to_ascii_lowercase()
+                .starts_with("post /custom/v1/openai/v1/responses ")
+        );
+    }
+}

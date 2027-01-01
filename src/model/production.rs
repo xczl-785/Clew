@@ -198,10 +198,11 @@ mod tests {
             );
             worker.join().unwrap();
             let logged = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
-            let expected_event = if matches!(
-                event["type"].as_str(),
-                Some("response.incomplete" | "response.failed" | "error")
-            ) {
+            let expected_event = if event["type"] == "response.incomplete" {
+                assert!(logged.contains("output_limit_reached"), "{logged}");
+                assert!(!logged.contains("responses_protocol_failure"), "{logged}");
+                "responses_terminal"
+            } else if matches!(event["type"].as_str(), Some("response.failed" | "error")) {
                 "responses_service_failure"
             } else {
                 "responses_protocol_failure"
