@@ -405,13 +405,6 @@ fn fork_origin(records: &[ThreadRecord]) -> Option<ForkOrigin> {
     }
 }
 
-pub(super) fn display_snapshot(
-    path: &Path,
-    bytes: &[u8],
-) -> Result<ThreadDisplaySnapshot, ThreadStoreError> {
-    display_snapshot_parsed(path, record::parse_reader(std::io::Cursor::new(bytes))?)
-}
-
 pub(super) fn display_snapshot_parsed(
     path: &Path,
     parsed: record::ParsedRecords,

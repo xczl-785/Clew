@@ -520,10 +520,7 @@ fn cold_read_ignores_stale_or_duplicate_observation_links_but_new_writes_reject_
         fs::write(&path, lines).unwrap();
         assert!(JsonlThreadStore::open(&path).is_ok());
         assert!(JsonlThreadStore::inspect(&path).is_ok());
-        assert!(matches!(
-            JsonlThreadStore::read_display_snapshot(&path),
-            Err(ThreadStoreError::InvalidRecord)
-        ));
+        assert!(JsonlThreadStore::read_display_snapshot(&path).is_ok());
         drop(dir);
     }
 }
