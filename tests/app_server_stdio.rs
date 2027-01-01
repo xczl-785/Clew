@@ -3520,6 +3520,45 @@ async fn stdio_replays_model_failure_pairs_without_provider_payload() {
         }]}),
         "tool_calls",
     )]) + "data: [DONE]\n\n";
+    let metered_chat = |delta: Value, reason: &str| {
+        let mut event = chunk(delta, reason);
+        event["usage"] = json!({"prompt_tokens":42,"completion_tokens":1024});
+        // A clean EOF after a valid finish_reason is deliberately used here.
+        sse(vec![event])
+    };
+    let truncated_chat_call = json!({"role":"assistant","tool_calls":[{
+        "index":0,"id":"fixture-truncated-chat","type":"function",
+        "function":{"name":"read_file","arguments":"{\"path\":\"PRIVATE_WIRE_PAYLOAD"}
+    }]});
+    let metered_messages = |tool: bool, reason: &str| {
+        let mut events = vec![json!({"type":"message_start","message":{
+            "id":"fixture-message","type":"message","role":"assistant","content":[],
+            "model":"fixture-model","stop_reason":null,"usage":{"input_tokens":42,"output_tokens":0}
+        }})];
+        if tool {
+            events.push(
+                json!({"type":"content_block_start","index":0,"content_block":{
+                    "type":"tool_use","id":"fixture-truncated-message","name":"read_file","input":{}
+                }}),
+            );
+            events.push(json!({"type":"content_block_delta","index":0,"delta":{
+                "type":"input_json_delta","partial_json":"{\"path\":\"PRIVATE_WIRE_PAYLOAD"
+            }}));
+        } else {
+            events.push(
+                json!({"type":"content_block_start","index":0,"content_block":{
+                    "type":"text","text":"partial answer"
+                }}),
+            );
+        }
+        events.extend([
+            json!({"type":"content_block_stop","index":0}),
+            json!({"type":"message_delta","delta":{"stop_reason":reason,"stop_sequence":null},
+                "usage":{"output_tokens":1024}}),
+            json!({"type":"message_stop"}),
+        ]);
+        sse(events)
+    };
     let response = |call: Value| {
         sse(vec![json!({"type":"response.completed","response":{
             "id":"fixture-response","status":"completed","model":"fixture-model","output":[call]
@@ -3558,6 +3597,30 @@ async fn stdio_replays_model_failure_pairs_without_provider_payload() {
             "/v1/chat/completions",
             chat_bad,
             "model_malformed_tool_arguments",
+        ),
+        (
+            "chat_completions",
+            "/v1/chat/completions",
+            metered_chat(
+                json!({"role":"assistant","content":"partial answer"}),
+                "length",
+            ),
+            "model_output_limit_reached",
+        ),
+        (
+            "chat_completions",
+            "/v1/chat/completions",
+            metered_chat(truncated_chat_call, "length"),
+            "model_output_limit_reached",
+        ),
+        (
+            "chat_completions",
+            "/v1/chat/completions",
+            metered_chat(
+                json!({"role":"assistant","refusal":"declined"}),
+                "content_filter",
+            ),
+            "model_refusal",
         ),
         (
             "responses",
@@ -3608,6 +3671,30 @@ async fn stdio_replays_model_failure_pairs_without_provider_payload() {
             "/v1/messages",
             anthropic(json!({"error_code":"enforced_spend_limit_reached"})),
             "model_quota_exhausted",
+        ),
+        (
+            "anthropic_messages",
+            "/v1/messages",
+            metered_messages(false, "max_tokens"),
+            "model_output_limit_reached",
+        ),
+        (
+            "anthropic_messages",
+            "/v1/messages",
+            metered_messages(true, "max_tokens"),
+            "model_output_limit_reached",
+        ),
+        (
+            "anthropic_messages",
+            "/v1/messages",
+            metered_messages(false, "refusal"),
+            "model_refusal",
+        ),
+        (
+            "anthropic_messages",
+            "/v1/messages",
+            metered_messages(false, "pause_turn"),
+            "model_provider_paused",
         ),
     ] {
         let f = Fixture::new();
@@ -3675,7 +3762,10 @@ async fn stdio_replays_model_failure_pairs_without_provider_payload() {
         .await;
         let expected_usage = matches!(
             expected,
-            "model_output_limit_reached" | "model_context_window_exceeded" | "model_refusal"
+            "model_output_limit_reached"
+                | "model_context_window_exceeded"
+                | "model_refusal"
+                | "model_provider_paused"
         );
         assert_eq!(
             usage_receipts,
