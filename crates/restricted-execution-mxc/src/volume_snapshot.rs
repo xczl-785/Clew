@@ -123,7 +123,15 @@ fn discover(policy_cwd: &Path, command_cwd: &Path) -> Result<Vec<PathBuf>, Reque
         let wide: Vec<_> = root.as_os_str().encode_wide().chain([0]).collect();
         // Only fixed volumes are implicit. Never probe network/removable media
         // to discover whether they are reachable: that probe itself can stall.
-        include_drive(unsafe { GetDriveTypeW(wide.as_ptr()) }, explicit)
+        if !include_drive(unsafe { GetDriveTypeW(wide.as_ptr()) }, explicit) {
+            return false;
+        }
+        // Only now may an implicit fixed disk be checked for readiness. Remote
+        // and removable roots were excluded before any filesystem probe.
+        explicit
+            || std::fs::read_dir(root)
+                .err()
+                .is_none_or(|error| !inaccessible(&error))
     });
     Ok(roots)
 }
