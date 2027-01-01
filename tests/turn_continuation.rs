@@ -11,7 +11,7 @@ fn batch(step: usize, count: usize) -> ModelResponse {
         ToolCallIntent::new(
             ProviderCallId::new(format!("provider-{step}-{call}")),
             "read_file",
-            "{}",
+            format!(r#"{{"path":"file-{step}-{call}.rs"}}"#),
         )
     }))
     .unwrap()
