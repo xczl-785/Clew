@@ -152,6 +152,9 @@ struct SampledModelProjection {
 
 impl SampledModelProjection {
     fn record(&mut self, record: &ThreadRecord) {
+        if record.event.unknown_context_transition() {
+            return;
+        }
         match &record.event {
             ThreadEvent::TurnStarted {
                 sampled_model_context,
@@ -1309,6 +1312,7 @@ impl JsonlThreadStore {
 fn responses_state_seen(records: &[ThreadRecord]) -> bool {
     records
         .iter()
+        .filter(|record| !record.event.unknown_context_transition())
         .fold(false, |seen, record| match &record.event {
             ThreadEvent::WorldStateCompactionCheckpoint {
                 model_context: Some(_),
@@ -1414,6 +1418,9 @@ fn usage_identity(
 }
 
 fn update_pending_compaction_observation(pending: &mut Option<u64>, record: &ThreadRecord) {
+    if record.event.unknown_context_transition() {
+        return;
+    }
     if record.event.is_compaction_checkpoint() {
         *pending = Some(record.sequence);
     } else if record.event.post_compaction_observation().is_some()

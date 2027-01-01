@@ -205,7 +205,7 @@ impl ThreadReadHandle {
         self.committed_bytes.fetch_add(bytes, Ordering::Release);
     }
 
-    /// Live append boundary, advanced only after the writer has synced a record.
+    /// Published complete prefix. Core facts sync first; display-only activity may only flush.
     pub fn committed_byte_length(&self) -> u64 {
         self.committed_bytes.load(Ordering::Acquire)
     }
