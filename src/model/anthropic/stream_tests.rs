@@ -120,6 +120,8 @@ fn refuses_unclosed_blocks_partial_tool_json_or_duplicate_id() {
                 begin(0, tool()),
                 delta(0, json!({"type":"input_json_delta","partial_json":"[]"})),
                 close(0),
+                stop("tool_use"),
+                complete(),
             ],
             ModelErrorReason::MalformedToolArguments,
         ),
@@ -132,6 +134,8 @@ fn refuses_unclosed_blocks_partial_tool_json_or_duplicate_id() {
                 start(),
                 begin(0, json!({"type":"thinking","thinking":""})),
                 close(0),
+                stop("end_turn"),
+                complete(),
             ],
             ModelErrorReason::ProviderResponseParse,
         ),
@@ -149,8 +153,8 @@ fn refuses_unclosed_blocks_partial_tool_json_or_duplicate_id() {
 fn failure_after_tool_announcement_never_completes_turn() {
     for (reason, kind) in [
         ("refusal", ModelErrorKind::RequestRejected),
-        ("max_tokens", ModelErrorKind::InvalidResponse),
-        ("pause_turn", ModelErrorKind::InvalidResponse),
+        ("max_tokens", ModelErrorKind::RequestRejected),
+        ("pause_turn", ModelErrorKind::RequestRejected),
         ("end_turn", ModelErrorKind::InvalidResponse),
     ] {
         let mut turn = Turn::default();
@@ -260,10 +264,105 @@ fn partial_usage_overflow_and_ambiguous_arguments() {
     let mut turn = Turn::default();
     let error=feed(&mut turn,[
         start(), begin(0,json!({"type":"tool_use","id":"t","name":"write","input":{}})),
-        delta(0,json!({"type":"input_json_delta","partial_json":r#"{"append":true,"\u0061ppend":false}"#})),close(0),
+        delta(0,json!({"type":"input_json_delta","partial_json":r#"{"append":true,"\u0061ppend":false}"#})),close(0),stop("tool_use"),complete(),
     ]).unwrap_err();
     assert_eq!(
         error.reason(),
         Some(ModelErrorReason::MalformedToolArguments)
     );
+}
+
+#[test]
+fn terminal_reasons_keep_usage_and_discard_truncated_tools() {
+    for (reason, expected, compact) in [
+        ("max_tokens", ModelErrorReason::OutputLimitReached, false),
+        (
+            "model_context_window_exceeded",
+            ModelErrorReason::ContextWindowExceeded,
+            true,
+        ),
+        ("refusal", ModelErrorReason::ModelRefusal, false),
+        ("pause_turn", ModelErrorReason::ProviderPaused, false),
+    ] {
+        for close_block in [false, true] {
+            let mut turn = Turn::default();
+            let mut frames = vec![
+                start(),
+                begin(
+                    0,
+                    json!({"type":"tool_use", "id":"cut", "name":"write", "input":{}}),
+                ),
+                delta(
+                    0,
+                    json!({"type":"input_json_delta", "partial_json":"{\"path\":"}),
+                ),
+            ];
+            if close_block {
+                frames.push(close(0));
+            }
+            frames.extend([stop(reason), complete()]);
+            let error = feed(&mut turn, frames).unwrap_err();
+            assert_eq!(error.reason(), Some(expected), "{reason}");
+            assert_eq!(error.kind(), ModelErrorKind::RequestRejected);
+            assert_eq!(error.can_compact_input(), compact);
+            assert_eq!(
+                error.usage(),
+                Some(&TokenUsage::with_cached_and_write(11, Some(0), Some(7), 3))
+            );
+            assert!(turn.phase != Phase::Done);
+            assert!(turn.blocks.is_empty());
+        }
+    }
+}
+
+#[test]
+fn citations_and_server_tool_extensions_preserve_text_and_local_call_indexes() {
+    for with_tool in [false, true] {
+        let mut turn = Turn::default();
+        let mut frames = vec![
+            start(),
+            json!({"type":"future_server_event", "private":"not logged"}),
+            begin(
+                0,
+                json!({"type":"server_tool_use", "id":"server-call", "name":"web_search", "input":{}}),
+            ),
+            delta(
+                0,
+                json!({"type":"input_json_delta", "partial_json":"{\"ignored\":"}),
+            ),
+            close(0),
+            begin(
+                1,
+                json!({"type":"web_search_tool_result", "tool_use_id":"server-call", "content":[]}),
+            ),
+            close(1),
+            begin(
+                2,
+                json!({"type":"text", "text":"answer", "citations":[{"type":"web_search_result_location", "url":"https://example.test"}]}),
+            ),
+            delta(
+                2,
+                json!({"type":"citations_delta", "citation":{"future":"metadata"}}),
+            ),
+            close(2),
+        ];
+        if with_tool {
+            frames.extend([
+                begin(
+                    3,
+                    json!({"type":"tool_use", "id":"local-call", "name":"read", "input":{}}),
+                ),
+                close(3),
+            ]);
+        }
+        frames.extend([
+            stop(if with_tool { "tool_use" } else { "end_turn" }),
+            complete(),
+        ]);
+        feed(&mut turn, frames).unwrap();
+        assert!(turn.phase == Phase::Done);
+        assert_eq!(turn.blocks.len(), if with_tool { 2 } else { 1 });
+        assert_eq!(turn.calls.len(), usize::from(with_tool));
+        assert!(matches!(&turn.blocks[0], AnthropicBlock::Text { text } if text == "answer"));
+    }
 }

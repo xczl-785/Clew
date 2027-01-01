@@ -400,7 +400,7 @@ impl Model for AnthropicModel {
             .map_err(super::chat_wire::transport_error)?;
         let (blocks, usage, context_input) = stream::read_stream(response, observer).await?;
         let state = AnthropicReplyState::new(self.config.scope.clone(), prefix_hash, blocks)
-            .map_err(invalid)?;
+            .map_err(|error| invalid(error).with_usage(usage))?;
         let calls: Vec<_> = state
             .calls()
             .map(|(id, name, input)| {
@@ -413,7 +413,9 @@ impl Model for AnthropicModel {
             .collect();
         let response = if calls.is_empty() {
             let text = state.texts().collect::<String>();
-            state.validate_final(&text).map_err(invalid)?;
+            state
+                .validate_final(&text)
+                .map_err(|error| invalid(error).with_usage(usage))?;
             ModelResponse::FinalText(text)
         } else {
             ModelResponse::ToolCalls(ToolCallBatch::new(calls).map_err(|_| {
@@ -422,6 +424,7 @@ impl Model for AnthropicModel {
                     super::ModelErrorReason::DuplicateToolCallId,
                     "duplicate Anthropic Call identity",
                 )
+                .with_usage(usage)
             })?)
         };
         Ok(ModelSample::new(

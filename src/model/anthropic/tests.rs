@@ -448,6 +448,72 @@ async fn stream_overload_retries_only_current_sample_without_reexecuting_committ
 }
 
 #[tokio::test]
+async fn output_limit_keeps_usage_without_executing_or_replaying_a_truncated_tool() {
+    let truncated: String = [
+        json!({"type":"message_start","message":{"id":"msg_limit","type":"message",
+            "role":"assistant","content":[],"stop_reason":null,
+            "usage":{"input_tokens":5,"output_tokens":0,"cache_read_input_tokens":3,
+                     "cache_creation_input_tokens":7}}}),
+        json!({"type":"content_block_start","index":0,
+            "content_block":{"type":"text","text":"unfinished response"}}),
+        json!({"type":"content_block_stop","index":0}),
+        json!({"type":"content_block_start","index":1,
+            "content_block":{"type":"tool_use","id":"toolu_truncated","name":"must_not_run","input":{}}}),
+        json!({"type":"content_block_delta","index":1,
+            "delta":{"type":"input_json_delta","partial_json":"{\"path\":"}}),
+        json!({"type":"content_block_stop","index":1}),
+        json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"},
+            "usage":{"output_tokens":16384}}),
+        json!({"type":"message_stop"}),
+    ].into_iter().map(sse).collect();
+    let (base, peer) = mock_sse_sequence(vec![truncated, final_reply("continued safely")]);
+    let (_root, path, store) = fixture();
+    let mut agent = Agent::with_tool_executor(
+        AnthropicModel::new(config(&base)).unwrap(),
+        ScriptedTool::respond_with(ToolResult::success("must not run")),
+        AgentLimits::new(3, 1024 * 1024).unwrap(),
+        identity("limit"),
+    )
+    .with_thread_store(store)
+    .unwrap();
+    assert!(matches!(
+        agent.run_turn("inspect").await,
+        Err(crate::TurnError::Model {
+            kind: ModelErrorKind::RequestRejected,
+            reason: Some(crate::ModelErrorReason::OutputLimitReached),
+            ..
+        })
+    ));
+    let first_log = std::fs::read_to_string(&path).unwrap();
+    assert!(!first_log.contains("toolu_truncated"));
+    assert!(!first_log.contains("unfinished response"));
+    assert_eq!(
+        first_log
+            .lines()
+            .filter(|line| {
+                serde_json::from_str::<Value>(line).unwrap()["event"] == "model_usage_recorded"
+            })
+            .count(),
+        1
+    );
+    assert_eq!(
+        agent.run_turn("continue").await.unwrap().content(),
+        "continued safely"
+    );
+    let (_, executor, _, _) = agent.into_components();
+    assert!(executor.received_invocations().is_empty());
+    let requests = peer.join().unwrap();
+    assert_eq!(requests.len(), 2);
+    let continuation = requests[1].1.to_string();
+    assert!(!continuation.contains("toolu_truncated"));
+    assert!(!continuation.contains("unfinished response"));
+    let restored = JsonlThreadStore::open(path).unwrap();
+    assert_eq!(restored.usage_snapshot().requests, 2);
+    assert_eq!(restored.usage_snapshot().input_tokens, 30);
+    assert_eq!(restored.usage_snapshot().output_tokens, 16393);
+}
+
+#[tokio::test]
 async fn stop_after_sse_error_does_not_retry_or_commit_an_announced_tool() {
     use crate::{ObservationDeliveryError, RunObservation, RunObserver, TraceEvent, TurnError};
     struct CancelOnRetry(TurnCancellation);

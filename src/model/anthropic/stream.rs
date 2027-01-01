@@ -32,25 +32,30 @@ async fn receive(
     let mut decoder = SseDecoder::default();
     let mut turn = Turn::default();
     let mut received = 0usize;
-    while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
-        received = received.saturating_add(chunk.len());
-        if received > MAX_STREAM_BYTES {
-            return Err(invalid("Anthropic stream exceeds the response limit"));
-        }
-        for event in decoder.push(&chunk)? {
-            if let Some(update) = turn.push(&event)? {
-                publisher.publish(update);
+    let result = async {
+        while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
+            received = received.saturating_add(chunk.len());
+            if received > MAX_STREAM_BYTES {
+                return Err(invalid("Anthropic stream exceeds the response limit"));
+            }
+            for event in decoder.push(&chunk)? {
+                if let Some(update) = turn.push(&event)? {
+                    publisher.publish(update);
+                }
+            }
+            if turn.phase == Phase::Done {
+                return Ok(());
             }
         }
-        if turn.phase == Phase::Done {
-            return Ok((turn.blocks, turn.usage.finish(), turn.usage.context_input()));
-        }
+        Err(ModelError::with_reason(
+            ModelErrorKind::InvalidResponse,
+            ModelErrorReason::MissingTerminalEvent,
+            "Anthropic stream ended before message_stop",
+        ))
     }
-    Err(ModelError::with_reason(
-        ModelErrorKind::InvalidResponse,
-        ModelErrorReason::MissingTerminalEvent,
-        "Anthropic stream ended before message_stop",
-    ))
+    .await;
+    result.map_err(|error| error.with_usage(turn.usage.finish()))?;
+    Ok((turn.blocks, turn.usage.finish(), turn.usage.context_input()))
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -114,17 +119,17 @@ impl Usage {
 }
 
 struct OpenBlock {
-    block: AnthropicBlock,
+    block: Option<AnthropicBlock>,
     tool_json: String,
 }
 
 impl OpenBlock {
     fn parse(value: &Value) -> Result<Self, ModelError> {
         let block = match value["type"].as_str() {
-            Some("text")
-                if value["citations"].is_null()
-                    || value["citations"].as_array().is_some_and(Vec::is_empty) =>
-            {
+            Some("text") => {
+                if !value["citations"].is_null() {
+                    tracing::debug!("ignored Anthropic citation metadata");
+                }
                 AnthropicBlock::Text {
                     text: string(&value["text"])?.to_owned(),
                 }
@@ -155,16 +160,32 @@ impl OpenBlock {
                         .ok_or_else(tool_arguments)?,
                 }
             }
-            _ => return Err(invalid("Unsupported Anthropic content block")),
+            Some("refusal") => return Err(ModelError::refusal()),
+            Some(_) => {
+                tracing::debug!("ignored unsupported Anthropic server content block");
+                return Ok(Self {
+                    block: None,
+                    tool_json: String::new(),
+                });
+            }
+            None => return Err(invalid("Missing Anthropic content block type")),
         };
         Ok(Self {
-            block,
+            block: Some(block),
             tool_json: String::new(),
         })
     }
 
     fn delta(&mut self, delta: &Value) -> Result<bool, ModelError> {
-        match (&mut self.block, delta["type"].as_str()) {
+        let Some(block) = &mut self.block else {
+            tracing::debug!("ignored unsupported Anthropic server content delta");
+            return Ok(false);
+        };
+        if delta["type"] == "citations_delta" {
+            tracing::debug!("ignored Anthropic citation delta");
+            return Ok(false);
+        }
+        match (block, delta["type"].as_str()) {
             (AnthropicBlock::Text { text }, Some("text_delta")) => {
                 text.push_str(string(&delta["text"])?);
                 Ok(true)
@@ -196,8 +217,11 @@ impl OpenBlock {
         }
     }
 
-    fn close(mut self) -> Result<AnthropicBlock, ModelError> {
-        match &mut self.block {
+    fn close(mut self) -> Result<Option<AnthropicBlock>, ModelError> {
+        let Some(block) = &mut self.block else {
+            return Ok(None);
+        };
+        match block {
             AnthropicBlock::Thinking { signature, .. } if signature.is_empty() => {
                 return Err(invalid("Anthropic thinking block is missing its signature"));
             }
@@ -219,6 +243,8 @@ impl OpenBlock {
 struct Turn {
     phase: Phase,
     open: Option<OpenBlock>,
+    next_index: u64,
+    block_error: Option<ModelError>,
     blocks: Vec<AnthropicBlock>,
     calls: HashSet<String>,
     text: String,
@@ -234,11 +260,17 @@ enum StopReason {
     Refusal,
     MaxTokens,
     ContextWindow,
+    Paused,
     Unsupported,
 }
 
 impl Turn {
     fn push(&mut self, data: &str) -> Result<Option<ModelContentUpdate>, ModelError> {
+        self.push_event(data)
+            .map_err(|error| error.with_usage(self.usage.finish()))
+    }
+
+    fn push_event(&mut self, data: &str) -> Result<Option<ModelContentUpdate>, ModelError> {
         let event: Value = crate::model::parse_wire_json(data)
             .map_err(|_| invalid("Invalid Anthropic SSE JSON"))?;
         let kind = string(&event["type"])?;
@@ -268,11 +300,11 @@ impl Turn {
             "content_block_start"
                 if self.phase == Phase::Blocks
                     && self.open.is_none()
-                    && event["index"].as_u64() == Some(self.blocks.len() as u64) =>
+                    && event["index"].as_u64() == Some(self.next_index) =>
             {
                 let open = OpenBlock::parse(&event["content_block"])?;
-                match &open.block {
-                    AnthropicBlock::ToolUse { id, .. } => {
+                match open.block.as_ref() {
+                    Some(AnthropicBlock::ToolUse { id, .. }) => {
                         if !self.calls.insert(id.clone()) {
                             return Err(ModelError::with_reason(
                                 ModelErrorKind::InvalidResponse,
@@ -282,7 +314,9 @@ impl Turn {
                         }
                         update = Some(ModelContentUpdate::Withdrawn);
                     }
-                    AnthropicBlock::Text { text } if self.calls.is_empty() && !text.is_empty() => {
+                    Some(AnthropicBlock::Text { text })
+                        if self.calls.is_empty() && !text.is_empty() =>
+                    {
                         self.text.push_str(text);
                         update = Some(ModelContentUpdate::Snapshot(self.text.clone()));
                     }
@@ -292,7 +326,7 @@ impl Turn {
             }
             "content_block_delta"
                 if self.phase == Phase::Blocks
-                    && event["index"].as_u64() == Some(self.blocks.len() as u64) =>
+                    && event["index"].as_u64() == Some(self.next_index) =>
             {
                 let open = self.open.as_mut().ok_or_else(order)?;
                 if open.delta(&event["delta"])? && self.calls.is_empty() {
@@ -302,14 +336,18 @@ impl Turn {
             }
             "content_block_stop"
                 if self.phase == Phase::Blocks
-                    && event["index"].as_u64() == Some(self.blocks.len() as u64) =>
+                    && event["index"].as_u64() == Some(self.next_index) =>
             {
-                self.blocks
-                    .push(self.open.take().ok_or_else(order)?.close()?);
+                match self.open.take().ok_or_else(order)?.close() {
+                    Ok(Some(block)) => self.blocks.push(block),
+                    Ok(None) => {}
+                    Err(error) => {
+                        self.block_error.get_or_insert(error);
+                    }
+                }
+                self.next_index += 1;
             }
-            "message_delta"
-                if matches!(self.phase, Phase::Blocks | Phase::Delta) && self.open.is_none() =>
-            {
+            "message_delta" if matches!(self.phase, Phase::Blocks | Phase::Delta) => {
                 let delta = event["delta"].as_object().ok_or_else(order)?;
                 if let Some(reason) = delta.get("stop_reason").filter(|value| !value.is_null()) {
                     let reason = match string(reason)? {
@@ -319,6 +357,7 @@ impl Turn {
                         "refusal" => StopReason::Refusal,
                         "max_tokens" => StopReason::MaxTokens,
                         "model_context_window_exceeded" => StopReason::ContextWindow,
+                        "pause_turn" => StopReason::Paused,
                         _ => StopReason::Unsupported,
                     };
                     if self.stop_reason.is_some_and(|previous| previous != reason) {
@@ -341,12 +380,35 @@ impl Turn {
             | "content_block_stop" => return Err(order()),
             // The protocol reserves new event types. Unknown event types cannot
             // open, modify, or complete a block or authorize a tool.
-            _ => {}
+            _ => {
+                tracing::debug!("ignored unknown Anthropic SSE event");
+            }
         }
         Ok(update)
     }
 
     fn validate_terminal(&self) -> Result<(), ModelError> {
+        // Non-natural terminals discard partial blocks without letting malformed
+        // truncated arguments mask the provider's explicit termination and usage.
+        match self.stop_reason {
+            Some(StopReason::Refusal) => return Err(ModelError::refusal()),
+            Some(StopReason::MaxTokens) => return Err(ModelError::output_limit()),
+            Some(StopReason::ContextWindow) => return Err(ModelError::input_overflow()),
+            Some(StopReason::Paused) => {
+                return Err(ModelError::with_reason(
+                    ModelErrorKind::RequestRejected,
+                    ModelErrorReason::ProviderPaused,
+                    "Anthropic paused its server-side turn",
+                ));
+            }
+            _ => {}
+        }
+        if self.open.is_some() {
+            return Err(order());
+        }
+        if let Some(error) = &self.block_error {
+            return Err(error.clone());
+        }
         match self.stop_reason {
             Some(StopReason::EndTurn | StopReason::StopSequence) if !self.calls.is_empty() => {
                 Err(invalid("Anthropic text termination included tool calls"))
@@ -366,14 +428,12 @@ impl Turn {
                 "Anthropic tool termination included no text or calls",
             )),
             Some(StopReason::Tools) => Err(invalid("Anthropic tool termination included no calls")),
-            Some(StopReason::Refusal) => Err(ModelError::new(
-                ModelErrorKind::RequestRejected,
-                "Anthropic declined the request",
-            )),
-            Some(StopReason::MaxTokens) => Err(invalid("Anthropic reached the output token limit")),
-            Some(StopReason::ContextWindow) => {
-                Err(invalid("Anthropic exhausted the context window"))
-            }
+            Some(
+                StopReason::Refusal
+                | StopReason::MaxTokens
+                | StopReason::ContextWindow
+                | StopReason::Paused,
+            ) => unreachable!("handled above"),
             Some(StopReason::Unsupported) => {
                 Err(invalid("Unsupported Anthropic termination reason"))
             }
