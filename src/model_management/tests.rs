@@ -4493,10 +4493,7 @@ fn foundation_custom_rename_keeps_identity_and_native_models_can_be_added() {
         doc.models.services["strata"].display_name.as_deref(),
         Some("Renamed local endpoint")
     );
-    assert_eq!(
-        doc.models.services["strata"].auth,
-        original.models.services["strata"].auth
-    );
+    assert!(doc.models.services["strata"].auth == original.models.services["strata"].auth);
     let mut draft = edit(&manager, "deepseek");
     draft.profile_id = None;
     draft.profile.model = "future-official-model".into();
