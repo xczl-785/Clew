@@ -282,7 +282,169 @@ fn utf8_bom_blank_prefix_and_unknown_context_are_readable() {
             .restored_history()
             .entries()
             .iter()
+            .any(|e| matches!(e,crate::HistoryEntry::CompactionSummary(s) if s=="future summary"))
+    );
+    assert!(
+        !recovered
+            .restored_history()
+            .entries()
+            .iter()
             .any(|e| matches!(e,crate::HistoryEntry::UserMessage(s) if s=="original question"))
     );
     assert!(!recovered.recovery_events().is_empty());
+}
+
+#[test]
+fn damaged_suffix_does_not_resurrect_compacted_history() {
+    let (_root, mut store) = fixture();
+    start(&mut store);
+    store
+        .append(
+            "s",
+            1,
+            None,
+            ThreadEvent::TurnCompleted { elapsed_ms: None },
+        )
+        .unwrap();
+    store.compact("verified checkpoint summary").unwrap();
+    let path = store.path().to_owned();
+    drop(store);
+    let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+    let mut sequence = 6;
+    file.write_all(b"{broken}\n").unwrap();
+    for (step, event) in [
+        (
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+                sampled_model_context: None,
+            },
+        ),
+        (
+            None,
+            ThreadEvent::UserMessage {
+                content: "post-checkpoint input".into(),
+            },
+        ),
+        (
+            Some(1),
+            ThreadEvent::FunctionCallOutput {
+                call_id: 99,
+                content: "orphan output, not a fact to replay".into(),
+                is_error: false,
+                failed_execution: None,
+                approval: None,
+            },
+        ),
+        (None, ThreadEvent::TurnCompleted { elapsed_ms: None }),
+    ] {
+        serde_json::to_writer(
+            &mut file,
+            &ThreadRecord {
+                schema_version: 1,
+                sequence,
+                thread_id: "compat".into(),
+                session_id: Some("s2".into()),
+                turn_id: Some(1),
+                step_id: step,
+                event,
+            },
+        )
+        .unwrap();
+        file.write_all(b"\n").unwrap();
+        sequence += 1;
+    }
+    drop(file);
+    let mut recovered = JsonlThreadStore::open(&path).unwrap();
+    let entries = recovered.restored_history().entries();
+    assert!(
+        matches!(entries,[crate::HistoryEntry::CompactionSummary(summary),crate::HistoryEntry::UserMessage(input)] if summary=="verified checkpoint summary"&&input=="post-checkpoint input")
+    );
+    assert!(!recovered.recovery_events().is_empty());
+    recovered
+        .append(
+            "s3",
+            1,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+                sampled_model_context: None,
+            },
+        )
+        .unwrap();
+    recovered
+        .append(
+            "s3",
+            1,
+            None,
+            ThreadEvent::UserMessage {
+                content: "current input".into(),
+            },
+        )
+        .unwrap();
+    let (inputs, window) = recovered.compaction_inputs_and_source().unwrap();
+    assert!(window.is_none());
+    assert!(
+        inputs
+            .entries
+            .iter()
+            .any(|entry| matches!(entry,crate::HistoryEntry::UserMessage(s) if s=="current input"))
+    );
+    recovered
+        .compact_with_user_inputs(
+            "new verified summary".into(),
+            true,
+            vec![],
+            Default::default(),
+            None,
+            inputs,
+            None,
+        )
+        .unwrap();
+    recovered
+        .append(
+            "s3",
+            1,
+            None,
+            ThreadEvent::TurnCompleted { elapsed_ms: None },
+        )
+        .unwrap();
+    drop(recovered);
+    let recovered = JsonlThreadStore::open(&path).unwrap();
+    assert!(
+        matches!(recovered.restored_history().entries().first(),Some(crate::HistoryEntry::CompactionSummary(s)) if s=="new verified summary")
+    );
+    assert!(
+        recovered
+            .restored_history()
+            .entries()
+            .iter()
+            .any(|entry| matches!(entry,crate::HistoryEntry::UserMessage(s) if s=="current input"))
+    );
+}
+
+#[test]
+fn damaged_checkpoint_metadata_keeps_valid_cut_and_independently_verified_inputs() {
+    let (_root, mut store) = fixture();
+    start(&mut store);
+    store
+        .append(
+            "s",
+            1,
+            None,
+            ThreadEvent::TurnCompleted { elapsed_ms: None },
+        )
+        .unwrap();
+    let path = store.path().to_owned();
+    drop(store);
+    let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+    // The first original input reference is valid, the second was never recorded.
+    let skill_usage: crate::skills::SkillUsageManifest = Default::default();
+    let cp = serde_json::json!({"schema_version":1,"sequence":6,"thread_id":"compat","event":"input_compaction_checkpoint","compacted_through_sequence":5,"summary":"checkpoint kept","model_context":"future_format","pending_collaboration":[],"skill_usage":skill_usage,"world_state":null,"preserved_inputs":[{"sequence":3},{"sequence":5}]});
+    writeln!(file, "{cp}").unwrap();
+    drop(file);
+    let recovered = JsonlThreadStore::open(&path).unwrap();
+    assert!(
+        matches!(recovered.restored_history().entries(),[crate::HistoryEntry::CompactionSummary(summary),crate::HistoryEntry::UserMessage(input)] if summary=="checkpoint kept"&&input=="original question")
+    );
 }

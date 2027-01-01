@@ -152,9 +152,6 @@ struct SampledModelProjection {
 
 impl SampledModelProjection {
     fn record(&mut self, record: &ThreadRecord) {
-        if record.event.unknown_context_transition() {
-            return;
-        }
         match &record.event {
             ThreadEvent::TurnStarted {
                 sampled_model_context,
@@ -542,16 +539,48 @@ impl JsonlThreadStore {
         )
     }
 
+    fn has_compatibility_recovery(&self) -> bool {
+        self.recovery_events
+            .iter()
+            .any(|event| matches!(event, ThreadRecoveryEvent::CompatibilityWarning { .. }))
+    }
+
+    /// Historical damage may already have been accepted during cold recovery.
+    /// Validate the new live scope separately; compatibility never permits
+    /// compacting over unresolved calls or a mismatched current turn.
+    fn compaction_repair(
+        &self,
+        records: &[ThreadRecord],
+    ) -> Result<Option<recovery::IncompleteTurnRepair>, ThreadStoreError> {
+        match find_incomplete_turn(records) {
+            Ok(repair) => Ok(repair),
+            Err(error) if self.has_compatibility_recovery() => {
+                if let Some(scope) = self.active_turn.as_ref() {
+                    let start = records
+                        .iter()
+                        .rposition(|r| matches!(r.event, ThreadEvent::TurnStarted { .. }))
+                        .ok_or(error)?;
+                    ensure_active_scope(&records[start], Some(scope))?;
+                    let repair = find_incomplete_turn(&records[start..])?
+                        .ok_or(ThreadStoreError::IncompleteTurn)?;
+                    if repair.session_id != scope.0 || repair.turn_id != scope.1 {
+                        return Err(ThreadStoreError::InvalidRecord);
+                    }
+                    Ok(Some(repair))
+                } else {
+                    Ok(None)
+                }
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     fn validate_new_model_context(
         &self,
         retained: Option<&[crate::HistoryEntry]>,
     ) -> Result<(), ThreadStoreError> {
-        let bytes = fs::read(&self.path).map_err(|error| ThreadStoreError::Io(error.kind()))?;
-        let (raw, valid_length) = parse_records(&bytes)?;
+        let raw = self.compaction_records()?;
         let mut records = edit::effective_records(&raw)?.into_owned();
-        if valid_length != bytes.len() {
-            return Err(ThreadStoreError::InvalidRecord);
-        }
         if let Some(retained) = retained {
             // The tail is the live regular turn's input, with no ordinary model
             // sample yet. Verify against the same bytes used for recovery checks.
@@ -566,14 +595,19 @@ impl JsonlThreadStore {
                 return Err(ThreadStoreError::InvalidRecord);
             }
         }
-        if let Some(repair) = find_incomplete_turn(&records[1..])? {
+        if let Some(repair) = self.compaction_repair(&records[1..])? {
             if !repair.unresolved_call_ids.is_empty() {
                 return Err(ThreadStoreError::IncompleteTurn);
             }
             extend_with_repair_records(&mut records, &self.thread_id, &repair);
         }
-        restore_history(&records[1..], header_origin(&records))?;
-        Ok(())
+        match restore_history(&records[1..], header_origin(&records)) {
+            Ok(_) => Ok(()),
+            // The current scope and all its pending calls were checked above;
+            // only previously accepted compatibility recovery permits old corruption.
+            Err(_) if self.has_compatibility_recovery() => Ok(()),
+            Err(error) => Err(error),
+        }
     }
     #[cfg(test)]
     pub(crate) fn compact_with_pending_collaboration(
@@ -601,13 +635,18 @@ impl JsonlThreadStore {
         pending_collaboration: Vec<crate::collaboration_input::CollaborationMessage>,
     ) -> Result<CompactionReceipt, ThreadStoreError> {
         // Derive usage from durable accepted facts, never from mutable tool state.
-        let bytes = fs::read(&self.path).map_err(|e| ThreadStoreError::Io(e.kind()))?;
-        let (raw, _) = parse_records(&bytes)?;
+        let raw = self.compaction_records()?;
         let mut records = edit::effective_records(&raw)?.into_owned();
-        if let Some(repair) = find_incomplete_turn(&records[1..])? {
+        if let Some(repair) = self.compaction_repair(&records[1..])? {
             extend_with_repair_records(&mut records, &self.thread_id, &repair);
         }
-        let (current, _) = restore_history(&records[1..], header_origin(&records))?;
+        let (current, _) = match restore_history(&records[1..], header_origin(&records)) {
+            Ok(result) => result,
+            Err(_) if self.has_compatibility_recovery() => {
+                projection::recover_readable_history(&records[1..], header_origin(&records))
+            }
+            Err(error) => return Err(error),
+        };
         let mut manifest = current.skill_usage_manifest();
         // Administrative compaction has no live catalog. Preserve clues without
         // claiming that the old availability observation is still current.
@@ -1312,7 +1351,6 @@ impl JsonlThreadStore {
 fn responses_state_seen(records: &[ThreadRecord]) -> bool {
     records
         .iter()
-        .filter(|record| !record.event.unknown_context_transition())
         .fold(false, |seen, record| match &record.event {
             ThreadEvent::WorldStateCompactionCheckpoint {
                 model_context: Some(_),
@@ -1327,7 +1365,8 @@ fn responses_state_seen(records: &[ThreadRecord]) -> bool {
                 ..
             }
             | ThreadEvent::ImageCompactionCheckpoint {
-                model_context: Some(ModelContextTransition::NewContext),
+                model_context:
+                    Some(ModelContextTransition::NewContext | ModelContextTransition::Unknown),
                 ..
             }
             | ThreadEvent::SkillsCompactionCheckpoint {
@@ -1418,9 +1457,6 @@ fn usage_identity(
 }
 
 fn update_pending_compaction_observation(pending: &mut Option<u64>, record: &ThreadRecord) {
-    if record.event.unknown_context_transition() {
-        return;
-    }
     if record.event.is_compaction_checkpoint() {
         *pending = Some(record.sequence);
     } else if record.event.post_compaction_observation().is_some()

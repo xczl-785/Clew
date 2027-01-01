@@ -16,9 +16,6 @@ pub(super) fn find_incomplete_turn(
     let mut repair_started = false;
 
     for record in records {
-        if record.event.unknown_context_transition() {
-            continue;
-        }
         match &record.event {
             ThreadEvent::TurnStarted { .. } => {
                 if active_turn.is_some() {

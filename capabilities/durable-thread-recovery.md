@@ -89,7 +89,7 @@ TurnStarted 与用户输入在对应 Model 请求前写入；FunctionCallBatch �
 
 ### DTR-005: Torn final records and durable corruption are distinguished
 
-JSONL 逐行流式读取，不设单会话 64 MiB 上限。兼容 UTF-8 BOM、空行、附加字段和未知事件；序号缺口保留原锚点并告警，不重编号。损坏的尾行（包括已有换行）仅在独占写权下修剪；中间坏行保留原字节、跳过并提示。Thread 身份混杂和无有效头仍拒绝。只读展示不依赖整段模型回放成功；有明确解析损坏时，执行恢复保留可读文本和成对工具事实，未确认结果以未知错误占位，不重放工具，不从损坏元数据还原权限或原生供应商状态。
+JSONL 逐行流式读取，不设单会话 64 MiB 上限。兼容 UTF-8 BOM、空行、附加字段和未知事件；序号缺口保留原锚点并告警，不重编号。损坏的尾行（包括已有换行）仅在独占写权下修剪；中间坏行保留原字节、跳过并提示。Thread 身份混杂和无有效头仍拒绝。只读展示不依赖整段模型回放成功；有明确解析损坏时，执行恢复保留最新可验证 checkpoint 切点及摘要、可复验的保留输入与成对工具事实；旧压缩内容不会复活。无法复验的工具窗口降为摘要，恢复后的正常会话仍可再次压缩并冷重开。未确认结果以未知错误占位，不重放工具，不从损坏元数据还原权限或原生供应商状态。
 
 **Evidence**:
 - implementation: `src/thread_store.rs` — `parse_records`; `src/thread_store/projection.rs` — `restore_history`, `ensure_active_scope`, `replay_turn`

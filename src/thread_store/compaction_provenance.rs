@@ -218,13 +218,18 @@ impl super::JsonlThreadStore {
             match super::projection::compaction_source(&effective[1..]) {
                 Ok(projection) => Some(projection),
                 Err(ThreadStoreError::IncompleteTurn) => None,
+                // The recovered conversation can still be summarized. A tool
+                // window with unverified occurrence anchors cannot be retained.
+                Err(_) if self.has_compatibility_recovery() => None,
                 Err(error) => return Err(error),
             }
         };
         Ok((users, recent))
     }
 
-    fn compaction_records(&self) -> Result<std::sync::Arc<[ThreadRecord]>, ThreadStoreError> {
+    pub(super) fn compaction_records(
+        &self,
+    ) -> Result<std::sync::Arc<[ThreadRecord]>, ThreadStoreError> {
         if let Some((sequence, records)) = &*self
             .compaction_read_cache
             .lock()

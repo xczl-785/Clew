@@ -45,9 +45,6 @@ fn project_history(
     let mut submitted_images = Vec::<super::PreservedImageInput>::new();
 
     for (index, record) in records.iter().enumerate() {
-        if record.event.unknown_context_transition() {
-            continue;
-        }
         super::images::validate_event(&record.event)?;
         if let ThreadEvent::ImageUserMessageSubmitted {
             content,
@@ -178,12 +175,15 @@ fn project_history(
                     || preserved_inputs.is_empty()
                     || !skill_usage.is_valid()
                     || *model_context == Some(ModelContextTransition::PreSamplingDownshift)
-                    || (tool_window.is_some()
-                        != model_context.is_some_and(ModelContextTransition::is_public_window))
-                    || (tool_window
-                        .as_ref()
-                        .is_some_and(|window| window.has_excerpts())
-                        != (*model_context == Some(ModelContextTransition::ExcerptedPublicWindow)))
+                    || (*model_context != Some(ModelContextTransition::Unknown)
+                        && ((tool_window.is_some()
+                            != model_context
+                                .is_some_and(ModelContextTransition::is_public_window))
+                            || (tool_window
+                                .as_ref()
+                                .is_some_and(|window| window.has_excerpts())
+                                != (*model_context
+                                    == Some(ModelContextTransition::ExcerptedPublicWindow)))))
                 {
                     return Err(ThreadStoreError::InvalidRecord);
                 }
@@ -1155,6 +1155,182 @@ fn replay_turn(
     Ok(())
 }
 
+/// A compatible reader may understand the persisted cut and summary even when
+/// newer checkpoint metadata cannot be reconstructed. Scope and sequence still
+/// use the same validator as the normal replay path.
+fn checkpoint_summary(record: &ThreadRecord) -> Option<&str> {
+    let (through, summary) = match &record.event {
+        ThreadEvent::InputCompactionCheckpoint {
+            compacted_through_sequence,
+            summary,
+            ..
+        }
+        | ThreadEvent::ImageCompactionCheckpoint {
+            compacted_through_sequence,
+            summary,
+            ..
+        }
+        | ThreadEvent::WorldStateCompactionCheckpoint {
+            compacted_through_sequence,
+            summary,
+            ..
+        }
+        | ThreadEvent::CompactionCheckpoint {
+            compacted_through_sequence,
+            summary,
+            ..
+        }
+        | ThreadEvent::SkillsCompactionCheckpoint {
+            compacted_through_sequence,
+            summary,
+            ..
+        }
+        | ThreadEvent::CollaborationCompactionCheckpoint {
+            compacted_through_sequence,
+            summary,
+            ..
+        } => (*compacted_through_sequence, summary),
+        _ => return None,
+    };
+    ensure_valid_checkpoint(record, through, summary).ok()?;
+    Some(summary)
+}
+
+/// Preserve a checkpoint's verified retained text (and its public tool window
+/// if the source projection is still trustworthy). Never revive compacted-away
+/// history or reconstruct private provider/permission state from damaged data.
+fn readable_checkpoint(
+    prefix: &[ThreadRecord],
+    record: &ThreadRecord,
+    summary: &str,
+    origin: Option<&crate::subagent_context::SubagentOrigin>,
+) -> (InMemoryHistory, u64) {
+    let mut history = InMemoryHistory::new();
+    history.replace_with_compaction_summary(summary.to_owned());
+    let mut next_call_id = 1;
+    match &record.event {
+        ThreadEvent::InputCompactionCheckpoint {
+            preserved_inputs,
+            tool_window,
+            pending_collaboration,
+            ..
+        } => {
+            // Each surviving reference must be proven by the original record;
+            // a missing reference must not hide its other intact neighbours.
+            let mut users = super::CompactionUserInputs {
+                references: Vec::new(),
+                entries: Vec::new(),
+            };
+            let mut previous = 0;
+            for reference in preserved_inputs {
+                if reference.sequence <= previous {
+                    continue;
+                }
+                previous = reference.sequence;
+                if let Ok(entries) =
+                    super::compaction_provenance::resolve(prefix, std::slice::from_ref(reference))
+                {
+                    users.references.push(reference.clone());
+                    users.entries.extend(entries);
+                }
+            }
+            let window = tool_window.as_ref().and_then(|reference| {
+                let (projection, _) = project_history(prefix, origin, true).ok()?;
+                let excluded = positions_of_pending(&projection, prefix, pending_collaboration);
+                projection.resolve(reference, &excluded).ok()
+            });
+            if let Some(window) = &window {
+                next_call_id = window.next_call_id();
+            }
+            let retained = super::compaction_window::merge_entries(&users, window.as_ref());
+            // Portable window resolution ensures call/output pairs. On an error,
+            // retain verified inputs instead of installing a partial tool batch.
+            let mut candidate = history.clone();
+            if super::compaction_window::append_entries(
+                &mut candidate,
+                retained.into_iter().map(|(_, e)| e),
+            )
+            .is_ok()
+                && !candidate.has_pending_calls()
+            {
+                history = candidate;
+            } else {
+                next_call_id = 1;
+                for entry in users.entries {
+                    append_retained_inputs(&mut history, vec![entry]);
+                }
+            }
+        }
+        ThreadEvent::ImageCompactionCheckpoint {
+            preserved_images, ..
+        } => {
+            for image in preserved_images {
+                if prefix.iter().any(|r| matches!(&r.event, ThreadEvent::ImageUserMessageSubmitted {content,image_attachments,..} if content==&image.content && image_attachments==&image.attachments)) {
+                    history.append_user_message(format!("{}\n[Historical image retained as text]", image.content));
+                }
+            }
+        }
+        ThreadEvent::WorldStateCompactionCheckpoint {
+            model_context: Some(ModelContextTransition::PreSamplingDownshift),
+            ..
+        }
+        | ThreadEvent::SkillsCompactionCheckpoint {
+            model_context: Some(ModelContextTransition::PreSamplingDownshift),
+            ..
+        }
+        | ThreadEvent::CompactionCheckpoint {
+            model_context: Some(ModelContextTransition::PreSamplingDownshift),
+            ..
+        }
+        | ThreadEvent::CollaborationCompactionCheckpoint {
+            model_context: Some(ModelContextTransition::PreSamplingDownshift),
+            ..
+        } => {
+            if let Some(start) = prefix
+                .iter()
+                .rposition(|r| matches!(r.event, ThreadEvent::TurnStarted { .. }))
+                && let Ok(inputs) = pre_sampling_input(&prefix[start + 1..])
+            {
+                append_retained_inputs(&mut history, inputs);
+            }
+        }
+        _ => {}
+    }
+    let pending_collaboration = match &record.event {
+        ThreadEvent::InputCompactionCheckpoint {
+            pending_collaboration,
+            ..
+        }
+        | ThreadEvent::ImageCompactionCheckpoint {
+            pending_collaboration,
+            ..
+        }
+        | ThreadEvent::WorldStateCompactionCheckpoint {
+            pending_collaboration,
+            ..
+        }
+        | ThreadEvent::SkillsCompactionCheckpoint {
+            pending_collaboration,
+            ..
+        }
+        | ThreadEvent::CollaborationCompactionCheckpoint {
+            pending_collaboration,
+            ..
+        } => pending_collaboration.as_slice(),
+        _ => &[],
+    };
+    let mut ids = HashSet::new();
+    for message in pending_collaboration {
+        if message.is_valid()
+            && ids.insert(&message.id)
+            && collaboration_source(prefix, message).is_some()
+        {
+            history.append_collaboration(message.clone());
+        }
+    }
+    (history, next_call_id)
+}
+
 /// Used only after damaged old records fail normal typed replay. Keep readable
 /// conversation and complete Call/Output pairs, never reconstruct permission or
 /// opaque provider state from damaged metadata. The physical journal is untouched.
@@ -1162,8 +1338,27 @@ pub(super) fn recover_readable_history(
     records: &[ThreadRecord],
     origin: Option<&crate::subagent_context::SubagentOrigin>,
 ) -> (InMemoryHistory, u64) {
-    let mut history = origin.map_or_else(InMemoryHistory::new, |o| o.initial_history());
-    let mut next_id = 1;
+    let (mut history, mut next_id, start) = if let Some((index, summary)) = records
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(index, record)| checkpoint_summary(record).map(|summary| (index, summary)))
+    {
+        match project_history(&records[..=index], origin, true) {
+            Ok((projection, next_id)) => (projection.history, next_id, index + 1),
+            Err(_) => {
+                let (history, next_id) =
+                    readable_checkpoint(&records[..index], &records[index], summary, origin);
+                (history, next_id, index + 1)
+            }
+        }
+    } else {
+        (
+            origin.map_or_else(InMemoryHistory::new, |o| o.initial_history()),
+            1,
+            0,
+        )
+    };
     let mut pending = HashMap::<(String, u64, u64), CallId>::new();
     fn close(history: &mut InMemoryHistory, pending: &mut HashMap<(String, u64, u64), CallId>) {
         for (_, id) in pending.drain() {
@@ -1175,7 +1370,7 @@ pub(super) fn recover_readable_history(
         .filter(|r| matches!(r.event, ThreadEvent::TurnCompleted { .. }))
         .map(|r| (r.session_id.clone(), r.turn_id))
         .collect();
-    for record in records {
+    for record in &records[start..] {
         let scope = record.session_id.clone().zip(record.turn_id);
         match &record.event {
             ThreadEvent::TurnStarted { .. }
