@@ -211,7 +211,7 @@ async fn failed_check_corrects_and_passes_without_replaying_user_input() {
     let evidence = v.clone();
     let log = d.path().join("verification-native.jsonl");
     let binding = clew::RepositoryBinding::new(v.workspace()).unwrap();
-    let store = clew::JsonlThreadStore::create(&log, id.thread_id(), &binding).unwrap();
+    let store = clew::JsonlThreadStore::create(&log, id.thread_id().as_str(), &binding).unwrap();
     let mut agent = Agent::with_tool_executor(
         m,
         FixtureTools::new(v.workspace().to_path_buf(), [result(1), result(0)]),
