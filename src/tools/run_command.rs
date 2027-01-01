@@ -186,6 +186,9 @@ impl CommandExecution {
                     "InvalidArguments" => {
                         "Command was not started: supply a nonempty command, optional cwd, timeout from 1 to 86400 seconds and optional yield_time_ms from 1 to 30000, and completion resume or notify; other fields are not supported."
                     }
+                    "CommandInputTooLarge" => {
+                        "Command was not started: the script exceeds the 32 KiB input limit."
+                    }
                     "CommandTooLarge" => {
                         "Command was not started: the final Windows command line exceeds 32,767 UTF-16 code units. Split the script into smaller commands."
                     }
@@ -292,7 +295,7 @@ impl CommandExecution {
         let args: Arguments = serde_json::from_str(arguments).map_err(|_| "InvalidArguments")?;
         let seconds = args.timeout.unwrap_or(120);
         if args.command.len() > super::MAXIMUM_COMMAND_BYTES {
-            return Err("CommandTooLarge");
+            return Err("CommandInputTooLarge");
         }
         if args.command.trim().is_empty()
             || args.command.contains('\0')

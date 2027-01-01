@@ -1039,11 +1039,14 @@ impl ToolRegistry {
         {
             response.truncated = true;
         }
-        let content = serialize_bounded(&mut response, |response| {
+        let content = serialize_bounded(&mut response, |response, serialized_bytes| {
             response.truncated = true;
             if response.lines.len() > 1 {
-                response.lines.pop();
-                response.end_line -= 1;
+                let keep = (response.lines.len() * MAXIMUM_OUTPUT_BYTES / serialized_bytes)
+                    .max(1)
+                    .min(response.lines.len() - 1);
+                response.lines.truncate(keep);
+                response.end_line = response.lines.last().map_or(0, |line| line.line);
                 return true;
             }
             if let Some(line) = response.lines.first_mut()
@@ -1147,10 +1150,13 @@ impl ToolRegistry {
             skipped_files,
             matches,
         };
-        let content = serialize_bounded(&mut response, |response| {
+        let content = serialize_bounded(&mut response, |response, serialized_bytes| {
             response.truncated = true;
-            if response.matches.pop().is_some() {
-                response.returned = response.matches.len();
+            if !response.matches.is_empty() {
+                let keep = (response.matches.len() * MAXIMUM_OUTPUT_BYTES / serialized_bytes)
+                    .min(response.matches.len() - 1);
+                response.matches.truncate(keep);
+                response.returned = keep;
                 return true;
             }
             shrink_string(&mut response.query)
@@ -1212,9 +1218,12 @@ impl ToolRegistry {
         response.next_offset = response
             .truncated
             .then(|| response.offset + response.returned);
-        let content = serialize_bounded(&mut response, |response| {
+        let content = serialize_bounded(&mut response, |response, serialized_bytes| {
             response.truncated = true;
-            if response.entries.pop().is_some() {
+            if !response.entries.is_empty() {
+                let keep = (response.entries.len() * MAXIMUM_OUTPUT_BYTES / serialized_bytes)
+                    .min(response.entries.len() - 1);
+                response.entries.truncate(keep);
                 response.returned = response.entries.len();
                 response.next_offset = Some(response.offset + response.returned);
                 return true;
@@ -2140,7 +2149,7 @@ fn serialize<T: Serialize>(value: &T) -> String {
 
 fn serialize_bounded<T: Serialize>(
     value: &mut T,
-    mut shrink: impl FnMut(&mut T) -> bool,
+    mut shrink: impl FnMut(&mut T, usize) -> bool,
 ) -> Result<String, ToolResult> {
     loop {
         let serialized = serde_json::to_string(value).map_err(|_| {
@@ -2152,7 +2161,7 @@ fn serialize_bounded<T: Serialize>(
         if serialized.len() <= MAXIMUM_OUTPUT_BYTES {
             return Ok(serialized);
         }
-        if !shrink(value) {
+        if !shrink(value, serialized.len()) {
             return Err(failure(
                 "OutputTooLarge",
                 "tool result exceeds the 32 KiB output limit",
@@ -2242,7 +2251,7 @@ mod runner_tests {
     #[test]
     fn irreducible_output_returns_a_controlled_error_instead_of_panicking() {
         let mut value = "x".repeat(MAXIMUM_OUTPUT_BYTES + 1);
-        let error = serialize_bounded(&mut value, |_| false).unwrap_err();
+        let error = serialize_bounded(&mut value, |_, _| false).unwrap_err();
         assert!(error.is_error());
         assert!(error.content().contains("OutputTooLarge"));
     }

@@ -118,9 +118,12 @@ impl ToolRegistry {
         response.next_offset = response
             .truncated
             .then(|| response.offset + response.returned);
-        let content = serialize_bounded(&mut response, |response| {
+        let content = serialize_bounded(&mut response, |response, serialized_bytes| {
             response.truncated = true;
-            if response.files.pop().is_some() {
+            if !response.files.is_empty() {
+                let keep = (response.files.len() * MAXIMUM_OUTPUT_BYTES / serialized_bytes)
+                    .min(response.files.len() - 1);
+                response.files.truncate(keep);
                 response.returned = response.files.len();
                 response.next_offset = Some(response.offset + response.returned);
                 return true;

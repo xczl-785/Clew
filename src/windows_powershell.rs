@@ -47,10 +47,9 @@ impl WindowsPowerShell {
         // A literal (not encoded) script string keeps Unicode initialization
         // ahead of user parsing, including parser diagnostics. Single-quote
         // doubling is PowerShell quoting, never interpolation or obfuscation.
-        let literal = format!(
+        let literal = quote_script_literal(&format!(
             "{script}\n\n$script:__clewSucceeded=$?\n$script:__clewNativeExitCode=$LASTEXITCODE"
-        )
-        .replace('\'', "''");
+        ));
         let script = format!(
             "[Console]::InputEncoding=[System.Text.UTF8Encoding]::new($false)\n[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)\n$OutputEncoding=[System.Text.UTF8Encoding]::new($false)\n$global:LASTEXITCODE=0\n$script:__clewSucceeded=$false\n$script:__clewNativeExitCode=0\ntry {{ & ([ScriptBlock]::Create('{literal}')) | Out-Default }} catch {{ Write-Error $_ }}\nif ($script:__clewSucceeded) {{ exit 0 }}\nif ($script:__clewNativeExitCode -ne 0) {{ exit $script:__clewNativeExitCode }}\nexit 1"
         );
@@ -89,6 +88,22 @@ pub(crate) fn windows_directory() -> io::Result<PathBuf> {
     Ok(PathBuf::from(std::ffi::OsString::from_wide(
         &buffer[..length as usize],
     )))
+}
+
+fn quote_script_literal(script: &str) -> String {
+    let mut quoted = String::with_capacity(script.len());
+    for character in script.chars() {
+        // PowerShell's single-quote token class includes all four smart quotes.
+        // Doubled quote characters produce the original character, not ASCII.
+        if matches!(
+            character,
+            '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}'
+        ) {
+            quoted.push(character);
+        }
+        quoted.push(character);
+    }
+    quoted
 }
 
 // Mirrors the CRT escaping used by the native launcher, including quotes,
@@ -211,7 +226,7 @@ mod tests {
             &prepared.argv[1..5],
             ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]
         );
-        assert!(prepared.argv[5].contains(&script.replace('\'', "''")));
+        assert!(prepared.argv[5].contains(&quote_script_literal(script)));
         assert!(!prepared.argv[5].contains("Invoke-Expression"));
         assert!(!prepared.argv[5].contains("FromBase64String"));
     }
@@ -232,6 +247,16 @@ mod tests {
             Err("CommandTooLarge")
         ));
         assert_eq!(windows_command_line_units(&["a".into(), "\"\\".into()]), 11);
+    }
+
+    #[test]
+    fn smart_quote_text_and_trailing_comments_remain_literal() {
+        let output = execute("Write-Output \"中文 ‘one’ ‚two‛\"; # ‘smart’ trailing `");
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap().trim(),
+            "中文 ‘one’ ‚two‛"
+        );
     }
 
     #[test]
