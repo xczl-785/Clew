@@ -2249,11 +2249,15 @@ async fn explicit_gemini_input_overflow_compacts_once_and_resumes() {
             Ok("retained prior facts".into())
         }
     }
+    let old_answer = "old answer with compressible historical detail ".repeat(400);
     let (endpoint, worker) = fixture(vec![
         (
             200,
             String::new(),
-            sse(vec![event(json!([{"text":"old answer"}]), Some("STOP"))]),
+            sse(vec![event(
+                json!([{"text":old_answer.clone()}]),
+                Some("STOP"),
+            )]),
         ),
         (
             400,
@@ -2280,7 +2284,7 @@ async fn explicit_gemini_input_overflow_compacts_once_and_resumes() {
     .unwrap();
     assert_eq!(
         agent.run_turn("previous turn").await.unwrap().content(),
-        "old answer"
+        old_answer
     );
     assert_eq!(
         agent.run_turn("new turn").await.unwrap().content(),
