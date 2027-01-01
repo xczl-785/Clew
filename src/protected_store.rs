@@ -268,6 +268,10 @@ mod native {
             } else {
                 std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize).to_vec()
             };
+            if c.CredentialBlobSize != 0 {
+                std::slice::from_raw_parts_mut(c.CredentialBlob, c.CredentialBlobSize as usize)
+                    .fill(0);
+            }
             CredFree(raw.cast());
             Ok(Some(bytes))
         }

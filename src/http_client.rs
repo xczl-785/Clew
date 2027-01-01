@@ -363,10 +363,11 @@ impl HttpClient {
                 .direct
                 .execute(request)
                 .await
-                .map_err(|error| request_error(error, *proxied));
+                .map_err(|error| request_error(error, *proxied))
+                .and_then(check_proxy_response);
         }
         let Some(routing) = &self.routing else {
-            return Ok(self.direct.execute(request).await?);
+            return check_proxy_response(self.direct.execute(request).await?);
         };
         let deadline = request
             .timeout()
@@ -482,9 +483,7 @@ impl HttpClient {
                 .execute(request)
                 .await
                 .map_err(|error| request_error(error, proxied))?;
-            if response.status() == StatusCode::PROXY_AUTHENTICATION_REQUIRED {
-                return Err(HttpError::ProxyAuthentication);
-            }
+            let response = check_proxy_response(response)?;
             if limit == 0 || !is_redirect(response.status()) {
                 return Ok(response);
             }
@@ -573,6 +572,14 @@ impl HttpClient {
             drop(response);
         }
         unreachable!("redirect loop is bounded")
+    }
+}
+
+fn check_proxy_response(response: Response) -> Result<Response, HttpError> {
+    if response.status() == StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+        Err(HttpError::ProxyAuthentication)
+    } else {
+        Ok(response)
     }
 }
 
