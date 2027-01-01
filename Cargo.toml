@@ -101,3 +101,10 @@ unic-langid = "0.9"
 # Inspect TLS routing and run isolated certificate-verified proxy fixtures.
 rustls = { version = "0.23", default-features = false, features = ["std"] }
 fluent-syntax = "0.12"
+
+# Keep normal incremental development and useful panic source locations.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0

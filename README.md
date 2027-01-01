@@ -159,8 +159,12 @@ cd desktop && npm ci && npm run dev
 ```bash
 cargo test                                    # Rust 离线确定性测试
 cargo check --locked -p clew --all-targets    # Rust 全目标检查
+cargo audit-test --locked -p responses-protocol # 一次性定向验收，不生成增量缓存
+cargo audit-check --locked -p clew --lib        # 一次性定向检查，不生成增量缓存
 cd desktop && npm run typecheck && npm run test:shell
 ```
+
+日常 `cargo test/check/build` 仍启用增量；开发配置保留源码行号，依赖不生成调试信息。需要完整变量调试时临时使用 `cargo --config 'profile.dev.debug=2' --config 'profile.dev.package."*".debug=2' build`（会重编）。验收命令沿用当前工作树的 target，不能与其他活跃工作树共用；依赖下载缓存可共享。结项清理专属临时构建目录，不在编译中清理。发布打包入口和 release 配置不变。
 
 清理 `target/` 编译缓存可运行根目录的 [clean-cache.cmd](clean-cache.cmd) 或 [clean-cache.command](clean-cache.command)。
 

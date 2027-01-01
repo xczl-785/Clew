@@ -3,6 +3,8 @@ CLEW_GITHUB_APP_CLIENT_ID = "Iv23li83HYH42UCbprvf"
 CLEW_MCP_CIMD_URL = "https://xczl-785.github.io/Clew/oauth/client-metadata.json"
 
 [alias]
+audit-check = ["check", "--config", "build.incremental=false"]
+audit-test = ["test", "--config", "build.incremental=false"]
 clew = "run -- --repo"
 
 # The Windows loader's default 1 MiB is too small for debug async/TLS paths.
