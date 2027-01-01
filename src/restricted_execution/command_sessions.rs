@@ -28,7 +28,12 @@ struct Host {
 
 impl Drop for Host {
     fn drop(&mut self) {
-        for command in self.entries.get_mut().unwrap().values() {
+        for command in self
+            .entries
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+        {
             command.stop.cancel();
         }
     }
@@ -43,6 +48,7 @@ pub(crate) enum CommandOutputStream {
 }
 
 struct Command {
+    sequence: u64,
     owner: String,
     stop: TurnCancellation,
     data: Mutex<Data>,
@@ -58,7 +64,10 @@ struct CommandPublication {
 
 impl Command {
     fn publish_activity(&self, data: &Data, yielded_now: bool) {
-        let mut publication = self.publication.lock().unwrap();
+        let mut publication = self
+            .publication
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(current) = publication.as_mut() else {
             return;
         };
@@ -102,9 +111,17 @@ impl Command {
 
     fn explicit_stop(&self) {
         self.stop.cancel();
-        let mut data = self.data.lock().unwrap();
+        let mut data = self
+            .data
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         data.stopping = true;
-        if let Some(current) = self.publication.lock().unwrap().as_mut() {
+        if let Some(current) = self
+            .publication
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_mut()
+        {
             current.fact.continuation = CommandContinuation::Notify;
         }
         if !data.terminal {
@@ -120,6 +137,7 @@ struct Data {
     stderr: RetainedOutput,
     terminal: bool,
     stopping: bool,
+    quarantined: bool,
     error: Option<Value>,
 }
 
@@ -163,10 +181,8 @@ impl RetainedOutput {
             // remain visible through the same lossy conversion as polling.
             raw.truncate(complete_utf8_prefix(&raw));
         }
-        (
-            String::from_utf8_lossy(&raw).into_owned(),
-            start + raw.len() as u64,
-        )
+        let (text, consumed) = bounded_output(&raw, !terminal || index + count < self.bytes.len());
+        (text.into_owned(), start + consumed as u64)
     }
 
     fn take(&mut self, terminal: bool) -> Value {
@@ -179,7 +195,30 @@ impl RetainedOutput {
     }
 
     fn inspect(&self, requested: Option<u64>, limit: usize, terminal: bool) -> Option<Value> {
-        let from = requested.unwrap_or_else(|| self.end.saturating_sub(limit as u64));
+        let mut from = requested.unwrap_or_else(|| self.end.saturating_sub(limit as u64));
+        if requested.is_none() {
+            // A non-consuming tail view must keep the actual end, not the
+            // beginning of a larger tail window clipped by JSON escaping.
+            from = from.max(self.start);
+            let raw: Vec<_> = self
+                .bytes
+                .range((from - self.start) as usize..)
+                .copied()
+                .collect();
+            let mut skip = 0;
+            loop {
+                let text = output_text(&raw[skip..], !terminal);
+                let size = serde_json::to_string(&text).map_or(usize::MAX, |s| s.len());
+                if size <= JSON_STREAM_BUDGET {
+                    break;
+                }
+                skip += (size - JSON_STREAM_BUDGET)
+                    .div_ceil(6)
+                    .max(1)
+                    .min(raw.len() - skip);
+            }
+            from += skip as u64;
+        }
         if from > self.end {
             return None;
         }
@@ -273,10 +312,19 @@ impl CommandSessions {
 
     pub(crate) fn blocks_idle_unload(&self) -> bool {
         self.0.activity.has_unsettled()
-            || self.0.entries.lock().unwrap().values().any(|command| {
-                let data = command.data.lock().unwrap();
-                !data.terminal || data.stdout.unread() || data.stderr.unread()
-            })
+            || self
+                .0
+                .entries
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .values()
+                .any(|command| {
+                    let data = command
+                        .data
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    !data.terminal
+                })
     }
 
     pub(crate) fn activity_handle(&self) -> CommandActivityHandle {
@@ -314,13 +362,21 @@ impl CommandSessions {
             };
             if let Some(mut fact) = activity {
                 fact.process_id = id.clone();
-                *command.publication.lock().unwrap() = Some(CommandPublication {
-                    fact,
-                    yielded: false,
-                });
+                *command
+                    .publication
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                    Some(CommandPublication {
+                        fact,
+                        yielded: false,
+                    });
             }
             if cancel.is_cancelled() || command.stop.is_cancelled() {
-                command.data.lock().unwrap().terminal = true;
+                command
+                    .data
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .terminal = true;
                 publisher.complete(failure("RestrictedExecutionSkipped", true));
                 return;
             }
@@ -337,7 +393,11 @@ impl CommandSessions {
                     started,
                 ),
                 Err(error) => {
-                    command.data.lock().unwrap().terminal = true;
+                    command
+                        .data
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .terminal = true;
                     command.changed.notify_waiters();
                     publish_start_error(error, &mut publisher);
                 }
@@ -346,13 +406,23 @@ impl CommandSessions {
     }
 
     fn reserve(&self, owner: String) -> Result<(String, Arc<Command>), ToolResult> {
-        let mut entries = self.0.entries.lock().unwrap();
+        let mut entries = self
+            .0
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         while entries.len() >= RETAINED_COMMANDS {
-            let removable = entries.iter().find_map(|(id, command)| {
-                let data = command.data.lock().unwrap();
-                (data.terminal && !data.stdout.unread() && !data.stderr.unread())
-                    .then(|| id.clone())
-            });
+            let removable = entries
+                .iter()
+                .filter(|(_, command)| {
+                    command
+                        .data
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .terminal
+                })
+                .min_by_key(|(_, command)| command.sequence)
+                .map(|(id, _)| id.clone());
             match removable {
                 Some(id) => {
                     entries.remove(&id);
@@ -360,17 +430,15 @@ impl CommandSessions {
                 None => {
                     return Err(control_error(
                         "CommandSessionCapacityExceeded",
-                        "Command session storage is full. Wait for or stop an active command, or use poll_command to consume the unread output of a completed command.",
+                        "Command session storage is full. Wait for or stop an active command.",
                     ));
                 }
             }
         }
-        let id = format!(
-            "command-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        );
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let id = format!("command-{}-{sequence}", std::process::id());
         let command = Arc::new(Command {
+            sequence,
             owner,
             stop: TurnCancellation::new(),
             data: Mutex::new(Data::default()),
@@ -386,7 +454,7 @@ impl CommandSessions {
         self.0
             .entries
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(process_id)
             .filter(|command| command.owner == owner)
             .cloned()
@@ -407,7 +475,10 @@ impl CommandSessions {
         if cancellation.is_cancelled() {
             return control_cancelled();
         }
-        let data = command.data.lock().unwrap();
+        let data = command
+            .data
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let output = match stream {
             CommandOutputStream::Stdout => &data.stdout,
             CommandOutputStream::Stderr => &data.stderr,
@@ -465,7 +536,10 @@ impl CommandSessions {
                     return control_cancelled();
                 }
                 {
-                    let data = command.data.lock().unwrap();
+                    let data = command
+                        .data
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     if data.terminal {
                         return wait_response(&id, &data, "completed");
                     }
@@ -515,7 +589,10 @@ impl CommandSessions {
                 tokio::pin!(changed);
                 changed.as_mut().enable();
                 {
-                    let mut data = command.data.lock().unwrap();
+                    let mut data = command
+                        .data
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     if data.terminal
                         || data.stdout.unread()
                         || data.stderr.unread()
@@ -555,7 +632,9 @@ fn control_cancelled() -> ToolResult {
 }
 
 fn command_state(data: &Data) -> &'static str {
-    if data.terminal {
+    if data.quarantined {
+        "quarantined"
+    } else if data.terminal {
         "exited"
     } else if data.stopping {
         "stopping"
@@ -577,7 +656,7 @@ fn wait_response(id: &str, data: &Data, reason: &str) -> ToolResult {
     let mut value = data
         .snapshot
         .as_ref()
-        .map(|snapshot| serde_json::from_str::<Value>(outcome(snapshot).content()).unwrap())
+        .map(outcome_value)
         .unwrap_or_else(|| {
             json!({"fact":"unknown","exit_code":null,
             "resources_reclaimed":false,"reclamation_scope":RECLAMATION_SCOPE})
@@ -610,7 +689,7 @@ fn wait_response(id: &str, data: &Data, reason: &str) -> ToolResult {
         value["error"] = error.clone();
     }
     if data.error.is_some()
-        || data.terminal && data.snapshot.as_ref().is_none_or(|s| outcome(s).is_error())
+        || data.terminal && data.snapshot.as_ref().is_none_or(|s| !outcome_success(s))
     {
         ToolResult::failure(value.to_string())
     } else {
@@ -622,7 +701,7 @@ fn response(id: &str, data: &mut Data) -> ToolResult {
     let mut value = data
         .snapshot
         .as_ref()
-        .map(|snapshot| serde_json::from_str::<Value>(outcome(snapshot).content()).unwrap())
+        .map(outcome_value)
         .unwrap_or_else(|| json!({"fact":"unknown","exit_code":null,"resources_reclaimed":false,"reclamation_scope":RECLAMATION_SCOPE}));
     value["process_id"] = json!(id);
     value["status"] = json!(if data.terminal {
@@ -654,7 +733,7 @@ fn response(id: &str, data: &mut Data) -> ToolResult {
         value["error"] = error.clone();
     }
     let failed = data.error.is_some()
-        || data.terminal && data.snapshot.as_ref().is_none_or(|s| outcome(s).is_error());
+        || data.terminal && data.snapshot.as_ref().is_none_or(|s| !outcome_success(s));
     if failed {
         ToolResult::failure(value.to_string())
     } else {
@@ -685,6 +764,7 @@ fn run_session(
     let mut stop_delivered = false;
     let mut published = false;
     let mut continued = false;
+    let mut observation_errors = 0;
     loop {
         if stopping.is_none() {
             if cancellation.is_cancelled() || command.stop.is_cancelled() {
@@ -699,12 +779,20 @@ fn run_session(
             stop_delivered = process.stop(timed_out).is_ok();
         }
         if stopping.is_some() {
-            command.data.lock().unwrap().stopping = true;
+            command
+                .data
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .stopping = true;
         }
         match process.observe(POLL) {
             Ok(snapshot) => {
+                observation_errors = 0;
                 let terminal = snapshot.resources_reclaimed;
-                let mut data = command.data.lock().unwrap();
+                let mut data = command
+                    .data
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 data.stopping |= snapshot.stop_reason.is_some() && !terminal;
                 loop {
                     let output = process.take_output();
@@ -750,20 +838,29 @@ fn run_session(
                 }
             }
             Err(_) => {
-                let mut data = command.data.lock().unwrap();
-                data.stopping = true;
-                data.error = Some(json!({"code":"RestrictedExecutionObservationUnconfirmed",
-                    "message":"Execution observation and resource reclamation are unconfirmed; the owner continues stopping this command."}));
-                command.publish_activity(&data, false);
-                if !published {
-                    publisher.publish(response(id, &mut data));
-                    published = true;
+                observation_errors += 1;
+                if observation_errors >= OBSERVATION_STOP_AFTER {
+                    stopping.get_or_insert(false);
                 }
-                drop(data);
-                command.changed.notify_waiters();
-                stopping.get_or_insert(false);
-                stop_delivered = false;
-                std::thread::sleep(POLL);
+                if observation_errors >= OBSERVATION_RETRY_LIMIT {
+                    let mut data = command
+                        .data
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    data.stopping = true;
+                    data.quarantined = true;
+                    data.error = Some(json!({"code":"RestrictedExecutionObservationUnconfirmed",
+                        "message":"Repeated observation failures; execution capacity is quarantined and reclamation remains unconfirmed."}));
+                    command.publish_activity(&data, true);
+                    if !published {
+                        publisher.publish(response(id, &mut data));
+                    }
+                    publisher.quarantine();
+                    drop(data);
+                    command.changed.notify_waiters();
+                    return;
+                }
+                std::thread::sleep(POLL * observation_errors as u32);
             }
         }
     }
@@ -874,7 +971,10 @@ mod tests {
         let value: Value = serde_json::from_str(output.content()).unwrap();
         assert_eq!(value["reason"], "completed");
         assert_eq!(value["exit_code"], 7);
-        assert_eq!(value["stderr"].as_str().unwrap().len(), STREAM_BYTES);
+        assert_eq!(
+            value["stderr"].as_str().unwrap().len(),
+            JSON_STREAM_BUDGET - 2
+        );
         assert_eq!(value["stderr_chunk"]["start_offset"], 25);
         assert_eq!(command.data.lock().unwrap().stderr.consumed, 0);
         let output = sessions
@@ -1263,7 +1363,10 @@ mod tests {
         });
         let chunk = output.take(false);
         assert_eq!(chunk["dropped"], json!({"start_offset":3,"end_offset":8}));
-        assert_eq!(chunk["text"].as_str().unwrap().len(), STREAM_BYTES);
+        assert_eq!(
+            chunk["text"].as_str().unwrap().len(),
+            JSON_STREAM_BUDGET - 2
+        );
     }
 
     #[test]
@@ -1438,10 +1541,12 @@ mod tests {
     }
 
     #[test]
-    fn terminal_output_is_retained_and_capacity_is_bounded() {
+    fn terminal_unread_output_is_evicted_oldest_first_without_pinning_idle() {
         let sessions = CommandSessions::default();
+        let mut ids = Vec::new();
         for _ in 0..RETAINED_COMMANDS {
-            let (_, command) = sessions.reserve("owner".into()).unwrap();
+            let (id, command) = sessions.reserve("owner".into()).unwrap();
+            ids.push(id);
             let mut data = command.data.lock().unwrap();
             data.terminal = true;
             data.stdout.append(OutputChunk {
@@ -1451,39 +1556,41 @@ mod tests {
                 ..Default::default()
             });
         }
-        assert!(sessions.reserve("owner".into()).is_err());
-        let (first_id, first) = sessions
-            .0
-            .entries
-            .lock()
-            .unwrap()
-            .iter()
-            .next()
-            .map(|(id, command)| (id.clone(), command.clone()))
-            .unwrap();
-        let inspect = || {
-            sessions.read_output(
-                &first_id,
-                "owner",
-                CommandOutputStream::Stdout,
-                Some(0),
-                4,
-                &TurnCancellation::new(),
-            )
-        };
-        assert!(!inspect().is_error());
-        assert!(
-            sessions.reserve("owner".into()).is_err(),
-            "inspection must not consume unread output"
-        );
-        first.data.lock().unwrap().stdout.take(true);
-        assert!(
-            !inspect().is_error(),
-            "reading old bytes does not pin the record"
-        );
-        assert!(sessions.reserve("owner".into()).is_ok());
-        assert!(inspect().content().contains("UnknownCommandSession"));
+        assert!(!sessions.blocks_idle_unload());
+        // 32 unread terminal records: the 33rd command succeeds, and only the
+        // chronologically oldest identity disappears (not lexical command-10).
+        sessions.reserve("owner".into()).unwrap();
+        assert!(sessions.find_owned(&ids[0], "owner").is_none());
+        assert!(sessions.find_owned(&ids[1], "owner").is_some());
         assert_eq!(sessions.0.entries.lock().unwrap().len(), RETAINED_COMMANDS);
+        assert!(sessions.blocks_idle_unload());
+    }
+
+    #[test]
+    fn active_commands_and_unconfirmed_cleanup_are_never_evicted() {
+        let sessions = CommandSessions::default();
+        for _ in 0..RETAINED_COMMANDS {
+            sessions.reserve("owner".into()).unwrap();
+        }
+        assert!(sessions.reserve("owner".into()).is_err());
+        assert!(sessions.blocks_idle_unload());
+    }
+
+    #[test]
+    fn poisoned_host_lock_does_not_panic_during_drop() {
+        let sessions = CommandSessions::default();
+        let (_, command) = sessions.reserve("owner".into()).unwrap();
+        let host = sessions.0.clone();
+        assert!(
+            std::thread::spawn(move || {
+                let _guard = host.entries.lock().unwrap();
+                panic!("fixture poison");
+            })
+            .join()
+            .is_err()
+        );
+        drop(sessions);
+        assert!(command.stop.is_cancelled());
     }
 
     struct FakeProcess {
@@ -1728,11 +1835,15 @@ mod tests {
         );
         let value: Value = serde_json::from_str(output.content()).unwrap();
         assert!(value["stdout_chunk"].get("text").is_none());
-        assert_eq!(value["stdout_chunk"]["end_offset"], STREAM_BYTES);
+        assert_eq!(
+            value["stdout_chunk"]["end_offset"],
+            (JSON_STREAM_BUDGET - 2) / 6
+        );
+        assert_eq!(value["output_pending"], true);
     }
 
     #[tokio::test]
-    async fn observation_failure_publishes_a_controllable_stopping_identity() {
+    async fn transient_observation_failure_does_not_stop_healthy_command() {
         let sessions = CommandSessions::default();
         let (id, command) = sessions.reserve("owner".into()).unwrap();
         let job_id = id.clone();
@@ -1751,7 +1862,7 @@ mod tests {
                 &cancel,
                 &mut publisher,
                 ExecutionOptions::default(),
-                Duration::from_secs(1),
+                Duration::from_millis(40),
                 Instant::now(),
             );
         })));
@@ -1770,9 +1881,10 @@ mod tests {
             .unwrap();
         let value: Value = serde_json::from_str(output.content()).unwrap();
         assert_eq!(value["process_id"], id);
-        assert_eq!(value["state"], "stopping");
+        assert_eq!(value["state"], "running");
         assert_eq!(value["resources_reclaimed"], false);
-        assert!(output.is_error());
+        assert!(!output.is_error());
+        command.explicit_stop();
         let deadline = Instant::now() + Duration::from_secs(2);
         while runtime.snapshot().running != 0 {
             assert!(Instant::now() < deadline);
@@ -1785,5 +1897,107 @@ mod tests {
         assert_eq!(value["state"], "exited");
         assert_eq!(value["resources_reclaimed"], true);
         assert!(value.get("error").is_none());
+    }
+    #[tokio::test]
+    async fn persistent_observer_failure_quarantines_and_exits_worker() {
+        struct Broken {
+            calls: usize,
+            stopped: usize,
+        }
+        impl OwnedProcess for Broken {
+            fn observe(&mut self, _: Duration) -> io::Result<Snapshot> {
+                self.calls += 1;
+                Err(io::Error::other("fixture permanent failure"))
+            }
+            fn stop(&mut self, _: bool) -> io::Result<()> {
+                self.stopped += 1;
+                Ok(())
+            }
+        }
+        impl SessionProcess for Broken {
+            fn take_output(&mut self) -> IncrementalOutput {
+                Default::default()
+            }
+        }
+        let sessions = CommandSessions::default();
+        let (id, command) = sessions.reserve("owner".into()).unwrap();
+        let job_id = id.clone();
+        let job_command = command.clone();
+        let returned = Arc::new(AtomicBool::new(false));
+        let signal = returned.clone();
+        let mut executor = Managed(Some(Box::new(move |cancel, mut publisher| {
+            let mut broken = Broken {
+                calls: 0,
+                stopped: 0,
+            };
+            run_session(
+                &job_id,
+                &job_command,
+                &mut broken,
+                &cancel,
+                &mut publisher,
+                ExecutionOptions::default(),
+                Duration::ZERO,
+                Instant::now(),
+            );
+            assert_eq!(broken.calls, OBSERVATION_RETRY_LIMIT);
+            assert_eq!(broken.stopped, 1);
+            signal.store(true, Ordering::Release);
+        })));
+        let runtime = crate::ToolExecutionRuntime::new(1);
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            runtime
+                .start(
+                    &mut executor,
+                    "owner",
+                    "run_command",
+                    "{}",
+                    crate::ToolConcurrency::Exclusive,
+                    TurnCancellation::new(),
+                )
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(result.is_error());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while runtime.snapshot().quarantined == 0 {
+            assert!(Instant::now() < deadline);
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        assert!(returned.load(Ordering::Acquire));
+        assert_eq!(runtime.snapshot().quarantined, 1);
+        let data = command.data.lock().unwrap();
+        assert!(data.quarantined && !data.terminal);
+        assert_eq!(command_state(&data), "quarantined");
+    }
+
+    #[test]
+    fn escaped_output_budget_preserves_offsets_until_all_bytes_are_delivered() {
+        let bytes = ["hello\n中😀\"", "\u{0000}"]
+            .concat()
+            .repeat(3000)
+            .into_bytes();
+        let mut output = RetainedOutput::default();
+        output.append(OutputChunk {
+            bytes: bytes.clone(),
+            end_offset: bytes.len() as u64,
+            available_end_offset: bytes.len() as u64,
+            ..Default::default()
+        });
+        let mut received = String::new();
+        let mut prior = 0;
+        while output.unread() {
+            let chunk = output.take(true);
+            assert_eq!(chunk["start_offset"], prior);
+            let end = chunk["end_offset"].as_u64().unwrap();
+            assert!(end > prior);
+            assert!(serde_json::to_string(&chunk["text"]).unwrap().len() <= JSON_STREAM_BUDGET);
+            received.push_str(chunk["text"].as_str().unwrap());
+            prior = end;
+        }
+        assert_eq!(received.as_bytes(), bytes);
     }
 }

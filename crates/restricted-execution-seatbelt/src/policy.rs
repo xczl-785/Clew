@@ -294,7 +294,7 @@ fn normalized_paths(paths: &[String]) -> Result<Vec<PathBuf>, RequestError> {
     let mut result = BTreeSet::new();
     for path in paths {
         let logical =
-            normalize_system_aliases(Path::new(path)).map_err(|_| RequestError::PathUnavailable)?;
+            normalize_path_for_sandbox(Path::new(path)).ok_or(RequestError::PathUnavailable)?;
         let physical = normalize_path_for_sandbox(&logical).ok_or(RequestError::PathUnavailable)?;
         result.insert(logical);
         result.insert(physical);
@@ -316,11 +316,13 @@ pub fn prepare(request: &ExecutionRequest) -> Result<PreparedCommand, RequestErr
     let filesystem = &request.filesystem;
     let denied = normalized_paths(&filesystem.denied)?;
     let readonly = normalized_paths(&filesystem.readonly)?;
+    // These roots were explicitly authorized by the host. Bind their current
+    // physical targets once; child symlinks do not gain separate write grants.
     let explicit_writes: Vec<PathBuf> = filesystem
         .readwrite
         .iter()
         .map(|path| {
-            normalize_system_aliases(Path::new(path)).map_err(|_| RequestError::PathUnavailable)
+            normalize_path_for_sandbox(Path::new(path)).ok_or(RequestError::PathUnavailable)
         })
         .collect::<Result<_, _>>()?;
     if denied.iter().any(|path| cwd.starts_with(path)) {
@@ -337,8 +339,12 @@ pub fn prepare(request: &ExecutionRequest) -> Result<PreparedCommand, RequestErr
     let mut writable_paths = explicit_writes.clone();
     if filesystem.include_temp {
         // Upstream's process scratch roots, lowered through the same exclusions.
-        for path in ["/private/tmp", "/private/var/tmp"] {
-            let path = PathBuf::from(path);
+        for path in [
+            PathBuf::from("/private/tmp"),
+            PathBuf::from("/private/var/tmp"),
+            std::env::temp_dir(),
+        ] {
+            let path = normalize_path_for_sandbox(&path).ok_or(RequestError::PathUnavailable)?;
             if !readonly
                 .iter()
                 .chain(&denied)

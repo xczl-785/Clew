@@ -33,6 +33,37 @@ fn request(arguments: &[&str]) -> ExecutionRequest {
 }
 
 #[test]
+fn broken_request_pipe_preserves_authoritative_early_rejection() {
+    let directory = std::env::temp_dir().join(format!(
+        "mxc-early-reject-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(directory.clone());
+    let helper = directory.join("mxc-reject-fixture.exe");
+    std::fs::copy(env!("CARGO_BIN_EXE_mxc-fixture"), &helper).unwrap();
+    let mut req = request(&["echo"]);
+    req.argv.push("x".repeat(128 * 1024));
+    let mut execution = Execution::start(&helper, &req, 4096).unwrap();
+    let snapshot = execution.observe(Duration::from_secs(5)).unwrap();
+    assert!(snapshot.resources_reclaimed, "{snapshot:?}");
+    assert_eq!(
+        snapshot.fact,
+        ExecutionFact::NotStarted(restricted_execution_mxc::protocol::Rejection::UnsupportedPolicy)
+    );
+}
+
+#[test]
 #[ignore = "explicit controlled Windows process fixture; not a sandbox test"]
 fn atomic_job_contains_mock_helper_and_descendant() {
     let mut execution = Execution::start(

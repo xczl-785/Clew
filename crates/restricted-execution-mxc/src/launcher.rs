@@ -35,6 +35,7 @@ pub(crate) struct Helper<Pipe = File> {
     pub stdout: Pipe,
     pub stderr: Pipe,
     pub control: Pipe,
+    pub diagnostics: Pipe,
 }
 
 pub(crate) struct Workload {
@@ -83,6 +84,13 @@ fn command_line(argv: &[String]) -> io::Result<Vec<u16>> {
     Ok(encoded)
 }
 
+fn environment_key(entry: &str) -> String {
+    entry
+        .split_once('=')
+        .map_or(entry, |(key, _)| key)
+        .to_ascii_uppercase()
+}
+
 /// Explicit host-authorized unsandboxed launch. The private non-breakaway Job
 /// remains atomically assigned before the first child instruction executes.
 pub(crate) fn spawn_unrestricted(
@@ -99,7 +107,7 @@ pub(crate) fn spawn_unrestricted(
             ));
         };
         let mut entries = entries.iter().collect::<Vec<_>>();
-        entries.sort_by_key(|entry| entry.to_ascii_uppercase());
+        entries.sort_by_key(|entry| environment_key(entry));
         let mut environment = Vec::<u16>::new();
         for entry in entries {
             environment.extend(OsStr::new(entry).encode_wide());
@@ -295,12 +303,14 @@ pub(crate) fn spawn_stdio(
         let (stdout, child_stdout) = protocol_pipe(true)?;
         let (stderr, child_stderr) = protocol_pipe(true)?;
         let (control, child_control) = protocol_pipe(true)?;
+        let (diagnostics, child_diagnostics) = protocol_pipe(true)?;
         let (job, process, thread) = create_helper_process(
             helper_path,
             &child_stdin,
             &child_stdout,
             &child_stderr,
             &child_control,
+            &child_diagnostics,
             Some(&request),
         )?;
         Ok((
@@ -311,6 +321,7 @@ pub(crate) fn spawn_stdio(
                 stdout,
                 stderr,
                 control,
+                diagnostics,
             },
             stdin,
             thread,
@@ -335,12 +346,14 @@ fn create_suspended(helper_path: &Path) -> io::Result<(Helper, OwnedHandle)> {
     let (stdout, child_stdout) = pipe(true)?;
     let (stderr, child_stderr) = pipe(true)?;
     let (control, child_control) = pipe(true)?;
+    let (diagnostics, child_diagnostics) = pipe(true)?;
     let (job, process, thread) = create_helper_process(
         helper_path,
         &child_input,
         &child_stdout,
         &child_stderr,
         &child_control,
+        &child_diagnostics,
         None,
     )?;
     Ok((
@@ -351,6 +364,7 @@ fn create_suspended(helper_path: &Path) -> io::Result<(Helper, OwnedHandle)> {
             stdout,
             stderr,
             control,
+            diagnostics,
         },
         thread,
     ))
@@ -364,6 +378,7 @@ fn create_helper_process(
     child_stdout: &OwnedHandle,
     child_stderr: &OwnedHandle,
     child_control: &OwnedHandle,
+    child_diagnostics: &OwnedHandle,
     request: Option<&OwnedHandle>,
 ) -> io::Result<(Job, OwnedHandle, OwnedHandle)> {
     if !helper_path.is_absolute() {
@@ -380,10 +395,12 @@ fn create_helper_process(
         child_stdout.as_raw_handle(),
         child_stderr.as_raw_handle(),
         child_control.as_raw_handle(),
+        child_diagnostics.as_raw_handle(),
     ];
     let mut command = format!(
-        "mxc-helper --control {}",
-        child_control.as_raw_handle() as usize
+        "mxc-helper --control {} --diagnostics {}",
+        child_control.as_raw_handle() as usize,
+        child_diagnostics.as_raw_handle() as usize
     );
     if let Some(request) = request {
         let handle = request.as_raw_handle();
@@ -448,6 +465,13 @@ mod tests {
     use std::io::{Read, Write};
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn environment_is_sorted_by_key_not_separator_or_value() {
+        let mut entries = ["A-=first", "b=second", "A=last"];
+        entries.sort_by_key(|entry| environment_key(entry));
+        assert_eq!(entries, ["A=last", "A-=first", "b=second"]);
+    }
 
     #[test]
     fn protocol_pipe_supports_asynchronous_host_and_blocking_child() {

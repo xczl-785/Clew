@@ -14,7 +14,10 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 // Even JSON escaping both streams remains below the existing 32 KiB tool bound.
-pub(crate) const STREAM_BYTES: usize = 2048;
+pub(crate) const STREAM_BYTES: usize = 16 * 1024;
+const JSON_STREAM_BUDGET: usize = 7 * 1024;
+const OBSERVATION_STOP_AFTER: usize = 3;
+const OBSERVATION_RETRY_LIMIT: usize = 6;
 const POLL: Duration = Duration::from_millis(25);
 
 mod command_sessions;
@@ -29,7 +32,7 @@ pub struct ExecutionOptions {
 impl Default for ExecutionOptions {
     fn default() -> Self {
         Self {
-            execution_timeout: Duration::from_secs(30),
+            execution_timeout: Duration::from_secs(120),
             cleanup_grace: Duration::from_secs(2),
         }
     }
@@ -236,6 +239,16 @@ fn failure(code: &str, reclaimed: bool) -> ToolResult {
 // Explain backend facts at the host boundary. Output text and exit codes are
 // evidence for the caller, not a reliable classifier of sandbox enforcement.
 fn outcome_diagnostic(snapshot: &Snapshot) -> String {
+    if snapshot.fact == ExecutionFact::RootExited(0)
+        && snapshot.stop_reason == Some(StopReason::Completed)
+        && snapshot.resources_reclaimed
+        && !snapshot.stdout.read_failed
+        && !snapshot.stderr.read_failed
+        && !snapshot.stdout.truncated
+        && !snapshot.stderr.truncated
+    {
+        return "Exited successfully (0); resources reclaimed.".into();
+    }
     let mut message = match snapshot.fact {
         ExecutionFact::RootExited(code) => {
             format!("The root process exited with exit code {code}.")
@@ -312,7 +325,50 @@ fn execution_fact_fields(fact: ExecutionFact) -> (&'static str, Option<i32>, boo
     }
 }
 
-fn outcome(snapshot: &Snapshot) -> ToolResult {
+// Bound escaped JSON text, not raw byte count (control characters expand sixfold).
+fn bounded_output(bytes: &[u8], truncated: bool) -> (std::borrow::Cow<'_, str>, usize) {
+    let mut low = 0;
+    let mut high = bytes.len();
+    while low < high {
+        let count = low + (high - low).div_ceil(2);
+        let text = output_text(&bytes[..count], truncated || count < bytes.len());
+        let length = serde_json::to_string(&text).map_or(usize::MAX, |s| s.len());
+        if length <= JSON_STREAM_BUDGET {
+            low = count;
+        } else {
+            high = count - 1;
+        }
+    }
+    let truncated = truncated || low < bytes.len();
+    let consumed = if truncated {
+        complete_output_prefix(&bytes[..low])
+    } else {
+        low
+    };
+    (output_text(&bytes[..low], truncated), consumed)
+}
+
+fn complete_output_prefix(bytes: &[u8]) -> usize {
+    let mut offset = 0;
+    while let Err(error) = std::str::from_utf8(&bytes[offset..]) {
+        offset += error.valid_up_to();
+        match error.error_len() {
+            Some(length) => offset += length,
+            None => return offset,
+        }
+    }
+    bytes.len()
+}
+
+fn outcome_success(snapshot: &Snapshot) -> bool {
+    snapshot.fact == ExecutionFact::RootExited(0)
+        && snapshot.stop_reason == Some(StopReason::Completed)
+        && snapshot.resources_reclaimed
+        && !snapshot.stdout.read_failed
+        && !snapshot.stderr.read_failed
+}
+
+fn outcome_value(snapshot: &Snapshot) -> serde_json::Value {
     let (fact, exit_code, started_observed) = execution_fact_fields(snapshot.fact);
     let rejection = match snapshot.fact {
         ExecutionFact::NotStarted(Rejection::InvalidRequest) => Some("invalid_request"),
@@ -327,25 +383,25 @@ fn outcome(snapshot: &Snapshot) -> ToolResult {
         Some(StopReason::HelperLost) => "helper_lost",
         None => "none",
     };
-    let content = serde_json::json!({
+    let (stdout, out_count) = bounded_output(&snapshot.stdout.bytes, snapshot.stdout.truncated);
+    let (stderr, err_count) = bounded_output(&snapshot.stderr.bytes, snapshot.stderr.truncated);
+    serde_json::json!({
         "diagnostic": outcome_diagnostic(snapshot),
         "fact": fact, "rejection": rejection, "exit_code": exit_code, "started_observed": started_observed,
         "stop_reason": reason, "resources_reclaimed": snapshot.resources_reclaimed,
         "reclamation_scope": RECLAMATION_SCOPE,
-        "stdout": output_text(&snapshot.stdout.bytes, snapshot.stdout.truncated),
-        "stderr": output_text(&snapshot.stderr.bytes, snapshot.stderr.truncated),
-        "stdout_truncated": snapshot.stdout.truncated,
-        "stderr_truncated": snapshot.stderr.truncated,
+        "stdout": stdout,
+        "stderr": stderr,
+        "stdout_truncated": snapshot.stdout.truncated || out_count < snapshot.stdout.bytes.len(),
+        "stderr_truncated": snapshot.stderr.truncated || err_count < snapshot.stderr.bytes.len(),
         "stdout_read_failed": snapshot.stdout.read_failed,
         "stderr_read_failed": snapshot.stderr.read_failed,
     })
-    .to_string();
-    if snapshot.fact == ExecutionFact::RootExited(0)
-        && snapshot.stop_reason == Some(StopReason::Completed)
-        && snapshot.resources_reclaimed
-        && !snapshot.stdout.read_failed
-        && !snapshot.stderr.read_failed
-    {
+}
+
+fn outcome(snapshot: &Snapshot) -> ToolResult {
+    let content = outcome_value(snapshot).to_string();
+    if outcome_success(snapshot) {
         ToolResult::success(content)
     } else {
         ToolResult::failure(content)
@@ -362,6 +418,7 @@ fn run_owned(
     let mut stopping: Option<(Instant, bool)> = None;
     let mut stop_delivered = false;
     let mut reported = false;
+    let mut observation_errors = 0;
     loop {
         if stopping.is_none() {
             if cancellation.is_cancelled() {
@@ -377,6 +434,7 @@ fn run_owned(
         }
         match process.observe(POLL) {
             Ok(snapshot) => {
+                observation_errors = 0;
                 if snapshot.resources_reclaimed {
                     if !reported {
                         publisher.complete(outcome(&snapshot));
@@ -395,15 +453,22 @@ fn run_owned(
                 }
             }
             Err(_) => {
-                if !reported {
-                    publisher.publish(failure("RestrictedExecutionObservationUnconfirmed", false));
-                    reported = true;
+                observation_errors += 1;
+                if observation_errors >= OBSERVATION_STOP_AFTER {
+                    stopping.get_or_insert((Instant::now(), false));
                 }
-                stopping.get_or_insert((Instant::now(), false));
-                stop_delivered = false;
-                // Retain the owner and its execution permit; an observation
-                // error must not unwind and falsely release actual capacity.
-                std::thread::sleep(POLL);
+                if observation_errors >= OBSERVATION_RETRY_LIMIT {
+                    if !reported {
+                        publisher
+                            .publish(failure("RestrictedExecutionObservationUnconfirmed", false));
+                    }
+                    // Keep the execution permit quarantined without retaining a
+                    // permanently spinning worker. Backend Drop requests cleanup;
+                    // it is not proof of reclamation.
+                    publisher.quarantine();
+                    return;
+                }
+                std::thread::sleep(POLL * observation_errors as u32);
             }
         }
     }
@@ -494,6 +559,59 @@ mod tests {
         fn drop(&mut self) {
             self.0.store(true, Ordering::SeqCst);
         }
+    }
+
+    #[tokio::test]
+    async fn permanent_owned_observation_error_exits_and_quarantines() {
+        struct Broken(usize);
+        impl OwnedProcess for Broken {
+            fn observe(&mut self, _: Duration) -> io::Result<Snapshot> {
+                self.0 += 1;
+                Err(io::Error::other("fixture query failed"))
+            }
+            fn stop(&mut self, _: bool) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let returned = Arc::new(AtomicBool::new(false));
+        let signal = returned.clone();
+        let mut executor = Executor(Some(Box::new(move |cancel, mut publisher| {
+            let mut process = Broken(0);
+            run_owned(
+                &mut process,
+                &cancel,
+                &mut publisher,
+                ExecutionOptions::default(),
+                Instant::now(),
+            );
+            assert_eq!(process.0, OBSERVATION_RETRY_LIMIT);
+            signal.store(true, Ordering::Release);
+        })));
+        let runtime = ToolExecutionRuntime::new(1);
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            runtime
+                .start(
+                    &mut executor,
+                    "owner",
+                    "fixture",
+                    "{}",
+                    ToolConcurrency::Exclusive,
+                    TurnCancellation::new(),
+                )
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(result.content().contains("ObservationUnconfirmed"));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while runtime.snapshot().quarantined == 0 {
+            assert!(Instant::now() < deadline);
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        assert!(returned.load(Ordering::Acquire));
+        assert_eq!(runtime.snapshot().quarantined, 1);
     }
 
     #[test]
@@ -786,11 +904,10 @@ mod tests {
                 })
                 .unwrap();
             assert!(output.contains("\"resources_reclaimed\":false"));
-            if error_once {
-                assert!(output.contains("ObservationUnconfirmed"));
-            } else {
-                assert!(output.contains("timed_out"));
-            }
+            assert!(
+                output.contains("timed_out"),
+                "one observer hiccup must not replace the timeout result"
+            );
 
             let mut conflicting = Agent::with_tool_executor(
                 model(),

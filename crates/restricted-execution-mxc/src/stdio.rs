@@ -28,6 +28,7 @@ pub struct StdioExecution {
     job: ExecutionJob,
     helper: OwnedHandle,
     control: NamedPipeServer,
+    diagnostics: NamedPipeServer,
     terminating: bool,
 }
 
@@ -58,6 +59,7 @@ impl StdioExecution {
             stdout,
             stderr,
             control,
+            diagnostics,
         } = helper;
         // A successful blocking write delivers the whole bounded startup
         // request before the pipe is dropped to signal EOF. This worker does
@@ -72,6 +74,7 @@ impl StdioExecution {
                 job,
                 helper: process,
                 control,
+                diagnostics,
                 terminating: false,
             },
             ProtocolPipes {
@@ -90,7 +93,22 @@ impl StdioExecution {
             .read_exact(&mut bytes)
             .await
             .map_err(|_| StartError::Unconfirmed)?;
-        match protocol::read_event(bytes.as_slice()) {
+        let event = protocol::read_event(bytes.as_slice());
+        if !matches!(event, Ok(Some(Event::Started))) {
+            // The helper closes its diagnostics before publishing a terminal
+            // control frame. Diagnostics are never parsed as state or authority.
+            let mut diagnostic = Vec::new();
+            if (&mut self.diagnostics)
+                .take(crate::diagnostics::MAX_DIAGNOSTIC_BYTES as u64)
+                .read_to_end(&mut diagnostic)
+                .await
+                .is_ok()
+                && !diagnostic.is_empty()
+            {
+                eprintln!("{}", String::from_utf8_lossy(&diagnostic));
+            }
+        }
+        match event {
             Ok(Some(Event::Started)) => Ok(()),
             Ok(Some(Event::Rejected(Rejection::BackendUnavailable))) => {
                 Err(StartError::HelperUnavailable)

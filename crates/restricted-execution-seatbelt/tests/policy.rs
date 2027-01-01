@@ -202,16 +202,66 @@ mod native {
     }
 
     #[test]
-    fn prepare_rejects_mutable_symlink_writable_roots() {
+    fn explicit_symlink_workspace_binds_target_without_granting_child_escape() {
         let f = Fixture::new();
         std::fs::create_dir_all(f.path("target")).unwrap();
+        std::fs::create_dir_all(f.path("outside")).unwrap();
         std::os::unix::fs::symlink(f.path("target"), f.path("repo/link")).unwrap();
-        let mut request = f.request("true");
-        request.filesystem.readwrite.push(f.path("repo/link"));
+        std::os::unix::fs::symlink(f.path("outside"), f.path("target/escape")).unwrap();
+        let mut request = f.request("printf allowed > accepted; printf forbidden > escape/denied");
+        request.cwd = f.path("repo/link");
+        request.filesystem.readwrite = vec![f.path("repo/link")];
+        let prepared = prepare(&request).unwrap();
+        assert_eq!(prepared.cwd, f.path("target"));
+        let output = f.run(&request);
+        assert!(!output.status.success());
+        assert_eq!(
+            std::fs::read(f.path("target/accepted")).unwrap(),
+            b"allowed"
+        );
+        assert!(!PathBuf::from(f.path("outside/denied")).exists());
+    }
+
+    #[test]
+    fn explicit_symlink_workspace_keeps_readonly_and_denied_carveouts() {
+        let f = Fixture::new();
+        std::fs::create_dir_all(f.path("target")).unwrap();
+        std::fs::write(f.path("target/readonly"), b"original").unwrap();
+        std::os::unix::fs::symlink(f.path("target"), f.path("repo/link")).unwrap();
+        let mut request = f.request("printf changed > readonly");
+        request.cwd = f.path("repo/link");
+        request.filesystem.readwrite = vec![f.path("repo/link")];
+        request.filesystem.readonly = vec![f.path("repo/link/readonly")];
+        assert!(!f.run(&request).status.success());
+        assert_eq!(
+            std::fs::read(f.path("target/readonly")).unwrap(),
+            b"original"
+        );
+        request.filesystem.denied = vec![f.path("target")];
         assert!(matches!(
             prepare(&request),
-            Err(RequestError::PathUnavailable)
+            Err(RequestError::UnsupportedPolicy)
         ));
+    }
+
+    #[test]
+    fn host_user_temp_is_opt_in_and_does_not_override_explicit_restrictions() {
+        let f = Fixture::new();
+        // Fixture is inside the host's per-user TMPDIR. Its sibling is not part
+        // of the explicit workspace, and no global environment mutation is used.
+        let target = f.path("scratch");
+        let mut request = f.request(&format!("printf scratch > '{target}'"));
+        assert!(!f.run(&request).status.success());
+        request.filesystem.include_temp = true;
+        assert!(f.run(&request).status.success());
+        std::fs::remove_file(&target).unwrap();
+        request.filesystem.readonly.push(target.clone());
+        assert!(!f.run(&request).status.success());
+        assert!(!PathBuf::from(&target).exists());
+        request.filesystem.readonly.clear();
+        request.filesystem.denied.push(target.clone());
+        assert!(!f.run(&request).status.success());
+        assert!(!PathBuf::from(&target).exists());
     }
 
     #[test]

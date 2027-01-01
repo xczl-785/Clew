@@ -6,6 +6,7 @@
 pub mod backend;
 #[cfg(any(all(windows, feature = "helper-backend"), test))]
 mod environment_filter;
+pub mod diagnostics;
 #[cfg(windows)]
 pub mod execution;
 pub mod protocol;

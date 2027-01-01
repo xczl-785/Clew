@@ -112,20 +112,26 @@ fn discover(policy_cwd: &Path, command_cwd: &Path) -> Result<Vec<PathBuf>, Reque
     roots.sort();
     roots.dedup();
     roots.retain(|root| {
+        let explicit = [policy_cwd, command_cwd].iter().any(|cwd| {
+            cwd.ancestors().last().is_some_and(|cwd_root| {
+                cwd_root
+                    .as_os_str()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&root.to_string_lossy())
+            })
+        });
         let wide: Vec<_> = root.as_os_str().encode_wide().chain([0]).collect();
-        // DRIVE_REMOTE = 4; avoid an extra Windows API feature for this constant.
-        (unsafe { GetDriveTypeW(wide.as_ptr()) != 4 })
-            || policy_cwd.starts_with(root)
-            || command_cwd.starts_with(root)
-            || same(root, root)
-    });
-    // Skip only unavailable generated roots before MXC object normalization.
-    roots.retain(|root| {
-        std::fs::read_dir(root)
-            .err()
-            .is_none_or(|e| !inaccessible(&e))
+        // Only fixed volumes are implicit. Never probe network/removable media
+        // to discover whether they are reachable: that probe itself can stall.
+        include_drive(unsafe { GetDriveTypeW(wide.as_ptr()) }, explicit)
     });
     Ok(roots)
+}
+
+fn include_drive(drive_type: u32, explicitly_used: bool) -> bool {
+    // DRIVE_FIXED = 3. Unknown, no-root, removable, remote, optical and RAM disks
+    // are excluded unless an explicitly requested cwd selects that volume.
+    explicitly_used || drive_type == 3
 }
 
 fn inaccessible(error: &std::io::Error) -> bool {
@@ -140,16 +146,49 @@ fn read_volume_entries(
     path: &Path,
     explicit: bool,
 ) -> Result<Option<Vec<std::fs::DirEntry>>, RequestError> {
-    match std::fs::read_dir(path).and_then(|i| i.collect::<std::io::Result<Vec<_>>>()) {
-        Ok(entries) => Ok(Some(entries)),
+    match std::fs::read_dir(path) {
+        Ok(entries) => Ok(Some(collect_entries(entries))),
         Err(error) if !explicit && inaccessible(&error) => Ok(None),
         Err(_) => Err(RequestError::VolumeEnumeration),
     }
 }
 
+fn collect_entries<T>(entries: impl Iterator<Item = std::io::Result<T>>) -> Vec<T> {
+    entries
+        .filter_map(|entry| match entry {
+            Ok(entry) => Some(entry),
+            Err(error) => {
+                eprintln!(
+                    "MXC volume snapshot: skipped entry ({:?}, win32={:?})",
+                    error.kind(),
+                    error.raw_os_error()
+                );
+                None
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn failed_directory_entry_does_not_discard_other_entries() {
+        let entries = [
+            Ok(1),
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+            Ok(2),
+        ];
+        assert_eq!(collect_entries(entries.into_iter()), [1, 2]);
+    }
+    #[test]
+    fn implicit_snapshot_never_probes_network_or_unready_media() {
+        assert!(include_drive(3, false));
+        for kind in [0, 1, 2, 4, 5, 6] {
+            assert!(!include_drive(kind, false));
+            assert!(include_drive(kind, true));
+        }
+    }
     #[test]
     fn missing_generated_root_can_be_omitted_but_explicit_root_fails() {
         let missing = std::env::current_dir()

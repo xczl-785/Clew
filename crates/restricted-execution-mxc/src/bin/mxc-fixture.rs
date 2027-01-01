@@ -111,6 +111,35 @@ fn mock_helper(args: &[String]) {
         0
     );
     let mut control = unsafe { std::fs::File::from_raw_handle(handle) };
+    if let Some(raw) = args
+        .windows(2)
+        .find(|pair| pair[0] == "--diagnostics")
+        .map(|pair| &pair[1])
+    {
+        let handle = raw.parse::<usize>().unwrap() as *mut std::ffi::c_void;
+        assert_ne!(
+            unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) },
+            0
+        );
+        let diagnostic = unsafe { std::fs::File::from_raw_handle(handle) };
+        drop(diagnostic);
+    }
+    if std::env::current_exe()
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with("mxc-reject-fixture")
+    {
+        // Deliberately close input without consuming a large request. This is a
+        // valid early rejection, not a damaged MXC1 frame.
+        write_event(
+            &mut control,
+            Event::Rejected(restricted_execution_mxc::protocol::Rejection::UnsupportedPolicy),
+        )
+        .unwrap();
+        return;
+    }
     // Consume only the fixture request so the parent's input writer finishes.
     std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).unwrap();
     write_event(&mut control, Event::Started).unwrap();

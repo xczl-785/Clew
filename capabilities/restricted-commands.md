@@ -8,13 +8,13 @@ Ask／Auto对普通命令直接在当前沙箱执行；已识别危险操作分�
 
 ## 使用与配置
 
-`run_command`接收command、可选cwd、timeout（总执行秒数，默认30，上限86400）及yield_time_ms（单次观察1–30000毫秒）。未传yield保持同步；传入可返回process_id，后续poll/stop接收该身份及yield_time_ms（默认1000）。身份绑定Thread/Session，同Session跨Turn可续接，不是系统PID，不在重启后恢复。应用装配后的权限申请参数及`/permissions`操作见[审批指南](../docs/guides/permission-approval.md)，稳定规则见[权限契约](../docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)。
+`run_command`接收command、可选cwd、timeout（总执行秒数，默认120，上限86400）及yield_time_ms（单次观察1–30000毫秒）。未传yield保持同步；传入可返回process_id，后续poll/stop接收该身份及yield_time_ms（默认1000）。身份绑定Thread/Session，同Session跨Turn可续接，不是系统PID，不在重启后恢复。应用装配后的权限申请参数及`/permissions`操作见[审批指南](../docs/guides/permission-approval.md)，稳定规则见[权限契约](../docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)。
 
 长检查示例：`{"command":"cargo test","timeout":1800,"yield_time_ms":1000}`。取得process_id后以poll_command续取输出/终态，或stop_command请求停止。已确认启动并返回可续接身份的命令不占用普通工具许可，Agent 可在它运行时读取、编辑或验证；同步命令和未确认启动仍保留原保护，poll/stop不占普通Worker槽。三语活动摘要区分工具调用完成和进程仍在运行，详情保留原结果。
 
 只需要等结束，用 `wait_command({"process_id":"command-…"})`。等待中不会因为没日志而反复打断当前轮。它返回确认终态或结束等待的原因；超时不杀命令。已经在后台、本轮有独立工作时可以先做其它事；正常结束后，符合条件的完成事实会回到原会话。长期开发服务可在启动时选 `completion: "notify"`：只更新后台活动，不因这条结果启动模型。
 
-若只想立即对照原命令已有的结果，用 `read_command_output`。传 `{"process_id":"command-…","stream":"stderr"}` 看尾，或加 `"start_offset":4096` 从该位置读。每次最多 2048 原字节；读取区间和保留区间随回执返回，不推进 poll，也不改变原命令状态。普通同步命令既有回执不变；无需把输出先写进工作区。
+若只想立即对照原命令已有的结果，用 `read_command_output`。传 `{"process_id":"command-…","stream":"stderr"}` 看尾，或加 `"start_offset":4096` 从该位置读。每次最多 16384 原字节，实际返回按 JSON 转义预算裁剪；读取区间和保留区间随回执返回，不推进 poll，也不改变原命令状态。普通同步命令既有回执不变；无需把输出先写进工作区。
 
 宿主 `config.json` 的示例（完整示例见项目 config.example.json）：
 
@@ -47,9 +47,9 @@ Mac后端为[独立Seatbelt crate](../crates/restricted-execution-seatbelt/READM
 ## 边界与兼容
 
 - 仓库工具保持只读及仓库范围限制，通过 RepositoryAccess 消费与命令相同的有效权限；无命令时同样检查 deny。不再按 `.env`、key/pem 等名称独立禁读，元数据只读也允许读取。命令由平台沙箱限制进程，宿主读取由访问层落实权限，二者执行机制不同。
-- 同步输出保持每流2048字节头部；续接每次每流最多2048字节，stdout_chunk/stderr_chunk提供起止offset、available_end_offset和dropped区间，output_pending提示继续取。每层每流缓冲 64 KiB，溢出明确报告缺口；已交付字节若仍在同一保留区可按 ID 复读。退出与回收分开，停止不回滚副作用；最多保留32个身份，未取完终态不驱逐，满额需先排空输出。
+- 同步每流捕获最多16 KiB头部；内联结果按实际JSON转义长度控制约16 KiB目标预算，保留元数据后不超32 KiB；续接游标只推进实际交付的字节，stdout_chunk/stderr_chunk提供起止offset、available_end_offset和dropped区间，output_pending提示继续取。每层每流缓冲 64 KiB，溢出明确报告缺口；已交付字节若仍在同一保留区可按 ID 复读。退出与回收分开，停止不回滚副作用；最多保留32个身份，满额按创建顺序驱逐最老已确认回收的终态（含未读输出），不驱逐活跃/隔离命令；未读终态不阻止空闲卸载。
 - UTF-8 初始化先于用户脚本解析，中文 ParserError 也纳入回归；末语句退出状态先保存，待对象格式化管线排空后才退出，避免命令退出0却仅有换行。截断显示省略末尾半个 UTF-8 字符，其他非法字节不隐藏。编码与截断的历史证据见解析与截断修复。
-- 取消、超时、helper 丢失沿既有执行域监管；清理未确认保留占位。恢复不重放旧命令。
+- 取消、超时、helper 丢失沿既有执行域监管；清理未确认保留占位。观察异常连续3次后请求停止，连续6次后隔离并结束观察线程；一次瞬时错误不会停止健康命令。恢复不重放旧命令。
 - 后端支持Windows MXC和macOS Seatbelt及同生命周期的显式无沙箱启动。支持严格Session授权复用及独立只读模型reviewer；无PTY、交互输入或跨应用后台／具体动作审批恢复；已保存的显式命令规则独立加载，不恢复历史单次令牌或Session批准缓存。显式持久命令规则见[权限契约](../docs/contracts/PERMISSION_EXECUTION_CONTRACT.md#显式命令规则)。Session替换请求停止，应用退出有界等待回收；取消续接观察不等于停止进程。独立编辑入口见[文件编辑与差异](coding-edits.md)。
 - 畸形/无法安全解析的 gitdir 指针会拒绝建立权限，而非忽略保护。deny 子树内重新开放，以及不能证明同对象的歧义大小写规则不支持。
 - UNC、断开映射盘及新挂载卷未获完整原生验收；不把普通路径测试推广成这些环境已验证。

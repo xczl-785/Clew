@@ -169,7 +169,10 @@ pub struct Execution {
 struct FlushLog(Arc<Mutex<OutputCapture>>);
 impl Drop for FlushLog {
     fn drop(&mut self) {
-        let mut out = self.0.lock().unwrap();
+        let mut out = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(log) = out.log.take() {
             if log.sync_all().is_err() {
                 out.head.read_failed = true;
@@ -185,11 +188,18 @@ fn drain(mut reader: impl Read, limit: usize, output: Arc<Mutex<OutputCapture>>)
         match reader.read(&mut buffer) {
             Ok(0) => return,
             Ok(count) => {
-                output.lock().unwrap().append(&buffer[..count], limit);
+                output
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .append(&buffer[..count], limit);
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => {
-                output.lock().unwrap().head.read_failed = true;
+                output
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .head
+                    .read_failed = true;
                 return;
             }
         }
@@ -303,19 +313,65 @@ impl Execution {
             ..Default::default()
         }));
         let (tx, control) = mpsc::channel();
-        let out = stdout.clone();
-        let err = stderr.clone();
-        let input_tx = tx.clone();
-        let workers = vec![
-            thread::spawn(move || drain(helper.stdout, output_limit, out)),
-            thread::spawn(move || drain(helper.stderr, output_limit, err)),
-            thread::spawn(move || {
-                let mut input = helper.input;
-                if input.write_all(&bytes).is_err() {
-                    let _ = input_tx.send(Control::Invalid);
+        let mut execution = Self {
+            job: helper.job,
+            process: helper.process,
+            unrestricted: false,
+            observer: Some(Observer::default()),
+            fact: ExecutionFact::Unknown {
+                started_observed: false,
+            },
+            control,
+            workers: Vec::new(),
+            stdout: stdout.clone(),
+            stderr: stderr.clone(),
+            stop_reason: None,
+            reclaimed: false,
+        };
+        // Keep the Job in an owner before any fallible worker spawn. A failure
+        // closes KILL_ON_JOB_CLOSE and returns Unconfirmed, never an unsandboxed retry.
+        for (name, pipe, output) in [
+            ("mxc-stdout", helper.stdout, stdout),
+            ("mxc-stderr", helper.stderr, stderr.clone()),
+        ] {
+            let worker = thread::Builder::new()
+                .name(name.into())
+                .spawn(move || drain(pipe, output_limit, output))
+                .map_err(|_| StartError::Unconfirmed)?;
+            execution.workers.push(worker);
+        }
+        let worker = thread::Builder::new()
+            .name("mxc-diagnostics".into())
+            .spawn(move || {
+                let mut bytes = Vec::new();
+                if helper
+                    .diagnostics
+                    .take(crate::diagnostics::MAX_DIAGNOSTIC_BYTES as u64)
+                    .read_to_end(&mut bytes)
+                    .is_ok()
+                {
+                    stderr
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .append(&bytes, output_limit);
                 }
-            }),
-            thread::spawn(move || {
+            })
+            .map_err(|_| StartError::Unconfirmed)?;
+        execution.workers.push(worker);
+        let worker = thread::Builder::new()
+            .name("mxc-request".into())
+            .spawn(move || {
+                let mut input = helper.input;
+                // Request EOF/BrokenPipe is transport evidence, not a protocol
+                // violation. The helper can reject before consuming the request.
+                // Only the private control reader may invalidate control facts.
+                let _ = input.write_all(&bytes);
+            })
+            .map_err(|_| StartError::Unconfirmed)?;
+        execution.workers.push(worker);
+        let worker = thread::Builder::new()
+            .name("mxc-control".into())
+            .spawn(move || {
                 let mut pipe = helper.control;
                 loop {
                     match protocol::read_event(&mut pipe) {
@@ -334,23 +390,10 @@ impl Execution {
                         }
                     }
                 }
-            }),
-        ];
-        Ok(Self {
-            job: helper.job,
-            process: helper.process,
-            unrestricted: false,
-            observer: Some(Observer::default()),
-            fact: ExecutionFact::Unknown {
-                started_observed: false,
-            },
-            control,
-            workers,
-            stdout,
-            stderr,
-            stop_reason: None,
-            reclaimed: false,
-        })
+            })
+            .map_err(|_| StartError::Unconfirmed)?;
+        execution.workers.push(worker);
+        Ok(execution)
     }
 
     pub fn cancel(&mut self) -> io::Result<()> {
@@ -367,8 +410,16 @@ impl Execution {
     /// Decoding bytes and handling split UTF-8 characters belong to the caller.
     pub fn take_output(&mut self, maximum_bytes: usize) -> IncrementalOutput {
         IncrementalOutput {
-            stdout: self.stdout.lock().unwrap().take_output(maximum_bytes),
-            stderr: self.stderr.lock().unwrap().take_output(maximum_bytes),
+            stdout: self
+                .stdout
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take_output(maximum_bytes),
+            stderr: self
+                .stderr
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take_output(maximum_bytes),
         }
     }
 
@@ -470,8 +521,18 @@ impl Execution {
                     fact: self.observer.as_ref().map_or(self.fact, Observer::snapshot),
                     stop_reason: self.stop_reason,
                     resources_reclaimed: self.reclaimed,
-                    stdout: self.stdout.lock().unwrap().head.clone(),
-                    stderr: self.stderr.lock().unwrap().head.clone(),
+                    stdout: self
+                        .stdout
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .head
+                        .clone(),
+                    stderr: self
+                        .stderr
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .head
+                        .clone(),
                 });
             }
             thread::sleep(Duration::from_millis(5).min(budget.saturating_sub(start.elapsed())));

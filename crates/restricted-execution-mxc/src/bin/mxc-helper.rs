@@ -9,6 +9,7 @@ fn main() {
     use appcontainer_common::base_container_runner::BaseContainerRunner;
     use learning_mode_windows::SecurityEnvironmentApi;
     use restricted_execution_mxc::{
+        diagnostics::{win32_code, write_diagnostic},
         execution::MAX_REQUEST_BYTES,
         protocol::{Event, Rejection, write_event},
         request::ExecutionRequest,
@@ -41,20 +42,56 @@ fn main() {
     }
 
     let args: Vec<_> = std::env::args().collect();
-    let (control, request) = match args.as_slice() {
-        [_, flag, control] if flag == "--control" => (pipe_handle(control), None),
+    let (control, request, diagnostics) = match args.as_slice() {
+        [_, flag, control] if flag == "--control" => (pipe_handle(control), None, None),
         [_, flag, control, request_flag, request]
             if flag == "--control" && request_flag == "--request" =>
         {
-            (pipe_handle(control), Some(pipe_handle(request)))
+            (pipe_handle(control), Some(pipe_handle(request)), None)
+        }
+        [_, flag, control, diagnostic_flag, diagnostics]
+            if flag == "--control" && diagnostic_flag == "--diagnostics" =>
+        {
+            (pipe_handle(control), None, Some(pipe_handle(diagnostics)))
+        }
+        [
+            _,
+            flag,
+            control,
+            diagnostic_flag,
+            diagnostics,
+            request_flag,
+            request,
+        ] if flag == "--control"
+            && diagnostic_flag == "--diagnostics"
+            && request_flag == "--request" =>
+        {
+            (
+                pipe_handle(control),
+                Some(pipe_handle(request)),
+                Some(pipe_handle(diagnostics)),
+            )
         }
         _ => std::process::exit(2),
     };
-    if request == Some(control) {
+    if request == Some(control)
+        || diagnostics == Some(control)
+        || request.is_some() && request == diagnostics
+    {
         std::process::exit(2);
     }
     let mut control = private_pipe(control);
     let mut request_pipe = request.map(private_pipe);
+    let mut diagnostic_pipe = diagnostics.map(private_pipe);
+    // Consume/close the private diagnostics writer before a terminal control
+    // frame. The workload never inherits it, and readers never wait on a child.
+    let mut diagnose = |stage, error, win32, logger: &str| {
+        if let Some(pipe) = diagnostic_pipe.take() {
+            let _ = write_diagnostic(pipe, stage, error, win32, logger);
+        } else {
+            let _ = write_diagnostic(std::io::stderr().lock(), stage, error, win32, logger);
+        }
+    };
     let mut reject = |reason| {
         let _ = write_event(&mut control, Event::Rejected(reason));
     };
@@ -70,20 +107,27 @@ fn main() {
         .is_err()
         || bytes.len() > MAX_REQUEST_BYTES
     {
+        diagnose("request_decode", None, None, "");
         reject(Rejection::InvalidRequest);
         return;
     }
     drop(request_pipe);
     drop(stdin);
     let Ok(request) = serde_json::from_slice::<ExecutionRequest>(&bytes) else {
+        diagnose("request_decode", None, None, "");
         reject(Rejection::InvalidRequest);
         return;
     };
-    let Ok(native) = restricted_execution_mxc::helper_backend::to_native(&request) else {
-        reject(Rejection::UnsupportedPolicy);
-        return;
+    let native = match restricted_execution_mxc::helper_backend::to_native(&request) {
+        Ok(native) => native,
+        Err(error) => {
+            diagnose("policy", Some(error), None, "");
+            reject(Rejection::UnsupportedPolicy);
+            return;
+        }
     };
     if !BaseContainerRunner::is_process_security_environment_usable() {
+        diagnose("backend_unavailable", None, None, "");
         reject(Rejection::BackendUnavailable);
         return;
     }
@@ -92,15 +136,27 @@ fn main() {
             .and_then(|api| api.supports_deny_paths())
             .unwrap_or(false)
     {
+        diagnose("deny_paths_unsupported", None, None, "");
         reject(Rejection::UnsupportedPolicy);
         return;
     }
     let mut logger = Logger::new(Mode::Buffer);
-    let Ok(mut child) = BaseContainerRunner::new().spawn(&native, &mut logger, StdioMode::Inherit)
-    else {
-        let _ = write_event(&mut control, Event::LaunchFailedUnconfirmed);
-        return;
+    let mut child = match BaseContainerRunner::new().spawn(&native, &mut logger, StdioMode::Inherit)
+    {
+        Ok(child) => child,
+        Err(error) => {
+            diagnose(
+                "spawn",
+                None,
+                win32_code(&error.extended_error),
+                logger.get_buffer(),
+            );
+            let _ = write_event(&mut control, Event::LaunchFailedUnconfirmed);
+            return;
+        }
     };
+    drop(diagnose);
+    drop(diagnostic_pipe);
     if write_event(&mut control, Event::Started).is_err() {
         let _ = child.kill();
         return;
