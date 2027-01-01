@@ -2006,7 +2006,7 @@ impl SdkModel {
                     response,
                     &self.config.reasoning,
                     body.get("tools")
-                        .and_then(Value::as_array)
+                        .and_then(serde_json::Value::as_array)
                         .is_some_and(|tools| !tools.is_empty()),
                     super::chat_wire::StreamContract::SdkStrict,
                     Some(self.config.chat_scope(Some(self.provider))),
