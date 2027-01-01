@@ -101,14 +101,33 @@ fn committed_answer_survives_failed_and_cancelled_turns() {
 }
 
 #[test]
-fn empty_submission_identity_is_rejected() {
+fn empty_submission_identity_is_readable_but_cannot_resume_or_edit() {
     let case = Case::new(vec![
         json!({"event":"turn_started"}),
         json!({"event":"user_message_submitted","input_id":"  ","content":"follow up"}),
         json!({"event":"turn_completed"}),
     ]);
+    let before = fs::read(&case.log).unwrap();
+    let inspected = JsonlThreadStore::inspect(&case.log).unwrap();
+    assert_eq!(inspected.user_messages(), &["follow up"]);
+    assert!(inspected.recovery_required());
+    let snapshot = JsonlThreadStore::read_display_snapshot(&case.log).unwrap();
+    assert!(
+        snapshot
+            .entries
+            .contains(&ThreadDisplayEntry::UserMessage("follow up".into()))
+    );
+    assert!(
+        snapshot
+            .actions
+            .iter()
+            .all(|action| action.edit_input.is_none())
+    );
+    // A malformed known input identity without evidence of journal damage is
+    // still an invalid executable history; only the read-only view degrades.
     assert_eq!(
-        JsonlThreadStore::inspect(&case.log).unwrap_err(),
+        JsonlThreadStore::open(&case.log).unwrap_err(),
         ThreadStoreError::InvalidRecord
     );
+    assert_eq!(fs::read(&case.log).unwrap(), before);
 }
