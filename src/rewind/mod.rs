@@ -18,6 +18,42 @@ const MAX_DIFF_INPUT: usize = 512 * 1024;
 const GIT_TIMEOUT: Duration = Duration::from_secs(5);
 const SKIPPED_BLOB: &str = "skipped:oversize";
 
+#[cfg(windows)]
+fn git_job(
+    child: &mut std::process::Child,
+) -> io::Result<Option<std::os::windows::io::OwnedHandle>> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::JobObjects::*;
+    let result = (|| {
+        // Same kill-on-close lifecycle used by the existing Hook runner.
+        let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if raw.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if unsafe {
+            SetInformationJobObject(
+                job.as_raw_handle(),
+                JobObjectExtendedLimitInformation,
+                std::ptr::from_ref(&limits).cast(),
+                std::mem::size_of_val(&limits) as u32,
+            )
+        } == 0
+            || unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(job)
+    })();
+    match result {
+        Ok(job) => Ok(Some(job)),
+        Err(_) if child.try_wait()?.is_some() => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 // File-backed stdio avoids pipe deadlocks, including a child that never reads stdin.
 // These Git plumbing commands do not invoke user hooks or external filters.
 fn command_output(
@@ -49,6 +85,15 @@ fn command_output_bounded(
         cmd.process_group(0);
     }
     let mut child = cmd.spawn()?;
+    #[cfg(windows)]
+    let job = match git_job(&mut child) {
+        Ok(job) => job,
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error("rewind_git_lifecycle_unavailable"));
+        }
+    };
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -57,6 +102,8 @@ fn command_output_bounded(
                 std::thread::sleep(Duration::from_millis(10))
             }
             result => {
+                #[cfg(windows)]
+                drop(job);
                 #[cfg(unix)]
                 unsafe {
                     libc::kill(-(child.id() as i32), libc::SIGKILL);
@@ -70,6 +117,13 @@ fn command_output_bounded(
             }
         }
     };
+    #[cfg(windows)]
+    drop(job);
+    // Plumbing normally has no children; do not leave a helper behind on early exit.
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
     if maximum.is_some_and(|limit| stdout.metadata().is_ok_and(|m| m.len() > limit)) {
         return Err(error("rewind_file_too_large"));
     }
@@ -178,6 +232,26 @@ fn atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     file.write_all(data)?;
     file.as_file().sync_all()?;
     let temp = file.into_temp_path();
+    #[cfg(windows)]
+    if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink() && m.is_dir()) {
+        // MoveFileEx cannot replace a directory reparse point with an ordinary file.
+        // Move only the link itself aside, never its target; restore it if install fails.
+        let backup_dir = tempfile::tempdir_in(
+            path.parent()
+                .ok_or_else(|| error("rewind_missing_parent"))?,
+        )?;
+        let backup = backup_dir.path().join("previous");
+        fs::rename(path, &backup)?;
+        if let Err(e) = crate::state_files::replace(&temp, path) {
+            if fs::rename(&backup, path).is_err() {
+                let retained = backup_dir.keep();
+                tracing::warn!(target: "clew::rewind", path = %retained.display(), "directory link backup retained after rollback failure");
+                return Err(error("rewind_restore_backup_retained"));
+            }
+            return Err(e);
+        }
+        return Ok(());
+    }
     crate::state_files::replace(&temp, path)
 }
 impl RewindStore {

@@ -538,3 +538,27 @@ fn aggregate_diff_budget_preserves_full_file_list_and_utf8() {
             .ends_with("[Diff preview truncated; file list and restore data are complete]\n")
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn directory_symlink_is_snapshotted_as_link_not_traversed_or_skipped() {
+    let (_temp, root, store) = fixture(true);
+    fs::create_dir(root.join("first-target")).unwrap();
+    fs::create_dir(root.join("second-target")).unwrap();
+    std::os::unix::fs::symlink("first-target", root.join("link")).unwrap();
+    let turn = begin(&store, 1);
+    fs::remove_file(root.join("link")).unwrap();
+    std::os::unix::fs::symlink("second-target", root.join("link")).unwrap();
+    turn.finish().unwrap();
+    drop(turn);
+    let id = store.list().unwrap()[0].id.clone();
+    let preview = store.preview(&id).unwrap();
+    assert_eq!(preview.files.len(), 1);
+    assert_eq!(preview.files[0].path, "link");
+    store.restore(&id, &preview.token, false).unwrap();
+    assert_eq!(
+        fs::read_link(root.join("link")).unwrap(),
+        PathBuf::from("first-target")
+    );
+    assert!(root.join("first-target").is_dir() && root.join("second-target").is_dir());
+}

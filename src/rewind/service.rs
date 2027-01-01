@@ -140,6 +140,7 @@ pub fn error_code(e: &io::Error) -> &'static str {
         "rewind_preview_changed",
         "rewind_invalid_diff_offset",
         "rewind_git_timeout",
+        "rewind_git_lifecycle_unavailable",
         "rewind_file_too_large",
         "rewind_symlink_privilege_required",
         "rewind_restore_backup_retained",
