@@ -125,7 +125,9 @@ impl TurnModelSource {
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error.clone());
             ModelError::new(
                 ModelErrorKind::LocalRejected,
-                format!("model configuration unavailable: {error}"),
+                clew::i18n::LocaleSnapshot::new("en")
+                    .map(|locale| locale.text(&error))
+                    .unwrap_or_else(|| format!("{error:?}")),
             )
         })?;
         let mut current = self
