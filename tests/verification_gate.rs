@@ -46,7 +46,16 @@ impl Model for EditingModel {
             assert!(r.instructions().contains("verification"));
         }
 
-        Ok(ModelResponse::final_text("candidate delivery"))
+        let accepted = clew::accept_responses_reply(
+            clew::ResponsesReplayScope {
+                connection: "offline".into(),
+                endpoint: "https://example.invalid/responses".into(),
+                model: "test".into(),
+            },
+            json!({"id":format!("r-{n}"),"status":"completed","output":[{"type":"message","id":format!("m-{n}"),"role":"assistant","status":"completed","content":[{"type":"output_text","text":"candidate delivery","annotations":[]}]}]}),
+        ).unwrap();
+        let (response, state) = accepted.into_assistant_parts();
+        Ok(response.with_state(state))
     }
 }
 
@@ -198,19 +207,27 @@ async fn disabled_and_read_only_turns_never_run_commands_or_review() {
 }
 #[tokio::test]
 async fn failed_check_corrects_and_passes_without_replaying_user_input() {
-    let (_d, v, m, _cp, calls, id) = setup(true, true, true, false);
+    let (d, v, m, _cp, calls, id) = setup(true, true, true, false);
     let evidence = v.clone();
+    let log = d.path().join("verification-native.jsonl");
+    let binding = clew::RepositoryBinding::new(v.workspace()).unwrap();
+    let store = clew::JsonlThreadStore::create(&log, id.thread_id(), &binding).unwrap();
     let mut agent = Agent::with_tool_executor(
         m,
         FixtureTools::new(v.workspace().to_path_buf(), [result(1), result(0)]),
         AgentLimits::new(1, 1000000).unwrap(),
         id,
     )
-    .with_verification(v);
+    .with_verification(v)
+    .with_thread_store(store)
+    .unwrap();
     let final_answer = agent.run_turn("fix original requirement").await.unwrap();
     assert!(final_answer.content().contains("Verification passed"));
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert_eq!(evidence.view().evidence.len(), 2);
+    drop(agent);
+    let restored = clew::JsonlThreadStore::open(&log).unwrap();
+    assert!(format!("{:?}", restored.restored_history().entries()).contains("Verification passed"));
 }
 #[tokio::test]
 async fn trusted_partial_project_uses_global_enable_in_actual_gate() {
