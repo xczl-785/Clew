@@ -6,6 +6,12 @@
 
 已排入但尚未启动的工作见[计划清单](planned/README.md)。
 
+## 基础接入待实机确认
+
+本轮基础层已按[模型服务能力](../capabilities/model-services.md)、[宿主网络契约](contracts/HOST_NETWORK_CONTRACT.md)与[凭据存储指南](guides/credential-storage.md)更新：代理成功缓存短时刷新、逐条容错及自动代理回退；macOS SIWC 与可重试续期；模型目录前向兼容、元数据提示而不硬拒；目录/登录按目标作用域合并；可选依赖故障不阻断启动，旧会话兼容时跟随原 profile 的模型/协议修改。
+
+交付验证使用隔离配置、合成目录/OAuth/模型响应与原生本机测试组件，不涉及真实付费模型、账号授权或日常安装替换。仍需分别实机确认：Windows 原生 PAC/WPAD 与凭据管理器、macOS 实际系统代理切换和 Keychain 锁定恢复、真实 SIWC 登录/轮换与各厂商目录/推理档位，以及完整 Desktop/TUI 操作体验。目录缺失的元数据继续显示未知，不代表供应商真实支持或不支持。
+
 ## 浏览器边界待确认
 
 [浏览器原生边界审计](archive/deliveries/2026-12-31-browser-boundary-audit.md)已在Mac隔离环境完成：默认现有TUN Fake-IP下公开HTTPS/CDN/WSS和本机直连开发页/HMR通过；Stop保留手工状态及Agent新Guest origin生命周期回归通过；任务正常结束或Stop后归还页内同区跨源跳转权限。公开分区跟随Chromium系统代理，真实系统HTTP/SOCKS代理、PAC、Windows、整套可见UI/用户日常体验仍待确认。
