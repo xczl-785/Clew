@@ -359,7 +359,18 @@ pub(crate) fn wrapper_command(name: &str, args: &[String]) -> Option<Vec<String>
         } else {
             &["-u", "-g", "-h", "-p", "-C", "-T", "-R", "-D", "-r", "-t"][..]
         };
-        if flags.contains(&arg.as_str())
+        let short_flag_bundle = name == "sudo"
+            && arg.starts_with('-')
+            && !arg.starts_with("--")
+            && arg.len() > 2
+            && arg[1..].chars().all(|flag| {
+                matches!(
+                    flag,
+                    'k' | 'K' | 'v' | 'A' | 'n' | 'E' | 'H' | 'S' | 'b' | 'i' | 's'
+                )
+            });
+        if short_flag_bundle
+            || flags.contains(&arg.as_str())
             || long_value.iter().any(|p| arg.starts_with(p))
             || short_value
                 .iter()
@@ -483,6 +494,8 @@ mod tests {
             "env -S 'rm -rf' fixture",
             "env --split-string='rm -rf' fixture",
             "sudo -k rm -rf fixture",
+            "sudo -kn rm -rf fixture",
+            "sudo -kA rm -rf fixture",
             "sudo -v -A -u nobody rm -rf fixture",
         ] {
             assert!(
@@ -497,6 +510,8 @@ mod tests {
             "env -u rm echo harmless",
             "env -C /tmp echo harmless",
             "sudo -k echo harmless",
+            "sudo -kn echo harmless",
+            "sudo -kA echo harmless",
         ] {
             assert_eq!(
                 assess(command, CommandPlatform::Posix),
@@ -504,6 +519,19 @@ mod tests {
                 "{command}"
             );
         }
+    }
+
+    #[test]
+    fn wrapper_unknown_or_operand_short_options_are_not_skipped_as_flags() {
+        assert!(wrapper_command("sudo", &["-kZ".into(), "echo".into()]).is_none());
+        assert!(wrapper_command("sudo", &["-ku".into(), "nobody".into(), "echo".into()]).is_none());
+        assert_eq!(
+            wrapper_command(
+                "sudo",
+                &["-kn".into(), "-u".into(), "rm".into(), "echo".into()]
+            ),
+            Some(vec!["echo".into()])
+        );
     }
 
     #[test]

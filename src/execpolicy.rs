@@ -756,6 +756,8 @@ mod tests {
             "env -C /tmp git status",
             "env -S 'git status'",
             "sudo -k -A git status",
+            "sudo -kn git status",
+            "sudo -kA git status",
         ] {
             assert!(
                 segments(command, false)
