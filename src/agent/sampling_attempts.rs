@@ -61,9 +61,13 @@ pub(super) async fn sample_compactor<C: Compactor>(
     mut on_event: impl FnMut(CompactorSamplingEvent),
 ) -> Result<(u8, crate::CompactionSample), CompactionError> {
     let Some(timing) = timing else {
-        return diagnostics::compact(compactor, request, 1)
-            .await
-            .map(|sample| (1, sample));
+        let result = diagnostics::compact(compactor, request, 1).await;
+        if let Err(CompactionError::Model(error)) = &result {
+            if let Some(usage) = error.usage().copied() {
+                on_event(CompactorSamplingEvent::AttemptUsage { attempt: 1, usage });
+            }
+        }
+        return result.map(|sample| (1, sample));
     };
     let max_attempts = retry_policy.map_or(1, |policy| policy.max_attempts);
     for attempt in 1..=max_attempts {
@@ -124,7 +128,14 @@ pub(super) async fn sample_compactor<C: Compactor>(
                 ));
                 tokio::time::sleep(delay).await;
             }
-            result => return result.map(|sample| (attempt, sample)),
+            result => {
+                if let Err(CompactionError::Model(error)) = &result {
+                    if let Some(usage) = error.usage().copied() {
+                        on_event(CompactorSamplingEvent::AttemptUsage { attempt, usage });
+                    }
+                }
+                return result.map(|sample| (attempt, sample));
+            }
         }
     }
     Err(CompactionError::Failed(
@@ -297,6 +308,42 @@ mod tests {
     fn transient(usage: TokenUsage) -> ModelError {
         ModelError::transient(ModelErrorKind::Unavailable, "stream interrupted")
             .with_usage(Some(usage))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn compactor_exhausted_and_untimed_error_receipts_are_reported() {
+        struct FailedCompactor;
+        impl Compactor for FailedCompactor {
+            async fn compact(&mut self, _: &ModelRequest) -> Result<String, CompactionError> {
+                Err(CompactionError::Model(transient(TokenUsage::new(7, 3))))
+            }
+        }
+        for timed in [false, true] {
+            let mut observed = vec![];
+            let result = sample_compactor(
+                &mut FailedCompactor,
+                &request(),
+                timed.then(|| {
+                    ModelRequestTiming::new(Duration::from_secs(1), Duration::from_secs(5)).unwrap()
+                }),
+                timed.then(|| ModelRetryPolicy::new(2, Duration::from_millis(1)).unwrap()),
+                |event| {
+                    if let CompactorSamplingEvent::AttemptUsage { attempt, usage } = event {
+                        observed.push((attempt, usage));
+                    }
+                },
+            )
+            .await;
+            assert!(result.is_err());
+            let expected = if timed { 2 } else { 1 };
+            assert_eq!(observed.len(), expected);
+            assert!(
+                observed
+                    .iter()
+                    .all(|(_, usage)| *usage == TokenUsage::new(7, 3))
+            );
+            assert_eq!(observed.last().unwrap().0, expected as u8);
+        }
     }
 
     #[tokio::test(start_paused = true)]
