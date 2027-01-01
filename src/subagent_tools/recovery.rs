@@ -111,13 +111,14 @@ impl SubagentSession {
                     .bind_model_source(model.with_accounts_root(accounts_root))
             })
             .and_then(ModelSnapshot::prepare)
-            .map_err(|_| failed("SubagentModelUnavailable"))?;
+            .map_err(|_| model_reselection_required())?;
         let identity = SessionIdentity::new(&entry.thread_id, crate::new_runtime_id("session"))
             .map_err(|_| failed("InvalidSubagentHistory"))?;
         let parent_inbox = self.inbox();
         let mut instruction_truncation = None;
         let mut session_notice = None;
         let mut initial_task = None;
+        let mut incompatible_history = false;
         children.make_room_for_child_turn().await.map_err(|error| {
             use clew::subagents::SubagentCreationError::*;
             failed(match error {
@@ -169,9 +170,18 @@ impl SubagentSession {
                             }
                         })
                     })
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| {
+                        incompatible_history = matches!(
+                            error,
+                            crate::model_runtime::SessionPreparationError::History(_)
+                        );
+                        error.to_string()
+                    })
             })
             .map_err(|error| {
+                if incompatible_history {
+                    return model_reselection_required();
+                }
                 use clew::subagents::SubagentCreationError::*;
                 failed(match error {
                     CapacityReached => "SubagentCapacityReached",
@@ -197,4 +207,11 @@ pub(super) fn ensure_restorable(entry: &SubagentCatalogEntry) -> Result<(), Tool
         SubagentRecordState::Legacy => Err(failed("LegacyLifecycleUnknown")),
         SubagentRecordState::Unavailable(_) => Err(failed("InvalidSubagentHistory")),
     }
+}
+
+fn model_reselection_required() -> ToolResult {
+    ToolResult::failure(json!({"error": {
+        "code": "SubagentModelUnavailable",
+        "message": "The saved child history remains available for read-only inspection. Restore its profile or select a compatible model before resuming; no history was changed."
+    }}).to_string())
 }
