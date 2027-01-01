@@ -148,8 +148,9 @@ pub(crate) struct CompactionUsageContext {
     pub local_input_token_estimate: Option<u64>,
 }
 
-/// Evidence for the first accepted ordinary response after installation. The
-/// usage on that same record is the only provider observation (possibly absent).
+/// Evidence for the first metered ordinary response after installation, or
+/// the first accepted response with unreported usage. This observation is
+/// independent of whether metered generation was admitted as a reply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct PostCompactionRequest {
     pub checkpoint_sequence: u64,

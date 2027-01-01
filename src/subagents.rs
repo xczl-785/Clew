@@ -610,6 +610,18 @@ fn child_failure_code(error: &TurnError) -> &'static str {
             ..
         } => "model_invalid_response",
         TurnError::Model {
+            reason: Some(ModelErrorReason::OutputLimitReached),
+            ..
+        } => "model_output_limit_reached",
+        TurnError::Model {
+            reason: Some(ModelErrorReason::ContextWindowExceeded),
+            ..
+        } => "model_context_window_exceeded",
+        TurnError::Model {
+            reason: Some(ModelErrorReason::ModelRefusal),
+            ..
+        } => "model_refusal",
+        TurnError::Model {
             reason: Some(ModelErrorReason::ResponsesServiceFailure),
             ..
         } => "model_service_failed",

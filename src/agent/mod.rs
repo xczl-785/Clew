@@ -3865,7 +3865,144 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn normalization_failure_emits_no_usage_observation() {
+    async fn non_natural_model_terminal_keeps_usage_without_admitting_output() {
+        for error in [
+            ModelError::output_limit(),
+            ModelError::context_exhausted(),
+            ModelError::refusal(),
+            ModelError::with_reason(
+                crate::ModelErrorKind::InvalidResponse,
+                crate::ModelErrorReason::ProviderResponseParse,
+                "invalid provider frame",
+            ),
+        ] {
+            let reason = error.reason();
+            let kind = error.kind();
+            let store = failing_thread_store(usize::MAX);
+            let path = store.path().to_owned();
+            let usage = TokenUsage::with_cached_and_write(120, Some(80), Some(10), 16);
+            let mut agent = Agent::new(
+                UsageModel(VecDeque::from([Err(error.with_usage(Some(usage)))])),
+                AgentLimits::new(1, 1024 * 1024).unwrap(),
+                SessionIdentity::new("test-thread", "terminal-usage").unwrap(),
+            )
+            .with_thread_store(store)
+            .unwrap();
+            assert!(matches!(
+                agent.run_turn("question").await,
+                Err(TurnError::Model { kind: actual, reason: reported, .. })
+                    if actual == kind && reported == reason
+            ));
+            assert_eq!(usage_events(&agent), vec![(120, Some(80), Some(10), 16)]);
+            drop(agent);
+            let restored = JsonlThreadStore::open(path).unwrap();
+            assert_eq!(restored.usage_snapshot().requests, 1);
+            assert_eq!(restored.usage_snapshot().output_tokens, 16);
+            assert!(restored.restored_history().entries().iter().all(|entry| {
+                !matches!(
+                    entry,
+                    crate::HistoryEntry::FunctionCallBatch(_)
+                        | crate::HistoryEntry::FunctionCallOutput(_)
+                        | crate::HistoryEntry::AssistantMessage(_)
+                        | crate::HistoryEntry::AssistantMessageWithState { .. }
+                )
+            }));
+        }
+    }
+
+    #[tokio::test]
+    async fn metered_retry_and_final_failure_each_record_usage_once() {
+        let first = ModelError::transient(crate::ModelErrorKind::Unavailable, "read interrupted")
+            .with_usage(Some(TokenUsage::new(100, 5)));
+        let last = ModelError::output_limit().with_usage(Some(TokenUsage::new(110, 8)));
+        let store = failing_thread_store(usize::MAX);
+        let path = store.path().to_owned();
+        let mut agent = Agent::new(
+            UsageModel(VecDeque::from([Err(first), Err(last)])),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "metered-retry").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap()
+        .with_model_request_timing(
+            ModelRequestTiming::new(Duration::from_millis(1), Duration::from_secs(5)).unwrap(),
+        )
+        .with_model_retry_policy(ModelRetryPolicy::new(2, Duration::from_millis(1)).unwrap())
+        .unwrap();
+        assert!(matches!(
+            agent.run_turn("question").await,
+            Err(TurnError::Model {
+                reason: Some(crate::ModelErrorReason::OutputLimitReached),
+                ..
+            })
+        ));
+        assert_eq!(
+            usage_events(&agent),
+            vec![(100, None, None, 5), (110, None, None, 8)]
+        );
+        drop(agent);
+        let restored = JsonlThreadStore::open(path).unwrap();
+        assert_eq!(restored.usage_snapshot().requests, 2);
+        assert_eq!(restored.usage_snapshot().output_tokens, 13);
+    }
+
+    #[tokio::test]
+    async fn cancellation_during_metered_retry_keeps_receipt_and_starts_no_next_attempt() {
+        struct StopAfterFirstAttempt {
+            cancellation: TurnCancellation,
+            attempts: usize,
+        }
+        impl Model for StopAfterFirstAttempt {
+            async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
+                unreachable!()
+            }
+
+            async fn sample_with_usage(
+                &mut self,
+                _: ModelRequest,
+            ) -> Result<ModelSample, ModelError> {
+                self.attempts += 1;
+                assert_eq!(self.attempts, 1, "Stop must prevent the next attempt");
+                self.cancellation.cancel();
+                Err(
+                    ModelError::transient(crate::ModelErrorKind::Unavailable, "read interrupted")
+                        .with_usage(Some(TokenUsage::new(100, 5))),
+                )
+            }
+        }
+        let cancellation = TurnCancellation::new();
+        let store = failing_thread_store(usize::MAX);
+        let path = store.path().to_owned();
+        let mut agent = Agent::new(
+            StopAfterFirstAttempt {
+                cancellation: cancellation.clone(),
+                attempts: 0,
+            },
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "retry-stop-usage").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap()
+        .with_model_request_timing(
+            ModelRequestTiming::new(Duration::from_millis(1), Duration::from_secs(5)).unwrap(),
+        )
+        .with_model_retry_policy(ModelRetryPolicy::new(2, Duration::from_secs(1)).unwrap())
+        .unwrap();
+        assert!(matches!(
+            agent
+                .run_turn_with_cancellation("question", &cancellation)
+                .await,
+            Err(TurnError::Cancelled)
+        ));
+        assert_eq!(usage_events(&agent), vec![(100, None, None, 5)]);
+        assert_eq!(agent.into_model().attempts, 1);
+        let restored = JsonlThreadStore::open(path).unwrap();
+        assert_eq!(restored.usage_snapshot().requests, 1);
+        assert_eq!(restored.usage_snapshot().output_tokens, 5);
+    }
+
+    #[tokio::test]
+    async fn normalization_failure_keeps_reported_usage_observation() {
         let native = || {
             let saved = crate::history::ResponsesReplyState::new(
                 crate::history::ResponsesReplayScope {
@@ -3903,7 +4040,7 @@ mod tests {
             agent.run_turn("question").await,
             Err(TurnError::Model { .. })
         ));
-        assert!(usage_events(&agent).is_empty());
+        assert_eq!(usage_events(&agent), vec![(100, Some(40), None, 5)]);
     }
 
     #[tokio::test]

@@ -207,6 +207,21 @@
     "context": "Model failure reason from typed host data",
     "max_columns": null
   },
+  "diagnostics-output-limit-reached": {
+    "args": {},
+    "context": "Model terminal outcome from typed host data",
+    "max_columns": null
+  },
+  "diagnostics-context-window-exceeded": {
+    "args": {},
+    "context": "Model terminal outcome from typed host data",
+    "max_columns": null
+  },
+  "diagnostics-model-refusal": {
+    "args": {},
+    "context": "Model terminal outcome from typed host data",
+    "max_columns": null
+  },
   "diagnostics-history-projection-invalid": {
     "args": {},
     "context": "Model failure reason from typed host data",

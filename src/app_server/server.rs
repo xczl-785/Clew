@@ -2499,6 +2499,9 @@ fn public_turn_failure(error: &TurnError) -> &'static str {
             ModelErrorReason::MalformedToolArguments => "model_malformed_tool_arguments",
             ModelErrorReason::DuplicateToolCallId => "model_duplicate_tool_call_id",
             ModelErrorReason::ProviderResponseParse => "model_provider_response_parse",
+            ModelErrorReason::OutputLimitReached => "model_output_limit_reached",
+            ModelErrorReason::ContextWindowExceeded => "model_context_window_exceeded",
+            ModelErrorReason::ModelRefusal => "model_refusal",
             ModelErrorReason::HistoryProjectionInvalid => "model_history_projection_invalid",
             ModelErrorReason::ResponsesStreamRateLimit => "model_stream_rate_limited",
             ModelErrorReason::ProviderQuotaExhausted => "model_quota_exhausted",
@@ -2956,6 +2959,21 @@ mod turn_failure_projection_tests {
                 ModelErrorKind::InvalidResponse,
                 Some(ProviderResponseParse),
                 "model_provider_response_parse",
+            ),
+            (
+                ModelErrorKind::RequestRejected,
+                Some(OutputLimitReached),
+                "model_output_limit_reached",
+            ),
+            (
+                ModelErrorKind::RequestRejected,
+                Some(ContextWindowExceeded),
+                "model_context_window_exceeded",
+            ),
+            (
+                ModelErrorKind::RequestRejected,
+                Some(ModelRefusal),
+                "model_refusal",
             ),
             (
                 ModelErrorKind::InvalidResponse,

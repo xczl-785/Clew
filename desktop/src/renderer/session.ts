@@ -413,6 +413,15 @@ const failureHints = new Map([
     "无法按当前协议解析模型响应。请核对接入协议，使用 clew logs 查找诊断日志。",
   ],
   [
+    "model_output_limit_reached",
+    "模型输出达到上限，本轮响应已截断。可以输入继续，或调高模型输出上限。",
+  ],
+  [
+    "model_context_window_exceeded",
+    "本轮响应达到模型上下文窗口上限。请缩短输入、整理上下文或切换更大容量的模型后继续。",
+  ],
+  ["model_refusal", "模型明确拒绝了本次响应。请调整请求后继续。"],
+  [
     "model_history_projection_invalid",
     "会话历史无法转换为当前模型的请求格式。请切回原模型或新建会话。",
   ],

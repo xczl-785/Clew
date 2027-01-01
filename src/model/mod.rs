@@ -73,6 +73,9 @@ pub enum ModelErrorReason {
     MalformedToolArguments,
     DuplicateToolCallId,
     ProviderResponseParse,
+    OutputLimitReached,
+    ContextWindowExceeded,
+    ModelRefusal,
     ResponsesStreamRateLimit,
     ProviderQuotaExhausted,
     ResponsesServiceFailure,
@@ -96,6 +99,7 @@ pub struct ModelError {
     input_overflow: bool,
     retry_after: Option<std::time::Duration>,
     facts: Option<ModelFailureFacts>,
+    usage: Option<TokenUsage>,
 }
 
 impl ModelError {
@@ -108,6 +112,7 @@ impl ModelError {
             input_overflow: false,
             retry_after: None,
             facts: None,
+            usage: None,
         }
     }
 
@@ -124,6 +129,7 @@ impl ModelError {
             input_overflow: false,
             retry_after: None,
             facts: None,
+            usage: None,
         }
     }
 
@@ -136,16 +142,56 @@ impl ModelError {
             input_overflow: false,
             retry_after: None,
             facts: None,
+            usage: None,
         }
     }
 
     pub(crate) fn input_overflow() -> Self {
-        let mut error = Self::new(
+        let mut error = Self::with_reason(
             ModelErrorKind::RequestRejected,
+            ModelErrorReason::ContextWindowExceeded,
             "Model input exceeds the context window",
         );
         error.input_overflow = true;
         error
+    }
+
+    /// A valid response ended at its output budget. It must not be admitted
+    /// as a final answer or a batch of executable tool intents.
+    pub fn output_limit() -> Self {
+        Self::with_reason(
+            ModelErrorKind::RequestRejected,
+            ModelErrorReason::OutputLimitReached,
+            "Model reached its output limit; response was truncated",
+        )
+    }
+
+    /// Context exhaustion after generation, rather than a confirmed input
+    /// rejection eligible for automatic compaction.
+    pub fn context_exhausted() -> Self {
+        Self::with_reason(
+            ModelErrorKind::RequestRejected,
+            ModelErrorReason::ContextWindowExceeded,
+            "Model exhausted the context window",
+        )
+    }
+
+    pub fn refusal() -> Self {
+        Self::with_reason(
+            ModelErrorKind::RequestRejected,
+            ModelErrorReason::ModelRefusal,
+            "Model refused the response",
+        )
+    }
+
+    /// Only provider-reported usage, independently of answer admission.
+    pub fn with_usage(mut self, usage: Option<TokenUsage>) -> Self {
+        self.usage = usage;
+        self
+    }
+
+    pub fn usage(&self) -> Option<&TokenUsage> {
+        self.usage.as_ref()
     }
 
     pub(crate) fn can_compact_input(&self) -> bool {
@@ -817,6 +863,10 @@ impl ModelSample {
         Self::new(response, None)
     }
 
+    pub fn usage(&self) -> Option<&TokenUsage> {
+        self.usage.as_ref()
+    }
+
     pub fn into_parts(self) -> (ModelResponse, Option<TokenUsage>) {
         (self.response, self.usage)
     }
@@ -1093,6 +1143,9 @@ impl ModelErrorReason {
             Self::MalformedToolArguments => "malformed_tool_arguments",
             Self::DuplicateToolCallId => "duplicate_tool_call_id",
             Self::ProviderResponseParse => "provider_response_parse",
+            Self::OutputLimitReached => "output_limit_reached",
+            Self::ContextWindowExceeded => "context_window_exceeded",
+            Self::ModelRefusal => "model_refusal",
             Self::ResponsesStreamRateLimit => "responses_stream_rate_limit",
             Self::ProviderQuotaExhausted => "provider_quota_exhausted",
             Self::ResponsesServiceFailure => "responses_service_failure",

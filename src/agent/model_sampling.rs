@@ -19,7 +19,7 @@ where
         peer: bool,
     ) -> Result<Option<(ModelResponse, crate::history::AssistantState)>, TurnError> {
         let request = &prepared.request;
-        let after_compaction = self
+        let mut after_compaction = self
             .thread_store
             .as_ref()
             .and_then(JsonlThreadStore::pending_compaction_observation)
@@ -41,6 +41,7 @@ where
         let trace_records = &mut self.trace_records;
         let run_observer = &mut self.run_observer;
         let mut sent = false;
+        let mut attempt_usage = Vec::new();
         let model_request = sample_model(model, request, timing, retry_policy, |event| {
             if !sent && matches!(event, ModelSamplingEvent::Sent) {
                 sent = true;
@@ -51,6 +52,10 @@ where
             }
             let event = match event {
                 ModelSamplingEvent::Sent => return,
+                ModelSamplingEvent::AttemptUsage(usage) => {
+                    attempt_usage.push(usage);
+                    return;
+                }
                 ModelSamplingEvent::Trace(event) => event,
                 ModelSamplingEvent::Started(attempt)
                 | ModelSamplingEvent::Content {
@@ -134,14 +139,32 @@ where
         ));
         let model_result = tokio::select! {
             biased;
-            () = cancellation.cancelled() => return Err(TurnError::Cancelled),
-            result = model_request => result,
+            // Do not poll a new retry when Stop is already observable.
+            // Previously reported attempt usage remains in the ledger buffer.
+            () = cancellation.cancelled() => None,
+            result = model_request => Some(result),
         };
-        if cancellation.is_cancelled() {
+        if let Some(result) = &model_result {
+            let usage = match result {
+                Ok(sample) => sample.usage(),
+                Err(error) => error.usage(),
+            };
+            if let Some(usage) = usage {
+                attempt_usage.push(*usage);
+            }
+        }
+        // Every reported attempt is spending, independent of whether a final
+        // answer or tool batch can be admitted. The checkpoint observation
+        // belongs to the first metered request only.
+        for usage in attempt_usage {
+            self.record_sample_usage(turn_id, step_id, request, usage, after_compaction.take())
+                .await?;
+        }
+        if cancellation.is_cancelled() || model_result.is_none() {
             return Err(TurnError::Cancelled);
         }
 
-        let sample = match model_result {
+        let sample = match model_result.expect("sampling completed") {
             Ok(sample) => sample,
             Err(error) if allow_overflow_compaction && error.can_compact_input() => {
                 return Ok(None);
@@ -164,8 +187,8 @@ where
         };
 
         let context_input = sample.context_input();
-        let (response, usage) = sample.into_parts();
-        // Media usage still goes to the durable usage ledger below, but it
+        let (response, _) = sample.into_parts();
+        // Media usage still goes to the durable usage ledger above, but it
         // must never calibrate future portable-text context estimates.
         if !has_images && let (Some(input), Some(estimate)) = (context_input, request_tokens) {
             self.token_anchor = Some((input, estimate));
@@ -188,55 +211,7 @@ where
                 });
             }
         };
-        if let Some(usage) = usage {
-            let mut context = request.usage_context(self.model.project_rule_projection_scope());
-            let previous = self.last_usage_context.as_ref().or_else(|| {
-                self.thread_store
-                    .as_ref()
-                    .and_then(|s| s.usage_snapshot().recent.back())
-            });
-            context.compare(previous, self.usage_model_identity.as_ref());
-            // A new durable checkpoint is a prefix change even if its summary
-            // happens to be byte-identical to the preceding checkpoint.
-            if after_compaction.is_some()
-                && previous.is_some()
-                && let Some(changes) = &mut context.changes
-                && !changes.contains(&crate::usage::PrefixChange::Checkpoint)
-            {
-                changes.push(crate::usage::PrefixChange::Checkpoint);
-            }
-            let sample = crate::usage::UsageSample {
-                context: Some(context),
-                model: self.usage_model_identity.clone(),
-                input_tokens: usage.input_tokens(),
-                cached_input_tokens: usage.cached_input_tokens(),
-                cache_write_input_tokens: usage.cache_write_input_tokens(),
-                output_tokens: usage.output_tokens(),
-            };
-            self.persist_event(
-                turn_id,
-                Some(step_id),
-                ThreadEvent::ModelUsageRecorded {
-                    sample: sample.clone(),
-                    after_compaction,
-                },
-            )
-            .await?;
-            self.last_usage_context = Some(sample.clone());
-            self.record_trace(
-                turn_id,
-                Some(step_id),
-                TraceEvent::ModelUsageMeasured {
-                    context: sample.context,
-                    ordinary: true,
-                    model: sample.model,
-                    input_tokens: sample.input_tokens,
-                    cached_input_tokens: sample.cached_input_tokens,
-                    cache_write_input_tokens: sample.cache_write_input_tokens,
-                    output_tokens: sample.output_tokens,
-                },
-            );
-        } else if let Some(after_compaction) = after_compaction {
+        if let Some(after_compaction) = after_compaction {
             self.persist_event(
                 turn_id,
                 Some(step_id),
@@ -245,5 +220,63 @@ where
             .await?;
         }
         Ok(Some((response, assistant_state)))
+    }
+
+    async fn record_sample_usage(
+        &mut self,
+        turn_id: TurnId,
+        step_id: StepId,
+        request: &ModelRequest,
+        usage: TokenUsage,
+        after_compaction: Option<crate::usage::PostCompactionRequest>,
+    ) -> Result<(), TurnError> {
+        let mut context = request.usage_context(self.model.project_rule_projection_scope());
+        let previous = self.last_usage_context.as_ref().or_else(|| {
+            self.thread_store
+                .as_ref()
+                .and_then(|s| s.usage_snapshot().recent.back())
+        });
+        context.compare(previous, self.usage_model_identity.as_ref());
+        // A new durable checkpoint is a prefix change even if its summary
+        // happens to be byte-identical to the preceding checkpoint.
+        if after_compaction.is_some()
+            && previous.is_some()
+            && let Some(changes) = &mut context.changes
+            && !changes.contains(&crate::usage::PrefixChange::Checkpoint)
+        {
+            changes.push(crate::usage::PrefixChange::Checkpoint);
+        }
+        let sample = crate::usage::UsageSample {
+            context: Some(context),
+            model: self.usage_model_identity.clone(),
+            input_tokens: usage.input_tokens(),
+            cached_input_tokens: usage.cached_input_tokens(),
+            cache_write_input_tokens: usage.cache_write_input_tokens(),
+            output_tokens: usage.output_tokens(),
+        };
+        self.persist_event(
+            turn_id,
+            Some(step_id),
+            ThreadEvent::ModelUsageRecorded {
+                sample: sample.clone(),
+                after_compaction,
+            },
+        )
+        .await?;
+        self.last_usage_context = Some(sample.clone());
+        self.record_trace(
+            turn_id,
+            Some(step_id),
+            TraceEvent::ModelUsageMeasured {
+                context: sample.context,
+                ordinary: true,
+                model: sample.model,
+                input_tokens: sample.input_tokens,
+                cached_input_tokens: sample.cached_input_tokens,
+                cache_write_input_tokens: sample.cache_write_input_tokens,
+                output_tokens: sample.output_tokens,
+            },
+        );
+        Ok(())
     }
 }

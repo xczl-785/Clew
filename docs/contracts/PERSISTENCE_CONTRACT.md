@@ -138,9 +138,9 @@ WorldStateCompactionCheckpoint在一条记录内保存摘要、Skills清单、�
 
 ## 请求用量持久化
 
-每次普通模型采样响应规范化成功且提供用量后，在原Thread JSONL追加一条`ModelUsageRecorded`。记录保存供应方输入、缓存读取、缓存写入、输出tokens及实际服务/模型身份，沿ThreadRecord的Session/Turn/Step标识归属。缺失缓存字段与明确零值分别保存，不从消息正文或诊断日志猜计数。没有绑定ThreadStore的库内存运行仍只发布实时观察。
+每次普通模型请求取得实际供应方用量后，在原Thread JSONL追加一条`ModelUsageRecorded`。记录保存供应方输入、缓存读取、缓存写入、输出tokens及实际服务/模型身份，沿ThreadRecord的Session/Turn/Step标识归属。缺失缓存字段与明确零值分别保存，不从消息正文或诊断日志猜计数。没有绑定ThreadStore的库内存运行仍只发布实时观察。
 
-计量先成功写入、flush并同步，随后才发布`ModelUsageMeasured`。写入失败沿既有持久化失败规则停止当前Session，不发布成功计量；完整写出但同步失败的记录，重新打开后仍按实际通过校验的日志恢复。样本已接受而随后助手消息/工具批次提交失败，不撤销该样本计量。模型失败、规范化失败和重试中的失败尝试不计量；重试成功只计一次，独立手动压缩与同模型自动压缩保持原计量。缩窗轮前的单次旧模型摘要若返回可核验用量，按旧服务和模型写入 `DownshiftUsageRecorded`，作用域为同一 Session/Turn、无 Step；即使随后候选不合格，也不撤销已发生的用量。未返回用量或取消时未取得结果，不估算、不补发。
+计量先成功写入、flush并同步，随后才发布`ModelUsageMeasured`。写入失败沿既有持久化失败规则停止当前Session，不发布成功计量；完整写出但同步失败的记录，重新打开后仍按实际通过校验的日志恢复。响应规范化失败、输出上限等非自然终态以及随后助手消息/工具批次提交失败，不撤销已报告用量。失败的重试尝试和最终请求的用量逐次独立记账，不重复计算同一回执；独立手动压缩与同模型自动压缩保持原计量。缩窗轮前的单次旧模型摘要若返回可核验用量，按旧服务和模型写入 `DownshiftUsageRecorded`，作用域为同一 Session/Turn、无 Step；即使随后候选不合格，也不撤销已发生的用量。未返回用量或取消时未取得结果，不估算、不补发。
 
 同一Thread内普通用量的`(session_id, turn_id, step_id)`与轮前用量的`(session_id, turn_id)`分别唯一，重复或不完整身份在恢复时拒绝；跨Session复用Turn/Step合法。计量不参与模型History重建、消息正文或工具因果，不改变请求、缓存key、前缀及上下文估算。checkpoint只替代模型上下文，不裁剪Thread累计。主线程和子Agent各自保存在自己的Thread中，不自动合并。
 
