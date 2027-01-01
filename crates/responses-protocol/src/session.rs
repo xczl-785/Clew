@@ -1,5 +1,5 @@
 //! One Responses stream state, returning raw facts under an explicit protocol mode.
-use crate::mode::check_header;
+use crate::mode::{check_header, refusal};
 use crate::{Error, Mode, ServiceFailure};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -732,10 +732,6 @@ fn implied_item_type(kind: &str, event: &Value) -> Option<&'static str> {
         }
         _ => None,
     }
-}
-
-fn refusal(part: &Value) -> bool {
-    part["type"] == "refusal" || !part["refusal"].is_null()
 }
 
 fn overflow(event: &Value) -> bool {

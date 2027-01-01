@@ -608,3 +608,22 @@ fn known_text_and_reasoning_events_cannot_change_into_a_tool_at_terminal() {
         assert!(run(Mode::Native, &[event, terminal(json!([call()]))]).is_err());
     }
 }
+
+#[test]
+fn terminal_only_extension_cannot_hide_explicit_refusal() {
+    for mode in [Mode::Native, Mode::ResponsesOff] {
+        let mut item = message("final_answer");
+        item["content"] = json!([{"type":"future_display","refusal":"private"}]);
+        let data = terminal(json!([item.clone(), call()]));
+        assert!(matches!(
+            run(mode, &[data.clone()]),
+            Err(responses_protocol::Error::Refusal)
+        ));
+        assert!(matches!(
+            responses_protocol::validate_complete_response(mode, &data["response"]),
+            Err(responses_protocol::Error::Refusal)
+        ));
+        item["content"][0]["refusal"] = Value::Null;
+        assert!(run(mode, &[terminal(json!([item, call()]))]).is_ok());
+    }
+}

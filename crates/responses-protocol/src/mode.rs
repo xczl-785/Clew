@@ -230,7 +230,7 @@ pub(crate) fn check_sample(mode: Mode, output: &[Value]) -> Result<(), Error> {
         if item["type"] == "message"
             && item["content"]
                 .as_array()
-                .is_some_and(|parts| parts.iter().any(|part| part["type"] == "refusal"))
+                .is_some_and(|parts| parts.iter().any(refusal))
         {
             return Err(Error::Refusal);
         }
@@ -254,4 +254,9 @@ pub(crate) fn supported_item(item: &Value) -> bool {
         item["type"].as_str(),
         Some("message" | "reasoning" | "function_call")
     )
+}
+
+/// Same explicit refusal marker for streamed and complete-body admission.
+pub(crate) fn refusal(part: &Value) -> bool {
+    part["type"] == "refusal" || !part["refusal"].is_null()
 }
