@@ -1,6 +1,6 @@
 # Clew 当前状态
 
-截至 2026-12-31，主线已打标签 `v0.1.5`。功能和专属行为见[能力索引](../capabilities/README.md)，跨能力约束见[共享契约](contracts/BEHAVIOR_CONTRACT.md)。
+截至 2027-01-01，主线当前已打标签 `v0.1.5`（本轮未移动标签）。功能和专属行为见[能力索引](../capabilities/README.md)，跨能力约束见[共享契约](contracts/BEHAVIOR_CONTRACT.md)。
 
 网络模块已按 [宿主出站网络契约](contracts/HOST_NETWORK_CONTRACT.md) 完整对齐 Clew 自有宿主传输。待 LC 实机体验：Windows 原生 PAC/WPAD 与系统/环境路由切换、macOS 实际系统 SOCKS/绕过、真实服务授权与模型调用；隔离夹具及交叉编译不代表上述实际网络验证。Vertex ADC 官方凭据链已接入同一宿主传输（GCE/AWS metadata保持官方直连）；真实Google Cloud账号、各实际ADC凭据类型和真实网络环境仍待实机体验。
 
@@ -11,6 +11,8 @@
 [浏览器原生边界审计](archive/deliveries/2026-12-31-browser-boundary-audit.md)已在Mac隔离环境完成：默认现有TUN Fake-IP下公开HTTPS/CDN/WSS和本机直连开发页/HMR通过；Stop保留手工状态及Agent新Guest origin生命周期回归通过；任务正常结束或Stop后归还页内同区跨源跳转权限。公开分区跟随Chromium系统代理，真实系统HTTP/SOCKS代理、PAC、Windows、整套可见UI/用户日常体验仍待确认。
 
 ## 本轮工程交付与待验边界
+
+- [模型底层协议及终态计量](../capabilities/model-protocols.md)：四批按 LC 确认的成熟方案口径收口，Chat、Responses/SIWC/Go、Messages、GenerateContent 对明确输出触顶／拒答／上下文溢出等终态分类，保留已报告的计量和严格原子工具准入；普通 usage 按真实 attempt 持久去重。macOS 隔离定向 lib 223/223、终态投影 2/2、Responses 状态 17/17、实际本地压缩路径 2/2、真实 app-server stdio 17 场景回放通过（首次冷复跑曾超出原7秒测试期限，未降门槛，复跑通过），Desktop 16/16 与 typecheck、UI 边界通过。Windows 原 0.1.5 Caldera/Qwen 16384 token 现场日志与源码证据明确支持触顶误分类，但原始 SSE 未留存；真实 Windows、供应商服务、日常客户端及 LC 体验仍待实机验收，不用 synthetic provider 冒称真实账单或付费模型联调。
 
 - [TUI 大历史布局](guides/tui-performance.md)：移除重复行缓存，Mac release 三轮对照的整套基准峰值 RSS 中位下降约 329 MiB（25.7%），10,000 回合宽度重排下降约 7.4%；追加本已约 0.2ms，未将旧基准的 138ms 当本轮收益。全量网格、复制、选择与锚点等价回归已验；LC 已确认第一批 Windows 终审通过。真实终端传输/鼠标/系统剪贴板及 LC 观感不由无界面测试替代。
 - [上下文用量观测](guides/context-usage.md)：TUI/Desktop 显示最近 32 个已计量普通请求的缓存趋势、前缀变化与四类客户端估算，旧记录缺项显示未知，缺缓存写入时不重复显示未报告。Mac 组件实跑已验；LC 供给 Windows usage lib 36/36、bin 12/12 及 Desktop typecheck/护栏终审通过。真实供应商缓存行为与估算准确度仍待验。独立计量已覆盖普通请求失败/重试的实报用量，不改变工具准入或上下文锚点。
