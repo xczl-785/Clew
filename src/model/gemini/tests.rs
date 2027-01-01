@@ -2188,3 +2188,48 @@ fn partial_or_invalid_usage_trailers_do_not_erase_reported_counts() {
         Some(&TokenUsage::with_cached(9, Some(2), 7))
     );
 }
+
+#[tokio::test]
+async fn malformed_utf8_suffix_preserves_only_framed_usage_and_never_admits_calls() {
+    use tokio::io::AsyncWriteExt;
+    for complete_usage in [true, false] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/generate", listener.local_addr().unwrap());
+        let worker = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            read_request(&mut stream).await;
+            let mut body = sse(vec![event(
+                json!([{"functionCall":{"id":"one","name":"write","args":{}}}]),
+                Some("STOP"),
+            )]);
+            body.push_str(&format!(
+                "data: {}\n",
+                json!({"usageMetadata":{"promptTokenCount":11,"candidatesTokenCount":3}})
+            ));
+            if complete_usage {
+                body.push('\n');
+            }
+            let mut bytes = body.into_bytes();
+            bytes.extend_from_slice(b"data: \xff\n\n");
+            let mut response =
+                format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", bytes.len()).into_bytes();
+            response.extend_from_slice(&bytes);
+            // A single HTTP write carries the valid prefix and broken suffix.
+            stream.write_all(&response).await.unwrap();
+        });
+        let mut model = GeminiModel::developer(config(), "fake")
+            .unwrap()
+            .with_test_endpoint(endpoint);
+        let error = model.sample_with_usage(request()).await.unwrap_err();
+        assert_eq!(error.kind(), ModelErrorKind::InvalidResponse);
+        assert_eq!(
+            error.reason(),
+            Some(ModelErrorReason::ProviderResponseParse)
+        );
+        assert_eq!(
+            error.usage(),
+            complete_usage.then_some(&TokenUsage::new(11, 3))
+        );
+        worker.await.unwrap();
+    }
+}

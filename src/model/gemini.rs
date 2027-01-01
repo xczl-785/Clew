@@ -1107,7 +1107,9 @@ async fn read_segment(
         if total > MAX_STREAM_BYTES {
             return Err(invalid("Gemini stream exceeds response limit"));
         }
-        for data in decoder.push(&chunk)? {
+        let mut events = Vec::new();
+        let decoded = decoder.push_into(&chunk, &mut events);
+        for data in events {
             let event = super::parse_wire_json(&data)
                 .map_err(|_| invalid("invalid JSON in Gemini SSE event"))?;
             reply.push(event)?;
@@ -1117,6 +1119,9 @@ async fn read_segment(
                 ModelContentUpdate::Snapshot(reply.text())
             });
         }
+        // A broken suffix must not discard complete usage facts in the same
+        // transport chunk, nor admit a staged batch before the error.
+        decoded?;
     }
     if !decoder.is_complete() {
         return Err(invalid("truncated Gemini SSE frame"));
