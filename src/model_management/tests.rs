@@ -79,25 +79,7 @@ fn google_service_form_can_save_outside_the_tui_without_network_or_probe() {
         },
         model: Some((None, profile.clone())),
     }));
-    assert!(
-        manager
-            .execute_with_credentials(form, &credentials)
-            .is_err()
-    );
-    manager
-        .save_model(
-            ModelEdit {
-                expected_version: manager.snapshot.version(),
-                profile_id: None,
-                service_id: Some(service_id.clone()),
-                service: doc.models.services[&service_id].clone(),
-                profile,
-                secret: None,
-                confirm_shared: false,
-            },
-            &credentials,
-        )
-        .unwrap();
+    assert!(manager.execute_with_credentials(form, &credentials).is_ok());
     assert!(manager.catalog_job.is_none() && manager.background_catalogs.is_empty());
     assert_eq!(manager.document().unwrap().models.profiles.len(), 1);
     assert!(manager.document().unwrap().models.default_profile.is_none());
@@ -942,7 +924,7 @@ async fn siwc_readonly_configuration_blocks_startup_and_both_catalog_paths_witho
     assert!(manager.background_catalogs.is_empty());
 }
 #[tokio::test]
-async fn siwc_late_login_after_config_change_cannot_bind_or_change_working_model() {
+async fn siwc_late_login_merges_unrelated_config_changes_without_changing_working_model() {
     let fixture = Fixture::new(Some(include_str!("../../config.example.json")));
     let mut manager = fixture.management();
     let before = manager.document().unwrap();
@@ -961,21 +943,22 @@ async fn siwc_late_login_after_config_change_cannot_bind_or_change_working_model
     fs::write(&fixture.path, serde_json::to_string(&changed).unwrap()).unwrap();
     manager.poll();
     let after = manager.document().unwrap();
-    assert_eq!(after.models.services.len(), before.models.services.len());
+    assert_eq!(
+        after.models.services.len(),
+        before.models.services.len() + 1
+    );
+    assert_eq!(
+        after.models.services["deepseek"].display_name,
+        Some("external edit".into())
+    );
     assert_eq!(after.models.default_profile, before.models.default_profile);
     assert!(manager.current_id.is_none());
     assert!(
-        !after
+        after
             .models
             .services
             .values()
             .any(|service| service.backend == crate::app_config::ServiceBackend::ChatgptSiwc)
-    );
-    assert!(
-        clew::i18n::LocaleSnapshot::new("zh-Hans")
-            .unwrap()
-            .text(&manager.accounts.view().message)
-            .contains("配置版本已变化")
     );
 }
 
@@ -1783,7 +1766,7 @@ fn mixed_catalog_keeps_unknown_profiles_and_preserves_existing_audio_configurati
             .any(|profile| profile.model == "mimo-v2.6-flash")
     );
     assert!(
-        !after
+        after
             .models
             .profiles
             .values()
@@ -1798,15 +1781,7 @@ fn mixed_catalog_keeps_unknown_profiles_and_preserves_existing_audio_configurati
     let view = manager.view_with_credentials(&credentials);
     let audio = view.rows.iter().find(|row| row.id == "deepseek").unwrap();
     assert!(audio.visible);
-    assert!(
-        audio
-            .unavailable
-            .as_ref()
-            .map(test_text)
-            .as_deref()
-            .unwrap()
-            .contains("文本输入")
-    );
+    assert!(audio.unavailable.is_none());
     assert!(!audio.reasoning_available);
     let unknown = view
         .rows
@@ -1817,7 +1792,7 @@ fn mixed_catalog_keeps_unknown_profiles_and_preserves_existing_audio_configurati
         unknown.metadata.applicability(),
         crate::model_metadata::Support::Unknown
     );
-    assert!(!unknown.reasoning_available);
+    assert!(unknown.reasoning_available);
     assert!(unknown.unavailable.is_none());
     let selected = manager
         .resolve_choice(&ModelChoice {
@@ -1833,13 +1808,10 @@ fn mixed_catalog_keeps_unknown_profiles_and_preserves_existing_audio_configurati
             .resolve_choice(&ModelChoice {
                 profile: "deepseek".to_owned(),
                 version: view.version,
-                reasoning: clew::ReasoningPolicy::Off,
-                new_thread: false
+                reasoning: clew::ReasoningPolicy::ServiceDefault,
+                new_thread: false,
             })
-            .err()
-            .map(test_text)
-            .unwrap()
-            .contains("文本输入")
+            .is_ok()
     );
 }
 
@@ -2387,7 +2359,7 @@ fn glm_minimax_sdk_profiles_default_to_service_and_keep_unknown_catalog_members(
 }
 
 #[test]
-fn kimi_sdk_profiles_skip_unverified_models_and_use_service_default() {
+fn kimi_sdk_profiles_keep_new_models_and_use_service_default() {
     let fixture = Fixture::new(Some(include_str!("../../config.example.json")));
     let mut manager = fixture.management();
     let before = manager.document().unwrap();
@@ -2422,7 +2394,7 @@ fn kimi_sdk_profiles_skip_unverified_models_and_use_service_default() {
         .values()
         .filter(|p| p.service == "kimi")
         .collect();
-    assert_eq!(profiles.len(), 3);
+    assert_eq!(profiles.len(), 4);
     assert!(profiles.iter().all(|p| p.protocol == "auto"
         && p.effective_protocol_label(&after.models.services["kimi"]) == "responses"
         && p.reasoning == clew::ReasoningPolicy::ServiceDefault));
@@ -2463,7 +2435,7 @@ fn opencode_go_profiles_follow_catalog_and_preserve_other_services() {
         .models
         .profiles
         .values()
-        .find(|p| p.service == "go")
+        .find(|p| p.service == "go" && p.model == "catalog-dynamic-text-model")
         .unwrap();
     assert_eq!(profile.model, "catalog-dynamic-text-model");
     assert_eq!(profile.protocol, "auto");
@@ -2479,7 +2451,7 @@ fn opencode_go_profiles_follow_catalog_and_preserve_other_services() {
             .values()
             .filter(|p| p.service == "go")
             .count(),
-        1
+        2
     );
     let credentials = FakeCredentials::default();
     credentials
@@ -3097,8 +3069,11 @@ fn draft_probe_queued_result_is_rejected_after_cancel_version_or_credential_chan
             auth_service: service,
             auth: clew::ModelAuth::Bearer("captured-key".to_owned()),
             draft_secret: false,
+            saved_service: Some((
+                "strata".into(),
+                manager.document().unwrap().models.services["strata"].clone(),
+            )),
             revision: 99,
-            version: manager.snapshot.version(),
             cancellation: TurnCancellation::new(),
             receiver,
         });
@@ -3130,7 +3105,7 @@ fn draft_probe_queued_result_is_rejected_after_cancel_version_or_credential_chan
                                 .as_ref()
                                 .unwrap()
                         )
-                        .contains("过期")
+                        .contains("测试通过")
                 );
             }
             _ => {
@@ -3949,7 +3924,7 @@ fn catalog_failure_keeps_cache_and_cancellation_key_endpoint_version_reject_late
             models: models.clone(),
         },
     );
-    for variant in 0..5 {
+    for variant in 0..4 {
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let token = TurnCancellation::new();
         let mut captured = scope.clone();
@@ -4502,4 +4477,135 @@ async fn refresh_stale_catalogs_respects_ttl_deduplicates_and_keeps_errors_silen
     });
     assert!(manager.collect_catalog_with_credentials(&credentials));
     assert!(manager.catalog_errors.is_empty());
+}
+
+#[test]
+fn foundation_custom_rename_keeps_identity_and_native_models_can_be_added() {
+    let fixture = Fixture::new(Some(include_str!("../../config.example.json")));
+    let mut manager = fixture.management();
+    let original = manager.document().unwrap();
+    let mut draft = edit(&manager, "strata");
+    draft.service.display_name = Some("Renamed local endpoint".into());
+    manager
+        .execute(Command::SaveProvider(Box::new(provider_from_model(draft))))
+        .unwrap();
+    let doc = manager.document().unwrap();
+    assert_eq!(doc.models.profiles["strata"].service, "strata");
+    assert_eq!(
+        doc.models.services["strata"].display_name.as_deref(),
+        Some("Renamed local endpoint")
+    );
+    assert_eq!(
+        doc.models.services["strata"].auth,
+        original.models.services["strata"].auth
+    );
+    let mut draft = edit(&manager, "deepseek");
+    draft.profile_id = None;
+    draft.profile.model = "future-official-model".into();
+    draft.profile.reasoning = clew::ReasoningPolicy::ServiceDefault;
+    manager
+        .execute(Command::SaveProvider(Box::new(provider_from_model(draft))))
+        .unwrap();
+    assert!(
+        manager
+            .document()
+            .unwrap()
+            .models
+            .profiles
+            .values()
+            .any(|p| p.model == "future-official-model")
+    );
+}
+
+#[test]
+fn foundation_catalog_accepts_unrelated_config_change_and_retains_unsaved_memory() {
+    let fixture = Fixture::new(Some(include_str!("../../config.example.json")));
+    let mut manager = fixture.management();
+    let credentials = FakeCredentials::default();
+    let scope = crate::model_catalog::CatalogScope::of(
+        &manager.document().unwrap().models.services["strata"],
+        &credentials,
+    )
+    .unwrap();
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    manager.catalog_job = Some(CatalogJob {
+        span: tracing::Span::current(),
+        populate: false,
+        service: "strata".into(),
+        version: manager.snapshot.version(),
+        scope,
+        cancellation: TurnCancellation::new(),
+        receiver,
+    });
+    let mut doc = manager.document().unwrap();
+    doc.models
+        .services
+        .get_mut("deepseek")
+        .unwrap()
+        .display_name = Some("Unrelated edit".into());
+    manager.save_document(&doc).unwrap();
+    // A valid in-memory result survives an unavailable cache path.
+    let cache = fixture.path.with_file_name("config.json.model-cache.json");
+    if cache.exists() {
+        fs::remove_file(&cache).unwrap();
+    }
+    fs::create_dir(&cache).unwrap();
+    sender
+        .send(Ok(crate::model_catalog::parse(
+            &serde_json::json!({"data":[{"id":"new-model"}]}),
+        )
+        .unwrap()))
+        .ok();
+    assert!(manager.collect_catalog_with_credentials(&credentials));
+    assert_eq!(manager.memory.catalogs["strata"].models[0].id, "new-model");
+    assert!(!manager.catalog_errors.contains_key("strata"));
+    assert!(manager.memory_notice.is_some());
+    manager.reload_committed_catalogs();
+    assert_eq!(manager.memory.catalogs["strata"].models[0].id, "new-model");
+}
+
+#[tokio::test]
+async fn foundation_discovery_is_exclusive_per_service_not_global() {
+    let (endpoint1, worker1) = local_response(
+        r#"{"data":[{"id":"first-model"}]}"#.to_owned(),
+        "application/json",
+    );
+    let (endpoint2, worker2) = local_response(
+        r#"{"data":[{"id":"second-model"}]}"#.to_owned(),
+        "application/json",
+    );
+    let fixture = Fixture::new(Some(include_str!("../../config.example.json")));
+    let mut manager = fixture.management();
+    let mut doc = manager.document().unwrap();
+    let original = doc.models.services["strata"].clone();
+    for (id, endpoint) in [("strata", endpoint1), ("second", endpoint2)] {
+        let mut service = original.clone();
+        service.base_url = endpoint;
+        service.auth = Authentication::None;
+        doc.models.services.insert(id.into(), service);
+    }
+    manager.save_document(&doc).unwrap();
+    manager
+        .execute(Command::DiscoverService("strata".into()))
+        .unwrap();
+    manager
+        .execute(Command::DiscoverService("second".into()))
+        .unwrap();
+    for _ in 0..100 {
+        manager.poll();
+        if manager.catalog_job.is_none() && manager.background_catalogs.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    worker1.join().unwrap();
+    worker2.join().unwrap();
+    assert_eq!(
+        manager.memory.catalogs["strata"].models[0].id,
+        "first-model"
+    );
+    assert_eq!(
+        manager.memory.catalogs["second"].models[0].id,
+        "second-model"
+    );
 }

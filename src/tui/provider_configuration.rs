@@ -1380,7 +1380,7 @@ impl Form {
         Ok(())
     }
     fn name_read_only(&self) -> bool {
-        self.custom() && self.service_id.is_some()
+        false
     }
     fn editable_field(&self) -> bool {
         if self.vertex() {

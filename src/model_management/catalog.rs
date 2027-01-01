@@ -126,7 +126,7 @@ impl ModelManagement {
                 self.catalog_errors
                     .insert(job.service, messages::management_catalog_cancelled().into());
             }
-        } else if self.snapshot.version() != job.version || current.as_ref() != Some(&job.scope) {
+        } else if current.as_ref() != Some(&job.scope) {
             tracing::info!(event = "catalog_result_discarded", reason = "scope_changed");
             if !silent {
                 self.catalog_errors
@@ -167,7 +167,7 @@ impl ModelManagement {
                     }
                     self.catalog_errors.remove(&job.service);
                     let service = job.service;
-                    let old = self.memory.catalogs.insert(
+                    self.memory.catalogs.insert(
                         service.clone(),
                         crate::model_memory::Catalog {
                             updated_at_unix_seconds: std::time::SystemTime::now()
@@ -180,13 +180,7 @@ impl ModelManagement {
                     );
                     self.persist_cache();
                     if self.memory_notice.is_some() {
-                        if let Some(previous) = old {
-                            self.memory.catalogs.insert(service, previous);
-                        } else {
-                            self.memory.catalogs.remove(&service);
-                        }
-                        self.reload_committed_catalogs();
-                        tracing::warn!(event = "catalog_result_discarded", reason = "cache_commit");
+                        tracing::warn!(event = "catalog_cache_unsaved", reason = "cache_commit");
                     } else {
                         tracing::info!(event = "catalog_result_accepted");
                     }
@@ -230,6 +224,7 @@ impl ModelManagement {
             record.scope == self.memory.catalog_scope(self.store.path(), id, &scope)
         })
     }
+    #[cfg(test)]
     pub(super) fn metadata(
         &self,
         id: &str,
@@ -398,8 +393,7 @@ impl ModelManagement {
             service,
             credentials,
             crate::siwc_management::accounts_root(self.store.path()),
-        )
-        .map_err(|_| Text::from(messages::management_catalog_prepare_saved()))?;
+        )?;
         // Configuration saves remain available outside a running TUI / Tokio runtime.
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|_| messages::management_catalog_retry())?;
@@ -454,24 +448,7 @@ impl ModelManagement {
                 },
                 |provider| provider.automatic_protocol(&model.id, settings.effective_url()),
             );
-            if settings
-                .backend
-                .provider()
-                .is_some_and(|provider| !provider.supports_protocol(&model.id, protocol))
-            {
-                continue;
-            }
             let protocol = protocol.as_str();
-            if crate::model_metadata::project(
-                &document.models.services[service],
-                &model.id,
-                Some(model),
-            )
-            .refusal_for(protocol)
-            .is_some()
-            {
-                continue;
-            }
             let capacity = crate::model_budget::capacity(
                 &document.models.services[service],
                 &model.id,
@@ -511,22 +488,7 @@ impl ModelManagement {
                 } else {
                     protocol.to_owned()
                 },
-                reasoning: if matches!(
-                    document.models.services[service].backend,
-                    crate::app_config::ServiceBackend::ChatgptSiwc
-                        | crate::app_config::ServiceBackend::OpenaiSdk
-                        | crate::app_config::ServiceBackend::OpencodeGo
-                        | crate::app_config::ServiceBackend::KimiSdk
-                        | crate::app_config::ServiceBackend::GlmSdk
-                        | crate::app_config::ServiceBackend::MinimaxSdk
-                        | crate::app_config::ServiceBackend::AnthropicSdk
-                        | crate::app_config::ServiceBackend::GeminiDeveloper
-                        | crate::app_config::ServiceBackend::GoogleVertex
-                ) {
-                    clew::ReasoningPolicy::ServiceDefault
-                } else {
-                    clew::ReasoningPolicy::Off
-                },
+                reasoning: clew::ReasoningPolicy::ServiceDefault,
                 responses_reasoning_levels: Vec::new(),
                 context_mode: crate::app_config::BudgetMode::Auto,
                 compact_threshold_mode: crate::app_config::BudgetMode::Auto,
@@ -543,7 +505,7 @@ impl ModelManagement {
                 connect_timeout_seconds: 15,
                 read_timeout_seconds: 300,
                 wait_notice_seconds: 30,
-                request_deadline_seconds: 300,
+                request_deadline_seconds: 3600,
             };
             let id = fresh_id("model", document.models.profiles.keys());
             document.models.profiles.insert(id, profile);

@@ -193,24 +193,17 @@ impl ModelManagement {
     }
 
     pub(super) fn collect_accounts(&mut self) -> bool {
-        if self.accounts.busy() && self.account_version.as_ref() != Some(&self.snapshot.version()) {
-            self.accounts.cancel();
-            self.accounts
-                .message(messages::management_account_version_cancel());
-            self.account_version = None;
-        }
         let (changed, completion) = self.accounts.poll();
         if let Some(result) = completion {
-            let version = self.account_version.take();
+            self.account_version.take();
             if let Ok(crate::siwc_management::Completion::LoggedIn {
                 registration,
                 status,
                 ..
             }) = result
             {
-                if version.as_ref() != Some(&self.snapshot.version()) {
-                    self.accounts
-                        .message(messages::management_account_version_unbound());
+                if let Err(error) = self.reload_file() {
+                    self.accounts.message(error.message());
                 } else {
                     if let Err(error) =
                         self.bind_siwc_registration(&registration, &SystemCredentials)
@@ -231,11 +224,8 @@ impl ModelManagement {
         edit: &ProviderEdit,
     ) -> Result<(), ManagementError> {
         if let Some(id) = &edit.service.id {
-            let document = self.document().map_err(|_| {
-                ManagementError::failure(
-                    ManagementErrorKind::InvalidConfiguration,
-                    messages::management_file_invalid(),
-                )
+            let document = self.document().map_err(|error| {
+                ManagementError::failure(ManagementErrorKind::InvalidConfiguration, error)
             })?;
             if let Some(old) = document.models.services.get(id) {
                 let proposed = &edit.service.service;
@@ -256,11 +246,8 @@ impl ModelManagement {
             }
         }
         if let Some((Some(profile_id), _)) = &edit.model {
-            let document = self.document().map_err(|_| {
-                ManagementError::failure(
-                    ManagementErrorKind::InvalidConfiguration,
-                    messages::management_file_invalid(),
-                )
+            let document = self.document().map_err(|error| {
+                ManagementError::failure(ManagementErrorKind::InvalidConfiguration, error)
             })?;
             let old = document.models.profiles.get(profile_id).ok_or_else(|| {
                 ManagementError::failure(
@@ -286,7 +273,7 @@ impl ModelManagement {
                 messages::management_key_local(),
             ));
         }
-        if edit.model.is_some() != edit.service.service.backend.is_custom() {
+        if edit.model.is_none() && edit.service.service.backend.is_custom() {
             return Err(ManagementError::failure(
                 ManagementErrorKind::InvalidConfiguration,
                 messages::management_custom_model(),
@@ -298,11 +285,8 @@ impl ModelManagement {
         &self,
         edit: &ProviderEdit,
     ) -> Result<(ConfigFile, String), ManagementError> {
-        let mut document = self.document().map_err(|_| {
-            ManagementError::failure(
-                ManagementErrorKind::InvalidConfiguration,
-                messages::management_file_invalid(),
-            )
+        let mut document = self.document().map_err(|error| {
+            ManagementError::failure(ManagementErrorKind::InvalidConfiguration, error)
         })?;
         let (profile_id, mut profile) = edit.model.clone().ok_or_else(|| {
             ManagementError::failure(
@@ -353,14 +337,18 @@ impl ModelManagement {
         let result = if job.cancellation.is_cancelled() {
             tracing::info!(event = "probe_result_discarded", reason = "cancelled");
             Err(clew::i18n::messages::diagnostics_probe_discard_cancelled().into())
-        } else if job.version != self.snapshot.version()
-            || (!job.draft_secret
-                && job
-                    .auth_service
-                    .resolve_auth_text(credentials)
-                    .ok()
-                    .as_ref()
-                    != Some(&job.auth))
+        } else if job.saved_service.as_ref().is_some_and(|(id, saved)| {
+            self.accepted
+                .as_ref()
+                .and_then(|doc| doc.models.services.get(id))
+                != Some(saved)
+        }) || (!job.draft_secret
+            && job
+                .auth_service
+                .resolve_auth_text(credentials)
+                .ok()
+                .as_ref()
+                != Some(&job.auth))
         {
             tracing::info!(event = "probe_result_discarded", reason = "scope_changed");
             Err(clew::i18n::messages::diagnostics_probe_stale().into())

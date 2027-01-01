@@ -148,7 +148,7 @@ export function ServiceDialog({
       ...(showAdditionalTools && additionalToolsEdited
         ? { additionalTools }
         : {}),
-      ...(simple && name.trim() ? { serviceName: name.trim() } : {}),
+      ...(name.trim() ? { serviceName: name.trim() } : {}),
       ...(isVertexAdc
         ? {
             vertex: {
@@ -245,9 +245,12 @@ export function ServiceDialog({
                 )}
               </>
             ) : (
-              <p className="model-help mt-[9px] mb-0 wrap-anywhere text-xs leading-[1.8] text-muted">
-                {serviceName(service!, snapshot.providers)}
-              </p>
+              <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">
+                {st("接入名称")}
+                <Input autoComplete="off" maxLength={512} value={name}
+                  placeholder={serviceName(service!, snapshot.providers)}
+                  onChange={(e) => setName(e.target.value)} />
+              </label>
             )}
             {isVertex && !service ? (
               <label className="model-field my-[15px] grid min-w-0 gap-1.5 text-xs text-muted">

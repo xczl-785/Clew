@@ -41,7 +41,13 @@ impl ModelManagement {
     }
 
     fn cancel_service_jobs(&mut self, service: &str) {
-        self.cancel_draft_probe();
+        if self.draft_probe_job.as_ref().is_some_and(|job| {
+            job.saved_service
+                .as_ref()
+                .is_some_and(|(id, _)| id == service)
+        }) {
+            self.cancel_draft_probe();
+        }
         if self
             .catalog_job
             .as_ref()
@@ -180,11 +186,8 @@ impl ModelManagement {
                 messages::management_key_local(),
             ));
         }
-        let mut document = self.document().map_err(|_| {
-            ManagementError::failure(
-                ManagementErrorKind::InvalidConfiguration,
-                messages::management_file_invalid(),
-            )
+        let mut document = self.document().map_err(|error| {
+            ManagementError::failure(ManagementErrorKind::InvalidConfiguration, error)
         })?;
         let id = edit
             .id
@@ -197,12 +200,6 @@ impl ModelManagement {
             ));
         }
         if let Some(old) = document.models.services.get(&id) {
-            if old.backend.is_custom() && old.display_name != edit.service.display_name {
-                return Err(ManagementError::failure(
-                    ManagementErrorKind::InvalidConfiguration,
-                    messages::management_custom_name_read_only(),
-                ));
-            }
             use crate::app_config::ServiceBackend::{MimoApiSdk, MimoTokenPlanSdk};
             if matches!(
                 (old.backend, edit.service.backend),
@@ -267,11 +264,8 @@ impl ModelManagement {
                 messages::management_key_source(),
             ));
         }
-        let mut document = self.document().map_err(|_| {
-            ManagementError::failure(
-                ManagementErrorKind::InvalidConfiguration,
-                messages::management_file_invalid(),
-            )
+        let mut document = self.document().map_err(|error| {
+            ManagementError::failure(ManagementErrorKind::InvalidConfiguration, error)
         })?;
         let service_id = edit
             .service_id
@@ -288,12 +282,6 @@ impl ModelManagement {
             ));
         }
         if let Some(previous) = document.models.services.get(&service_id) {
-            if previous.backend.is_custom() && previous.display_name != edit.service.display_name {
-                return Err(ManagementError::failure(
-                    ManagementErrorKind::InvalidConfiguration,
-                    messages::management_custom_name_read_only(),
-                ));
-            }
             use crate::app_config::ServiceBackend::{MimoApiSdk, MimoTokenPlanSdk};
             if matches!(
                 (previous.backend, edit.service.backend),

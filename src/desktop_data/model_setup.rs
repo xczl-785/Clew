@@ -426,11 +426,6 @@ fn configure_service_input(
         vertex: None,
     });
     update_label(&mut target.display_name, draft.service_name)?;
-    if old.is_some_and(|previous| {
-        previous.backend.is_custom() && previous.display_name != target.display_name
-    }) {
-        return Err("custom_name_read_only");
-    }
     if let Some(url) = &draft.base_url {
         let url = checked_text(url, 2048)?;
         if backend.is_google() {

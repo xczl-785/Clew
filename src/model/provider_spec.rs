@@ -193,7 +193,10 @@ impl SdkProvider {
         self.protocol_priority()
             .iter()
             .copied()
-            .find(|protocol| self.supports_protocol(model, *protocol))
+            .find(|protocol| {
+                self.supports_protocol(model, *protocol)
+                    && (*protocol != Responses || self.spec().responses_models.contains(model))
+            })
             .unwrap_or_else(|| self.protocol())
     }
 
@@ -202,8 +205,8 @@ impl SdkProvider {
     }
 
     pub fn supports_protocol(self, model: &str, protocol: ModelProtocol) -> bool {
+        let _ = model;
         self.protocol_priority().contains(&protocol)
-            && (protocol != Responses || self.spec().responses_models.contains(model))
     }
 
     pub fn reasoning_dialect(self) -> Option<ReasoningDialect> {
@@ -387,7 +390,7 @@ mod tests {
                 .automatic_protocol("deepseek-v4-pro", "https://proxy.example/v1/"),
             ChatCompletions
         );
-        assert!(!SdkProvider::Kimi.supports_protocol("unknown", Responses));
+        assert!(SdkProvider::Kimi.supports_protocol("unknown", Responses));
     }
 
     #[test]

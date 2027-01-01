@@ -158,16 +158,11 @@ impl ModelManagement {
             return Err(messages::management_choice_stale().into());
         }
         let document = self.document()?;
-        let profile = document
+        document
             .models
             .profiles
             .get(&choice.profile)
             .ok_or_else(messages::management_choice_removed)?;
-        let metadata = self.metadata(&choice.profile, &SystemCredentials);
-        let service = &document.models.services[&profile.service];
-        if let Some(error) = metadata.refusal_for(profile.effective_protocol_label(service)) {
-            return Err(error.into());
-        }
         // A working effort is not the file baseline. If these are conflated,
         // TurnModelSource sees a spurious file edit and discards the choice.
         AppConfig::from_document_text(&document)?
@@ -318,7 +313,7 @@ impl ModelManagement {
             Authentication::LocalCredential { reference } => match credentials.read(reference) {
                 Ok(Some(key)) if !key.trim().is_empty() => None,
                 Ok(_) => Some(messages::management_credential_missing().into()),
-                Err(_) => Some(messages::management_credential_read().into()),
+                Err(error) => Some(Text::from(error)),
             },
         }
     }
@@ -359,7 +354,7 @@ impl ModelManagement {
                     evidence.as_ref(),
                 );
                 let effective_protocol = profile.effective_protocol_label(service);
-                let unavailable = unavailable.or_else(|| metadata.refusal_for(effective_protocol));
+                // Catalog metadata is advisory, never an admission gate for an explicit profile.
                 let capability = Self::capability_for_with_reference(
                     service,
                     profile,
@@ -369,29 +364,12 @@ impl ModelManagement {
                 let reasoning_available = if service.backend.is_google() {
                     capability.google_has_controls(profile.max_output_tokens)
                         || profile.reasoning != clew::ReasoningPolicy::ServiceDefault
-                        || self.current_model.as_ref().is_some_and(|current| {
-                            current.profile_name == *id
-                                && current.reasoning != clew::ReasoningPolicy::ServiceDefault
-                        })
                 } else {
-                    (capability.available
-                        || (matches!(
-                            service.backend,
-                            crate::app_config::ServiceBackend::OpenaiSdk
-                                | crate::app_config::ServiceBackend::OpencodeGo
-                        ) && metadata.thinking.state
-                            == crate::model_metadata::Support::Unknown))
-                        && (effective_protocol == "chat_completions"
-                            || (effective_protocol == "responses" && service.backend.is_custom())
-                            || matches!(
-                                service.backend,
-                                crate::app_config::ServiceBackend::ChatgptSiwc
-                                    | crate::app_config::ServiceBackend::OpenaiSdk
-                                    | crate::app_config::ServiceBackend::DeepseekSdk
-                                    | crate::app_config::ServiceBackend::MimoApiSdk
-                                    | crate::app_config::ServiceBackend::MimoTokenPlanSdk
-                                    | crate::app_config::ServiceBackend::OpencodeGo
-                                    | crate::app_config::ServiceBackend::KimiSdk
+                    capability.available
+                        || (metadata.thinking.state == crate::model_metadata::Support::Unknown
+                            && matches!(
+                                effective_protocol,
+                                "chat_completions" | "responses" | "anthropic_messages"
                             ))
                 };
                 let policy = self

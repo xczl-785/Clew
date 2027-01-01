@@ -155,7 +155,7 @@ struct ModelEdit {
 }
 
 pub(crate) const DEFAULT_CONTEXT_TOKENS: u64 = 262_144;
-pub(crate) const DEFAULT_OUTPUT_TOKENS: u64 = 4096;
+pub(crate) const DEFAULT_OUTPUT_TOKENS: u64 = 32768;
 pub(crate) struct ProviderEdit {
     pub service: ServiceEdit,
     pub model: Option<(Option<String>, ProfileSettings)>,
@@ -244,8 +244,8 @@ struct DraftProbeJob {
     auth_service: ServiceSettings,
     auth: clew::ModelAuth,
     draft_secret: bool,
+    saved_service: Option<(String, ServiceSettings)>,
     revision: u64,
-    version: ConfigVersion,
     cancellation: TurnCancellation,
     receiver: tokio::sync::oneshot::Receiver<Result<clew::i18n::Text, clew::i18n::Text>>,
 }
@@ -610,7 +610,11 @@ impl ModelManagement {
                         messages::management_siwc_form(),
                     ));
                 }
-                self.cancel_draft_probe();
+                if self.draft_probe_job.as_ref().is_some_and(|job| {
+                    job.saved_service.as_ref().map(|(id, _)| id) == edit.service.id.as_ref()
+                }) {
+                    self.cancel_draft_probe();
+                }
                 self.validate_provider_target(&edit)?;
                 let ProviderEdit { service, model } = *edit;
                 if let Some((profile_id, profile)) = model {
@@ -675,30 +679,21 @@ impl ModelManagement {
                         };
                 }
                 let model = AppConfig::from_document_text(&document)
-                    .map_err(|_| {
-                        ManagementError::failure(
-                            ManagementErrorKind::InvalidConfiguration,
-                            messages::management_invalid_fields(),
-                        )
+                    .map_err(|error| {
+                        ManagementError::failure(ManagementErrorKind::InvalidConfiguration, error)
                     })?
                     .resolve_model_text(Some(&profile_id))
                     .map(|model| model.with_config_source(self.store.path()))
-                    .map_err(|_| {
-                        ManagementError::failure(
-                            ManagementErrorKind::InvalidConfiguration,
-                            messages::management_invalid_model(),
-                        )
+                    .map_err(|error| {
+                        ManagementError::failure(ManagementErrorKind::InvalidConfiguration, error)
                     })?;
                 let auth_service = document.models.services[&service_id].clone();
                 self.guard_account_access(&model).map_err(|message| {
                     ManagementError::failure(ManagementErrorKind::WriteProtected, message)
                 })?;
                 let snapshot = ModelSnapshot::prepare_with_credentials(model, &draft_credentials)
-                    .map_err(|_| {
-                    ManagementError::failure(
-                        ManagementErrorKind::CredentialPreparation,
-                        messages::management_probe_prepare(),
-                    )
+                    .map_err(|error| {
+                    ManagementError::failure(ManagementErrorKind::CredentialPreparation, error)
                 })?;
                 let auth = snapshot.config.catalog_target().1.clone();
                 self.cancel_draft_probe();
@@ -732,8 +727,16 @@ impl ModelManagement {
                     auth_service,
                     auth,
                     draft_secret: edit.service.secret.is_some(),
+                    saved_service: edit.service.id.as_ref().and_then(|id| {
+                        self.accepted
+                            .as_ref()?
+                            .models
+                            .services
+                            .get(id)
+                            .cloned()
+                            .map(|service| (id.clone(), service))
+                    }),
                     revision,
-                    version: self.snapshot.version(),
                     cancellation,
                     receiver,
                 });
@@ -804,7 +807,10 @@ impl ModelManagement {
                 if self.file_error.is_some() {
                     self.reload_file()?;
                 }
-                if self.catalog_job.is_some()
+                if self
+                    .catalog_job
+                    .as_ref()
+                    .is_some_and(|job| job.service == id)
                     || self.background_catalogs.iter().any(|job| job.service == id)
                 {
                     return Err(ManagementError::failure(
@@ -812,11 +818,8 @@ impl ModelManagement {
                         messages::management_activity_busy(),
                     ));
                 }
-                let document = self.document().map_err(|_| {
-                    ManagementError::failure(
-                        ManagementErrorKind::InvalidConfiguration,
-                        messages::management_file_invalid(),
-                    )
+                let document = self.document().map_err(|error| {
+                    ManagementError::failure(ManagementErrorKind::InvalidConfiguration, error)
                 })?;
                 let service = document.models.services.get(&id).ok_or_else(|| {
                     ManagementError::failure(
@@ -860,7 +863,7 @@ impl ModelManagement {
                     .in_current_span(),
                 );
                 self.silent_catalog_services.remove(&id);
-                self.catalog_job = Some(CatalogJob {
+                let job = CatalogJob {
                     span: tracing::Span::current(),
                     populate: !service.backend.is_custom(),
                     service: id,
@@ -868,10 +871,22 @@ impl ModelManagement {
                     scope,
                     cancellation,
                     receiver,
-                });
+                };
+                if self.catalog_job.is_none() {
+                    self.catalog_job = Some(job);
+                } else {
+                    self.background_catalogs.push(job);
+                }
                 Ok(Effect::Opened)
             }
             Command::CancelDiscovery(service) => {
+                for job in self
+                    .background_catalogs
+                    .iter()
+                    .filter(|job| job.service == service)
+                {
+                    job.cancellation.cancel();
+                }
                 if let Some(job) = &self.catalog_job
                     && job.service == service
                 {
@@ -883,6 +898,9 @@ impl ModelManagement {
                 self.accounts.cancel();
                 self.account_version = None;
                 self.cancel_draft_probe();
+                for job in &self.background_catalogs {
+                    job.cancellation.cancel();
+                }
                 if let Some(job) = &self.catalog_job {
                     job.cancellation.cancel();
                 }
