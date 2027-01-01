@@ -2072,7 +2072,7 @@ mod tests {
             .resolve_model(Some("deepseek"))
             .unwrap();
         assert_eq!(resolved.protocol, clew::ModelProtocol::Responses);
-        assert_eq!(resolved.service.backend, ServiceBackend::DeepseekSdk);
+        assert!(resolved.service.backend == ServiceBackend::DeepseekSdk);
         document["models"]["profiles"]["deepseek"]["protocol"] = json!("anthropic_messages");
         assert!(AppConfig::parse(&document.to_string()).is_err());
     }
