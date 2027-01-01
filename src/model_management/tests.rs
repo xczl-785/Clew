@@ -1183,26 +1183,21 @@ fn partial_refresh_keeps_profiles_and_replaces_issues_without_reviving_old_field
             .as_deref(),
         Some("high")
     );
-    let success_time = manager.memory.catalogs["deepseek"].updated_at_unix_seconds;
     refresh(
         &mut manager,
         &credentials,
-        serde_json::json!({"data":[{"id":"duplicate"},{"id":"duplicate"}]}),
+        serde_json::json!({"data":[
+            {"id":"duplicate","name":"first row","context_window":90000},
+            {"id":"duplicate","name":"second row","context_window":100000}
+        ]}),
     );
-    assert_eq!(
-        manager.memory.catalogs["deepseek"].models[0].id,
-        "deepseek-flash"
-    );
-    assert_eq!(
-        manager.memory.catalogs["deepseek"].updated_at_unix_seconds,
-        success_time
-    );
-    assert!(
-        clew::i18n::LocaleSnapshot::new("zh-Hans")
-            .unwrap()
-            .text(&manager.catalog_errors["deepseek"])
-            .contains("重复")
-    );
+    let catalog = &manager.memory.catalogs["deepseek"];
+    assert_eq!(catalog.models.len(), 1);
+    assert_eq!(catalog.models[0].id, "duplicate");
+    assert_eq!(catalog.models[0].label, "first row");
+    assert_eq!(catalog.models[0].context, Some(90000));
+    assert!(catalog.updated_at_unix_seconds.is_some());
+    assert!(!manager.catalog_errors.contains_key("deepseek"));
     assert!(
         manager.document().unwrap().models.profiles["deepseek"]
             == before.models.profiles["deepseek"]
@@ -1560,20 +1555,35 @@ fn snapshot_refresh_replaces_missing_fields_and_empty_catalog_without_deleting_p
     let fixture = Fixture::new(Some(include_str!("../../config.example.json")));
     let mut manager = fixture.management();
     let credentials = FakeCredentials::default();
+    let mut document = manager.document().unwrap();
+    let service = document.models.services.get_mut("deepseek").unwrap();
+    service.backend = crate::app_config::ServiceBackend::DeepseekSdk;
+    service.base_url.clear();
+    service.extra_body = serde_json::json!({});
+    service.auth = Authentication::LocalCredential {
+        reference: "snapshot-fixture".into(),
+    };
+    credentials
+        .0
+        .borrow_mut()
+        .insert("snapshot-fixture".into(), "fake-key".into());
+    manager.save_document(&document).unwrap();
     let before = manager.document().unwrap();
     for data in [
         serde_json::json!([{"id":"refreshed","context_window":90000,"effort":{"supported_levels":["low"]}}]),
         serde_json::json!([{"id":"refreshed"}]),
         serde_json::json!([]),
     ] {
-        let scope =
-            crate::model_catalog::CatalogScope::of(&before.models.services["strata"], &credentials)
-                .unwrap();
+        let scope = crate::model_catalog::CatalogScope::of(
+            &before.models.services["deepseek"],
+            &credentials,
+        )
+        .unwrap();
         let (sender, receiver) = tokio::sync::oneshot::channel();
         manager.catalog_job = Some(CatalogJob {
             span: tracing::Span::current(),
             populate: true,
-            service: "strata".to_owned(),
+            service: "deepseek".to_owned(),
             version: manager.snapshot.version(),
             scope,
             cancellation: TurnCancellation::new(),
@@ -1585,7 +1595,7 @@ fn snapshot_refresh_replaces_missing_fields_and_empty_catalog_without_deleting_p
             )
             .ok();
         assert!(manager.collect_catalog_with_credentials(&credentials));
-        let catalog = &manager.memory.catalogs["strata"];
+        let catalog = &manager.memory.catalogs["deepseek"];
         assert!(catalog.updated_at_unix_seconds.is_some());
         if data.as_array().unwrap().len() == 1 && data[0].get("context_window").is_none() {
             assert!(catalog.models[0].context.is_none());
@@ -1610,19 +1620,32 @@ fn snapshot_refresh_replaces_missing_fields_and_empty_catalog_without_deleting_p
 }
 
 #[test]
-fn external_file_change_cannot_be_rebased_as_owned_catalog_population() {
+fn external_label_change_is_preserved_when_catalog_population_completes() {
     let fixture = Fixture::new(Some(include_str!("../../config.example.json")));
     let mut manager = fixture.management();
     let credentials = FakeCredentials::default();
+    let mut document = manager.document().unwrap();
+    let service = document.models.services.get_mut("deepseek").unwrap();
+    service.backend = crate::app_config::ServiceBackend::DeepseekSdk;
+    service.base_url.clear();
+    service.extra_body = serde_json::json!({});
+    service.auth = Authentication::LocalCredential {
+        reference: "external-label-fixture".into(),
+    };
+    credentials
+        .0
+        .borrow_mut()
+        .insert("external-label-fixture".into(), "fake-key".into());
+    manager.save_document(&document).unwrap();
     let document = manager.document().unwrap();
     let scope =
-        crate::model_catalog::CatalogScope::of(&document.models.services["strata"], &credentials)
+        crate::model_catalog::CatalogScope::of(&document.models.services["deepseek"], &credentials)
             .unwrap();
     let (sender, receiver) = tokio::sync::oneshot::channel();
     manager.background_catalogs.push(CatalogJob {
         span: tracing::Span::current(),
         populate: true,
-        service: "strata".to_owned(),
+        service: "deepseek".to_owned(),
         version: manager.snapshot.version(),
         scope,
         cancellation: TurnCancellation::new(),
@@ -1632,7 +1655,7 @@ fn external_file_change_cannot_be_rebased_as_owned_catalog_population() {
     external
         .models
         .profiles
-        .get_mut("strata")
+        .get_mut("deepseek")
         .unwrap()
         .display_name = Some("external edit".to_owned());
     fs::write(&fixture.path, serde_json::to_vec(&external).unwrap()).unwrap();
@@ -1643,22 +1666,26 @@ fn external_file_change_cannot_be_rebased_as_owned_catalog_population() {
         )
         .ok();
     assert!(manager.collect_catalog_with_credentials(&credentials));
+    let after = manager.document().unwrap();
     assert!(
-        !manager
-            .document()
-            .unwrap()
+        after
             .models
             .profiles
             .values()
             .any(|profile| profile.model == "late-model")
     );
-    assert!(!manager.memory.catalogs.contains_key("strata"));
-    assert!(
-        clew::i18n::LocaleSnapshot::new("zh-Hans")
-            .unwrap()
-            .text(&manager.catalog_errors["strata"])
-            .contains("过期")
+    for (id, profile) in &external.models.profiles {
+        assert!(after.models.profiles[id] == *profile);
+    }
+    assert_eq!(
+        after.models.default_profile,
+        external.models.default_profile
     );
+    assert_eq!(
+        manager.memory.catalogs["deepseek"].models[0].id,
+        "late-model"
+    );
+    assert!(!manager.catalog_errors.contains_key("deepseek"));
 }
 
 #[test]
@@ -1780,7 +1807,8 @@ fn mixed_catalog_keeps_unknown_profiles_and_preserves_existing_audio_configurati
     let audio = view.rows.iter().find(|row| row.id == "deepseek").unwrap();
     assert!(audio.visible);
     assert!(audio.unavailable.is_none());
-    assert!(!audio.reasoning_available);
+    // Catalog modality metadata is advisory; a saved model remains selectable.
+    assert!(audio.reasoning_available);
     let unknown = view
         .rows
         .iter()
@@ -1931,7 +1959,10 @@ fn sdk_save_success_is_separate_from_safe_catalog_preparation_failure() {
     struct BrokenRead;
     impl CredentialStore for BrokenRead {
         fn read(&self, _: &str) -> Result<Option<String>, String> {
-            Err("shared raw fake-secret reason".to_owned())
+            Err(
+                "macOS Keychain read failed (OSStatus -25308); unlock the login keychain"
+                    .to_owned(),
+            )
         }
         fn create(&self, _: &str) -> Result<String, String> {
             Ok("local-reference".to_owned())
@@ -1961,6 +1992,18 @@ fn sdk_save_success_is_separate_from_safe_catalog_preparation_failure() {
                 reference: "local-reference".to_owned()
             }
     );
+    let committed = AppConfig::load(&fixture.path).unwrap();
+    assert!(
+        committed.models().services["deepseek"].auth
+            == Authentication::LocalCredential {
+                reference: "local-reference".to_owned()
+            }
+    );
+    assert!(
+        !fs::read_to_string(&fixture.path)
+            .unwrap()
+            .contains("fake-secret")
+    );
     let view = manager.view_with_credentials(&BrokenRead);
     assert!(
         view.catalogs["deepseek"]
@@ -1969,7 +2012,7 @@ fn sdk_save_success_is_separate_from_safe_catalog_preparation_failure() {
             .map(test_text)
             .as_deref()
             .unwrap()
-            .contains("已保存")
+            .contains("-25308")
     );
     assert!(
         !view.catalogs["deepseek"]
@@ -2526,7 +2569,7 @@ fn mimo_responses_new_profiles_preserve_chat_unknown_models_and_override_default
                 profile.effective_protocol_label(&after.models.services[&profile.service]),
                 "responses"
             );
-            assert_eq!(profile.reasoning, clew::ReasoningPolicy::Off);
+            assert_eq!(profile.reasoning, clew::ReasoningPolicy::ServiceDefault);
             let reported = crate::model_catalog::parse(&serde_json::json!({"data":[{
                 "id":model, "effort":{"supported_levels":["none","low","high"],"default_level":"high"}
             }]})).unwrap();
@@ -2536,8 +2579,8 @@ fn mimo_responses_new_profiles_preserve_chat_unknown_models_and_override_default
                 Some(&reported[0]),
             );
             assert!(capability.available);
-            assert!(capability.levels.is_empty());
-            assert!(capability.default_level.is_none());
+            assert_eq!(capability.levels, ["none", "low", "high"]);
+            assert_eq!(capability.default_level.as_deref(), Some("high"));
         }
         for model in ["future-mimo-model", "mimo-v2.5"] {
             assert_eq!(
@@ -2628,7 +2671,7 @@ fn deepseek_responses_new_profiles_preserve_explicit_chat_and_unknown_defaults()
         profile.effective_protocol_label(&after.models.services[&profile.service]),
         "responses"
     );
-    assert_eq!(profile.reasoning, clew::ReasoningPolicy::Off);
+    assert_eq!(profile.reasoning, clew::ReasoningPolicy::ServiceDefault);
     assert_eq!(
         after
             .models
@@ -2650,8 +2693,8 @@ fn deepseek_responses_new_profiles_preserve_explicit_chat_and_unknown_defaults()
         profile,
         Some(&reported[0]),
     );
-    assert_eq!(capability.levels, ["none", "high"]);
-    assert!(capability.default_level.is_none());
+    assert_eq!(capability.levels, ["none", "medium", "high"]);
+    assert_eq!(capability.default_level.as_deref(), Some("medium"));
     let mut chat = profile.clone();
     chat.protocol = "chat_completions".into();
     assert_eq!(
@@ -2728,13 +2771,9 @@ fn openai_sdk_catalog_profiles_use_responses_and_preserve_existing_settings() {
     let after = manager.document().unwrap();
     assert!(before.models.profiles["deepseek"] == after.models.profiles["deepseek"]);
     assert_eq!(before.models.default_profile, after.models.default_profile);
-    assert!(
-        !after
-            .models
-            .profiles
-            .values()
-            .any(|p| matches!(p.model.as_str(), "text-embedding-3-small" | "audio-only"))
-    );
+    for id in ["text-embedding-3-small", "audio-only"] {
+        assert!(after.models.profiles.values().any(|p| p.model == id));
+    }
     let added = after
         .models
         .profiles
@@ -2829,6 +2868,12 @@ fn sdk_initial_budgets_use_limits_without_overwriting_existing_defaults() {
 fn sdk_profile_preparation_uses_catalog_metadata_then_defaults_and_preserves_existing() {
     let fixture = Fixture::new(Some(include_str!("../../config.example.json")));
     let mut manager = fixture.management();
+    let mut document = manager.document().unwrap();
+    let service = document.models.services.get_mut("deepseek").unwrap();
+    service.backend = crate::app_config::ServiceBackend::DeepseekSdk;
+    service.base_url.clear();
+    service.extra_body = serde_json::json!({});
+    manager.save_document(&document).unwrap();
     let before = manager.document().unwrap();
     let models = crate::model_catalog::parse(&serde_json::json!({"data":[
         {"id": before.models.profiles["deepseek"].model, "context_length":999999, "max_output_tokens":1},
@@ -2865,7 +2910,7 @@ fn sdk_profile_preparation_uses_catalog_metadata_then_defaults_and_preserves_exi
     assert_eq!(defaults.compact_threshold_tokens, (262144 - 8192) * 4 / 5);
     assert_eq!(metadata.compact_threshold_tokens, (131072 - 8192) * 4 / 5);
     assert!(defaults.visible);
-    assert_eq!(defaults.reasoning, clew::ReasoningPolicy::Off);
+    assert_eq!(defaults.reasoning, clew::ReasoningPolicy::ServiceDefault);
     assert!(manager.current_id.is_none());
     let bytes = fs::read(&fixture.path).unwrap();
     let invalid = crate::model_catalog::parse(
@@ -3132,7 +3177,7 @@ fn draft_probe_queued_result_is_rejected_after_cancel_version_or_credential_chan
 }
 
 #[test]
-fn background_sdk_directory_rejects_stale_version_and_preserves_saved_service() {
+fn background_sdk_directory_accepts_unrelated_label_change_and_preserves_saved_service() {
     let fixture = Fixture::new(Some(include_str!("../../config.example.json")));
     let mut manager = fixture.management();
     let credentials = FakeCredentials::default();
@@ -3176,7 +3221,7 @@ fn background_sdk_directory_rejects_stale_version_and_preserves_saved_service() 
     manager.save_document(&document).unwrap();
     assert!(manager.collect_catalog_with_credentials(&credentials));
     assert!(
-        !manager
+        manager
             .document()
             .unwrap()
             .models
@@ -3184,11 +3229,13 @@ fn background_sdk_directory_rejects_stale_version_and_preserves_saved_service() 
             .values()
             .any(|p| p.model == "late-directory-model")
     );
+    assert!(!manager.catalog_errors.contains_key("deepseek"));
+    assert_eq!(
+        manager.memory.catalogs["deepseek"].models[0].id,
+        "late-directory-model"
+    );
     assert!(
-        clew::i18n::LocaleSnapshot::new("zh-Hans")
-            .unwrap()
-            .text(&manager.catalog_errors["deepseek"])
-            .contains("过期")
+        manager.document().unwrap().models.profiles["strata"] == document.models.profiles["strata"]
     );
     assert!(
         manager.document().unwrap().models.services["deepseek"]
@@ -4484,6 +4531,7 @@ fn foundation_custom_rename_keeps_identity_and_native_models_can_be_added() {
     let original = manager.document().unwrap();
     let mut draft = edit(&manager, "strata");
     draft.service.display_name = Some("Renamed local endpoint".into());
+    draft.confirm_shared = true;
     manager
         .execute(Command::SaveProvider(Box::new(provider_from_model(draft))))
         .unwrap();
@@ -4494,6 +4542,13 @@ fn foundation_custom_rename_keeps_identity_and_native_models_can_be_added() {
         Some("Renamed local endpoint")
     );
     assert!(doc.models.services["strata"].auth == original.models.services["strata"].auth);
+    // Configure a real fixed SDK; the example deepseek service is Custom.
+    let mut doc = doc;
+    let service = doc.models.services.get_mut("deepseek").unwrap();
+    service.backend = crate::app_config::ServiceBackend::DeepseekSdk;
+    service.base_url.clear();
+    service.extra_body = serde_json::json!({});
+    manager.save_document(&doc).unwrap();
     let mut draft = edit(&manager, "deepseek");
     draft.profile_id = None;
     draft.profile.model = "future-official-model".into();
