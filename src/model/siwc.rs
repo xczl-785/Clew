@@ -628,12 +628,30 @@ mod tests {
         }
         let mut terminal = response.clone();
         terminal["output"][0]["encrypted_content"] = json!("terminal-ciphertext");
+        terminal["output"][0]["summary"][0]["text"] = json!("authoritative summary");
+        // An unknown extension event is neither an error nor a terminal.
         assert!(
-            turn.push(&json!({"type":"response.completed","response":terminal}).to_string())
+            turn.push(&json!({"type":"opaque-private-server-error"}).to_string())
                 .unwrap()
-                .is_some()
+                .is_none()
         );
-        for mutation in ["identity", "summary", "encrypted_type", "response_id"] {
+        assert!(turn.finish().is_err());
+        let (reply, _) = turn
+            .push(&json!({"type":"response.completed","response":terminal}).to_string())
+            .unwrap()
+            .expect("explicit terminal")
+            .into_parts();
+        let (reply, state) = reply.into_assistant_parts();
+        assert_eq!(reply, crate::ModelResponse::FinalText("answer".into()));
+        let native = state.responses.unwrap();
+        assert_eq!(
+            native.output()[0]["summary"][0]["text"],
+            "authoritative summary"
+        );
+        // The opaque continuation fact still follows output_item.done.
+        assert_eq!(native.output()[0]["encrypted_content"], "opaque");
+        assert!(turn.finish().is_ok());
+        for mutation in ["identity", "encrypted_type", "response_id"] {
             let mut turn = super::stream::Stream::new(scope.clone());
             for event in &events[..5] {
                 turn.push(&event.to_string()).unwrap();
@@ -641,7 +659,6 @@ mod tests {
             let mut terminal = response.clone();
             match mutation {
                 "identity" => terminal["output"][0]["id"] = json!("changed"),
-                "summary" => terminal["output"][0]["summary"][0]["text"] = json!("different"),
                 "encrypted_type" => terminal["output"][0]["encrypted_content"] = json!(123),
                 _ => terminal["id"] = json!("changed"),
             }
@@ -651,9 +668,12 @@ mod tests {
             );
         }
         let mut turn = super::stream::Stream::new(scope);
-        let error = turn
-            .push(&json!({"type":"opaque-private-server-error"}).to_string())
-            .unwrap_err();
+        assert!(
+            turn.push(&json!({"type":"opaque-private-server-error"}).to_string())
+                .unwrap()
+                .is_none()
+        );
+        let error = turn.finish().unwrap_err();
         assert!(!format!("{error:?}").contains("opaque-private-server-error"));
     }
 }
