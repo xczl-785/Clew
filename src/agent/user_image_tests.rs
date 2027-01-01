@@ -280,7 +280,7 @@ async fn unsupported_or_failed_durable_image_input_cannot_be_sampled() {
             .run_turn_with_steering(input(), &TurnCancellation::new())
             .await,
         Err(TurnError::Model {
-            kind: ModelErrorKind::RequestRejected,
+            kind: ModelErrorKind::LocalRejected,
             ..
         })
     ));

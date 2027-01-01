@@ -88,7 +88,7 @@ ThreadId/SessionId 由创建或恢复生命周期的上层提供；Agent 生成 
 
 ### AR-006: Model waiting and request deadline have different meanings
 
-达到等待阈值时立即记录并投递 `ModelWaitThresholdReached`；模型仍可继续运行，该事件先于同一 Step 后续结果，重试期间也只记录一次。达到覆盖尝试和退避的总期限才产生 `DeadlineExceeded` 并失败 Turn。未配置 timing 的确定性模型保持无墙钟期限，也不能启用重试策略。
+每次采样尝试独立启动等待阈值和请求期限；达到等待阈值时立即记录并投递 `ModelWaitThresholdReached`，本次尝试只提示一次，模型仍可继续运行。下一次重试重新获得完整请求预算，退避不占下一次尝试的期限；单次尝试超时产生 `DeadlineExceeded`，与用户取消分别处理。未配置 timing 的确定性模型保持无墙钟期限，也不能启用重试策略。
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `ModelRequestTiming`, `sample_model`
@@ -156,14 +156,19 @@ Agent 的 `model_instructions` 只给固定编码指令；权限和能力仍来�
 
 ### AR-013: Inline automatic compaction is bounded and durable
 
-模型返回工具调用后，现有 loop 本身表达还需要下一 Step。若下一次完整请求达到显式阈值，Agent 每个容量检查点最多接受一个 Compactor 候选；候选摘要必须非空、确实缩减请求并通过硬上限。`sample_compactor` 复用显式请求计时和重试配置，但为本次压缩独立启动期限，只对结构化且可重试的模型错误再次尝试；`ModelCompactor` 不自行重试。候选返回即退出请求重试边界，校验或提交失败不会重发。Agent 先将 checkpoint 持久化，再替换运行态 History，并在原 Turn 中继续采样。最终请求失败、无有效缩减或缩减后仍超限分别稳定终止；无效候选不写 checkpoint。活跃 Turn checkpoint 后崩溃时，恢复从 replacement history 开始，只修复 checkpoint 后的未完成事实。具体尝试和取消规则由 [Turn 控制契约](../docs/contracts/TURN_CONTROL_CONTRACT.md#compaction-request-retry)拥有。
+模型返回工具调用后，loop 表达还需要下一 Step；下一次完整请求达到显式阈值时可自动摘要。摘要请求不携带无关工具定义。`sample_compactor` 复用请求计时和有界重试配置，每次尝试独立计时；只对结构化、可重试的模型错误重复尝试。各失败尝试的实际用量独立持久化，最终候选及失败也保留供应方已报告用量，不作为普通上下文锚点。
 
-低敏感 Trace 记录压缩开始、重试安排／开始、一次等待阈值、成功或稳定失败原因；总期限超时使用 `RequestDeadlineExceeded`，与取消区分。成功事件只在 checkpoint 持久化和运行态替换完成后产生，携带前后 History/token/字节计数与 checkpoint sequence；摘要正文与模型诊断不进入 Trace。下一次 `ModelRequested` 证明原 Turn 已继续采样。
+`ModelCompactor` 在已知预算内先缩短长工具输出、再以完整调用组裁掉最早源历史；供应方明确报告摘要源超限时，另允许至多一次更小源重试。这不是瞬时错误重试，两个实际回执汇总计量；缩源重试被取消或超时时仍保留已取得的首笔用量。自定义 Compactor 可自行处理预算，旧模型降档摘要仍必须能核对原模型输入容量。Responses 原生历史切到不支持原生续接的模型时，剥离不透明状态、保留公开文字与真实工具事实，降为通用文本摘要并建立新上下文。
+
+候选必须非空并满足硬容量。通常要求有效缩减；可选近期尾部导致无效时，先重建纯摘要替换，不重复采样，原始用户输入与执行交接仍保留。尾部同时进入摘要源，不能悄悄丢弃模型未见过的保留片段。远端已拒绝原输入时，本地估算不再作为严格缩减依据：摘要替换满足输入容量即可接受。无效候选或提交失败不重发模型请求。checkpoint 先持久化，再安装 History，并在原 Turn 继续；持久化前取消不安装候选，成功落盘后不回滚事实。
+
+低敏感 Trace 记录开始、重试安排／开始、每次尝试等待提示、成功或稳定失败原因；单次期限超时使用 `RequestDeadlineExceeded`，与取消区分。成功事件只在 checkpoint 和运行态替换完成后产生，携带前后 History/token/字节计数及 checkpoint sequence；正文与原始模型诊断不进入 Trace。读取压缩来源失败不永久锁死会话，关键写入失败仍按恢复契约处理。尝试及取消规则见 [Turn 控制契约](../docs/contracts/TURN_CONTROL_CONTRACT.md#compaction-request-retry)。
 
 **Evidence**:
 - implementation: `src/compaction.rs` — `ModelCompactor`, `CompactionError`; `src/agent/mod.rs` — `Agent::with_auto_compactor`, `sample_compactor`; `src/agent/turn_context.rs` — `compact_before_next_step`; `src/thread_store.rs` — checkpoint validation and replay
 - tests: `tests/m3_4_auto_compaction.rs` — 全部命名测试，包括压缩开始、成功、继续采样顺序和失败原因；`tests/m3_2_crash_recovery.rs` — `inline_checkpoint_survives_a_crash_before_the_turn_terminal`
-- tests: `src/agent/mod.rs` — `checkpoint_write_failure_never_resamples_and_requires_recovery`；`tests/m3_4_auto_compaction.rs` — 错误分类、共享期限、退避及请求中取消、候选校验与 checkpoint 两侧的取消边界
+- tests: `src/agent/mod.rs` — `checkpoint_write_failure_never_resamples_and_requires_recovery`；`tests/m3_4_auto_compaction.rs` — 错误分类、单次尝试期限、有界退避及请求中取消、候选校验与 checkpoint 两侧的取消边界
+- tests: `src/compaction.rs` — 跨协议摘要、预算裁源、工具配对、超限重试及取消后的用量；`src/agent/context_compaction.rs::fallback_tests` — 无效尾部退纯摘要、远端超限下等估算可接受；`tests/responses_state.rs` — 不支持原生续接的模型仍可建立通用摘要 checkpoint
 
 ### AR-012: Live observation cannot control the Turn
 
@@ -188,10 +193,11 @@ Windows 内部受限进程接入通过 `MxcExecutionAdapter` 和资源拥有型 
 - implementation: `src/restricted_execution.rs` — `MxcExecutionAdapter`, `run_owned`; `src/tools/execution.rs` — `ToolResultPublisher`, `request_shutdown`
 - tests: `src/restricted_execution.rs` — `timeout_and_query_error_report_before_cleanup_without_releasing_capacity`; `src/tools/execution.rs` — `early_result_does_not_release_capacity_or_conflict_and_shutdown_reaches_owner`, `managed_panic_keeps_capacity_quarantined`, `explicit_quarantine_survives_normal_worker_return`
 - native integration: `tests/restricted_execution_mxc.rs` — `real_mxc_runs_through_agent_worker_and_commits_output`，真实 Agent/Worker 调用、exit 1、超时回收与唯一 Output。维护、部署及验证边界见[内置 MXC crate 接入说明](../docs/guides/mxc/codebase-agent-integration.md)。
-### AR-015: Model retry stays within one Step and one deadline
+### AR-015: Model retry stays within one Step with per-attempt deadlines
 
+显式配置 `ModelRetryPolicy` 时，同一 `ModelRequest` 的瞬时故障最多尝试指定次数；策略必须与 `ModelRequestTiming` 同时存在。生产默认最多 3 次、起始退避 1 秒；指数退避加入 ±25% 随机抖动并以 30 秒封顶，不无限放大。`RateLimited` 可重试；`Unavailable`、`DeadlineExceeded` 仅在适配器标记为临时故障时重试；认证、本地拒绝、供应方请求拒绝与无效响应不走此策略。
 
-显式配置 `ModelRetryPolicy` 时，Agent 对同一 `ModelRequest` 的可重试故障最多尝试指定次数，退避逐次加倍；策略必须与 `ModelRequestTiming` 同时存在。生产入口配置最多 3 次尝试和 1 秒起始退避。`RateLimited` 可重试；`Unavailable` 和 `DeadlineExceeded` 仅在 adapter 明确标记为临时故障时可重试；认证、请求拒绝及无效响应永不重试。一次 Step 只记录一次 `ModelRequested`，重试计划和开始仅产生包含尝试序号、稳定错误类别与等待时长的 Trace。总期限及等待阈值不随尝试重置；取消阻断退避和后续尝试。完整响应交给 Agent 后的提交失败不重发；工具 Call 和崩溃恢复不复用本策略。压缩请求使用同一配置值，但在独立请求边界内执行，见 `AR-013`。
+一次 Step 只记录一次 `ModelRequested`；计划/开始事件携带真实尝试号、稳定分类及等待时长。每次尝试的期限与等待阈值重新启动，取消阻断当前等待、退避及后续尝试。每个已报告用量的失败尝试和最终结果按真实尝试号记账，不因缺报而重排或补零。完整响应交给 Agent 后的提交失败不重发；工具 Call 与崩溃恢复不复用采样重试。压缩独立使用相同策略，另有显式超限缩源边界，见 `AR-013`。
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `ModelRetryPolicy`, `sample_model`; `src/model/mod.rs` — `ModelError::is_retryable`; `src/agent/model_sampling.rs` — `sample_step`; `src/main.rs` — production composition
