@@ -169,6 +169,7 @@ where
             self.limits.max_model_request_bytes(),
         );
         let mut retry_usage = Vec::new();
+        let mut compaction_attempt = 1;
         let identity = &self.identity;
         let next_event_sequence = &mut self.next_event_sequence;
         let trace_records = &mut self.trace_records;
@@ -180,6 +181,9 @@ where
             self.model_retry_policy,
             |event| match event {
                 super::sampling_attempts::CompactorSamplingEvent::Trace(event) => {
+                    if let TraceEvent::CompactionRetryStarted { attempt } = &event {
+                        compaction_attempt = *attempt;
+                    }
                     record_trace_into(
                         identity,
                         next_event_sequence,
@@ -206,12 +210,7 @@ where
         if let Some(usage) = self.compactor.take_pending_usage() {
             // The smaller overflow retry was cancelled/timed out after an observed
             // provider receipt. It must still reach durable spending accounting.
-            retry_usage.push((
-                retry_usage
-                    .last()
-                    .map_or(1, |(attempt, _)| attempt.saturating_add(1)),
-                usage,
-            ));
+            retry_usage.push((compaction_attempt, usage));
         }
         let purpose = if after_step.is_some() {
             CompactionPurpose::Automatic
