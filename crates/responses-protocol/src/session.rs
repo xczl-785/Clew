@@ -15,6 +15,7 @@ struct PartialItem {
     text: BTreeMap<u64, String>,
     done_text: BTreeMap<u64, String>,
     item_id: Option<String>,
+    expected_type: Option<&'static str>,
     refused: bool,
 }
 
@@ -336,6 +337,15 @@ impl Session {
         }
         if event.get("output_index").is_some() {
             let target = self.items.entry(index(event, "output_index")?).or_default();
+            if let Some(kind) = implied_item_type(kind, event) {
+                if target
+                    .expected_type
+                    .is_some_and(|previous| previous != kind)
+                {
+                    return Err(invalid("conflicting streamed output item types"));
+                }
+                target.expected_type = Some(kind);
+            }
             let explicit = event.get("item_id").filter(|v| !v.is_null());
             let embedded = event["item"].get("id").filter(|v| !v.is_null());
             if explicit.zip(embedded).is_some_and(|(a, b)| a != b) {
@@ -664,10 +674,11 @@ impl Session {
             if let Some(done) = &partial.done {
                 self.mode.reconcile_done(done, item)?;
             }
-            if (partial.arguments_seen || !partial.done_arguments.is_empty())
-                && item["type"] != "function_call"
+            if partial
+                .expected_type
+                .is_some_and(|kind| item["type"] != kind)
             {
-                return Err(invalid("tool argument event changed output item type"));
+                return Err(invalid("completed output changed streamed item type"));
             }
             for arguments in &partial.done_arguments {
                 crate::mode::check_closed_arguments(arguments, &item["arguments"])?;
@@ -675,6 +686,51 @@ impl Session {
         }
         crate::mode::check_sample(self.mode, output)?;
         Ok(response)
+    }
+}
+
+// A standard output event also identifies its enclosing item type. Only
+// known semantics count: extension parts cannot invent an item type.
+fn implied_item_type(kind: &str, event: &Value) -> Option<&'static str> {
+    match kind {
+        "response.output_item.added" | "response.output_item.done" => {
+            match event["item"]["type"].as_str() {
+                Some("message") => Some("message"),
+                Some("reasoning") => Some("reasoning"),
+                Some("function_call") => Some("function_call"),
+                _ => None,
+            }
+        }
+        "response.function_call_arguments.delta" | "response.function_call_arguments.done" => {
+            Some("function_call")
+        }
+        "response.output_text.delta"
+        | "response.output_text.done"
+        | "response.refusal.delta"
+        | "response.refusal.done" => Some("message"),
+        "response.reasoning_summary_text.delta"
+        | "response.reasoning_summary_text.done"
+        | "response.reasoning_text.delta"
+        | "response.reasoning_text.done" => Some("reasoning"),
+        "response.reasoning_summary_part.added" | "response.reasoning_summary_part.done"
+            if event["part"]["type"] == "summary_text" =>
+        {
+            Some("reasoning")
+        }
+        "response.content_part.added" | "response.content_part.done" => {
+            let part = &event["part"];
+            if refusal(part)
+                || part["type"] == "output_text"
+                || (part["type"].is_null() && part["text"].is_string())
+            {
+                Some("message")
+            } else if part["type"] == "reasoning_text" {
+                Some("reasoning")
+            } else {
+                None
+            }
+        }
+        _ => None,
     }
 }
 

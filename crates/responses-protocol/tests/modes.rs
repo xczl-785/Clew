@@ -586,3 +586,25 @@ fn terminal_text_and_phase_replace_earlier_display_even_when_closed() {
         assert!(session.process_preview().is_empty());
     }
 }
+
+#[test]
+fn known_text_and_reasoning_events_cannot_change_into_a_tool_at_terminal() {
+    for mode in [Mode::Native, Mode::ResponsesOff] {
+        for event in [
+            json!({"type":"response.output_text.delta","output_index":0,"item_id":"item","content_index":0,"delta":"text"}),
+            json!({"type":"response.output_text.done","output_index":0,"item_id":"item","content_index":0,"text":"text"}),
+            json!({"type":"response.content_part.added","output_index":0,"item_id":"item","content_index":0,"part":{"type":"output_text","text":""}}),
+            json!({"type":"response.content_part.done","output_index":0,"item_id":"item","content_index":0,"part":{"type":"output_text","text":"text"}}),
+        ] {
+            assert!(run(mode, &[event, terminal(json!([call()]))]).is_err());
+        }
+    }
+    for event in [
+        json!({"type":"response.reasoning_text.delta","output_index":0,"item_id":"item","content_index":0,"delta":"reasoning"}),
+        json!({"type":"response.reasoning_summary_text.done","output_index":0,"item_id":"item","summary_index":0,"text":"summary"}),
+        json!({"type":"response.reasoning_summary_part.added","output_index":0,"item_id":"item","summary_index":0,"part":{"type":"summary_text","text":""}}),
+        json!({"type":"response.content_part.done","output_index":0,"item_id":"item","content_index":0,"part":{"type":"reasoning_text","text":"reasoning"}}),
+    ] {
+        assert!(run(Mode::Native, &[event, terminal(json!([call()]))]).is_err());
+    }
+}
