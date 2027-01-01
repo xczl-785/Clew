@@ -66,7 +66,7 @@ fn done_comparison_preserves_each_modes_metadata_policy() {
         terminal(json!([final_item])),
     ];
     assert!(run(Mode::ResponsesOff, &data).is_ok());
-    assert!(run(Mode::Native, &data).is_err());
+    assert!(run(Mode::Native, &data).is_ok());
     data[1]["response"]["output"][0]["arguments"] = json!("{\"path\":\"different\"}");
     for mode in [Mode::ResponsesOff, Mode::Native] {
         assert!(run(mode, &data).is_err());
@@ -378,4 +378,69 @@ fn overflow_requires_matching_identity_and_no_generation_or_metering() {
         ),
         Err(responses_protocol::Error::ServiceFailure(_))
     ));
+}
+
+#[test]
+fn terminal_incomplete_keeps_usage_and_never_returns_a_tool_batch() {
+    for mode in [Mode::Native, Mode::ResponsesOff] {
+        let mut truncated = call();
+        truncated["status"] = json!("incomplete");
+        truncated["arguments"] = json!("{\"path\":");
+        for (reason, expected) in [
+            ("max_output_tokens", "OutputLimitReached"),
+            ("content_filter", "Refusal"),
+            ("future_reason", "IncompleteUnknown"),
+        ] {
+            let mut session = Session::new(mode);
+            assert!(
+                session
+                    .push(&done(truncated.clone()).to_string())
+                    .unwrap()
+                    .is_none()
+            );
+            let terminal = json!({"type":"response.incomplete","response":{"id":"reply","status":"incomplete","output":[truncated],"usage":{"input_tokens":19,"output_tokens":16384},"incomplete_details":{"reason":reason}}});
+            let error = session.push(&terminal.to_string()).unwrap_err();
+            assert_eq!(format!("{error:?}"), expected);
+            assert_eq!(session.terminal_usage().unwrap()["output_tokens"], 16384);
+        }
+        let mut session = Session::new(mode);
+        assert!(
+            session
+                .push(&done(truncated.clone()).to_string())
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            session.finish(),
+            Err(responses_protocol::Error::MissingTerminal)
+        ));
+    }
+}
+
+#[test]
+fn unknown_extension_does_not_create_a_phantom_stream_item() {
+    for mode in [Mode::Native, Mode::ResponsesOff] {
+        let item = message("final_answer");
+        let events = [
+            start(item.clone()),
+            json!({"type":"acme:trace_event","output_index":77,"data":"private"}),
+            json!({"type":"response.content_part.added","output_index":0,"part":{"type":"new_display_block"}}),
+            done(item.clone()),
+            terminal(json!([item.clone(), {"type":"future_display","id":"display"}])),
+        ];
+        assert_eq!(run(mode, &events).unwrap()["output"][0], item);
+    }
+}
+
+#[test]
+fn completed_with_incomplete_item_is_not_a_claimed_token_limit() {
+    for mode in [Mode::Native, Mode::ResponsesOff] {
+        let mut item = call();
+        item["status"] = json!("incomplete");
+        let data = [done(item.clone()), terminal(json!([item]))];
+        assert!(matches!(
+            run(mode, &data),
+            Err(responses_protocol::Error::Invalid(_))
+        ));
+    }
 }

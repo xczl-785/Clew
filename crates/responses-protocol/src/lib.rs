@@ -23,6 +23,9 @@ pub enum Error {
     MissingTerminal,
     DuplicateToolCallId,
     Refusal,
+    OutputLimitReached,
+    ContextExhausted,
+    IncompleteUnknown,
     InputOverflow,
     ServiceFailure(ServiceFailure),
 }

@@ -55,6 +55,7 @@ pub struct Session {
     items: BTreeMap<u64, PartialItem>,
     response_id: Option<String>,
     completed: bool,
+    terminal_usage: Option<Value>,
     generated: bool,
     completed_preview: Option<ContentPreview>,
     completed_process_preview: Option<Vec<ProcessPreview>>,
@@ -106,10 +107,15 @@ impl Session {
             items: BTreeMap::new(),
             response_id: None,
             completed: false,
+            terminal_usage: None,
             generated: false,
             completed_preview: None,
             completed_process_preview: None,
         }
+    }
+    /// Only a provider terminal supplies usage for a failed sample.
+    pub fn terminal_usage(&self) -> Option<&Value> {
+        self.terminal_usage.as_ref()
     }
     pub fn push(&mut self, data: &str) -> Result<Option<Value>, Error> {
         if self.completed {
@@ -117,10 +123,26 @@ impl Session {
         }
         let event: Value =
             crate::parse_wire_json(data).map_err(|_| invalid("invalid Responses event JSON"))?;
+        if matches!(
+            event["type"].as_str(),
+            Some(
+                "response.completed"
+                    | "response.incomplete"
+                    | "response.failed"
+                    | "error"
+                    | "response.error"
+            )
+        ) {
+            self.terminal_usage = event["response"]
+                .get("usage")
+                .or_else(|| event.get("usage"))
+                .filter(|v| v.is_object())
+                .cloned();
+        }
         self.generated |= generated_output(&event);
         if matches!(
             event["type"].as_str(),
-            Some("response.failed" | "response.completed")
+            Some("response.failed" | "response.completed" | "response.incomplete")
         ) && let Some(id) = event["response"].get("id")
         {
             let id = id
@@ -241,6 +263,48 @@ impl Session {
         let kind = event["type"]
             .as_str()
             .ok_or_else(|| invalid("Responses event lacks type"))?;
+        if !matches!(
+            kind,
+            "response.created"
+                | "response.in_progress"
+                | "response.queued"
+                | "response.metadata"
+                | "response.output_item.added"
+                | "response.output_item.done"
+                | "response.function_call_arguments.delta"
+                | "response.function_call_arguments.done"
+                | "response.refusal.delta"
+                | "response.refusal.done"
+                | "response.output_text.delta"
+                | "response.output_text.done"
+                | "response.reasoning_summary_text.delta"
+                | "response.reasoning_text.delta"
+                | "response.reasoning_summary_text.done"
+                | "response.reasoning_text.done"
+                | "response.reasoning_summary_part.added"
+                | "response.reasoning_summary_part.done"
+                | "response.completed"
+                | "response.failed"
+                | "response.incomplete"
+                | "error"
+                | "response.error"
+                | "response.content_part.added"
+                | "response.content_part.done"
+        ) {
+            tracing::debug!("ignored unsupported Responses extension event");
+            return Ok(None);
+        }
+        if matches!(
+            kind,
+            "response.content_part.added" | "response.content_part.done"
+        ) && event["part"]["type"]
+            .as_str()
+            .is_some_and(|kind| !matches!(kind, "output_text" | "reasoning_text" | "refusal"))
+            && !refusal(&event["part"])
+        {
+            tracing::debug!("ignored unsupported Responses content part");
+            return Ok(None);
+        }
         if self.mode == Mode::ResponsesOff {
             if kind.starts_with("response.reasoning") {
                 return Err(invalid("reasoning state is unsupported in Responses-Off"));
@@ -259,7 +323,7 @@ impl Session {
         }
         // SIWC may interleave response-level routing/display metadata. It is not
         // output, cannot complete a reply, and must not create a partial item.
-        if self.mode == Mode::Native && kind == "response.metadata" {
+        if kind == "response.metadata" {
             if let Some(id) = event.get("response_id").filter(|value| !value.is_null()) {
                 let id = id
                     .as_str()
@@ -277,7 +341,16 @@ impl Session {
                 return Err(invalid("conflicting streamed item identities"));
             }
             let id = explicit.or(embedded);
-            if self.mode == Mode::Native || id.is_some() {
+            if (self.mode == Mode::Native
+                && !(matches!(
+                    kind,
+                    "response.output_item.added" | "response.output_item.done"
+                ) && !matches!(
+                    event["item"]["type"].as_str(),
+                    Some("message" | "reasoning" | "function_call")
+                )))
+                || id.is_some()
+            {
                 let id = id
                     .and_then(Value::as_str)
                     .filter(|v| !v.trim().is_empty())
@@ -345,6 +418,9 @@ impl Session {
                 if target.done.is_some() {
                     return Err(invalid("duplicate output_item.done index"));
                 }
+                target.refused |= event["item"]["content"]
+                    .as_array()
+                    .is_some_and(|parts| parts.iter().any(refusal));
                 target.done = Some(event["item"].clone());
             }
             "response.function_call_arguments.delta" => {
@@ -444,7 +520,11 @@ impl Session {
             }
             "response.reasoning_summary_part.added" | "response.reasoning_summary_part.done" => {
                 let part = &event["part"];
-                if part["type"] != "summary_text" || !part["text"].is_string() {
+                if part["type"] != "summary_text" {
+                    tracing::debug!("ignored unsupported Responses summary part");
+                    return Ok(None);
+                }
+                if !part["text"].is_string() {
                     return Err(invalid("unsupported native Responses summary part"));
                 }
                 if kind.ends_with(".done") {
@@ -465,11 +545,23 @@ impl Session {
             }
             "response.completed" => {
                 let response = &event["response"];
+                if response["status"] == "incomplete" {
+                    return Err(crate::mode::incomplete_error(response));
+                }
                 let id = check_header(response).map_err(Error::Invalid)?;
                 self.check_response_id(id)?;
                 return self.complete(response).map(Some);
             }
-            "response.failed" | "response.incomplete" | "error" => {
+            "response.incomplete" => {
+                if event["response"]["status"]
+                    .as_str()
+                    .is_some_and(|status| status != "incomplete")
+                {
+                    return Err(invalid("inconsistent Responses incomplete terminal"));
+                }
+                return Err(crate::mode::incomplete_error(&event["response"]));
+            }
+            "response.failed" | "error" | "response.error" => {
                 return Err(invalid(format!("model service returned {kind}")));
             }
             "response.content_part.added" | "response.content_part.done" => {
@@ -515,9 +607,7 @@ impl Session {
                     done.insert(key, text.to_owned());
                 }
             }
-            _ => {
-                return Err(invalid("unsupported Responses event"));
-            }
+            _ => unreachable!("event kind was classified above"),
         }
         Ok(None)
     }
@@ -557,6 +647,18 @@ impl Session {
         let output = response["output"]
             .as_array_mut()
             .ok_or_else(|| invalid("completed response lacks complete output array"))?;
+        if output.iter().any(|item| item["status"] == "incomplete")
+            || self.items.values().any(|partial| {
+                partial
+                    .done
+                    .as_ref()
+                    .is_some_and(|item| item["status"] == "incomplete")
+            })
+        {
+            return Err(Error::Invalid(
+                "completed response contains incomplete output".into(),
+            ));
+        }
         self.mode.check_output(output).map_err(Error::Invalid)?;
         let recovered_batch =
             recovered && output.iter().any(|item| item["type"] == "function_call");

@@ -83,7 +83,7 @@ impl ResponsesReplyState {
     pub(crate) fn admit(
         scope: ResponsesReplayScope,
         response_id: String,
-        output: Vec<Value>,
+        mut output: Vec<Value>,
     ) -> Result<Self, ReplyAdmissionError> {
         if [
             &scope.connection,
@@ -97,10 +97,39 @@ impl ResponsesReplyState {
         {
             return Err("Responses reply identity is missing".into());
         }
+        for item in &output {
+            if item["type"]
+                .as_str()
+                .is_some_and(|kind| kind != "function_call" && kind.ends_with("_call"))
+            {
+                return Err("unsupported Responses tool type".into());
+            }
+            if item["type"] == "message"
+                && item["content"].as_array().is_some_and(|parts| {
+                    parts
+                        .iter()
+                        .any(|part| part["type"] == "refusal" || !part["refusal"].is_null())
+                })
+            {
+                return Err("Responses reply contains refusal".into());
+            }
+        }
+        output.retain(|item| {
+            let supported = matches!(
+                item["type"].as_str(),
+                Some("reasoning" | "message" | "function_call")
+            );
+            if !supported {
+                tracing::debug!("ignored unsupported Responses history item");
+            }
+            supported
+        });
+        if output.is_empty() {
+            return Err("Responses reply has no supported output".into());
+        }
         let mut ids = HashSet::new();
         let mut calls = HashSet::new();
-        for item in &output {
-            let object = item.as_object().ok_or("Responses item must be an object")?;
+        for item in &mut output {
             let id = required_string(item, "id").map_err(|message| {
                 if item["type"] == "function_call" {
                     ReplyAdmissionError::IncompleteToolIdentity
@@ -108,7 +137,7 @@ impl ResponsesReplyState {
                     ReplyAdmissionError::Invalid(message)
                 }
             })?;
-            if !ids.insert(id) {
+            if !ids.insert(id.to_owned()) {
                 let message = "duplicate Responses item identity";
                 if item["type"] == "function_call"
                     && item["call_id"]
@@ -119,8 +148,8 @@ impl ResponsesReplyState {
                 }
                 return Err(message.into());
             }
-            let kind = required_string(item, "type")?;
-            let allowed: &[&str] = match kind {
+            let kind = required_string(item, "type")?.to_owned();
+            let allowed: &[&str] = match kind.as_str() {
                 "reasoning" => &[
                     "type",
                     "id",
@@ -141,22 +170,28 @@ impl ResponsesReplyState {
                 ],
                 _ => return Err("unsupported Responses output item".into()),
             };
-            if object.keys().any(|key| !allowed.contains(&key.as_str())) {
-                return Err("unsupported Responses output field".into());
-            }
+            item.as_object_mut()
+                .expect("supported item")
+                .retain(|key, _| {
+                    let keep = allowed.contains(&key.as_str());
+                    if !keep {
+                        tracing::debug!("ignored unsupported Responses history field");
+                    }
+                    keep
+                });
             if let Some(status) = item.get("status")
                 && status != "completed"
             {
                 return Err("Responses item is not completed".into());
             }
-            match kind {
+            match kind.as_str() {
                 "reasoning" => {
-                    if let Some(summary) = item.get("summary") {
+                    if let Some(summary) = item.get_mut("summary") {
                         text_parts(summary, "summary_text", false)?;
                     } else if item.get("content").is_none() {
                         return Err("missing reasoning summary or content".into());
                     }
-                    if let Some(content) = item.get("content") {
+                    if let Some(content) = item.get_mut("content") {
                         text_parts(content, "reasoning_text", false)?;
                     }
                     if item
@@ -179,12 +214,12 @@ impl ResponsesReplyState {
                     }) {
                         return Err("unsupported Responses message phase".into());
                     }
-                    text_parts(&item["content"], "output_text", true)?;
+                    text_parts(&mut item["content"], "output_text", true)?;
                 }
                 "function_call" => {
                     let call_id = required_string(item, "call_id")
                         .map_err(|_| ReplyAdmissionError::IncompleteToolIdentity)?;
-                    if !calls.insert(call_id) {
+                    if !calls.insert(call_id.to_owned()) {
                         return Err(ReplyAdmissionError::DuplicateToolCallId(
                             "duplicate Responses call identity",
                         ));
@@ -203,11 +238,12 @@ impl ResponsesReplyState {
                             "missing Responses call arguments",
                         ),
                     )?;
-                    let parsed: Value = serde_json::from_str(arguments).map_err(|_| {
-                        ReplyAdmissionError::MalformedToolArguments(
-                            "malformed Responses call arguments",
-                        )
-                    })?;
+                    let parsed: Value =
+                        responses_protocol::parse_wire_json(arguments).map_err(|_| {
+                            ReplyAdmissionError::MalformedToolArguments(
+                                "malformed Responses call arguments",
+                            )
+                        })?;
                     if !parsed.is_object() {
                         return Err(ReplyAdmissionError::MalformedToolArguments(
                             "Responses call arguments must be an object",
@@ -283,32 +319,33 @@ fn required_string<'a>(item: &'a Value, key: &str) -> Result<&'a str, &'static s
         .ok_or("Responses identity is missing")
 }
 
-fn text_parts(value: &Value, kind: &str, annotations: bool) -> Result<(), &'static str> {
-    for part in value.as_array().ok_or("invalid Responses content")? {
-        let object = part.as_object().ok_or("invalid Responses content part")?;
-        if part["type"] != kind
-            || !part["text"].is_string()
-            || object.keys().any(|key| {
-                !(matches!(key.as_str(), "type" | "text")
-                    || annotations && matches!(key.as_str(), "annotations" | "logprobs"))
-            })
-        {
-            return Err("unsupported Responses content part");
+fn text_parts(value: &mut Value, kind: &str, annotations: bool) -> Result<(), &'static str> {
+    let parts = value.as_array_mut().ok_or("invalid Responses content")?;
+    parts.retain(|part| {
+        let keep = part["type"] == kind;
+        if !keep {
+            tracing::debug!("ignored unsupported Responses history content");
         }
-        // Citation/refusal content is not admitted in this offline slice.
-        if annotations
-            && part
-                .get("annotations")
-                .is_some_and(|v| v.as_array().is_none_or(|a| !a.is_empty()))
-        {
-            return Err("unsupported Responses annotations");
+        keep
+    });
+    for part in parts {
+        if !part["text"].is_string() {
+            return Err("invalid Responses content text");
         }
-        if part
-            .get("logprobs")
-            .is_some_and(|v| v.as_array().is_none_or(|a| !a.is_empty()))
-        {
-            return Err("unsupported Responses probability metadata");
-        }
+        part.as_object_mut()
+            .ok_or("invalid Responses content part")?
+            .retain(|key, value| {
+                // Preserve existing empty arrays for backwards-compatible native replay,
+                // but never forward unsupported citation/probability data.
+                let keep = matches!(key.as_str(), "type" | "text")
+                    || (annotations
+                        && matches!(key.as_str(), "annotations" | "logprobs")
+                        && value.as_array().is_some_and(Vec::is_empty));
+                if !keep {
+                    tracing::debug!("ignored unsupported Responses content metadata");
+                }
+                keep
+            });
     }
     Ok(())
 }

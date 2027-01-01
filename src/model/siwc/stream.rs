@@ -52,7 +52,11 @@ impl Stream {
                 });
             if let Some(error) = structured {
                 super::diagnostics::service_failure(&event, self.sequence);
-                return Err(error);
+                return Err(error.with_usage(
+                    self.session
+                        .terminal_usage()
+                        .and_then(super::super::responses::usage_value),
+                ));
             }
             if matches!(event["type"].as_str(), Some("error" | "response.failed"))
                 && let Some(service_error) = service_error
@@ -69,11 +73,19 @@ impl Stream {
                         .with_facts(super::super::ModelFailureFacts::SiwcServiceError)
                     });
                 super::diagnostics::service_failure(&event, self.sequence);
-                return Err(error);
+                return Err(error.with_usage(
+                    self.session
+                        .terminal_usage()
+                        .and_then(super::super::responses::usage_value),
+                ));
             }
         }
         let Some(response) = result.map_err(|error| {
-            let error = protocol_error(error);
+            let error = protocol_error(error).with_usage(
+                self.session
+                    .terminal_usage()
+                    .and_then(super::super::responses::usage_value),
+            );
             super::diagnostics::failure(
                 "stream_event",
                 &error.diagnostic,
@@ -133,11 +145,11 @@ impl Stream {
 fn protocol_error(error: responses_protocol::Error) -> ModelError {
     let (reason, diagnostic) = match error {
         responses_protocol::Error::InputOverflow => return ModelError::input_overflow(),
-        responses_protocol::Error::Refusal => {
-            return ModelError::new(
-                ModelErrorKind::RequestRejected,
-                "Model refused the response",
-            );
+        responses_protocol::Error::Refusal
+        | responses_protocol::Error::OutputLimitReached
+        | responses_protocol::Error::ContextExhausted
+        | responses_protocol::Error::IncompleteUnknown => {
+            return super::super::responses::protocol_error(error);
         }
         responses_protocol::Error::DuplicateToolCallId => {
             return ModelError::with_reason(

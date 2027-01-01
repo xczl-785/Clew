@@ -142,10 +142,6 @@ async fn responses_fail_closed_on_missing_terminal_bad_json_and_provider_failure
         ),
         "data: {invalid}\n\n".into(),
         sse(json!({"type":"response.failed","response":{"id":"resp-1","status":"failed"}})),
-        sse(json!({"type":"response.incomplete","response":{"id":"resp-1","status":"incomplete"}})),
-        sse(
-            json!({"type":"response.completed","response":{"id":"resp-1","status":"incomplete","output":[]}}),
-        ),
     ] {
         let (url, worker) = mock(body, 200);
         assert_eq!(
@@ -257,12 +253,11 @@ async fn off_stream_keeps_optional_event_ids_and_selected_done_field_comparison(
 }
 
 #[tokio::test]
-async fn off_stream_does_not_adopt_native_empty_output_or_metadata_events() {
+async fn off_stream_does_not_adopt_native_empty_output_or_reasoning_events() {
     let done = json!({"type":"function_call","id":"item-1","call_id":"call-1","name":"read_file","arguments":"{}"});
     for body in [
         sse(json!({"type":"response.output_item.done","output_index":0,"item":done}))
             + &completed(json!([])),
-        sse(json!({"type":"response.metadata","response_id":"resp-1"})) + &completed(json!([done])),
         sse(
             json!({"type":"response.reasoning_summary_text.delta","output_index":0,"item_id":"item-1","summary_index":0,"delta":"private"}),
         ) + &completed(json!([done])),
@@ -967,6 +962,7 @@ async fn responses_batch_admission_precedes_all_tool_execution() {
             "status",
             "reopened",
             "duplicate_argument",
+            "extensions",
             "refusal",
         ] {
             let (_temp, repo, store) = fixture();
@@ -981,10 +977,17 @@ async fn responses_batch_admission_precedes_all_tool_execution() {
                 "name" => done["name"] = json!("other"),
                 "namespace" => done["namespace"] = json!("other"),
                 "status" => done["status"] = json!("in_progress"),
+                "extensions" => {
+                    done["vendor_field"] = json!("old");
+                    item["vendor_field"] = json!("new");
+                }
                 _ => {}
             }
             let mut stream =
                 sse(json!({"type":"response.output_item.done","output_index":0,"item":done}));
+            if case == "extensions" {
+                stream += &sse(json!({"type":"acme:trace_event","output_index":99,"text":"ignored"}));
+            }
             if case == "reopened" {
                 stream +=
                     &sse(json!({"type":"response.output_item.added","output_index":0,"item":item}));
@@ -994,7 +997,7 @@ async fn responses_batch_admission_precedes_all_tool_execution() {
                 output.push(json!({"id":"m","type":"message","role":"assistant","content":[{"type":"refusal","refusal":"no"}]}));
             }
             stream += &completed(json!(output));
-            let admitted = case == "valid" || !native && case == "status";
+            let admitted = matches!(case, "valid" | "status" | "extensions");
             let mut streams = vec![stream];
             if admitted {
                 streams.push(completed(json!([{"id":"m","type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}])));
@@ -1126,4 +1129,79 @@ fn response_tool_bytes_are_strict_even_when_a_utf8_scalar_crosses_chunks() {
             .push(&bytes)
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn responses_incomplete_terminal_preserves_usage_without_admitting_calls() {
+    for native in [true, false] {
+        let truncated = json!({"type":"function_call","id":"f","call_id":"c","name":"read_file","arguments":"{\"path\":","status":"incomplete"});
+        for (reason, expected) in [
+            (
+                "max_output_tokens",
+                crate::ModelErrorReason::OutputLimitReached,
+            ),
+            ("content_filter", crate::ModelErrorReason::ModelRefusal),
+        ] {
+            let body = sse(
+                json!({"type":"response.output_item.done","output_index":0,"item":truncated}),
+            ) + &sse(json!({
+                "type":"response.incomplete","response":{"id":"r","status":"incomplete","output":[truncated],
+                "incomplete_details":{"reason":reason},"usage":{"input_tokens":42,"output_tokens":16384}}
+            }));
+            let (url, worker) = mock(body, 200);
+            let error = ConfiguredModel::new(scoped_config(url, native))
+                .sample(request())
+                .await
+                .unwrap_err();
+            assert_eq!(error.reason(), Some(expected));
+            assert!(error.usage().is_some());
+            worker.join().unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn incomplete_batch_leaves_no_call_in_next_turn_request_or_persistent_history() {
+    use super::configured::wire_tests::mock_sse_sequence;
+    use crate::TraceEvent;
+    for native in [true, false] {
+        let (temp, repo, store) = fixture();
+        let valid = read_call("completed-but-unaccepted");
+        let mut truncated = read_call("truncated-unaccepted");
+        truncated["status"] = json!("incomplete");
+        truncated["arguments"] = json!("{\"path\":");
+        let first = sse(json!({"type":"response.output_item.done","output_index":0,"item":valid}))
+            + &sse(json!({"type":"response.output_item.done","output_index":1,"item":truncated}))
+            + &sse(
+                json!({"type":"response.incomplete","response":{"id":"r","status":"incomplete","output":[valid,truncated],"incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":42,"output_tokens":100}}}),
+            );
+        let second = completed(
+            json!([{"id":"m","type":"message","role":"assistant","content":[{"type":"output_text","text":"continued"}]}]),
+        );
+        let (url, worker) = mock_sse_sequence(vec![first, second]);
+        let mut agent = retrying_agent(
+            ConfiguredModel::new(scoped_config(url, native)),
+            crate::SessionIdentity::new("child", "session").unwrap(),
+            repo,
+            store,
+            Duration::from_millis(5),
+            Duration::from_secs(6),
+        );
+        assert!(agent.run_turn("read main.rs").await.is_err());
+        assert!(agent.run_turn("continue").await.is_ok());
+        assert!(
+            !agent
+                .trace_records()
+                .iter()
+                .any(|r| matches!(r.event(), TraceEvent::ToolStarted { .. }))
+        );
+        let requests = worker.join().unwrap();
+        assert_eq!(requests.len(), 2);
+        let input = requests[1].1["input"].to_string();
+        assert!(!input.contains("completed-but-unaccepted"));
+        assert!(!input.contains("truncated-unaccepted"));
+        let log = std::fs::read_to_string(temp.path().join("thread.jsonl")).unwrap();
+        assert!(!log.contains("completed-but-unaccepted"));
+        assert!(!log.contains("truncated-unaccepted"));
+    }
 }

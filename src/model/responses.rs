@@ -284,7 +284,9 @@ pub(super) async fn read_stream_with_scope(
             sequence += 1;
             let response = turn
                 .push(&data)
-                .map_err(protocol_error)
+                .map_err(|error| {
+                    protocol_error(error).with_usage(turn.terminal_usage().and_then(usage_value))
+                })
                 .inspect_err(|error| {
                     diagnostics::failure("stream_event", &error.diagnostic, Some(&data), sequence)
                 })?;
@@ -355,9 +357,12 @@ fn invalid(diagnostic: impl Into<String>) -> ModelError {
 pub(super) fn protocol_error(error: responses_protocol::Error) -> ModelError {
     match error {
         responses_protocol::Error::InputOverflow => ModelError::input_overflow(),
-        responses_protocol::Error::Refusal => ModelError::new(
+        responses_protocol::Error::Refusal => ModelError::refusal(),
+        responses_protocol::Error::OutputLimitReached => ModelError::output_limit(),
+        responses_protocol::Error::ContextExhausted => ModelError::context_exhausted(),
+        responses_protocol::Error::IncompleteUnknown => ModelError::new(
             ModelErrorKind::RequestRejected,
-            "Model refused the response",
+            "Responses stream ended incompletely without a recognized reason",
         ),
         responses_protocol::Error::DuplicateToolCallId => ModelError::with_reason(
             ModelErrorKind::InvalidResponse,
@@ -489,7 +494,8 @@ fn project_response(response: &Value) -> Result<ModelSample, ModelError> {
                     .ok_or_else(|| invalid("output message content is not array"))?
                 {
                     if content["type"].as_str() != Some("output_text") {
-                        return Err(invalid("unsupported Responses output content"));
+                        tracing::debug!("ignored unsupported Responses output content");
+                        continue;
                     }
                     message_text.push_str(
                         content["text"]
@@ -506,7 +512,7 @@ fn project_response(response: &Value) -> Result<ModelSample, ModelError> {
                 }
                 messages.push((progress, message_text));
             }
-            _ => return Err(invalid("unsupported Responses output item")),
+            _ => tracing::debug!("ignored unsupported Responses output item"),
         }
     }
     let usage = response_usage(response);
@@ -533,23 +539,24 @@ fn project_response(response: &Value) -> Result<ModelSample, ModelError> {
     .map(|response| ModelSample::new(response, usage))
 }
 
-fn response_usage(response: &Value) -> Option<TokenUsage> {
-    response.get("usage").and_then(|usage| {
-        let cached_input_tokens = usage
-            .get("input_tokens_details")
-            .and_then(|details| details.get("cached_tokens"))
-            .and_then(Value::as_u64);
-        let cache_write_input_tokens = usage
-            .get("input_tokens_details")
-            .and_then(|details| details.get("cache_write_tokens"))
-            .and_then(Value::as_u64);
-        Some(TokenUsage::with_cached_and_write(
-            usage["input_tokens"].as_u64()?,
-            cached_input_tokens,
-            cache_write_input_tokens,
-            usage["output_tokens"].as_u64()?,
-        ))
-    })
+pub(super) fn response_usage(response: &Value) -> Option<TokenUsage> {
+    response.get("usage").and_then(usage_value)
+}
+pub(super) fn usage_value(usage: &Value) -> Option<TokenUsage> {
+    let cached_input_tokens = usage
+        .get("input_tokens_details")
+        .and_then(|details| details.get("cached_tokens"))
+        .and_then(Value::as_u64);
+    let cache_write_input_tokens = usage
+        .get("input_tokens_details")
+        .and_then(|details| details.get("cache_write_tokens"))
+        .and_then(Value::as_u64);
+    Some(TokenUsage::with_cached_and_write(
+        usage["input_tokens"].as_u64()?,
+        cached_input_tokens,
+        cache_write_input_tokens,
+        usage["output_tokens"].as_u64()?,
+    ))
 }
 
 #[cfg(test)]

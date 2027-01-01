@@ -169,16 +169,6 @@ mod tests {
                 "server_error",
             ),
             (
-                json!({"type":"response.private_secret","delta":"PRIVATE"}),
-                "stream_event",
-                "unknown_event_type",
-            ),
-            (
-                json!({"type":"response.completed","response":{"id":"r","status":"completed","output":[{"type":"message","id":"m","role":"assistant","content":[{"type":"output_text","text":"PRIVATE","annotations":[{"private":"PRIVATE"}]}]}]}}),
-                "final_admission",
-                "unsupported Responses annotations",
-            ),
-            (
                 json!({"type":"response.created","response":{"id":"private-id"}}),
                 "stream_finish",
                 "Responses stream ended without response.completed",

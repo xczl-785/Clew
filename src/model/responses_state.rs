@@ -11,7 +11,10 @@ pub fn accept_responses_reply(
     response: Value,
 ) -> Result<ModelResponse, ModelError> {
     responses_protocol::validate_complete_response(responses_protocol::Mode::Native, &response)
-        .map_err(super::responses::protocol_error)?;
+        .map_err(|error| {
+            super::responses::protocol_error(error)
+                .with_usage(super::responses::response_usage(&response))
+        })?;
     admit_completed_response(scope, response)
 }
 

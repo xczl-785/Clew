@@ -233,7 +233,7 @@ async fn native_reply_real_tools_and_drop_reopen_replay_keep_order_and_scope() {
 }
 
 #[test]
-fn invalid_native_terminal_duplicate_and_unknown_items_are_not_admitted() {
+fn invalid_native_terminal_duplicate_and_unknown_namespace_are_not_admitted() {
     for status in ["failed", "incomplete", "in_progress"] {
         let mut reply = native_reply();
         reply["status"] = json!(status);
@@ -244,7 +244,7 @@ fn invalid_native_terminal_duplicate_and_unknown_items_are_not_admitted() {
     assert!(accept_responses_reply(scope(), duplicate).is_err());
     let mut unknown = native_reply();
     unknown["output"][3]["type"] = json!("future_state");
-    assert!(accept_responses_reply(scope(), unknown).is_err());
+    assert!(accept_responses_reply(scope(), unknown).is_ok());
     let mut foreign = native_reply();
     foreign["output"][2]["namespace"] = json!("foreign");
     assert!(
@@ -403,7 +403,7 @@ async fn nested_state_cannot_silently_discard_ordered_responses_facts_before_exe
 }
 
 #[tokio::test]
-async fn recovery_rejects_snapshot_call_mismatch_and_unknown_native_fields() {
+async fn recovery_rejects_snapshot_call_mismatch_but_ignores_unknown_native_fields() {
     let (case, repository, store) = Case::new();
     let mut agent = Agent::with_tool_executor(
         OfflineModel {
@@ -436,7 +436,7 @@ async fn recovery_rejects_snapshot_call_mismatch_and_unknown_native_fields() {
             })
             .collect();
         std::fs::write(&path, changed.join("\n") + "\n").unwrap();
-        assert!(JsonlThreadStore::open(&path).is_err());
+        assert_eq!(JsonlThreadStore::open(&path).is_ok(), unknown);
     }
 }
 
@@ -707,15 +707,38 @@ fn content_only_reasoning_does_not_admit_missing_or_malformed_facts() {
     for item in [
         json!({"type":"reasoning","id":"r"}),
         json!({"type":"reasoning","id":"r","content":null}),
-        json!({"type":"reasoning","id":"r","content":[{"type":"summary_text","text":"wrong"}]}),
         json!({"type":"reasoning","id":"r","content":[{"type":"reasoning_text","text":7}]}),
-        json!({"type":"reasoning","id":"r","content":[{"type":"reasoning_text","text":"ok","unknown":true}]}),
         json!({"type":"reasoning","id":"r","summary":null,"content":[]}),
-        json!({"type":"reasoning","id":"r","content":[],"unknown":true}),
     ] {
         assert!(
             ResponsesReplyState::new(scope(), "reply".into(), vec![item.clone()]).is_err(),
             "{item}"
         );
     }
+}
+
+#[test]
+fn extension_metadata_is_not_replayed_into_the_next_native_request() {
+    let mut response = native_reply();
+    response["output"][1]["vendor_field"] = json!("ignored");
+    response["output"][1]["content"][0]["annotations"] =
+        json!([{"type":"url_citation","url":"private"}]);
+    response["output"][1]["content"][0]["logprobs"] = json!([{"token":"ignored"}]);
+    response["output"][1]["content"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type":"future_display","text":"ignored"}));
+    response["output"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type":"future_display","id":"display","text":"ignored"}));
+    let (_, state) = accept_responses_reply(scope(), response)
+        .unwrap()
+        .into_assistant_parts();
+    let saved = state.responses.unwrap();
+    let output = json!(saved.output());
+    assert!(!output.to_string().contains("ignored"));
+    assert!(!output.to_string().contains("private"));
+    assert_eq!(output[1]["content"][0]["text"], "Reading");
+    assert_eq!(output[2]["call_id"], "a");
 }
