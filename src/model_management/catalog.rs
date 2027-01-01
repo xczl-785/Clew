@@ -488,7 +488,11 @@ impl ModelManagement {
                 } else {
                     protocol.to_owned()
                 },
-                reasoning: clew::ReasoningPolicy::ServiceDefault,
+                reasoning: if settings.backend.is_custom() {
+                    clew::ReasoningPolicy::Off
+                } else {
+                    clew::ReasoningPolicy::ServiceDefault
+                },
                 responses_reasoning_levels: Vec::new(),
                 context_mode: crate::app_config::BudgetMode::Auto,
                 compact_threshold_mode: crate::app_config::BudgetMode::Auto,

@@ -1835,13 +1835,18 @@ mod tests {
     }
 
     #[test]
-    fn kimi_sdk_configuration_uses_verified_responses_models() {
+    fn kimi_sdk_configuration_preserves_explicit_responses_models() {
         let mut document = json!({"models":{
             "services":{"kimi":{"backend":"kimi_sdk","auth":{"type":"bearer_env","variable":"KIMI_API_KEY"}}},
             "profiles":{"kimi":{"service":"kimi","model":"kimi-k3.1-pro","protocol":"responses","reasoning":{"mode":"service_default"},
                 "context_window_tokens":8192,"max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":6000}}
         }});
-        for model in ["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k3"] {
+        for model in [
+            "kimi-k3.1-pro",
+            "kimi-k3.1-pro-highspeed",
+            "kimi-k3",
+            "unknown-kimi",
+        ] {
             document["models"]["profiles"]["kimi"]["model"] = json!(model);
             let parsed = AppConfig::parse(&document.to_string()).unwrap();
             let model = parsed.resolve_model(Some("kimi")).unwrap();
@@ -1850,8 +1855,6 @@ mod tests {
             assert_eq!(model.protocol, clew::ModelProtocol::Responses);
             assert_eq!(model.reasoning_options().dialect, None);
         }
-        document["models"]["profiles"]["kimi"]["model"] = json!("unknown-kimi");
-        assert!(AppConfig::parse(&document.to_string()).is_err());
         document["models"]["profiles"]["kimi"]["model"] = json!("kimi-k3");
         for effort in ["low", "high", "max"] {
             document["models"]["profiles"]["kimi"]["reasoning"] =
@@ -1946,7 +1949,14 @@ mod tests {
                 }
             }
             document["models"]["profiles"]["deepseek"]["reasoning"] = json!({"mode":"off"});
-            document["models"]["profiles"]["deepseek"]["model"] = json!("mimo-v2.5");
+            document["models"]["profiles"]["deepseek"]["model"] = json!("mimo-future-explicit");
+            let model = AppConfig::parse(&document.to_string())
+                .unwrap()
+                .resolve_model(Some("deepseek"))
+                .unwrap();
+            assert_eq!(model.model, "mimo-future-explicit");
+            assert_eq!(model.protocol, clew::ModelProtocol::Responses);
+            document["models"]["profiles"]["deepseek"]["protocol"] = json!("anthropic_messages");
             assert!(AppConfig::parse(&document.to_string()).is_err());
             document["models"]["profiles"]["deepseek"]["protocol"] = json!("chat_completions");
             assert!(AppConfig::parse(&document.to_string()).is_ok());
@@ -1954,7 +1964,7 @@ mod tests {
     }
 
     #[test]
-    fn deepseek_responses_profiles_allow_only_verified_models_and_native_efforts() {
+    fn deepseek_responses_profiles_preserve_explicit_models_and_native_efforts() {
         let mut document: Value =
             serde_json::from_str(include_str!("../config.example.json")).unwrap();
         document["models"]["services"]["deepseek"]["backend"] = json!("deepseek_sdk");
@@ -1981,6 +1991,13 @@ mod tests {
         }
         document["models"]["profiles"]["deepseek"]["reasoning"] = json!({"mode":"off"});
         document["models"]["profiles"]["deepseek"]["model"] = json!("unknown-deepseek-model");
+        let model = AppConfig::parse(&document.to_string())
+            .unwrap()
+            .resolve_model(Some("deepseek"))
+            .unwrap();
+        assert_eq!(model.model, "unknown-deepseek-model");
+        assert_eq!(model.protocol, clew::ModelProtocol::Responses);
+        document["models"]["profiles"]["deepseek"]["protocol"] = json!("anthropic_messages");
         assert!(AppConfig::parse(&document.to_string()).is_err());
         document["models"]["profiles"]["deepseek"]["protocol"] = json!("chat_completions");
         assert!(AppConfig::parse(&document.to_string()).is_ok());
@@ -2050,12 +2067,14 @@ mod tests {
                 .contains("DeepSeek SDK")
         );
         document["models"]["profiles"]["deepseek"]["protocol"] = json!("responses");
-        assert!(
-            AppConfig::parse(&document.to_string())
-                .err()
-                .unwrap()
-                .contains("SDK")
-        );
+        let resolved = AppConfig::parse(&document.to_string())
+            .unwrap()
+            .resolve_model(Some("deepseek"))
+            .unwrap();
+        assert_eq!(resolved.protocol, clew::ModelProtocol::Responses);
+        assert_eq!(resolved.service.backend, ServiceBackend::DeepseekSdk);
+        document["models"]["profiles"]["deepseek"]["protocol"] = json!("anthropic_messages");
+        assert!(AppConfig::parse(&document.to_string()).is_err());
     }
 
     #[test]
