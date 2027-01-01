@@ -638,8 +638,7 @@ where
         language,
         ..
     } = host;
-    let title_eligible =
-        crate::conversation_title::eligible(metadata.restored_session.as_ref());
+    let title_eligible = crate::conversation_title::eligible(metadata.restored_session.as_ref());
     let mut initial_question = metadata.initial_question.take();
     let mut state = TuiState::with_preferences(metadata, preferences);
     state.collaboration.bind(
