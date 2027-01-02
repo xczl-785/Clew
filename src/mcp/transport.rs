@@ -330,9 +330,22 @@ impl Connection {
     }
 
     pub(super) async fn initialize(&self) -> Result<Negotiated, McpError> {
+        self.initialize_with_admission(None).await
+    }
+
+    async fn initialize_with_admission(
+        &self,
+        admission: DispatchAdmission,
+    ) -> Result<Negotiated, McpError> {
         let id = self.next_id();
         let (response, bytes) = self
-            .exchange::<InitializeResult>(initialize_request(), id, true, MAX_WIRE_BYTES, None)
+            .exchange::<InitializeResult>(
+                initialize_request(),
+                id,
+                true,
+                MAX_WIRE_BYTES,
+                admission.clone(),
+            )
             .await?;
         let negotiated = initialized(&response, bytes)?;
         {
@@ -346,7 +359,7 @@ impl Connection {
             state.version = Some(HeaderValue::from_static(negotiated.version));
         }
         let initialized = initialized_notification();
-        let response = self.post(&initialized, None).await?;
+        let response = self.post(&initialized, admission).await?;
         if !matches!(
             response.status(),
             StatusCode::OK | StatusCode::ACCEPTED | StatusCode::NO_CONTENT
@@ -515,7 +528,7 @@ impl Connection {
                 if let Some(admit) = &admission {
                     admit()?;
                 }
-                Box::pin(self.initialize()).await?;
+                Box::pin(self.initialize_with_admission(admission.clone())).await?;
                 self.catalog.invalidate();
                 if matches!(request, ClientRequest::ListToolsRequest(_)) {
                     response = self

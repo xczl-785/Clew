@@ -3397,6 +3397,74 @@ async fn block4_http_404_reinitializes_without_replaying_tool() {
 }
 
 #[tokio::test]
+async fn block4_http_404_reinitialize_rechecks_saved_binding_before_acknowledgement() {
+    let saved: Arc<Mutex<Option<McpConfig>>> = Arc::new(Mutex::new(None));
+    let peer_config = saved.clone();
+    let initialized = Arc::new(AtomicUsize::new(0));
+    let inits = initialized.clone();
+    let (config, mut requests, server) = fixture(move |request| {
+        if request.method == "DELETE" {
+            return Some(response("204 No Content", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => {
+                let n = inits.fetch_add(1, Ordering::SeqCst);
+                if n == 1 {
+                    // The first retry POST was admitted. Revoke while the peer
+                    // is answering it, before the initialized notification.
+                    peer_config
+                        .lock()
+                        .unwrap()
+                        .as_mut()
+                        .unwrap()
+                        .servers
+                        .get_mut("fixture")
+                        .unwrap()
+                        .enabled = false;
+                }
+                init_response(request)
+                    .replace("fixture-only", if n == 0 { "initial" } else { "renewed" })
+            }
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "tools/list" => json_response(request, json!({"tools":[definition("lookup")]})),
+            "tools/call" => response("404 Not Found", "", ""),
+            _ => panic!("unexpected request"),
+        })
+    })
+    .await;
+    *saved.lock().unwrap() = Some(config.clone());
+    let source: McpConfigSource = Arc::new(move || Ok(saved.lock().unwrap().clone().unwrap()));
+    let session = McpSession::new(config).unwrap();
+    let cancel = TurnCancellation::new();
+    session.discover(&cancel).await.unwrap();
+    let tool = session.resolve("mcp__fixture__lookup").unwrap();
+    let result = session
+        .call_with_saved_binding(&tool, r#"{"query":"fixture"}"#, &cancel, Some(&source))
+        .await;
+    assert_mcp_failure(&result, "McpStaleTool", true, true);
+    assert_eq!(initialized.load(Ordering::SeqCst), 2);
+    assert!(session.resolve("mcp__fixture__lookup").is_none());
+    session.shutdown().await;
+    let mut posts = Vec::new();
+    while let Ok(request) = requests.try_recv() {
+        if request.method == "POST" {
+            posts.push(request.body["method"].as_str().unwrap().to_owned());
+        }
+    }
+    assert_eq!(
+        posts,
+        [
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "tools/call",
+            "initialize"
+        ]
+    );
+    server.abort();
+}
+
+#[tokio::test]
 async fn block4_rotated_http_session_and_legacy_protocol_are_accepted() {
     let (config, _requests, server) = fixture(|request| {
         if request.method == "DELETE" { return Some(response("204 No Content", "", "")); }
