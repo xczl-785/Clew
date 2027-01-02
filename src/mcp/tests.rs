@@ -3290,6 +3290,13 @@ async fn block4_third_party_read_only_requires_explicit_local_trust() {
             .get_mut("fixture")
             .unwrap()
             .trust_read_only_hints = trusted;
+        let mut changed = config.clone();
+        changed
+            .servers
+            .get_mut("fixture")
+            .unwrap()
+            .trust_read_only_hints = !trusted;
+        let source: McpConfigSource = Arc::new(move || Ok(changed.clone()));
         let session = McpSession::new(config).unwrap();
         session.discover(&TurnCancellation::new()).await.unwrap();
         assert_eq!(
@@ -3298,6 +3305,10 @@ async fn block4_third_party_read_only_requires_explicit_local_trust() {
                 .unwrap()
                 .requires_approval(),
             !trusted
+        );
+        assert_eq!(
+            session.check_saved_binding(&source, "fixture", Some("lookup")),
+            Err(McpError::StaleTool)
         );
         session.shutdown().await;
         server.abort();

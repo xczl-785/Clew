@@ -276,11 +276,14 @@ impl Connection {
 
     pub(super) async fn initialize(&self) -> Result<Negotiated, McpError> {
         if let Some(catalog) = self.catalog()
-            && let Some(negotiated) = catalog.negotiated.get()
+            && let Some(negotiated) = *catalog
+                .negotiated
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
         {
             return Ok(Negotiated {
                 bytes: 0,
-                ..*negotiated
+                ..negotiated
             });
         }
         let negotiated = match self {
@@ -301,7 +304,10 @@ impl Connection {
             }
         }?;
         if let Some(catalog) = self.catalog() {
-            let _ = catalog.negotiated.set(negotiated);
+            *catalog
+                .negotiated
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(negotiated);
         }
         Ok(negotiated)
     }

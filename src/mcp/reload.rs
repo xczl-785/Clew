@@ -132,11 +132,11 @@ impl McpSession {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let same_target = state
-            .live
-            .endpoints
-            .iter()
-            .any(|endpoint| endpoint.id == server && endpoint.target == desired.target);
+        let same_target = state.live.endpoints.iter().any(|endpoint| {
+            endpoint.id == server
+                && endpoint.target == desired.target
+                && endpoint.trust_read_only_hints == desired.trust_read_only_hints
+        });
         if still_enabled && same_target {
             Ok(())
         } else {

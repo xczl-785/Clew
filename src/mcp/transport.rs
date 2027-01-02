@@ -353,6 +353,11 @@ impl Connection {
         ) {
             return Err(self.response_error(&response));
         }
+        *self
+            .catalog
+            .negotiated
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(negotiated);
         Ok(negotiated)
     }
 
@@ -755,7 +760,7 @@ fn response_error(status: StatusCode) -> McpError {
 pub(super) struct CatalogUpdates {
     dirty: AtomicBool,
     resources: bool,
-    pub(super) negotiated: std::sync::OnceLock<Negotiated>,
+    pub(super) negotiated: Mutex<Option<Negotiated>>,
 }
 
 #[derive(Debug)]
