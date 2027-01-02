@@ -1124,8 +1124,8 @@ mod tests {
     fn bad_server_is_a_visible_row_not_a_global_settings_failure() {
         let (_root, store) = test_store();
         let json = serde_json::json!({"mcp":{"servers":{
-            "broken":{"url":"not-a-url","enabled":true},
-            "healthy":{"url":"https://example.test/mcp","enabled":true}
+            "broken":{"transport":"streamable_http","url":"not-a-url","enabled":true},
+            "healthy":{"transport":"streamable_http","url":"https://example.test/mcp","enabled":true}
         }}});
         fs::write(store.path(), serde_json::to_vec(&json).unwrap()).unwrap();
         let listing = read(&store).unwrap();

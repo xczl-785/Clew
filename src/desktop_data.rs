@@ -3024,22 +3024,23 @@ mod queued_steer_receipt_tests {
         assert_eq!(
             f.status(&f.repo, "original-runtime", 4, "first-input")
                 .await,
-            json!({"status":"uncertain"}),
+            json!({"status":"recorded"}),
         );
+        assert_eq!(fs::read(&f.path).unwrap(), bytes);
         assert!(!f.lock_path().exists());
     }
 
     #[tokio::test]
-    async fn partial_or_invalid_tail_is_not_proof() {
+    async fn recoverable_tail_preserves_committed_receipts_without_modifying_storage() {
         for tail in [b"{partial".as_slice(), b"{invalid}\n"] {
             let f = Fixture::new();
             f.start();
             f.append(tail);
             let bytes = fs::read(&f.path).unwrap();
-            for input in ["first-input", "steer-id"] {
+            for (input, status) in [("first-input", "recorded"), ("steer-id", "not_recorded")] {
                 assert_eq!(
                     f.status(&f.repo, "original-runtime", 4, input).await,
-                    json!({"status":"uncertain"}),
+                    json!({"status":status}),
                 );
             }
             assert_eq!(fs::read(&f.path).unwrap(), bytes);

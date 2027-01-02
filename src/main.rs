@@ -1428,9 +1428,8 @@ mod tests {
         for index in 0..3 {
             assert!(log.contains(&format!("model-session-{index}")));
         }
-        std::fs::remove_file(path).unwrap();
-        std::fs::remove_file(directory.join("thread.jsonl.lock")).unwrap();
-        std::fs::remove_dir(directory).unwrap();
+        // The owned fixture also contains recovery snapshots created by the store.
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[tokio::test]

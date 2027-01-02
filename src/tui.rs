@@ -9008,6 +9008,8 @@ mod tests {
                 .map(|command| command.name)
                 .collect::<Vec<_>>(),
             vec![
+                "/rewind",
+                "/worktrees",
                 "/agents",
                 "/sessions",
                 "/fork",
