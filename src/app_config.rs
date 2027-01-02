@@ -1556,24 +1556,27 @@ mod tests {
         document.permissions.mode = clew::approvals::ApprovalMode::Auto;
         assert_eq!(serde_json::to_value(document).unwrap()["mcp"], sane["mcp"]);
 
+        use clew::mcp::oauth::{OAuthBinding, OAuthError};
         let mut unsafe_address = sane.clone();
         unsafe_address["mcp"]["servers"]["local"]["url"] = "http://example.invalid/mcp".into();
-        assert!(
-            super::AppConfig::parse(&unsafe_address.to_string())
-                .unwrap()
-                .mcp()
-                .validate()
-                .is_err()
-        );
-        let mut no_allowlist = sane;
+        let mut no_allowlist = sane.clone();
         no_allowlist["mcp"]["servers"]["local"]["enabled_tools"] = serde_json::json!([]);
-        assert!(
-            super::AppConfig::parse(&no_allowlist.to_string())
-                .unwrap()
-                .mcp()
-                .validate()
-                .is_err()
-        );
+        for mut invalid in [unsafe_address, no_allowlist] {
+            invalid["mcp"]["servers"]["healthy"] = sane["mcp"]["servers"]["local"].clone();
+            let parsed = super::AppConfig::parse(&invalid.to_string()).unwrap();
+            let config = parsed.mcp();
+            assert!(config.validate().is_ok());
+            // Same per-row validation used by MCP settings inventory. The
+            // invalid row remains present for repair without blocking its peer.
+            assert!(matches!(
+                OAuthBinding::for_server("local", &config.servers["local"]),
+                Err(OAuthError::InvalidConfiguration)
+            ));
+            assert!(matches!(
+                OAuthBinding::for_server("healthy", &config.servers["healthy"]),
+                Ok(None)
+            ));
+        }
     }
 
     #[test]

@@ -2358,37 +2358,97 @@ fn missing_skills_directory_degrades_new_and_reopened_sessions() {
     );
 }
 
-#[test]
-fn invalid_optional_mcp_does_not_block_local_tools_or_relax_permissions() {
-    let mut fixture = Fixture::new();
-    fixture.factory.startup_settings = AppConfig::parse(
-        r#"{
-      "mcp":{"servers":{"bad":{"enabled":true,"transport":"streamable_http",
-        "url":"http://example.invalid/mcp","enabled_tools":["lookup"]}}}
-    }"#,
+#[path = "../../tests/fixtures/mcp/http.rs"]
+mod mcp_http_fixture;
+
+#[tokio::test]
+async fn invalid_optional_mcp_does_not_block_local_tools_or_relax_permissions() {
+    use clew::mcp::McpRuntimeStatus;
+    use clew::permissions::NetworkPermission;
+    use clew::{ToolExecutor, TurnCancellation};
+    use mcp_http_fixture::{Reply, Server};
+    use serde_json::json;
+
+    let peer = Server::listen(|request| {
+        if request.method == "DELETE" {
+            return Reply::status("204 No Content", "");
+        }
+        let result = match request.body["method"].as_str().unwrap() {
+            "initialize" => json!({
+                "protocolVersion":"2025-11-25",
+                "capabilities":{"tools":{}},
+                "serverInfo":{"name":"Synthetic healthy sibling","version":"1"}
+            }),
+            "notifications/initialized" => return Reply::status("202 Accepted", ""),
+            "tools/list" => json!({"tools":[{
+                "name":"lookup","description":"Fixture read",
+                "inputSchema":{"type":"object"}
+            }]}),
+            method => panic!("unexpected fixture method {method}"),
+        };
+        Reply::json(json!({"jsonrpc":"2.0","id":request.body["id"],"result":result}))
+    })
+    .await;
+    let fixture = Fixture::new();
+    let app = fixture.root.join("app");
+    let config_path = app.join("config.json");
+    fs::write(
+        &config_path,
+        json!({
+            "permissions":{"mode":"ask","network":"deny","include_temp":false},
+            "mcp":{"servers":{
+                "bad":{"enabled":true,"transport":"streamable_http",
+                    "url":"http://example.invalid/mcp","enabled_tools":["lookup"]},
+                "healthy":{"enabled":true,"transport":"streamable_http",
+                    "url":peer.url("/mcp"),"enabled_tools":["lookup"]}
+            }}
+        })
+        .to_string(),
     )
     .unwrap();
-    let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
-    let prepared = fixture
+    let factory = fixture
         .factory
-        .assemble(fixture.catalog.create("invalid-mcp").unwrap(), &snapshot)
-        .unwrap();
-    let notice = clew::i18n::LocaleSnapshot::new("en")
-        .unwrap()
-        .text(prepared.instruction_notice.as_ref().unwrap());
-    assert!(notice.contains("MCP"));
+        .clone()
+        .with_skill_environment(SkillEnvironment {
+            application: clew::local_data_root::LocalDataRoot::new(&app),
+            home: fixture.root.join("home"),
+            discovery_directory: fixture.factory.repository.root().to_path_buf(),
+            config_path,
+        });
+    let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+    let store = fixture.catalog.create("invalid-mcp").unwrap();
+    let expected = factory.session_permissions(store.path()).unwrap();
+    let prepared = factory.assemble(store, &snapshot).unwrap();
+    assert_eq!(prepared.permissions.as_ref(), Some(&expected));
+    assert_eq!(expected.network(), NetworkPermission::Deny);
+    assert!(!expected.is_unrestricted());
+    let runtime = prepared.agent.mcp_runtime_view().unwrap();
     let (_, tools, _) = prepared.agent.into_parts();
-    assert!(
-        tools
-            .specifications()
-            .iter()
-            .any(|spec| spec.name() == "read_file")
+    tools
+        .prepare_tool_catalog(TurnCancellation::new())
+        .unwrap()
+        .await;
+    let names: Vec<_> = tools
+        .specifications()
+        .iter()
+        .map(|spec| spec.name().to_owned())
+        .collect();
+    assert!(names.iter().any(|name| name == "read_file"));
+    assert!(names.iter().any(|name| name == "mcp__healthy__lookup"));
+    assert!(!names.iter().any(|name| name.starts_with("mcp__bad__")));
+    assert_eq!(
+        runtime(),
+        McpRuntimeStatus::Partial {
+            server_errors: std::collections::BTreeMap::from([("bad".into(), "McpInvalidConfig")]),
+        }
     );
-    assert!(
-        !tools
-            .specifications()
+    tools.shutdown_tool_catalog().unwrap().await;
+    assert_eq!(
+        peer.requests()
             .iter()
-            .any(|spec| spec.name().starts_with("mcp"))
+            .map(|req| req.body["method"].as_str().unwrap_or("DELETE"))
+            .collect::<Vec<_>>(),
+        ["initialize", "notifications/initialized", "tools/list"]
     );
     assert!(AppConfig::parse(r#"{"permissions":{"readwrite":["relative"]}}"#).is_err());
     assert!(
