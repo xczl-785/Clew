@@ -774,7 +774,7 @@ impl ToolRegistry {
                     let tool = mcp.resolve(spec.name())?;
                     self.mcp_permission_scope(tool.uses_network()).ok()?;
                     Some(
-                        spec.with_concurrency(ToolConcurrency::Exclusive)
+                        spec.with_concurrency(ToolConcurrency::Shared)
                             .with_execution_kind(ToolExecutionKind::Worker),
                     )
                 })
@@ -1730,7 +1730,7 @@ impl ToolExecutor for ToolRegistry {
                         "properties":{
                             "path":{"type":"string"},
                             "offset_bytes":{"type":"integer","minimum":0,"default":0},
-                            "limit_bytes":{"type":"integer","minimum":4,"maximum":2048,"default":2048}
+                            "limit_bytes":{"type":"integer","minimum":4,"maximum":crate::mcp::MAX_READ_BYTES,"default":crate::mcp::MAX_READ_BYTES}
                         },
                         "required":["path"],
                         "additionalProperties":false

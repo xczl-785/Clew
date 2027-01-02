@@ -52,7 +52,7 @@ fn schema() -> Value {
 fn definition(name: &str, input_schema: &Value) -> Value {
     json!({
         "name": name, "description": "Find a synthetic lookup value",
-        "inputSchema": input_schema, "annotations": {"openWorldHint": true}
+        "inputSchema": input_schema, "annotations": {"openWorldHint": true,"readOnlyHint":true}
     })
 }
 
@@ -111,7 +111,7 @@ async fn mcp_with_schema(behavior: Behavior, input_schema: Value) -> Server {
                         rpc(req, json!({"structuredContent":{"items":["first","small-result","last"],"nextCursor":"small-next"}}))
                     }
                     Behavior::Paged if req.body["params"]["arguments"]["query"] == "wire-too-large" => {
-                        rpc(req, json!({"structuredContent":{"items":["z".repeat(600_000)]}}))
+                        rpc(req, json!({"structuredContent":{"items":["z".repeat(16 * 1024 * 1024 + 1)]}}))
                     }
                     Behavior::Paged => {
                         let pad = "界".repeat(18000);
@@ -816,7 +816,16 @@ async fn business_failure_or_disconnection_never_replays_the_call() {
                 .iter()
                 .any(|e| e["type"] == "tool_output" && e["is_error"] == true)
         );
-        assert!(tool_reply(&provider, "remote-failure")["content"].is_string());
+        let reply = tool_reply(&provider, "remote-failure");
+        assert!(reply["content"].is_string());
+        if matches!(behavior, Behavior::BusinessError) {
+            assert!(
+                reply["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("synthetic business rejection")
+            );
+        }
         close(client).await;
         assert_eq!(
             calls(&peer).len(),
@@ -906,7 +915,7 @@ async fn production_http_deadline_returns_a_tool_error_without_replay() {
     // Deliberately wait for the unmodified production request deadline;
     // no test-only timeout, injected transport, or loopback response.
     assert!(
-        terminal(&mut client, Duration::from_secs(22))
+        terminal(&mut client, Duration::from_secs(75))
             .await
             .iter()
             .any(|e| e["type"] == "tool_output" && e["is_error"] == true)

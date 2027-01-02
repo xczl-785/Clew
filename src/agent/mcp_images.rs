@@ -4,7 +4,8 @@ use crate::mcp::image::{MAX_OUTPUT_PNG_BYTES, VerifiedMcpImage};
 use std::collections::HashMap;
 
 const MAX_TURN_IMAGES: usize = 16;
-const MAX_TURN_PNG_BYTES: usize = 2 * 1024 * 1024;
+// Admit a full two-image MCP result; the model request still has its own byte/token budget.
+const MAX_TURN_PNG_BYTES: usize = 2 * MAX_OUTPUT_PNG_BYTES;
 
 pub(super) struct McpTurnImages {
     enabled: bool,
@@ -172,6 +173,7 @@ mod tests {
         remaining: VecDeque<(ModelResponse, Option<u64>)>,
         captures: Vec<(Option<CallId>, usize)>,
         durable_path: Option<PathBuf>,
+        expected_image: VerifiedMcpImage,
     }
 
     impl FixtureModel {
@@ -183,6 +185,7 @@ mod tests {
                 remaining: samples.into_iter().collect(),
                 captures: Vec::new(),
                 durable_path: path,
+                expected_image: image(),
             }
         }
 
@@ -191,7 +194,7 @@ mod tests {
             let call_id = images.keys().next().copied();
             if let Some(call_id) = call_id {
                 assert_eq!(images.len(), 1);
-                assert_eq!(images[&call_id], [image()]);
+                assert_eq!(images[&call_id], [self.expected_image.clone()]);
                 assert!(
                     request.history().iter().any(|entry| {
                         matches!(entry, HistoryEntry::FunctionCallOutput(output)
@@ -487,6 +490,57 @@ mod tests {
             assert_eq!(samples[1], (None, text_bytes));
             assert!(!changed_context);
         }
+    }
+
+    #[tokio::test]
+    async fn multi_megabyte_image_reaches_the_next_model_request_after_durable_commit() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let mut state = 0x12345678_u32;
+        let pixels: Vec<u8> = (0..1024 * 1024 * 3)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state as u8
+            })
+            .collect();
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, 1024, 1024);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&pixels)
+                .unwrap();
+        }
+        let large = VerifiedMcpImage::from_mcp("image/png", &STANDARD.encode(bytes)).unwrap();
+        assert!(large.png_len() > 2 * 1024 * 1024);
+        let (_root, store) = persistent_fixture();
+        let mut model = FixtureModel::new(
+            Some(store.path().to_owned()),
+            [
+                (tool_call(), Some(110)),
+                (ModelResponse::final_text("large image read"), Some(350)),
+            ],
+        );
+        model.expected_image = large.clone();
+        // Match the shipped application request-size safety limit.
+        let limits = AgentLimits::new(1, 16 * 1024 * 1024).unwrap();
+        let mut agent = Agent::with_tool_executor(
+            model,
+            ScriptedTool::respond_with(ToolResult::success(PORTABLE).with_mcp_images(vec![large])),
+            limits,
+            identity("large-image"),
+        )
+        .with_thread_store(store)
+        .unwrap();
+        assert_eq!(
+            agent.run_turn("view large image").await.unwrap().content(),
+            "large image read"
+        );
+        assert_eq!(agent.model.captures[1].0, Some(CallId::new(1)));
     }
 
     #[test]

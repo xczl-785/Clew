@@ -727,10 +727,7 @@ where
         if cancel.is_cancelled() {
             return Err(OAuthError::Cancelled);
         }
-        if let Some(owner) = external_owner {
-            check_external_oauth_claim(store, root, expected, owner, id)
-                .map_err(|_| OAuthError::BindingChanged)?;
-        }
+        vault.login_current(&ticket)?;
         launch(attempt.authorization_url().into()).await?;
         let candidate = attempt.complete(cancel).await?;
         vault.install(&ticket, candidate, cancel)
@@ -740,7 +737,7 @@ where
         let _ = vault.abandon(&ticket);
         return Err(EditError::Authorization(error));
     }
-    let current = load_expected(store, expected)?;
+    let current = store.load_unobserved().map_err(|_| EditError::Unreadable)?;
     view(&current, Some(&vault))
 }
 

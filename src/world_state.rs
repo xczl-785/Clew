@@ -551,6 +551,7 @@ mod tests {
             "clew_github",
             4,
             Some(&crate::mcp::McpPluginHeaders {
+                custom: Default::default(),
                 readonly: true,
                 toolsets: vec![crate::mcp::McpGitHubToolset::Issues],
             }),

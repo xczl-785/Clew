@@ -35,7 +35,7 @@ pub(super) fn specifications(servers: Vec<String>) -> Vec<ToolSpec> {
     ]
     .into_iter()
     .map(|spec| {
-        spec.with_concurrency(ToolConcurrency::Exclusive)
+        spec.with_concurrency(ToolConcurrency::Shared)
             .with_execution_kind(ToolExecutionKind::Worker)
     })
     .collect()
