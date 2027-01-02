@@ -54,6 +54,7 @@ struct Fixture {
     b: PathBuf,
     outside: PathBuf,
     human_fence: Arc<(Mutex<bool>, Condvar)>,
+    human_entered: Arc<tokio::sync::Notify>,
 }
 
 impl Fixture {
@@ -83,6 +84,8 @@ impl Fixture {
         let unregistered = outside.clone();
         let human_fence = Arc::new((Mutex::new(false), Condvar::new()));
         let human_model_fence = human_fence.clone();
+        let human_entered = Arc::new(tokio::sync::Notify::new());
+        let human_model_entered = human_entered.clone();
         let model = Server::listen(move |request| {
             let messages = request.body["messages"].as_array().expect("native Chat request");
             let current = messages.iter().rev().find(|event| event["role"] == "user" || event["role"] == "tool");
@@ -308,10 +311,19 @@ impl Fixture {
                 return call("status-fixture", "read_thread", json!({"thread_id":id}));
             }
             if content == "keep target human busy" {
-                let (hold, resumed) = &*human_model_fence;
-                let (released, _) = resumed.wait_timeout_while(
-                    hold.lock().unwrap(), Duration::from_secs(8), |yes| !*yes).unwrap();
-                assert!(*released, "fixture deadline before human turn released");
+                // Only the multi-threaded busy-target test uses this real
+                // held response. Do not block a Tokio worker needed to route
+                // requests for the origin, the target or its wake/claim.
+                let released = tokio::task::block_in_place(|| {
+                    let (hold, resumed) = &*human_model_fence;
+                    let lock = hold.lock().unwrap();
+                    human_model_entered.notify_one();
+                    let (released, _) = resumed.wait_timeout_while(
+                        lock, Duration::from_secs(8), |yes| !*yes).unwrap();
+                    *released
+                });
+                // The Condvar guard has been released before asserting.
+                assert!(released, "fixture deadline before human turn released");
                 return text("original human turn first");
             }
             if content == "default read registered directories" {
@@ -348,6 +360,7 @@ impl Fixture {
                 b,
                 outside,
                 human_fence,
+                human_entered,
             },
             model,
         )
@@ -1396,7 +1409,15 @@ async fn busy_target_keeps_its_single_human_writer_then_accepts_a_separate_peer_
     begin(&b, "live-human", "keep target human busy").await;
     let started = range(&mut b, "turn_started").await.pop().unwrap();
     let thread = started["thread"].as_str().unwrap();
+    timeout(WAIT, fixture.human_entered.notified())
+        .await
+        .expect("target's actual model request must be held before the origin dispatches");
+    let held_at = std::time::Instant::now();
     let mut a = fixture.open(&fixture.a, None, true).await;
+    eprintln!(
+        "busy-peer fixture: origin opened after {:?}",
+        held_at.elapsed()
+    );
     request(&a, fixture.grant()).await;
     begin(
         &a,
@@ -1406,6 +1427,10 @@ async fn busy_target_keeps_its_single_human_writer_then_accepts_a_separate_peer_
     .await;
     let wake = range(&mut a, "peer_thread_wake").await.pop().unwrap();
     let dispatch = wake["dispatch_id"].as_str().unwrap();
+    eprintln!(
+        "busy-peer fixture: wake routed after {:?}",
+        held_at.elapsed()
+    );
     assert_eq!(
         request(
             &b,
@@ -1416,6 +1441,10 @@ async fn busy_target_keeps_its_single_human_writer_then_accepts_a_separate_peer_
         .await["accepted"],
         true
     );
+    eprintln!(
+        "busy-peer fixture: offer accepted after {:?}",
+        held_at.elapsed()
+    );
     let denied = request(
         &b,
         Command::PeerThreadClaim {
@@ -1424,6 +1453,10 @@ async fn busy_target_keeps_its_single_human_writer_then_accepts_a_separate_peer_
     )
     .await;
     assert_eq!(denied, json!({"accepted":false,"status":"target_busy"}));
+    eprintln!(
+        "busy-peer fixture: claim denied after {:?}",
+        held_at.elapsed()
+    );
     let (hold, resumed) = &*fixture.human_fence;
     *hold.lock().unwrap() = true;
     resumed.notify_all();
