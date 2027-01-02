@@ -503,6 +503,14 @@ mod tests {
             }
         }}))
         .unwrap();
-        assert!(invalid.validate().is_err());
+        assert!(invalid.validate().is_ok());
+        assert!(invalid.servers["bad_desc"].endpoint("bad_desc").is_err());
+        // An invalid description never enters the model-facing directory.
+        assert!(
+            McpSession::new(invalid)
+                .unwrap()
+                .service_directory()
+                .is_empty()
+        );
     }
 }

@@ -230,7 +230,7 @@ async fn stream_controls_preserve_result_and_relist_the_same_peer_without_replay
 }
 
 #[test]
-fn idle_control_messages_only_accept_protocol_ping_and_subscribed_changes() {
+fn idle_control_messages_answer_unsupported_requests_without_dirtying_catalog() {
     use transport::{CatalogUpdates, Incoming};
     let catalog = CatalogUpdates::new(false);
     let decode = |bytes: &[u8]| catalog.decode::<Value>(bytes, None);
@@ -242,7 +242,14 @@ fn idle_control_messages_only_accept_protocol_ping_and_subscribed_changes() {
         serde_json::to_value(pong).unwrap(),
         json!({"jsonrpc":"2.0","id":41,"result":{}})
     );
-    assert!(decode(br#"{"jsonrpc":"2.0","id":42,"method":"sampling/createMessage"}"#).is_err());
+    let Incoming::Pong(reply) =
+        decode(br#"{"jsonrpc":"2.0","id":42,"method":"sampling/createMessage"}"#).unwrap()
+    else {
+        panic!("unsupported request must receive an error response");
+    };
+    let reply = serde_json::to_value(reply).unwrap();
+    assert_eq!(reply["id"], 42);
+    assert_eq!(reply["error"]["code"], -32601);
     decode(br#"{"jsonrpc":"2.0","method":"notifications/resources/list_changed"}"#).unwrap();
     assert!(!catalog.dirty());
     decode(br#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}"#).unwrap();

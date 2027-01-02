@@ -1435,7 +1435,7 @@ async fn resources_live_lease_is_opaque_exact_same_owner_and_invalid_after_relis
                 json!({"resources":[
                     {"uri": FIRST, "name": "Safe synthetic note", "mimeType": "text/plain",
                      "description": SECOND, "icons":[{"src":SECOND}], "_meta":{"debug":SECOND}},
-                    {"uri": IMAGE, "name": "Binary", "mimeType": "image/jpeg"}
+                    {"uri": IMAGE, "name": "Binary", "mimeType": "application/octet-stream"}
                 ],"nextCursor":"private-page-marker"}),
             ),
             "resources/list" => {
@@ -1764,7 +1764,7 @@ fn typed_png_tool_projection_limits_attachments_and_keeps_a_portable_image_only_
 async fn resources_typed_png_uses_exact_opaque_approved_lease_and_response_mime() {
     const LISTED: &str = "file:///never-opened-cba-resource-png";
     const WIRE: &str = "test://mime-on-read";
-    const JPEG: &str = "test://known-unreadable-jpeg";
+    const SVG: &str = "test://known-unreadable-svg";
     const INVALID: &str = "test://invalid-png";
     const CONFLICT: &str = "test://conflicting-mime";
     let (mut config, mut requests, server) = fixture(|request| {
@@ -1779,7 +1779,7 @@ async fn resources_typed_png_uses_exact_opaque_approved_lease_and_response_mime(
                 json!({"resources":[
                     {"uri":LISTED, "name":"Known PNG", "mimeType":"image/png"},
                     {"uri":WIRE, "name":"Inferred Kind"},
-                    {"uri":JPEG, "name":"Known JPEG", "mimeType":"image/jpeg"},
+                    {"uri":SVG, "name":"Known SVG", "mimeType":"image/svg+xml"},
                     {"uri":INVALID, "name":"Unverifiable PNG", "mimeType":"image/png"},
                     {"uri":CONFLICT, "name":"Conflicting MIME", "mimeType":"image/png"}
                 ]}),
@@ -2103,7 +2103,7 @@ fn github_plugin_headers_are_typed_and_bound_to_the_exact_managed_endpoint() {
 }
 
 #[test]
-fn mcp_accepts_many_manual_servers_but_keeps_builtin_catalog_bound() {
+fn mcp_accepts_many_manual_servers_without_granting_forged_catalog_trust() {
     let row = github_header_row(true);
     let mut servers = BTreeMap::from([("clew_github".into(), row.clone())]);
     let mut extra = row;
@@ -2125,9 +2125,28 @@ fn mcp_accepts_many_manual_servers_but_keeps_builtin_catalog_bound() {
     let mut loaded = serde_json::from_value::<McpConfig>(stored).unwrap();
     loaded.validate().unwrap();
     loaded.servers.get_mut("manual0").unwrap().owner = McpOwner::Plugin("extra".into());
-    assert!(loaded.validate().is_err());
-    let invalid = serde_json::to_value(&loaded).unwrap();
-    assert!(serde_json::from_value::<McpConfig>(invalid).is_err());
+    // Count is not a trust boundary. Only the exact built-in binding is trusted;
+    // changing a manual row's owner marker does not make it trusted.
+    assert!(loaded.validate().is_ok());
+    assert!(
+        !loaded.servers["manual0"]
+            .endpoint("manual0")
+            .unwrap()
+            .trust_read_only_hints
+    );
+    assert!(
+        loaded.servers["clew_github"]
+            .endpoint("clew_github")
+            .unwrap()
+            .trust_read_only_hints
+    );
+    let mut invalid = serde_json::to_value(&loaded).unwrap();
+    invalid["servers"]["manual0"]["owner"] = json!("plugin:EXTRA");
+    let repaired: McpConfig = serde_json::from_value(invalid.clone()).unwrap();
+    assert!(repaired.validate().is_ok());
+    assert!(repaired.servers["manual0"].endpoint("manual0").is_err());
+    assert!(repaired.servers["manual1"].endpoint("manual1").is_ok());
+    assert_eq!(serde_json::to_value(&repaired).unwrap(), invalid);
 }
 
 #[tokio::test]
@@ -2777,7 +2796,7 @@ async fn catalog_rejects_repeated_cursor_and_counts_duplicate_entries() {
                     json!({"tools":[definition("lookup")],"nextCursor":"repeat"}),
                 ),
                 "tools/list" => {
-                    let mut tools = vec![definition("conflict"); MAX_CATALOG_ENTRIES];
+                    let mut tools = vec![definition("lookup"); MAX_CATALOG_ENTRIES];
                     tools.push(definition("lookup"));
                     json_response(request, json!({"tools":tools}))
                 }
