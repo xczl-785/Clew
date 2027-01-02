@@ -622,13 +622,28 @@ struct LargeWrite {
     output: UnixStream,
     entered: Option<tokio::sync::oneshot::Sender<()>>,
     written: Arc<AtomicUsize>,
+    // Graceful Close fences an already-produced terminal fact rather than
+    // assuming a full queue proves that a turn has finished.
+    terminal_release: Option<std::sync::mpsc::Receiver<()>>,
 }
 impl io::Write for LargeWrite {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() < 512 * 1024 || self.entered.is_none() {
+        let selected = if self.terminal_release.is_some() {
+            bytes
+                .windows(b"\"type\":\"turn_result\"".len())
+                .any(|part| part == b"\"type\":\"turn_result\"")
+        } else {
+            bytes.len() >= 512 * 1024
+        };
+        if !selected || self.entered.is_none() {
             return self.output.write(bytes);
         }
         let _ = self.entered.take().unwrap().send(());
+        if let Some(release) = &self.terminal_release {
+            release
+                .recv_timeout(Duration::from_secs(4))
+                .map_err(io::Error::other)?;
+        }
         self.output.write_all(bytes)?;
         self.written.store(1, Ordering::Release);
         Ok(bytes.len())
@@ -664,18 +679,28 @@ enum SaturationEnd {
 
 async fn physical_saturation(end: SaturationEnd) {
     let (entered, large_write) = tokio::sync::oneshot::channel();
+    let graceful = matches!(end, SaturationEnd::GracefulClose);
+    let (release, block) = std::sync::mpsc::channel();
     let written = Arc::new(AtomicUsize::new(0));
     let observed = written.clone();
     let (transport, mut peer) = RawPipes::pair(1, |output| LargeWrite {
         output,
         entered: Some(entered),
         written,
+        terminal_release: graceful.then_some(block),
     });
     let free_slots = transport.facts_probe();
     let fixture = DurableFixture::new();
     let repo = clew::RepositoryBinding::new(fixture.0.join("repo")).unwrap();
     let store = clew::JsonlThreadStore::create(fixture.log(), "fixture-thread", &repo).unwrap();
-    let body = "x".repeat(2 * 1024 * 1024);
+    // For Drain/BrokenOutput use the original OS saturation. For Close,
+    // preceding frames must fit the pipe so the writer can reach the actual
+    // terminal fact, then wait at that precise physical write.
+    let body = if graceful {
+        "committed terminal answer".to_owned()
+    } else {
+        "x".repeat(2 * 1024 * 1024)
+    };
     let agent = Agent::new(
         ModelFixture([ModelResponse::final_text(body.clone())].into()),
         AgentLimits::new(1, 8_000_000).unwrap(),
@@ -699,15 +724,19 @@ async fn physical_saturation(end: SaturationEnd) {
             text: "fixture-question".into(),
         })
         .await;
-    // Stop reading the OS stream completely, not just the UI queue. The
-    // preceding small observations fit in the pipe, the 2 MiB frame cannot.
+    // The writer is now physically held on the selected frame. Drain and
+    // disconnect retain actual OS saturation: their 2 MiB frame cannot fit.
+    // Close instead has proof that turn_result is already produced, not merely
+    // that the pipeline is full while the Turn might still be running.
     time(large_write).await.unwrap();
-    time(async {
-        while free_slots() != 0 {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await;
+    if !graceful {
+        time(async {
+            while free_slots() != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+    }
     assert_eq!(
         observed.load(Ordering::Acquire),
         0,
@@ -721,8 +750,24 @@ async fn physical_saturation(end: SaturationEnd) {
         return;
     }
     let ping = peer.command(Command::Ping).await;
-    let close_inside_pressure = if matches!(end, SaturationEnd::GracefulClose) {
-        Some(peer.command(Command::Close).await)
+    let close_inside_pressure = if graceful {
+        let close = peer.command(Command::Close).await;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            // The ACK must queue behind the held terminal write on the
+            // one-slot fact lane, not use the independent control lane.
+            while free_slots() != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("Close acknowledgement must queue behind the terminal fact");
+        assert_eq!(observed.load(Ordering::Acquire), 0);
+        assert!(
+            !host.is_finished(),
+            "Close succeeded before the terminal write"
+        );
+        release.send(()).unwrap();
+        Some(close)
     } else {
         None
     };
