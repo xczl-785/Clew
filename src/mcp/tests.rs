@@ -3232,6 +3232,9 @@ fn block4_configuration_isolates_bad_rows_and_preserves_repair_data() {
     let raw = json!({"future":true,"servers": {
         "healthy":{"transport":"streamable_http","url":"https://example.org/mcp", "enabled":true, "future":"accepted"},
         "bad":{"transport":"future_transport","enabled":true,"opaque":{"future":3}},
+        "clew_github":{"owner":"plugin:github","transport":"streamable_http","url":false,"enabled":true,"trust_read_only_hints":true},
+        "third_party":{"owner":"external-plugin:fixture","transport":"stdio","command":false,"enabled":true},
+        "bad_owner":{"owner":"plugin:INVALID","transport":"future_transport","enabled":true},
         "disabled":{"transport":"stdio","command":"node","args":["-e","unsafe"],"enabled":false}
     }});
     let config: McpConfig = serde_json::from_value(raw.clone()).unwrap();
@@ -3245,11 +3248,20 @@ fn block4_configuration_isolates_bad_rows_and_preserves_repair_data() {
             .collect::<Vec<_>>(),
         ["healthy"]
     );
-    assert!(config.servers["bad"].invalid_config.is_some());
-    assert_eq!(
-        serde_json::to_value(&config).unwrap()["servers"]["bad"],
-        raw["servers"]["bad"]
-    );
+    let stored = serde_json::to_value(&config).unwrap();
+    for (id, expected_owner) in [
+        ("bad", McpOwner::Manual),
+        ("clew_github", McpOwner::Plugin("github".into())),
+        ("third_party", McpOwner::ExternalPlugin("fixture".into())),
+        ("bad_owner", McpOwner::Manual),
+    ] {
+        let row = &config.servers[id];
+        assert_eq!(row.owner, expected_owner);
+        assert!(!row.enabled && !row.trust_read_only_hints);
+        assert!(row.invalid_config.is_some());
+        assert!(row.endpoint(id).is_err());
+        assert_eq!(stored["servers"][id], raw["servers"][id]);
+    }
     assert!(!format!("{config:?}").contains("opaque"));
     let duplicate =
         r#"{"servers":{"bad":{"transport":"stdio","command":"node","command":"python"}}}"#;

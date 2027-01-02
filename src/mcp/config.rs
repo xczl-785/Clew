@@ -535,11 +535,19 @@ fn unique_servers<'de, D: Deserializer<'de>>(
             let mut result = BTreeMap::<String, McpServerConfig>::new();
             while let Some((key, raw)) = map.next_entry::<String, UniqueJson>()? {
                 let raw = raw.0;
-                let value =
-                    serde_json::from_value(raw.clone()).unwrap_or_else(|_| McpServerConfig {
+                let value = serde_json::from_value(raw.clone()).unwrap_or_else(|_| {
+                    // A malformed plugin row retains its management identity.
+                    // It is never active or trusted, but generic MCP editing
+                    // cannot claim or remove the plugin's existing record.
+                    let owner = raw
+                        .get("owner")
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(|name| McpOwner::try_from(name.to_owned()).ok())
+                        .unwrap_or_default();
+                    McpServerConfig {
                         trust_read_only_hints: false,
                         invalid_config: Some(raw),
-                        owner: McpOwner::Manual,
+                        owner,
                         enabled: false,
                         transport: McpTransport::StreamableHttp,
                         url: String::new(),
@@ -548,7 +556,8 @@ fn unique_servers<'de, D: Deserializer<'de>>(
                         denied_tools: None,
                         plugin_headers: None,
                         allow_resources: false,
-                    });
+                    }
+                });
                 if result.insert(key, value).is_some() {
                     return Err(serde::de::Error::custom("duplicate MCP server identity"));
                 }
