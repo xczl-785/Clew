@@ -1361,6 +1361,7 @@ fn google_commit_rollback_preserves_previous_protected_client() {
         client: Client {
             client_id: id.into(),
             client_secret: "not-in-settings".into(),
+            desktop: false,
         },
         grant: None,
     };
