@@ -6,7 +6,6 @@ use std::path::Path;
 pub const OWNER: &str = "google-workspace";
 pub const SERVER: &str = "clew_google_workspace";
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct GoogleBinding {
     pub id: String,
     pub drive: bool,
@@ -238,7 +237,7 @@ fn validate(name: &str, args: &Map<String, Value>) -> Result<(), McpError> {
             continue;
         }
         if matches!(field, Field::Number) {
-            if !args[*key].as_u64().is_some_and(|n| {
+            if !args.get(*key).and_then(Value::as_u64).is_some_and(|n| {
                 n <= u32::MAX as u64 && (*key != "limit" || (1..=50000).contains(&n))
             }) {
                 return Err(McpError::InvalidArguments);
@@ -272,7 +271,7 @@ fn validate(name: &str, args: &Map<String, Value>) -> Result<(), McpError> {
                     if matches!(*key, "pageToken" | "references" | "inReplyTo") {
                         8192
                     } else if *key == "subject" {
-                        8 * 1024 * 1024
+                        8192
                     } else {
                         240
                     },

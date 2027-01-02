@@ -21,12 +21,9 @@ pub(super) fn valid_client(id: &str) -> bool {
 }
 
 pub(super) fn valid_access(token: &str) -> bool {
-    let body = token.trim_end_matches('=');
-    !body.is_empty()
+    !token.is_empty()
         && token.len() <= MAX_TOKEN_BYTES
-        && body
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-._~+/".contains(&b))
+        && token.bytes().all(|b| (0x21..=0x7e).contains(&b))
 }
 
 fn valid_refresh(token: &str) -> bool {
@@ -145,7 +142,7 @@ pub(super) async fn refresh(http: &Http, previous: &OAuthGrant) -> Result<OAuthG
 fn fill(
     grant: &mut OAuthGrant,
     token: BasicTokenResponse,
-    rotation: bool,
+    _rotation: bool,
 ) -> Result<(), OAuthError> {
     if token.token_type() != &BasicTokenType::Bearer || !valid_access(token.access_token().secret())
     {
@@ -165,11 +162,6 @@ fn fill(
                 .collect(),
         )
         .map_err(|_| OAuthError::InvalidToken)?;
-        if (rotation || !grant.scopes.is_empty())
-            && scopes.iter().any(|scope| !grant.scopes.contains(scope))
-        {
-            return Err(OAuthError::InvalidToken);
-        }
         grant.scopes = scopes;
     }
     let now = SystemTime::now()

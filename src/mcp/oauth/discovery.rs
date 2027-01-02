@@ -33,7 +33,8 @@ pub(super) struct Discovered {
 struct ProtectedResource {
     resource: String,
     authorization_servers: Vec<String>,
-    scopes_supported: Option<Vec<String>>,
+    #[serde(rename = "scopes_supported")]
+    _scopes_supported: Option<Vec<String>>,
     bearer_methods_supported: Option<Vec<String>>,
 }
 
@@ -99,7 +100,7 @@ pub(super) async fn discover(
                 binding.resource(),
             )
         };
-    if prm.resource != resource_key
+    if !same_resource(&prm.resource, resource_key)
         || prm.authorization_servers.is_empty()
         || prm.authorization_servers.len() > MAX_ISSUERS
         || prm
@@ -111,7 +112,7 @@ pub(super) async fn discover(
     }
     let scopes = checked_scopes(match challenge.scope {
         Some(scopes) => scopes.split_ascii_whitespace().map(str::to_owned).collect(),
-        None => prm.scopes_supported.unwrap_or_default(),
+        None => Vec::new(),
     })?;
     let pin = expected_issuer.or(binding.config().issuer.as_deref());
     if pin.is_some_and(|pin| !prm.authorization_servers.iter().any(|issuer| issuer == pin)) {
@@ -152,7 +153,7 @@ async fn challenge(http: &Http, resource: &Url) -> Result<Challenge, OAuthError>
         let mut challenges = Vec::new();
         let mut size = 0usize;
         for header in response.headers().get_all(WWW_AUTHENTICATE).iter() {
-            let value = header.to_str().map_err(|_| OAuthError::InvalidResource)?;
+            let Ok(value) = header.to_str() else { continue };
             size = size.saturating_add(value.len());
             if size > MAX_CHALLENGE {
                 return Err(OAuthError::InvalidResource);
@@ -205,8 +206,19 @@ async fn metadata<T: DeserializeOwned>(http: &Http, url: &Url) -> Result<Option<
                 .map(Some)
                 .map_err(|_| OAuthError::InvalidResource)
         }
-        _ => Err(OAuthError::DiscoveryUnavailable),
+        _ => Ok(None),
     }
+}
+
+fn same_resource(left: &str, right: &str) -> bool {
+    let normalized = |raw: &str| {
+        Url::parse(raw).ok().map(|mut url| {
+            let path = url.path().trim_end_matches('/').to_owned();
+            url.set_path(if path.is_empty() { "/" } else { &path });
+            url
+        })
+    };
+    matches!((normalized(left), normalized(right)), (Some(a), Some(b)) if a == b)
 }
 
 fn is_json(response: &Response) -> bool {
@@ -215,7 +227,11 @@ fn is_json(response: &Response) -> bool {
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split(';').next())
-        .is_some_and(|value| value.trim().eq_ignore_ascii_case("application/json"))
+        .is_some_and(|value| {
+            let media = value.trim().to_ascii_lowercase();
+            media == "application/json"
+                || (media.starts_with("application/") && media.ends_with("+json"))
+        })
 }
 
 fn auth_paths(issuer: &Url) -> Vec<String> {
@@ -299,14 +315,6 @@ async fn discover_issuer(
         .map(|url| http.endpoint(url))
         .transpose()?;
     let require_iss = found.authorization_response_iss_parameter_supported;
-    if !require_iss
-        && [&authorize, &token]
-            .into_iter()
-            .chain(registration.as_ref())
-            .any(|endpoint| endpoint.origin() != issuer.origin())
-    {
-        return Err(OAuthError::PolicyDenied);
-    }
     Ok(Discovered {
         issuer: found.issuer,
         authorize,
@@ -357,7 +365,7 @@ pub(super) async fn register(
     struct Registered {
         client_id: String,
         client_secret: Option<String>,
-        redirect_uris: Vec<String>,
+        redirect_uris: Option<Vec<String>>,
         token_endpoint_auth_method: Option<String>,
     }
     let registered: Registered = serde_json::from_slice(
@@ -370,7 +378,10 @@ pub(super) async fn register(
         || registered
             .client_secret
             .is_some_and(|secret| !secret.is_empty())
-        || registered.redirect_uris.as_slice() != [redirect]
+        || registered
+            .redirect_uris
+            .as_ref()
+            .is_some_and(|uris| !uris.iter().any(|uri| uri == redirect))
         || registered
             .token_endpoint_auth_method
             .as_deref()
@@ -382,7 +393,7 @@ pub(super) async fn register(
 }
 
 pub(super) fn checked_scopes(mut scopes: Vec<String>) -> Result<Vec<String>, OAuthError> {
-    if scopes.len() > 64
+    if scopes.len() > 1024
         || scopes.iter().any(|scope| {
             scope.is_empty()
                 || scope.len() > 128
@@ -432,11 +443,12 @@ fn parse_challenges(line: &str) -> Result<Challenge, OAuthError> {
             "error" => &mut challenge.error,
             _ => return Ok(()),
         };
-        let value = header_value(value.trim()).ok_or(OAuthError::InvalidResource)?;
-        if value.is_empty() || slot.as_ref().is_some_and(|existing| existing != &value) {
-            return Err(OAuthError::InvalidResource);
+        let Some(value) = header_value(value.trim()) else {
+            return Ok(());
+        };
+        if !value.is_empty() && slot.is_none() {
+            *slot = Some(value);
         }
-        *slot = Some(value);
         Ok(())
     };
     for (index, ch) in line.char_indices() {
@@ -452,7 +464,7 @@ fn parse_challenges(line: &str) -> Result<Challenge, OAuthError> {
         }
     }
     if quoted || escaped {
-        return Err(OAuthError::InvalidResource);
+        return Ok(challenge);
     }
     segment(&line[start..])?;
     Ok(challenge)
@@ -463,7 +475,7 @@ fn header_challenge(headers: &HeaderMap) -> Option<Challenge> {
     let mut challenges = Vec::new();
     for header in headers.get_all(WWW_AUTHENTICATE).iter() {
         let Ok(header) = header.to_str() else {
-            return None;
+            continue;
         };
         size += header.len();
         if size > MAX_CHALLENGE {
@@ -507,4 +519,44 @@ fn header_value(value: &str) -> Option<String> {
         }
     }
     (!escaped).then_some(output)
+}
+
+#[cfg(test)]
+mod compatibility_tests {
+    use super::*;
+    #[test]
+    fn challenges_ignore_non_ascii_and_duplicate_parameters_without_losing_bearer() {
+        let mut headers = HeaderMap::new();
+        headers.append(
+            WWW_AUTHENTICATE,
+            HeaderValue::from_bytes(b"Basic realm=\"\xff\"").unwrap(),
+        );
+        headers.append(
+            WWW_AUTHENTICATE,
+            HeaderValue::from_static(
+                "Bearer scope=\"read\", scope=\"write\", error=\"insufficient_scope\"",
+            ),
+        );
+        let challenge = header_challenge(&headers).unwrap();
+        assert!(challenge.bearer);
+        assert_eq!(challenge.scope.as_deref(), Some("read"));
+        assert!(insufficient_scope(&headers));
+        assert!(parse_challenges("Basic realm=\"malformed").is_ok());
+    }
+    #[test]
+    fn resource_normalizes_only_trailing_slash_and_default_port() {
+        assert!(same_resource(
+            "https://example.test:443/mcp/",
+            "https://example.test/mcp"
+        ));
+        assert!(!same_resource(
+            "https://example.test/mcp",
+            "https://example.test/"
+        ));
+        assert!(!same_resource(
+            "https://example.test/mcp?q=x",
+            "https://example.test/mcp?q=y"
+        ));
+        assert!(checked_scopes((0..200).map(|n| format!("scope:{n}")).collect()).is_ok());
+    }
 }

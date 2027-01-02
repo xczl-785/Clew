@@ -51,8 +51,19 @@ trait ProtectedRecords: Send + Sync {
     fn put(&self, name: &str, value: &[u8]) -> Result<(), OAuthError>;
     fn clear(&self, name: &str) -> Result<(), OAuthError>;
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 struct NativeRecords;
+#[cfg(not(any(windows, target_os = "macos")))]
+struct NativeRecords {
+    root: PathBuf,
+}
+#[cfg(not(any(windows, target_os = "macos")))]
+impl NativeRecords {
+    fn store(&self) -> Result<clew::protected_store::ProtectedStore, OAuthError> {
+        clew::protected_store::ProtectedStore::from_environment(self.root.join("credentials"))
+            .map_err(|_| OAuthError::Storage)
+    }
+}
 #[cfg(not(windows))]
 impl ProtectedRecords for NativeRecords {
     fn get(&self, name: &str) -> Result<Option<Vec<u8>>, OAuthError> {
@@ -60,8 +71,9 @@ impl ProtectedRecords for NativeRecords {
         return crate::credentials::mcp_read(name).map_err(|_| OAuthError::Storage);
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = name;
-            Err(OAuthError::Storage)
+            self.store()?
+                .read("mcp-oauth", name)
+                .map_err(|_| OAuthError::Storage)
         }
     }
     fn put(&self, name: &str, value: &[u8]) -> Result<(), OAuthError> {
@@ -69,8 +81,9 @@ impl ProtectedRecords for NativeRecords {
         return crate::credentials::mcp_write(name, value).map_err(|_| OAuthError::Storage);
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = (name, value);
-            Err(OAuthError::Storage)
+            self.store()?
+                .write("mcp-oauth", name, value)
+                .map_err(|_| OAuthError::Storage)
         }
     }
     fn clear(&self, name: &str) -> Result<(), OAuthError> {
@@ -78,8 +91,9 @@ impl ProtectedRecords for NativeRecords {
         return crate::credentials::mcp_clear(name).map_err(|_| OAuthError::Storage);
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = name;
-            Err(OAuthError::Storage)
+            self.store()?
+                .delete("mcp-oauth", name)
+                .map_err(|_| OAuthError::Storage)
         }
     }
 }
@@ -87,7 +101,6 @@ impl ProtectedRecords for NativeRecords {
 const GRANT_BITS: u32 = 32;
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Fence {
     registration: u32,
     protected_present: bool,
@@ -112,7 +125,6 @@ impl Fence {
 }
 
 #[derive(Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Record {
     epoch: u64,
     phase: Phase,
@@ -164,8 +176,6 @@ pub(crate) enum AuthorizationStatus {
 }
 struct AuthorizationLock {
     file: File,
-    #[cfg(windows)]
-    _directory: windows_native::GuardedDirectory,
 }
 enum RefreshFlight {
     Active,
@@ -249,7 +259,7 @@ async fn owned_refresh<T: Send + 'static>(
 
 impl McpAuthVault {
     pub(crate) const fn supported() -> bool {
-        cfg!(any(target_os = "macos", windows))
+        cfg!(any(target_os = "macos", target_os = "linux", windows))
     }
 
     pub(crate) fn system(root: &LocalDataRoot, store: &ConfigStore) -> Self {
@@ -267,8 +277,10 @@ impl McpAuthVault {
         let storage = Arc::new(NativeRecords { root: root.clone() });
         #[cfg(windows)]
         let root_identity = windows_native::root_identity(&root);
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         let storage = Arc::new(NativeRecords);
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let storage = Arc::new(NativeRecords { root: root.clone() });
         Self {
             root,
             #[cfg(windows)]
@@ -633,12 +645,7 @@ impl McpAuthVault {
             return Ok(None);
         };
         let path = directory.path.join(self.label(purpose, id));
-        Ok(
-            windows_native::open_lock(&path, create)?.map(|file| AuthorizationLock {
-                file,
-                _directory: directory,
-            }),
-        )
+        Ok(windows_native::open_lock(&path, create)?.map(|file| AuthorizationLock { file }))
     }
 
     fn lock(&self, id: &str, purpose: &str) -> Result<Option<AuthorizationLock>, OAuthError> {
@@ -1259,16 +1266,9 @@ impl McpAuthVault {
         {
             return Err(OAuthError::BindingChanged);
         }
-        // A crash after this write cannot replay a possibly consumed token.
-        self.write(
-            id,
-            &Record {
-                epoch,
-                phase: Phase::Refreshing {
-                    binding: binding.clone(),
-                },
-            },
-        )
+        // The exclusive flight lock owns renewal. Keep the previous grant
+        // durable until a successful response or an explicit invalid_grant.
+        Ok(())
     }
 
     fn finish_exchange(
@@ -1283,9 +1283,23 @@ impl McpAuthVault {
             Err(e) if e != OAuthError::RefreshRejected => {
                 // A lost response may mean rotation succeeded. Keep the pair for
                 // the next serialized refresh, but don't dispatch with it now.
-                let valid = e != OAuthError::RefreshUnconfirmed && usable(&old, 0);
-                let access = self.settle_refresh(&binding, epoch, Ok(old), cancel)?;
-                if valid { Ok(access) } else { Err(e) }
+                let _state = self.state_lock(binding.server_id())?;
+                self.validate(&binding, None)?;
+                let base = self.read(binding.server_id())?;
+                let Phase::Ready { grant } = base.phase else {
+                    return Err(OAuthError::BindingChanged);
+                };
+                if base.epoch != epoch || grant.binding() != &binding {
+                    return Err(OAuthError::BindingChanged);
+                }
+                if cancel.is_cancelled() {
+                    return Err(OAuthError::Cancelled);
+                }
+                if e != OAuthError::RefreshUnconfirmed && usable(&grant, 0) {
+                    OAuthAccess::new(grant.access_token(), epoch).map(Some)
+                } else {
+                    Err(e)
+                }
             }
             result => self.settle_refresh(&binding, epoch, result, cancel),
         }
@@ -1303,7 +1317,7 @@ impl McpAuthVault {
         self.validate(binding, None)?;
         let base = self.read(id)?;
         if base.epoch != epoch
-            || !matches!(base.phase, Phase::Refreshing { binding: ref current } if current == binding)
+            || !matches!(base.phase, Phase::Ready { ref grant } if grant.binding() == binding)
         {
             return Err(OAuthError::BindingChanged);
         }
@@ -1340,14 +1354,20 @@ impl McpAuthVault {
 
 impl OAuthAuthContext for McpAuthVault {
     fn google_current<'a>(&'a self, b: &'a clew::mcp::GoogleBinding) -> BoxFuture<'a, bool> {
+        let db = self.clone();
+        let binding = b.clone();
         Box::pin(async move {
-            self.selected_google(b).is_ok()
-                && self
-                    .google_account()
-                    .ok()
-                    .flatten()
-                    .and_then(|a| a.grant)
-                    .is_some_and(|g| g.binding == *b)
+            blocking(move || {
+                Ok(db.selected_google(&binding).is_ok()
+                    && db
+                        .google_account()
+                        .ok()
+                        .flatten()
+                        .and_then(|a| a.grant)
+                        .is_some_and(|g| g.binding == binding))
+            })
+            .await
+            .unwrap_or(false)
         })
     }
     fn google_access<'a>(
@@ -1394,6 +1414,7 @@ impl OAuthAuthContext for McpAuthVault {
     ) -> BoxFuture<'a, Result<Option<OAuthAccess>, OAuthError>> {
         Box::pin(async move {
             let limit = tokio::time::Instant::now() + REFRESH_WAIT;
+            let mut delay = Duration::from_millis(100);
             loop {
                 if cancel.is_cancelled() {
                     return Err(OAuthError::Cancelled);
@@ -1406,7 +1427,7 @@ impl OAuthAuthContext for McpAuthVault {
                     Access::Wait => tokio::select! {
                         _ = cancel.cancelled() => return Err(OAuthError::Cancelled),
                         _ = tokio::time::sleep_until(limit) => return Err(OAuthError::Timeout),
-                        _ = tokio::time::sleep(Duration::from_millis(40)) => {},
+                        _ = tokio::time::sleep(delay) => { delay = (delay * 2).min(Duration::from_secs(1)); },
                     },
                     Access::Refresh {
                         old,
@@ -1507,18 +1528,15 @@ pub(crate) fn checked_browser_url(raw: &str) -> Result<url::Url, OAuthError> {
         return Err(OAuthError::PolicyDenied);
     }
     let url = url::Url::parse(raw).map_err(|_| OAuthError::PolicyDenied)?;
-    let public_name = match url.host() {
-        Some(url::Host::Domain(host)) => {
-            let host = host.trim_end_matches('.');
-            host.contains('.')
-                && !["localhost", "local", "internal"]
-                    .iter()
-                    .any(|suffix| host.rsplit('.').next() == Some(*suffix))
-        }
-        _ => false,
+    let loopback = match url.host() {
+        Some(url::Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
     };
-    if url.scheme() != "https"
-        || !public_name
+    if !(url.scheme() == "https" || (url.scheme() == "http" && loopback))
+        || url.host().is_none()
+        || url.port() == Some(0)
         || !url.username().is_empty()
         || url.password().is_some()
         || url.fragment().is_some()
@@ -1579,7 +1597,39 @@ pub(crate) fn open_system_browser(raw: &str) -> Result<(), OAuthError> {
     {
         windows_native::open_browser(&url)
     }
-    #[cfg(any(not(any(target_os = "macos", windows)), test))]
+    #[cfg(all(target_os = "linux", not(test)))]
+    {
+        use std::process::{Command, Stdio};
+        let mut child = Command::new("xdg-open")
+            .arg(url.as_str())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| OAuthError::CallbackUnavailable)?;
+        for _ in 0..20 {
+            match child
+                .try_wait()
+                .map_err(|_| OAuthError::CallbackUnavailable)?
+            {
+                Some(status) => {
+                    return if status.success() {
+                        Ok(())
+                    } else {
+                        Err(OAuthError::CallbackUnavailable)
+                    };
+                }
+                None => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+        // Some desktop handlers stay attached to the opened browser. Reap the
+        // child off the caller without waiting for the browser window to close.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
+    #[cfg(any(not(any(target_os = "macos", target_os = "linux", windows)), test))]
     {
         let _ = url;
         Err(OAuthError::CallbackUnavailable)

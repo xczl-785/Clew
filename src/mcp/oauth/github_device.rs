@@ -51,7 +51,11 @@ struct DeviceReply {
     verification_uri: String,
     device_code: String,
     expires_in: u64,
+    #[serde(default = "default_interval")]
     interval: u64,
+}
+fn default_interval() -> u64 {
+    5
 }
 
 #[derive(Deserialize)]
@@ -70,22 +74,20 @@ impl TokenReply {
         {
             return Err(INVALID);
         }
-        let (expires_at, refresh_token_expires_at) = match (
-            self.expires_in,
-            self.refresh_token.as_deref(),
-            self.refresh_token_expires_in,
-        ) {
-            (None, None, None) => (None, None),
-            (Some(a), Some(refresh), Some(r))
-                if a > 0 && r > 0 && tokens::valid_access(refresh) =>
-            {
-                (
-                    Some(now.checked_add(a).ok_or(INVALID)?),
-                    Some(now.checked_add(r).ok_or(INVALID)?),
-                )
-            }
-            _ => return Err(INVALID),
+        if self
+            .refresh_token
+            .as_deref()
+            .is_some_and(|token| !tokens::valid_access(token))
+        {
+            return Err(INVALID);
+        }
+        let expires = |seconds: u64| {
+            now.checked_add(seconds)
+                .filter(|_| seconds > 0)
+                .ok_or(INVALID)
         };
+        let expires_at = self.expires_in.map(expires).transpose()?;
+        let refresh_token_expires_at = self.refresh_token_expires_in.map(expires).transpose()?;
         Ok(Tokens {
             access_token: self.access_token,
             refresh_token: self.refresh_token,
@@ -276,8 +278,20 @@ pub async fn finish(mut challenge: Challenge) -> Result<Tokens, &'static str> {
                 false,
                 Instant::now() + NETWORK_DEADLINE,
             )
-            .await
-            .map_err(login_failure)?;
+            .await;
+            let reply = match reply {
+                Ok(reply) => reply,
+                Err(
+                    OAuthError::DiscoveryUnavailable
+                    | OAuthError::NetworkProxy
+                    | OAuthError::Timeout
+                    | OAuthError::RefreshUnconfirmed,
+                ) => {
+                    challenge.interval = challenge.interval.saturating_mul(2).min(60);
+                    continue;
+                }
+                Err(error) => return Err(login_failure(error)),
+            };
             if let Some(tokens) = reply.poll(&mut challenge.interval, started)? {
                 return Ok(tokens);
             }
@@ -325,9 +339,14 @@ impl PreparedRefresh {
         )
         .await?
         {
-            Reply::Success(reply) => reply
-                .grant(started)
-                .map_err(|_| OAuthError::RefreshUnconfirmed),
+            Reply::Success(mut reply) => {
+                if reply.refresh_token.is_none() {
+                    reply.refresh_token = Some(refresh_token.to_owned());
+                }
+                reply
+                    .grant(started)
+                    .map_err(|_| OAuthError::RefreshUnconfirmed)
+            }
             Reply::Error { error, .. } if error_code(&error) == "github_refresh_invalid" => {
                 Err(OAuthError::RefreshRejected)
             }
@@ -420,7 +439,6 @@ mod tests {
         assert_eq!(grant.refresh_token.as_deref(), Some("ghr_test"));
         for bad in [
             r#"{"token_type":"bearer","access_token":"invalid token"}"#,
-            r#"{"token_type":"bearer","access_token":"access","expires_in":60}"#,
             r#"{"token_type":"other","access_token":"access"}"#,
         ] {
             assert_eq!(reply(bad).poll(&mut 5, 100).err(), Some(INVALID));
@@ -434,4 +452,23 @@ mod tests {
         }
         assert!(valid_client_id("Iv1.example"));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn github_optional_lifetimes_and_default_poll_interval_are_supported() {
+    let reply: DeviceReply = serde_json::from_value(serde_json::json!({
+        "user_code":"ABCD-EFGH", "verification_uri":VERIFICATION_URI,
+        "device_code":"synthetic", "expires_in":900
+    }))
+    .unwrap();
+    assert_eq!(reply.interval, 5);
+    let reply: TokenReply = serde_json::from_value(serde_json::json!({
+        "token_type":"bearer", "access_token":"synthetic", "expires_in":60,
+        "refresh_token":"synthetic-refresh"
+    }))
+    .unwrap();
+    let tokens = reply.grant(100).unwrap();
+    assert_eq!(tokens.refresh_token.as_deref(), Some("synthetic-refresh"));
+    assert_eq!(tokens.refresh_token_expires_at, None);
 }

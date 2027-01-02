@@ -63,7 +63,7 @@ impl Listener {
 
     // The Google browser handoff must leave the one-use code out of the final URL.
     async fn respond(&self, peer: &mut TcpStream, success: bool) {
-        if self.redirect_uri != super::google::CALLBACK {
+        if self.path != "/api/handoff/google/callback" {
             return reply(peer, success).await;
         }
         let redirect = concat!(

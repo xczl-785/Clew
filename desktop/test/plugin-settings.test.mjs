@@ -152,9 +152,9 @@ test("Google Web client JSON uses only the two fields, requires the exact callba
     project: "project-1",
   });
   assert.ok(parseGoogleClient(json, "other").error);
-  assert.ok(
-    parseGoogleClient(JSON.stringify({ installed: web }), guide.google.callback)
-      .error,
+  assert.deepEqual(
+    parseGoogleClient(JSON.stringify({ installed: web }), "http://127.0.0.1:12345/callback").client,
+    { clientId: "fixture", clientSecret: "secret", desktop: true },
   );
   assert.match(
     setupLinks(true, false, web.project_id).apis,

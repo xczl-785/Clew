@@ -29,7 +29,6 @@ const PUBLISHED_CLIENT_METADATA_URL: Option<&str> = option_env!("CLEW_MCP_CIMD_U
 
 /// HTTP-only public-client registration. No secret or arbitrary auth endpoint.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct OAuthConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issuer: Option<String>,
@@ -56,7 +55,6 @@ impl OAuthConfig {
 /// The application scopes its vault to a separate, trusted local config
 /// namespace. This binding is the exact saved server within that namespace.
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct OAuthBinding {
     server_id: String,
     resource: String,
@@ -107,7 +105,6 @@ impl OAuthBinding {
 /// Candidate or stored credential, never a GUI/result/log payload. Plaintext
 /// serialization is for the host's dedicated protected store only.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct OAuthGrant {
     binding: OAuthBinding,
     issuer: String,
@@ -403,8 +400,8 @@ impl OAuthClient {
         self.prepare_refresh(grant, cancel).await?.send().await
     }
 
-    /// Acquire durable ownership only after discovery proves the issuer is
-    /// still bound. A failed discovery cannot consume a rotating token.
+    /// Refresh against the protected grant's previously discovered endpoint.
+    /// Resource discovery is a login operation, not a dependency of renewal.
     pub async fn prepare_refresh<'a>(
         &'a self,
         grant: &'a OAuthGrant,
@@ -414,12 +411,15 @@ impl OAuthClient {
             return Err(OAuthError::Required);
         }
         let deadline = Instant::now() + NETWORK_DEADLINE;
-        let current = time_bound_until(cancel, deadline, async {
-            discovery::discover(&self.http, &grant.binding, Some(&grant.issuer)).await
-        })
-        .await?;
-        if current.issuer != grant.issuer
-            || current.token.as_str() != grant.token_endpoint
+        grant.binding.config.validate()?;
+        http::strict_issuer(&grant.issuer)?;
+        let token = self.http.endpoint(&grant.token_endpoint)?;
+        if grant
+            .binding
+            .config
+            .issuer
+            .as_ref()
+            .is_some_and(|issuer| issuer != &grant.issuer)
             || grant
                 .binding
                 .config
@@ -433,7 +433,7 @@ impl OAuthClient {
         // Resolve it before the durable claim, using the already verified exact
         // token endpoint. After the claim no route lookup may consume the
         // remaining deadline without handing a request to the transport.
-        let http = time_bound_until(cancel, deadline, self.http.pin_token(&current.token)).await?;
+        let http = time_bound_until(cancel, deadline, self.http.pin_token(&token)).await?;
         Ok(PreparedRefresh {
             http,
             grant,

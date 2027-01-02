@@ -15,10 +15,12 @@ const ERROR: &str = "google_authorization_failed";
 type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Client {
     pub client_id: String,
     pub client_secret: String,
+    #[serde(default)]
+    pub desktop: bool,
 }
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct Account {
@@ -103,23 +105,26 @@ async fn request(url: &str, token: Option<&str>, form: &[(&str, &str)]) -> Resul
             )
             .await
             .map_err(|_| ERROR)?;
-        let ok = response.status().is_success();
+        let status = response.status();
+        let ok = status.is_success();
         let data: Value = serde_json::from_slice(&http::bytes(response).await.map_err(|_| ERROR)?)
             .map_err(|_| ERROR)?;
         if !ok {
-            return Err(if data["error"] == "invalid_grant" {
-                "google_grant_revoked"
-            } else if data["error"] == "invalid_client" {
-                "google_invalid_client"
-            } else if data["error"]["errors"][0]["reason"] == "accessNotConfigured"
-                || data["error"]["details"]
-                    .as_array()
-                    .is_some_and(|a| a.iter().any(|v| v["reason"] == "SERVICE_DISABLED"))
-            {
-                "google_api_disabled"
-            } else {
-                ERROR
-            });
+            return Err(
+                if status == reqwest::StatusCode::BAD_REQUEST && data["error"] == "invalid_grant" {
+                    "google_grant_revoked"
+                } else if data["error"] == "invalid_client" {
+                    "google_invalid_client"
+                } else if data["error"]["errors"][0]["reason"] == "accessNotConfigured"
+                    || data["error"]["details"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|v| v["reason"] == "SERVICE_DISABLED"))
+                {
+                    "google_api_disabled"
+                } else {
+                    ERROR
+                },
+            );
         }
         Ok(data)
     })
@@ -167,6 +172,20 @@ fn covers(got: &GoogleBinding, want: &GoogleBinding) -> bool {
         && (!want.can_drive_write || got.can_drive_write)
         && (!want.can_gmail_write || got.can_gmail_write)
 }
+async fn google_listener(desktop: bool) -> Result<callback::Listener> {
+    google_listener_at(desktop, 42863).await
+}
+async fn google_listener_at(desktop: bool, port: u16) -> Result<callback::Listener> {
+    let path = "/api/handoff/google/callback";
+    match callback::Listener::bind_port(path.into(), port).await {
+        Ok(listener) => Ok(listener),
+        Err(_) if desktop => callback::Listener::bind_port(path.into(), 0)
+            .await
+            .map_err(|_| "google_callback_busy"),
+        Err(_) => Err("google_callback_busy"),
+    }
+}
+
 pub async fn authorize(
     client: Client,
     want: GoogleBinding,
@@ -182,15 +201,14 @@ pub async fn authorize(
     {
         return Err("google_invalid_client");
     }
-    let listener = callback::Listener::bind_port("/api/handoff/google/callback".into(), 42863)
-        .await
-        .map_err(|_| "google_callback_busy")?;
+    let listener = google_listener(client.desktop).await?;
+    let redirect = listener.redirect_uri().to_owned();
     let state = CsrfToken::new_random();
     let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
     let mut url = Url::parse("https://accounts.google.com/o/oauth2/v2/auth").unwrap();
     url.query_pairs_mut().extend_pairs([
         ("client_id", client.client_id.as_str()),
-        ("redirect_uri", CALLBACK),
+        ("redirect_uri", redirect.as_str()),
         ("response_type", "code"),
         ("scope", &scopes(&want)),
         ("state", state.secret()),
@@ -219,7 +237,7 @@ pub async fn authorize(
             ("code", code.secret()),
             ("code_verifier", verifier.secret()),
             ("grant_type", "authorization_code"),
-            ("redirect_uri", CALLBACK),
+            ("redirect_uri", redirect.as_str()),
         ],
     )
     .await?;
@@ -342,6 +360,7 @@ mod tests {
         let client = Client {
             client_id: "fixture".into(),
             client_secret: "secret".into(),
+            desktop: false,
         };
         let mut want = GoogleBinding {
             drive: true,
@@ -412,4 +431,20 @@ mod tests {
         assert!(!covers(&read, &want));
         assert!(covers(&permissions(&scopes(&want), "id".into()), &want));
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn desktop_callback_falls_back_but_web_preserves_registered_port() {
+    let occupied = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = occupied.local_addr().unwrap().port();
+    assert_eq!(
+        google_listener_at(false, port).await.err(),
+        Some("google_callback_busy")
+    );
+    let listener = google_listener_at(true, port).await.unwrap();
+    let redirect = Url::parse(listener.redirect_uri()).unwrap();
+    assert_eq!(redirect.host_str(), Some("127.0.0.1"));
+    assert_ne!(redirect.port(), Some(port));
+    assert_eq!(redirect.path(), "/api/handoff/google/callback");
 }

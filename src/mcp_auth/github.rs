@@ -24,7 +24,7 @@ struct Device {
 }
 
 fn can_refresh(tokens: &Tokens, now: u64) -> bool {
-    tokens.refresh_token.is_some() && tokens.refresh_token_expires_at.is_some_and(|t| t > now)
+    tokens.refresh_token.is_some() && tokens.refresh_token_expires_at.is_none_or(|t| t > now)
 }
 
 impl McpAuthVault {
@@ -189,9 +189,8 @@ impl McpAuthVault {
         if saved != client || current != *old {
             return Err(OAuthError::BindingChanged);
         }
-        // The unique device reference and exclusive flight identify this claim.
-        // Logout deletes the entire record, including this token-free marker.
-        self.storage.put(&device.key, b"null")
+        // Keep the pair durable while the exclusive refresh flight is held.
+        Ok(())
     }
 
     /// Preparation failed before the claim. Keep a still-current, usable
@@ -224,19 +223,35 @@ impl McpAuthVault {
     ) -> Result<Option<OAuthAccess>, OAuthError> {
         let _state = self.state_lock(device.id)?;
         self.check_device(device)?;
-        if self.storage.get(&device.key)?.as_deref() != Some(b"null") {
+        let (saved, current) = self
+            .read_device(device)?
+            .ok_or(OAuthError::BindingChanged)?;
+        if saved != client
+            || current.access_token != old.access_token
+            || current.refresh_token != old.refresh_token
+        {
             return Err(OAuthError::BindingChanged);
         }
         match update {
-            Ok(tokens) => self.store_device(device, client, &tokens).map(Some),
+            Ok(mut tokens) => {
+                if tokens.refresh_token.is_none() {
+                    tokens.refresh_token = old.refresh_token.clone();
+                }
+                if tokens.refresh_token == old.refresh_token
+                    && tokens.refresh_token_expires_at.is_none()
+                {
+                    tokens.refresh_token_expires_at = old.refresh_token_expires_at;
+                }
+                self.store_device(device, client, &tokens).map(Some)
+            }
             Err(e @ OAuthError::RefreshRejected) => {
                 self.storage.clear(&device.key)?;
                 Err(e)
             }
             Err(e) => {
-                let access = self.store_device(device, client, &old)?;
+                let access = OAuthAccess::new(&current.access_token, 0)?;
                 if e != OAuthError::RefreshUnconfirmed
-                    && old.expires_at.is_some_and(|end| end > time_now())
+                    && current.expires_at.is_some_and(|end| end > time_now())
                 {
                     Ok(Some(access))
                 } else {
@@ -315,13 +330,14 @@ impl McpAuthVault {
         let client = github_device::client_id().ok_or(OAuthError::InvalidConfiguration)?;
         let device = self.device(id, endpoint, reference)?;
         let deadline = tokio::time::Instant::now() + REFRESH_WAIT;
+        let mut delay = Duration::from_millis(100);
         loop {
             let (db, key) = (self.clone(), device.clone());
             match blocking(move || db.device_step(&key, client, refresh)).await? {
                 Step::Ready(access) => return Ok(Some(access)),
                 Step::Busy => tokio::select! {
                     _ = tokio::time::sleep_until(deadline) => return Err(OAuthError::Timeout),
-                    _ = tokio::time::sleep(Duration::from_millis(40)) => {}
+                    _ = tokio::time::sleep(delay) => { delay = (delay * 2).min(Duration::from_secs(1)); }
                 },
                 Step::Refresh(old, flight) => {
                     let db = self.clone();
@@ -360,7 +376,7 @@ impl McpAuthVault {
     }
 }
 
-#[cfg(all(test, any(windows, target_os = "macos")))]
+#[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
 mod tests {
     use super::*;
 
@@ -462,7 +478,7 @@ mod tests {
         };
         assert_eq!(token.refresh_token.as_deref(), Some("synthetic-refresh"));
         db.claim_device(&key, "client", &token).unwrap();
-        assert!(db.read_device(&key).unwrap().is_none());
+        assert!(db.read_device(&key).unwrap().is_some());
         assert!(matches!(
             db.device_step(&key, "client", true),
             Ok(Step::Busy)

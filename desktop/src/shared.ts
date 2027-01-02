@@ -618,7 +618,7 @@ export type PluginOption = {
       choices: { id: string; label: string; labelZh?: string }[];
     }
 );
-export type GoogleClientInput = { clientId: string; clientSecret: string };
+export type GoogleClientInput = { clientId: string; clientSecret: string; desktop?: boolean };
 export type GithubLoginProgress = {
   attemptId: string;
   phase: "confirming" | "browser";

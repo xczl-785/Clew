@@ -801,3 +801,64 @@ async fn saved_anonymous_check_classifies_actual_bearer_only_without_login_or_to
     }
     assert_eq!(peer.requests.lock().unwrap().len(), 3);
 }
+
+#[tokio::test]
+async fn refresh_uses_saved_endpoint_even_when_resource_discovery_is_offline_and_keeps_rotation_scope()
+ {
+    let token = peer(|_, request| {
+        assert_eq!(request.path, "/token");
+        assert_eq!(request.method, "POST");
+        json_reply("200 OK", &json!({"access_token":"new-access", "refresh_token":"rotated-refresh", "token_type":"Bearer", "scope":"canonical:read extra:read"}))
+    }).await;
+    let grant = OAuthGrant {
+        binding: OAuthBinding::new(
+            "offline",
+            &Url::parse("https://offline.example.test/mcp").unwrap(),
+            &OAuthConfig::default(),
+        )
+        .unwrap(),
+        issuer: "https://issuer.example.test".into(),
+        client_id: "client".into(),
+        token_endpoint: format!("{}/token", token.url),
+        access: "old".into(),
+        refresh: Some("old-refresh".into()),
+        expires_at: Some(0),
+        scopes: vec!["read".into()],
+    };
+    let rotated = fake_client()
+        .refresh(&grant, &TurnCancellation::new())
+        .await
+        .unwrap();
+    assert_eq!(rotated.refresh_token(), Some("rotated-refresh"));
+    assert_eq!(rotated.scopes, vec!["canonical:read", "extra:read"]);
+    assert_eq!(token.requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn discovery_defaults_scope_and_accepts_json_suffix_cross_origin_and_path_fallback() {
+    let auth = peer(|origin, request| match request.path.as_str() {
+        "/.well-known/oauth-authorization-server" => json_reply("500 Server Error", &json!({})),
+        "/.well-known/openid-configuration" => reply("200 OK", "Content-Type: application/oauth+json; charset=utf-8\r\n", &json!({
+            "issuer": origin, "authorization_endpoint":"https://login.example.test/authorize",
+            "token_endpoint":"https://tokens.example.test/token", "code_challenge_methods_supported":["S256"]
+        }).to_string()),
+        _ => panic!("unexpected request"),
+    }).await;
+    let issuer = auth.url.clone();
+    let resource = peer(move |origin, request| match request.path.as_str() {
+        "/mcp" => reply("401 Unauthorized", "WWW-Authenticate: Basic realm=\"example\"\r\nWWW-Authenticate: Bearer realm=\"tools\"\r\n", ""),
+        "/.well-known/oauth-protected-resource/mcp" => json_reply("403 Forbidden", &json!({})),
+        "/.well-known/oauth-protected-resource" => json_reply("200 OK", &json!({"resource":format!("{origin}/mcp/"),"authorization_servers":[issuer],"scopes_supported":["read","write","admin"]})),
+        _ => panic!("unexpected request"),
+    }).await;
+    let found = discovery::discover(
+        &fake_client().http,
+        &binding(&resource, OAuthConfig::default()),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(found.scopes.is_empty());
+    assert_eq!(found.token.as_str(), "https://tokens.example.test/token");
+    assert!(!found.require_iss);
+}

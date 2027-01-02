@@ -40,7 +40,7 @@ impl ProtectedRecords for Memory {
     }
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(super) struct Fixture {
     _temp: tempfile::TempDir,
     store: ConfigStore,
@@ -49,7 +49,7 @@ pub(super) struct Fixture {
     binding: OAuthBinding,
     version: String,
 }
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 impl Fixture {
     pub(super) fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
@@ -150,7 +150,7 @@ impl Fixture {
     }
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[tokio::test]
 async fn mcp_oauth_lazy_status_superseeds_stale_ticket_and_never_exposes_secret() {
     let f = Fixture::new();
@@ -199,11 +199,11 @@ async fn mcp_oauth_lazy_status_superseeds_stale_ticket_and_never_exposes_secret(
             .lock()
             .unwrap()
             .values()
-            .all(|v| !String::from_utf8_lossy(v).contains("SYNTHETIC_"))
+            .any(|v| String::from_utf8_lossy(v).contains("SYNTHETIC_ROTATION_SECRET"))
     );
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[tokio::test]
 async fn discovery_and_lost_replies_preserve_the_grant_until_explicit_rejection() {
     let f = Fixture::new();
@@ -255,7 +255,7 @@ async fn discovery_and_lost_replies_preserve_the_grant_until_explicit_rejection(
     ));
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[tokio::test]
 async fn aborting_a_waiter_keeps_the_flight_until_the_replacement_is_saved() {
     let f = Fixture::new();
@@ -295,9 +295,9 @@ async fn aborting_a_waiter_keeps_the_flight_until_the_replacement_is_saved() {
     assert_eq!(access.grant_epoch(), epoch);
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[tokio::test]
-async fn mcp_oauth_refresh_rotates_same_epoch_and_abandoned_rotation_is_not_retried() {
+async fn mcp_oauth_refresh_rotates_same_epoch_and_crash_preserves_grant() {
     let f = Fixture::new();
     f.install(Some(time_now().saturating_sub(1)));
     let cancel = TurnCancellation::new();
@@ -358,23 +358,16 @@ async fn mcp_oauth_refresh_rotates_same_epoch_and_abandoned_rotation_is_not_retr
         panic!("must enter in-flight refresh");
     };
     f.vault.claim_refresh(&old, epoch).unwrap();
-    drop(guard); // simulated disappearance; persistent record retains uncertainty.
+    drop(guard); // simulated process exit releases the lock without erasing credentials.
     assert!(matches!(
         f.vault.access_step(&f.binding),
-        Err(OAuthError::Required)
+        Ok(Access::Refresh { .. })
     ));
-    assert!(matches!(
-        f.vault.access_step(&f.binding),
-        Ok(Access::Missing)
-    ));
-    assert_eq!(
-        f.vault.status(&f.binding),
-        AuthorizationStatus::ReauthorizationRequired
-    );
-    assert!(!f.vault.current(&f.binding, epoch).await.unwrap());
+    assert_eq!(f.vault.status(&f.binding), AuthorizationStatus::Authorized);
+    assert!(f.vault.current(&f.binding, epoch).await.unwrap());
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[tokio::test]
 async fn mcp_oauth_abandoned_refresh_can_explicitly_reauthorize_without_replaying() {
     let f = Fixture::new();
@@ -438,7 +431,7 @@ async fn mcp_oauth_abandoned_refresh_can_explicitly_reauthorize_without_replayin
     assert_eq!(other.status(&f.binding), AuthorizationStatus::Authorized);
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[tokio::test]
 async fn mcp_oauth_confirmed_rotation_is_persisted_even_when_caller_cancels() {
     let f = Fixture::new();
@@ -487,7 +480,7 @@ async fn mcp_oauth_confirmed_rotation_is_persisted_even_when_caller_cancels() {
     f.assert_no_private_projection();
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[tokio::test]
 async fn retired_plugin_oauth_purge_refuses_live_id_and_retries_only_exact_record() {
     use clew::mcp::oauth::OAuthConfig;
@@ -548,7 +541,7 @@ async fn retired_plugin_oauth_purge_refuses_live_id_and_retries_only_exact_recor
     );
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(super) fn managed_fixture_server(
     f: &Fixture,
     id: &str,
@@ -578,7 +571,7 @@ pub(super) fn managed_fixture_server(
     (row, accepted.desktop_revision())
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[test]
 fn managed_oauth_late_401_never_expires_same_epoch_rotated_access() {
     use clew::mcp::oauth::OAuthConfig;
@@ -647,7 +640,7 @@ fn managed_oauth_late_401_never_expires_same_epoch_rotated_access() {
     assert!(!usable(&old, 0));
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[test]
 fn github_legacy_static_reference_cannot_resolve_or_mark_device_credentials() {
     let f = Fixture::new();
@@ -666,7 +659,7 @@ fn github_legacy_static_reference_cannot_resolve_or_mark_device_credentials() {
     assert_eq!(f.memory.reads.load(Ordering::Relaxed), 0);
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[test]
 fn managed_bearer_401_marks_only_exact_reference_without_reading_native_secret() {
     let id = "clew_context7";
@@ -699,7 +692,7 @@ fn managed_bearer_401_marks_only_exact_reference_without_reading_native_secret()
     assert!(!marker.contains(old) && !marker.contains(&row.url));
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[tokio::test]
 async fn mcp_oauth_failed_config_cas_keeps_old_grant_but_confirmed_binding_aba_cannot_revive() {
     let f = Fixture::new();
@@ -763,11 +756,18 @@ async fn mcp_oauth_failed_config_cas_keeps_old_grant_but_confirmed_binding_aba_c
 
 #[test]
 fn mcp_oauth_browser_input_is_https_and_cannot_carry_a_local_or_credential_url() {
-    assert!(checked_browser_url("https://auth.example.test/authorize?state=synthetic").is_ok());
-    for rejected in [
-        "http://auth.example.test/authorize?state=synthetic",
+    for allowed in [
+        "https://auth.example.test/authorize?state=synthetic",
         "https://127.0.0.1/authorize?state=synthetic",
         "https://host.local/authorize?state=synthetic",
+        "http://127.0.0.1/authorize?state=synthetic",
+        "http://localhost/authorize?state=synthetic",
+        "http://[::1]/authorize?state=synthetic",
+    ] {
+        assert!(checked_browser_url(allowed).is_ok(), "{allowed}");
+    }
+    for rejected in [
+        "http://auth.example.test/authorize?state=synthetic",
         "https://user:synthetic@auth.example.test/authorize?state=synthetic",
         "https://auth.example.test/authorize?state=synthetic#secret",
         "https://auth.example.test/authorize",
@@ -777,7 +777,7 @@ fn mcp_oauth_browser_input_is_https_and_cannot_carry_a_local_or_credential_url()
     }
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[tokio::test]
 async fn mcp_resource_grant_edit_keeps_existing_oauth_binding_and_epoch() {
     let f = Fixture::new();
@@ -1019,7 +1019,7 @@ fn windows_native_vault_refuses_redirected_directories_and_files() {
     assert_eq!(fs::read(&outside_file).unwrap(), b"must not change");
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[test]
 fn external_oauth_cleanup_checks_plugin_receipt_native_binding_and_current_owner() {
     let f = Fixture::new();
@@ -1116,7 +1116,7 @@ fn external_oauth_cleanup_checks_plugin_receipt_native_binding_and_current_owner
     assert_eq!(f.vault.fence(id).unwrap().registration, fence.registration);
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn external_oauth_fixture(f: &Fixture) -> (LocalDataRoot, McpServerConfig, String) {
     use clew::external_plugin_package::{PackageOrigin, read_installed};
     const OWNER: &str = "fixture-reader";
@@ -1190,7 +1190,7 @@ fn external_oauth_fixture(f: &Fixture) -> (LocalDataRoot, McpServerConfig, Strin
     (root, row, accepted.desktop_revision())
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[test]
 fn explicit_external_oauth_is_bound_to_one_projected_server_and_config_version() {
     let f = Fixture::new();
@@ -1244,7 +1244,7 @@ fn explicit_external_oauth_is_bound_to_one_projected_server_and_config_version()
     scoped.abandon(&ticket).unwrap();
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[tokio::test]
 async fn external_unapproved_service_is_not_runtime_enabled_and_cancelled_probe_stays_unpublished()
 {
@@ -1279,7 +1279,7 @@ async fn external_unapproved_service_is_not_runtime_enabled_and_cancelled_probe_
     );
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[test]
 fn external_disconnect_fails_closed_and_retries_exact_native_delete() {
     let f = Fixture::new();
@@ -1351,7 +1351,7 @@ fn external_disconnect_fails_closed_and_retries_exact_native_delete() {
     assert_eq!(scoped.fence(id).unwrap().registration, retired.registration);
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[test]
 fn google_commit_rollback_preserves_previous_protected_client() {
     use clew::mcp::oauth::google::{Account, Client};

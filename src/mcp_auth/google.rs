@@ -6,7 +6,7 @@ use clew::mcp::{
 const ID: &str = "clew_google_workspace";
 const STORAGE: &str = "plugin_credential_unavailable";
 
-#[cfg(all(test, any(windows, target_os = "macos")))]
+#[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
 #[test]
 fn google_late_success_or_revocation_cannot_replace_a_new_login() {
     let f = super::tests::Fixture::new();
@@ -41,18 +41,25 @@ impl McpAuthVault {
         self.storage
             .get(&self.google_key())
             .map_err(|_| STORAGE)?
-            .map(|data| serde_json::from_slice(&data).map_err(|_| STORAGE))
+            .map(|mut data| {
+                let result = serde_json::from_slice(&data).map_err(|_| STORAGE);
+                data.fill(0);
+                result
+            })
             .transpose()
     }
     fn store_google(&self, value: Option<&Account>) -> Result<(), &'static str> {
         let key = self.google_key();
         match value {
             Some(v) => {
-                let data = serde_json::to_vec(v).map_err(|_| STORAGE)?;
-                if data.len() > MAX_RECORD_BYTES {
-                    return Err(STORAGE);
-                }
-                self.storage.put(&key, &data)
+                let mut data = serde_json::to_vec(v).map_err(|_| STORAGE)?;
+                let result = if data.len() > MAX_RECORD_BYTES {
+                    Err(OAuthError::Storage)
+                } else {
+                    self.storage.put(&key, &data)
+                };
+                data.fill(0);
+                result
             }
             None => self.storage.clear(&key),
         }
@@ -101,49 +108,58 @@ impl McpAuthVault {
         rejected: Option<&str>,
     ) -> Result<String, OAuthError> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(16);
+        let mut delay = Duration::from_millis(100);
         let flight = loop {
-            if let Some(lock) = self.lock(ID, "refresh-lock-v1")? {
+            let db = self.clone();
+            if let Some(lock) = blocking(move || db.lock(ID, "refresh-lock-v1")).await? {
                 break lock;
             }
             if tokio::time::Instant::now() >= deadline {
                 return Err(OAuthError::Timeout);
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            tokio::time::sleep_until((tokio::time::Instant::now() + delay).min(deadline)).await;
+            delay = (delay * 2).min(Duration::from_secs(1));
         };
-        let state = self.lock(ID, "google-grant")?.ok_or(OAuthError::Storage)?;
-        if !self
-            .selected_google(b)?
-            .enabled_tools
-            .iter()
-            .any(|n| n == name)
-        {
-            return Err(OAuthError::InsufficientScope);
-        }
-        let account = self
-            .google_account()
-            .map_err(|_| OAuthError::Storage)?
-            .ok_or(OAuthError::Required)?;
-        let grant = account
-            .grant
-            .as_ref()
-            .filter(|g| g.binding == *b)
-            .ok_or(OAuthError::BindingChanged)?;
+        let db = self.clone();
+        let (binding, name) = (b.clone(), name.to_owned());
+        let account = blocking(move || {
+            let _state = db.lock(ID, "google-grant")?.ok_or(OAuthError::Storage)?;
+            if !db
+                .selected_google(&binding)?
+                .enabled_tools
+                .iter()
+                .any(|n| n == &name)
+            {
+                return Err(OAuthError::InsufficientScope);
+            }
+            let account = db
+                .google_account()
+                .map_err(|_| OAuthError::Storage)?
+                .ok_or(OAuthError::Required)?;
+            if !account.grant.as_ref().is_some_and(|g| g.binding == binding) {
+                return Err(OAuthError::BindingChanged);
+            }
+            Ok(account)
+        })
+        .await?;
+        let grant = account.grant.as_ref().ok_or(OAuthError::Required)?;
         if grant.fresh() && rejected != Some(&grant.access) {
             return Ok(grant.access.clone());
         }
         let mut next = grant.clone();
-        drop(state);
         let db = self.clone();
         owned_refresh(async move {
-            let _flight = flight;
             let result = google::refresh(&account.client, &mut next).await;
             let update = match result {
                 Ok(()) => Some(next),
                 Err("google_grant_revoked") => None,
-                // Google refresh tokens remain reusable on transport failure.
                 Err(_) => return Err(OAuthError::DiscoveryUnavailable),
             };
-            db.settle_google(account, update)
+            blocking(move || {
+                let _flight = flight;
+                db.settle_google(account, update)
+            })
+            .await
         })
         .await
     }
@@ -171,7 +187,7 @@ impl McpAuthVault {
     }
 }
 
-#[cfg(all(test, any(windows, target_os = "macos")))]
+#[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
 #[test]
 fn google_post_uninstall_cleanup_does_not_need_to_decode_the_retired_record() {
     let f = super::tests::Fixture::new();

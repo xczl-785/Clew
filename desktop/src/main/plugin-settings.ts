@@ -545,6 +545,7 @@ export function createPluginSettingsHandlers(deps: Options) {
                 ? ""
                 : text(v.clientId, 512),
             clientSecret: text(v.clientSecret, 2048),
+            desktop: v.desktop === true,
           };
         }
         if (

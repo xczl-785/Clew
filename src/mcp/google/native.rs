@@ -615,27 +615,79 @@ impl Request<'_> {
                 .read_exact(&mut chunk)
                 .map_err(|_| McpError::AccessDenied)?;
             let end = offset + chunk.len() as u64;
-            let range = (size != 0).then(|| format!("bytes {offset}-{}/{size}", end - 1));
-            let response = self
-                .send(Method::PUT, url.clone(), mime, chunk, range)
-                .await?;
-            if end == size && response.status().is_success() {
-                return json_response(response).await;
-            }
-            if end == size
-                || response.status().as_u16() != 308
-                || response
-                    .headers()
-                    .get("range")
-                    .and_then(|v| v.to_str().ok())
-                    != Some(format!("bytes=0-{}", end - 1).as_str())
-            {
-                return Err(McpError::Protocol);
+            let mut sent_from = offset;
+            loop {
+                let range = (size != 0).then(|| format!("bytes {sent_from}-{}/{size}", end - 1));
+                let response = self
+                    .send(
+                        Method::PUT,
+                        url.clone(),
+                        mime,
+                        chunk[(sent_from - offset) as usize..].to_vec(),
+                        range,
+                    )
+                    .await?;
+                if end == size && response.status().is_success() {
+                    return json_response(response).await;
+                }
+                if response.status().as_u16() != 308 {
+                    return Err(McpError::Protocol);
+                }
+                sent_from = confirmed_upload_offset(
+                    response
+                        .headers()
+                        .get("range")
+                        .and_then(|v| v.to_str().ok()),
+                    sent_from,
+                    end,
+                )?;
+                if sent_from == end {
+                    // A final chunk must return a completed resource receipt.
+                    if end == size {
+                        return Err(McpError::Protocol);
+                    }
+                    break;
+                }
+                // Only retransmit the explicitly unacknowledged suffix of this
+                // buffered chunk; never reread or advance the underlying file.
             }
             offset = end;
         }
     }
 }
+fn confirmed_upload_offset(range: Option<&str>, start: u64, end: u64) -> ResultOf<u64> {
+    let next = range
+        .and_then(|v| v.strip_prefix("bytes=0-"))
+        .and_then(|v| v.parse::<u64>().ok())
+        .and_then(|last| last.checked_add(1))
+        .ok_or(McpError::Protocol)?;
+    if next <= start || next > end {
+        return Err(McpError::Protocol);
+    }
+    Ok(next)
+}
+
+#[cfg(test)]
+#[test]
+fn upload_accepts_partial_acknowledgement_without_skipping_bytes() {
+    assert_eq!(
+        confirmed_upload_offset(Some("bytes=0-511"), 256, 1024).unwrap(),
+        512
+    );
+    assert_eq!(
+        confirmed_upload_offset(Some("bytes=0-1023"), 512, 1024).unwrap(),
+        1024
+    );
+    for range in [
+        None,
+        Some("bytes=0-255"),
+        Some("bytes=0-1024"),
+        Some("bytes=1-511"),
+    ] {
+        assert!(confirmed_upload_offset(range, 256, 1024).is_err());
+    }
+}
+
 async fn bytes(mut r: reqwest::Response, limit: usize) -> ResultOf<Vec<u8>> {
     let mut data = vec![];
     while let Some(chunk) = r.chunk().await.map_err(|_| McpError::Unavailable)? {

@@ -26,9 +26,8 @@ export function parseGoogleClient(
 ): { project?: string; client?: GoogleClientInput; error?: string } {
   try {
     const json = JSON.parse(text);
-    if (json?.installed)
-      return { error: "请创建 Web 应用客户端，桌面客户端不能用于此回调。" };
-    const web = json?.web;
+    const desktop = !!json?.installed;
+    const web = desktop ? json.installed : json?.web;
     if (
       typeof web?.client_id !== "string" ||
       typeof web.client_secret !== "string" ||
@@ -39,8 +38,8 @@ export function parseGoogleClient(
     const project =
       typeof web.project_id === "string" ? web.project_id : undefined;
     if (
-      !Array.isArray(web.redirect_uris) ||
-      !web.redirect_uris.includes(callback)
+      !desktop && (!Array.isArray(web.redirect_uris) ||
+      !web.redirect_uris.includes(callback))
     )
       return {
         project,
@@ -51,9 +50,10 @@ export function parseGoogleClient(
       client: {
         clientId: web.client_id.trim(),
         clientSecret: web.client_secret.trim(),
+        ...(desktop ? { desktop: true } : {}),
       },
     };
   } catch {
-    return { error: "请选择有效的 Google Web 客户端 JSON。" };
+    return { error: "请选择有效的 Google Web 或桌面客户端 JSON。" };
   }
 }

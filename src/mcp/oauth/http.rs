@@ -20,7 +20,6 @@ pub(super) struct Http {
 
 pub(in crate::mcp) fn build_resource_client() -> Result<WireClient, OAuthError> {
     crate::http_client_builder()
-        .https_only(true)
         .no_redirects()
         .no_retries()
         .connect_timeout(CONNECT_TIMEOUT)
@@ -278,7 +277,21 @@ fn parse_endpoint_with_fragment(raw: &str) -> Result<Url, OAuthError> {
 }
 
 pub(in crate::mcp) fn strict_endpoint(raw: &str) -> Result<Url, OAuthError> {
-    public_https_endpoint(parse_endpoint(raw)?)
+    let url = parse_endpoint(raw)?;
+    if url.scheme() == "https" || (url.scheme() == "http" && loopback(&url)) {
+        Ok(url)
+    } else {
+        Err(OAuthError::PolicyDenied)
+    }
+}
+
+fn loopback(url: &Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
 }
 
 fn public_https_endpoint(url: Url) -> Result<Url, OAuthError> {
@@ -491,6 +504,9 @@ mod tests {
     async fn host_https_admission_does_not_guess_dns_or_address_scope() {
         let http = Http::new().unwrap();
         for raw in [
+            "http://localhost/",
+            "http://127.0.0.1/",
+            "http://[::1]/",
             "https://localhost/",
             "https://printer.local/",
             "https://10.0.0.1/",
