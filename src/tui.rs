@@ -9024,6 +9024,7 @@ mod tests {
                 "/memory",
                 "/usage",
                 "/policy",
+                "/verify",
                 "/hooks",
                 "/permissions",
                 "/compact"
@@ -9041,6 +9042,8 @@ mod tests {
             );
         }
         state.input = "/r".to_owned().into();
+        assert_eq!(state.slash_suggestions()[0].name, "/rewind");
+        state.input = "/res".to_owned().into();
         assert_eq!(state.slash_suggestions()[0].name, "/sessions");
         state.input = "/permissions".to_owned().into();
         let permissions = state.slash_suggestions()[0];
