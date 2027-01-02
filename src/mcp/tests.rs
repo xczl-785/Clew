@@ -3585,3 +3585,114 @@ async fn block4_resource_multiple_contents_null_and_parameterized_text_mime() {
     session.shutdown().await;
     server.abort();
 }
+
+#[tokio::test]
+async fn block4_agent_registry_dispatches_other_server_while_first_call_is_waiting() {
+    use crate::approvals::{ApprovalBroker, ApprovalMode};
+    use crate::tools::ToolConcurrency;
+    use crate::{
+        Agent, AgentLimits, Model, ModelError, ModelRequest, ModelResponse, ProviderCallId,
+        RepositoryBinding, SessionIdentity, ToolCallIntent, ToolRegistry,
+    };
+    struct BatchModel(bool);
+    impl Model for BatchModel {
+        async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+            if self.0 {
+                return Ok(ModelResponse::final_text("done"));
+            }
+            self.0 = true;
+            for alias in ["mcp__slow__lookup", "mcp__fast__lookup"] {
+                assert_eq!(
+                    request
+                        .tools()
+                        .iter()
+                        .find(|s| s.name() == alias)
+                        .unwrap()
+                        .concurrency(),
+                    ToolConcurrency::Shared
+                );
+            }
+            Ok(ModelResponse::tool_calls([
+                ToolCallIntent::new(
+                    ProviderCallId::new("slow"),
+                    "mcp__slow__lookup",
+                    r#"{"query":"synthetic"}"#,
+                ),
+                ToolCallIntent::new(
+                    ProviderCallId::new("fast"),
+                    "mcp__fast__lookup",
+                    r#"{"query":"synthetic"}"#,
+                ),
+            ]))
+        }
+    }
+    let handler = |request: &Request, slow| {
+        if request.method == "DELETE" {
+            return Some(response("204 No Content", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_response(request),
+            "notifications/initialized" | "notifications/cancelled" => {
+                response("202 Accepted", "", "")
+            }
+            "tools/list" => json_response(request, json!({"tools":[definition("lookup")]})),
+            "tools/call" if slow => return None,
+            "tools/call" => json_response(
+                request,
+                json!({"content":[{"type":"text","text":"fast-result"}]}),
+            ),
+            _ => panic!("unexpected fixture request"),
+        })
+    };
+    let (mut slow, mut slow_wire, slow_server) = fixture(move |r| handler(r, true)).await;
+    let (mut fast, mut fast_wire, fast_server) = fixture(move |r| handler(r, false)).await;
+    let config = McpConfig {
+        servers: BTreeMap::from([
+            ("slow".into(), slow.servers.remove("fixture").unwrap()),
+            ("fast".into(), fast.servers.remove("fixture").unwrap()),
+        ]),
+    };
+    let repository = RepositoryBinding::new(std::env::current_dir().unwrap()).unwrap();
+    let permissions = EffectivePermissions::repository_read_only(repository.root().to_owned());
+    let broker = ApprovalBroker::new(ApprovalMode::FullAccess, 2);
+    let tools = ToolRegistry::new(repository)
+        .with_permissions(permissions)
+        .unwrap()
+        .with_approvals(broker.session("parallel-mcp", "parallel-session"))
+        .with_mcp_config(config)
+        .unwrap();
+    let shutdown = tools.shutdown_tool_catalog().unwrap();
+    let mut agent = Agent::with_tool_executor(
+        BatchModel(false),
+        tools,
+        AgentLimits::new(4, 1024 * 1024).unwrap(),
+        SessionIdentity::new("parallel-mcp", "parallel-session").unwrap(),
+    );
+    let cancel = TurnCancellation::new();
+    let signal = cancel.clone();
+    let run = tokio::spawn(async move {
+        agent
+            .run_turn_with_cancellation("run both synthetic lookups", &signal)
+            .await
+    });
+    for wire in [&mut slow_wire, &mut fast_wire] {
+        for method in [
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "tools/call",
+        ] {
+            assert_eq!(recv(wire).await.body["method"], method);
+        }
+    }
+    // The slow server still has not replied, yet the actual Agent batch sent fast.
+    cancel.cancel();
+    tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .unwrap()
+        .unwrap()
+        .ok();
+    shutdown.await;
+    slow_server.abort();
+    fast_server.abort();
+}
