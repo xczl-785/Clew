@@ -1629,7 +1629,9 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
             "role":"assistant","content":[{"type":"output_text","text":value}]}]
         }}))
     };
-    for (hard_batch, large_arguments) in [(false, false), (true, false), (true, true)] {
+    for (hard_batch, argument_repetitions) in [(false, 0), (true, 0), (true, 3000), (true, 4500)] {
+        let large_arguments = argument_repetitions != 0;
+        let unfit = argument_repetitions == 4500;
         let root = tempfile::tempdir().unwrap();
         let repository = root.path().join("repo");
         std::fs::create_dir(&repository).unwrap();
@@ -1641,7 +1643,7 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
         )];
         if hard_batch {
             let left_arguments = if large_arguments {
-                json!({"large": "argument".repeat(4500)}).to_string()
+                json!({"large": "argument".repeat(argument_repetitions)}).to_string()
             } else {
                 "{}".to_owned()
             };
@@ -1652,7 +1654,10 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
                 ]
             }})));
         }
-        if hard_batch {
+        if unfit {
+            // The complete newest call group cannot fit the summary budget.
+            // Supply no fake summary or continuation to the provider.
+        } else if hard_batch {
             replies.extend([
                 text("summary", "older context has been summarized"),
                 text("new-reply", RECENT),
@@ -1666,8 +1671,16 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
                 text("summary", "older context has been summarized"),
             ]);
         }
-        replies.push(route.reply(5, None));
-        let (capacity, trigger) = if hard_batch {
+        if !unfit {
+            replies.push(route.reply(5, None));
+        }
+        let (capacity, trigger) = if large_arguments && !unfit {
+            // The provider-neutral summary size counts saved native call
+            // arguments as well as the normalized calls. A 24 KB argument
+            // fits the 64 KiB summary budget after output excerpting, yet
+            // exceeds the 20 KiB optional retained-tail trigger by itself.
+            (64 * 1024, 20 * 1024)
+        } else if hard_batch {
             (32 * 1024, 20 * 1024)
         } else {
             (1024 * 1024, 512 * 1024)
@@ -1701,10 +1714,98 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
         .with_thread_store(JsonlThreadStore::create(&log, ROOT_THREAD, &repo).unwrap())
         .unwrap();
         agent.run_turn("Supply older material.").await.unwrap();
-        agent
-            .run_turn("I want the exact recent explanation.")
-            .await
-            .unwrap();
+        let outcome = agent.run_turn("I want the exact recent explanation.").await;
+        if unfit {
+            // The compactor may trim long outputs and older source, but may
+            // not cut a call argument or fabricate a summary with no source.
+            let error = outcome.unwrap_err();
+            assert!(
+                matches!(
+                    &error,
+                    crate::TurnError::CompactionFailed {
+                        error: crate::CompactionError::Failed(message)
+                    } if message == "the summary request cannot fit after reducing historical output and oldest turns"
+                ),
+                "{error:?}"
+            );
+            assert_eq!(
+                agent
+                    .trace_records()
+                    .iter()
+                    .filter(|record| matches!(
+                        record.event(),
+                        crate::TraceEvent::ModelRequested { .. }
+                    ))
+                    .count(),
+                2,
+                "no extra ordinary sampling step"
+            );
+            let (_, executor, hot, _) = agent.into_components();
+            assert_eq!(executor.received_invocations().len(), 2, "no tool replay");
+            let captured = read_capture(route, peer);
+            assert_eq!(
+                captured.len(),
+                2,
+                "no summary or continuation provider request"
+            );
+            let durable = std::fs::read_to_string(&log).unwrap();
+            assert!(
+                !durable.contains("compaction_checkpoint"),
+                "no false summary checkpoint"
+            );
+            assert!(durable.contains(LEFT) && durable.contains(RIGHT));
+            assert!(durable.contains(&"argument".repeat(4500)));
+            let cold = JsonlThreadStore::open(&log).unwrap();
+            assert_eq!(hot.entries(), cold.restored_history().entries());
+            let history = cold.restored_history().entries();
+            assert!(
+                !history
+                    .iter()
+                    .any(|entry| matches!(entry, HistoryEntry::CompactionSummary(_)))
+            );
+            let batch = history
+                .iter()
+                .find_map(|entry| match entry {
+                    HistoryEntry::FunctionCallBatch(batch) => Some(batch),
+                    _ => None,
+                })
+                .expect("the original complete batch remains durable");
+            assert_eq!(batch.calls().len(), 2);
+            for (call, (provider_id, marker)) in batch
+                .calls()
+                .iter()
+                .zip([("left-call", LEFT), ("right-call", RIGHT)])
+            {
+                assert_eq!(call.provider_call_id().as_str(), provider_id);
+                let outputs = history
+                    .iter()
+                    .filter_map(|entry| match entry {
+                        HistoryEntry::FunctionCallOutput(output)
+                            if output.call_id() == call.id() =>
+                        {
+                            Some(output)
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(outputs.len(), 1);
+                assert!(outputs[0].content().contains(marker));
+                if provider_id == "left-call" {
+                    assert_eq!(
+                        serde_json::from_str::<Value>(call.arguments()).unwrap()["large"],
+                        "argument".repeat(4500)
+                    );
+                    assert_eq!(
+                        outputs[0].content(),
+                        format!("{LEFT} {}", "large result ".repeat(2700))
+                    );
+                } else {
+                    assert_eq!(outputs[0].content(), RIGHT);
+                }
+            }
+            continue;
+        }
+        outcome.unwrap();
         if !hard_batch {
             agent
                 .run_compaction(&TurnCancellation::new())
@@ -1731,14 +1832,16 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
         let kept_batch = hard_batch && !large_arguments;
         if hard_batch {
             // Block2 bounds the compactor request itself before dispatch. A
-            // large output can be excerpted; oversized indivisible call
-            // arguments require dropping the entire batch from that request.
+            // large output can be excerpted without splitting the batch.
             assert!(
                 captured[2].to_string().len() < capacity,
                 "summary request must fit the capacity"
             );
             assert!(captured[3].to_string().len() < capacity);
-            for (phase, items) in [("summary", summary), ("resume", first_resumed)] {
+            for (phase, items, keep) in [
+                ("summary", summary, true),
+                ("resume", first_resumed, kept_batch),
+            ] {
                 for call_id in ["left-call", "right-call"] {
                     let types = items
                         .iter()
@@ -1747,7 +1850,7 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
                         .collect::<Vec<_>>();
                     assert_eq!(
                         types,
-                        if kept_batch {
+                        if keep {
                             vec!["function_call", "function_call_output"]
                         } else {
                             vec![]
@@ -1755,7 +1858,7 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
                         "{phase}: both the call and result survive together, or neither"
                     );
                 }
-                assert_eq!(catalog_item(items, "bytes omitted"), kept_batch);
+                assert_eq!(catalog_item(items, "bytes omitted"), keep);
             }
         } else {
             let first_resume_bytes = captured[3].to_string().len();
@@ -1765,8 +1868,8 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
         for marker in [LEFT, RIGHT] {
             assert_eq!(
                 catalog_item(summary, marker),
-                kept_batch,
-                "summary source keeps the whole batch only when it fits"
+                hard_batch,
+                "a fitting summary sees both result markers"
             );
             assert_eq!(catalog_item(first_resumed, marker), kept_batch);
             assert_eq!(catalog_item(resumed_with_reply, marker), kept_batch);
@@ -1777,7 +1880,7 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
             let durable = std::fs::read_to_string(&log).unwrap();
             assert!(durable.contains(LEFT) && durable.contains(RIGHT));
             if large_arguments {
-                assert!(durable.contains(&"argument".repeat(4500)));
+                assert!(durable.contains(&"argument".repeat(argument_repetitions)));
             }
         }
         let recovered = JsonlThreadStore::open(log).unwrap();
