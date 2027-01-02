@@ -55,7 +55,7 @@ Streamable HTTP 接收 JSON 和单次 POST 的 SSE 响应，空预热事件计�
 
 ### MCP-004: 本地进程与显式管理
 
-CLI `mcp list` 只读已保存配置；`mcp add` 登记 HTTP 后采用自动发现，登记 STDIO 时仍要另行 `enable`；`set-tools` 可显式收窄到指定原工具名。更换目标会停用、清掉旧工具和资源许可；`disable`、`remove` 也是同一个本地配置事务。不要把认证信息贴到 URL、命令或参数；STDIO 可显式引用允许的环境变量，或在 env_literals 保存普通值；键名包含 KEY/TOKEN/SECRET/PASSWORD 等或值呈现常见凭据前缀时拒绝字面量，敏感值应通过密钥/环境引用传入。配置有并发变更时重新读取，不覆盖别的配置改动。
+CLI `mcp list` 只读已保存配置；`mcp add` 登记 HTTP 后采用自动发现，登记 STDIO 时仍要另行 `enable`；`set-tools` 可显式收窄到指定原工具名。更换目标会停用、清掉旧工具和资源许可；`disable`、`remove` 也是同一个本地配置事务。不要把认证信息贴到 URL、命令或参数；STDIO 可显式引用允许的环境变量，或在 env_literals 保存普通值；敏感键名（例如 API_KEY、ACCESS_KEY、TOKEN、SECRET、PASSWORD）或值呈现常见凭据前缀时拒绝字面量；CACHE_KEY、SORT_KEY、HOTKEY 等普通变量可保存字面量，敏感值应通过密钥/环境引用传入。配置有并发变更时重新读取，不覆盖别的配置改动。
 
 `mcp check ID` 对已保存的目标做独立、限时的真实握手与发现，可检查未启用服务，但不执行工具、不保存选择、不会让其出现在会话。手动 STDIO 用明示程序（绝对路径或从 PATH 解析）和逐项参数，工作目录不得越过绑定项目；受管外部插件也可使用其受管目录。手动服务与外部插件运行器均在启动前解析实际路径，按 argv 原样传递，不维护上游参数白名单。拒绝 shell 包装、内联执行、明确降低传输安全的参数与非法 argv。进程继承当前文件、目录限制，可按服务需要联网；不得拼接 shell 或在沙箱失败后裸跑。Windows 直接运行 `.exe`；常见 npm `.cmd/.bat` shim 只解析其字面量 JavaScript 入口并用 node argv 启动，不执行 batch 正文，不开放 cmd /c。无法解析的任意 shim 明确报 RunnerUnavailable。Node 服务仍可显式指定 node.exe 与入口。启动即运行该受信任程序，应一并信任它的参数、工作目录与依赖。正常结束或受控取消按实际持有的进程组或 Windows Job 回收，无法确认时报告；回收封锁按 server ID + command/args 隔离，不按共享解释器路径封锁全部服务。stdout 普通启动横幅/空行可忽略，JSON 对象损坏仍报错；写入上限4 MiB，TERM宽限750ms。stderr只保留8 KiB尾部，显式探测失败时返回脱敏诊断，不写普通日志。
 

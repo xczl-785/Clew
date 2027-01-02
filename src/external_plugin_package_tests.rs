@@ -819,6 +819,7 @@ async fn claude_metadata_aliases_unknown_fields_and_explicit_null_are_forward_co
         br#"{"mcpServers":{
         "web":{"type":"http","url":"https://example.org/mcp","headers":null,"future":true},
         "local":{"command":"npx","args":["-y","example-server"],"env":null,"cwd":null},
+        "inferred":{"url":"https://example.org/inferred"},
         "broken":{"type":"http","url":32}
     },"future":true}"#,
     );
@@ -832,7 +833,14 @@ async fn claude_metadata_aliases_unknown_fields_and_explicit_null_are_forward_co
     .await
     .unwrap();
     assert_eq!(package.id, "future-plugin");
-    assert_eq!(package.servers.len(), 3);
+    assert_eq!(package.servers.len(), 4);
+    let inferred = package.servers.iter().find(|s| s.id == "inferred").unwrap();
+    assert_eq!(inferred.transport, DeclaredTransport::StreamableHttp);
+    assert!(inferred.blocked_reason.is_none());
+    assert_eq!(
+        inferred.endpoint.as_deref(),
+        Some("https://example.org/inferred")
+    );
     assert!(
         package
             .servers

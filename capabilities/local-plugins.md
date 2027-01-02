@@ -287,7 +287,7 @@ a manifest, optional `mcp.json`, and optional Skill directories. Claude's
 `.claude-plugin/plugin.json` and `.mcp.json` metadata locations are accepted.
 Unknown manifest/server fields and explicit null optional metadata are ignored;
 schema URLs are advisory, never fetched. HTTP accepts `type: "http"`; a declared
-command implies STDIO when type is omitted. A malformed service is shown as
+command implies STDIO when type is omitted; a URL without a command implies Streamable HTTP. A malformed service is shown as
 blocked while the other services remain reviewable. Malformed saved plugin rows
 are quarantined with diagnostics and preserved for repair, not allowed to hide
 healthy plugins or their Skills. Invalid catalog entries are skipped with a

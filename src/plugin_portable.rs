@@ -229,10 +229,8 @@ impl PortablePlugin {
                     return Err("invalid_external_plugin_id");
                 }
                 if let PortableSource::Github { repository, .. } = source {
-                    *repository = repository
-                        .trim_end_matches('/')
-                        .trim_end_matches(".git")
-                        .to_owned();
+                    let trimmed = repository.trim_end_matches('/');
+                    *repository = trimmed.strip_suffix(".git").unwrap_or(trimmed).to_owned();
                 }
                 if !source.is_valid() {
                     return Err("invalid_external_plugin_source");
@@ -744,6 +742,7 @@ mod tests {
         for repository in [
             "https://github.com/example/project/",
             "https://github.com/example/project.git",
+            "https://github.com/example/project.git/",
         ] {
             let file = PortableFile::new(vec![external(
                 "external",
@@ -763,6 +762,7 @@ mod tests {
             );
         }
         for repository in [
+            "https://github.com/example/project.git.git",
             "https://github.com/example/project?api_key=secret",
             "https://github.com/example/project#token",
             "https://example@github.com/example/project",

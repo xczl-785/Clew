@@ -781,17 +781,7 @@ impl McpStdioConfig {
                     && !(external && super::plugin_runner::reserved_runner_env(name))
             })
             && self.env_literals.iter().all(|(name, value)| {
-                let upper = name.to_ascii_uppercase();
-                ![
-                    "TOKEN",
-                    "PASSWORD",
-                    "SECRET",
-                    "KEY",
-                    "AUTHORIZATION",
-                    "PRIVATE_KEY",
-                ]
-                .iter()
-                .any(|protected| upper.contains(protected))
+                !sensitive_literal_name(name)
                     && value.len() <= 4096
                     && !value.chars().any(char::is_control)
                     && !value.contains("${")
@@ -1047,6 +1037,34 @@ fn valid_command_name(value: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
         && value != "."
         && value != ".."
+}
+
+fn sensitive_literal_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper == "KEY"
+        || [
+            "API_KEY",
+            "APIKEY",
+            "ACCESS_KEY",
+            "ACCESSKEY",
+            "PRIVATE_KEY",
+            "PRIVATEKEY",
+            "SECRET_KEY",
+            "AUTH_KEY",
+            "SIGNING_KEY",
+            "ENCRYPTION_KEY",
+            "MASTER_KEY",
+            "CLIENT_KEY",
+            "TOKEN",
+            "SECRET",
+            "PASSWORD",
+            "PASSWD",
+            "CREDENTIAL",
+            "CREDENTIALS",
+            "AUTHORIZATION",
+        ]
+        .iter()
+        .any(|protected| upper.contains(protected))
 }
 
 fn looks_like_secret(value: &str) -> bool {

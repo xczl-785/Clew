@@ -1650,8 +1650,12 @@ where
 }
 
 fn decode_server(id: String, mut value: serde_json::Value) -> Result<DeclaredServer, IntakeError> {
-    if value.get("type").is_none() && value.get("command").is_some() {
-        value["type"] = serde_json::json!("stdio");
+    if value.get("type").is_none() {
+        if value.get("command").is_some() {
+            value["type"] = serde_json::json!("stdio");
+        } else if value.get("url").is_some() {
+            value["type"] = serde_json::json!("streamable-http");
+        }
     }
     if !valid_server_id(&id) {
         return Err(IntakeError::InvalidPackage);

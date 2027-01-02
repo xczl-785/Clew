@@ -2,7 +2,7 @@
 
 use super::{
     ManagedToolJob, READ_COMMAND_OUTPUT, ToolCallContext, ToolConcurrency, ToolExecutionKind,
-    ToolFuture, ToolSpec, failure,
+    ToolFuture, ToolResult, ToolSpec, failure, parse_arguments,
 };
 #[cfg(target_os = "macos")]
 use crate::macos_shell::MacShell as HostShell;
@@ -181,28 +181,8 @@ impl CommandExecution {
                     None => self.adapter.job(request, options),
                 }
             }
-            Err(code) => Box::new(move |_, mut publisher| {
-                let message = match code {
-                    "InvalidArguments" => {
-                        "Command was not started: supply a nonempty command, optional cwd, timeout from 1 to 86400 seconds and optional yield_time_ms from 1 to 30000, and completion resume or notify; other fields are not supported."
-                    }
-                    "CommandInputTooLarge" => {
-                        "Command was not started: the script exceeds the 32 KiB input limit."
-                    }
-                    "CommandTooLarge" => {
-                        "Command was not started: the final Windows command line exceeds 32,767 UTF-16 code units. Split the script into smaller commands."
-                    }
-                    "InvalidCommandCwd" => {
-                        "Command was not started: cwd must resolve to an existing directory outside denied paths. Changing cwd does not grant access."
-                    }
-                    "UnsupportedPathEncoding" => {
-                        "Command was not started: a required path cannot be represented as Unicode."
-                    }
-                    _ => {
-                        "Command was not started: the execution request cannot be represented by the backend."
-                    }
-                };
-                publisher.complete(failure(code, message));
+            Err(result) => Box::new(move |_, mut publisher| {
+                publisher.complete(result);
             }),
         }
     }
@@ -288,14 +268,11 @@ impl CommandExecution {
         }
     }
 
-    fn request(
-        &self,
-        arguments: &str,
-    ) -> Result<(ExecutionRequest, ExecutionOptions), &'static str> {
-        let args: Arguments = serde_json::from_str(arguments).map_err(|_| "InvalidArguments")?;
+    fn request(&self, arguments: &str) -> Result<(ExecutionRequest, ExecutionOptions), ToolResult> {
+        let args: Arguments = parse_arguments(arguments)?;
         let seconds = args.timeout.unwrap_or(120);
         if args.command.len() > super::MAXIMUM_COMMAND_BYTES {
-            return Err("CommandInputTooLarge");
+            return Err(command_failure("CommandInputTooLarge"));
         }
         if args.command.trim().is_empty()
             || args.command.contains('\0')
@@ -304,22 +281,22 @@ impl CommandExecution {
                 .yield_time_ms
                 .is_some_and(|ms| !(1..=30_000).contains(&ms))
         {
-            return Err("InvalidArguments");
+            return Err(command_failure("InvalidArguments"));
         }
         let cwd = self
             .permissions
             .resolve_cwd(args.cwd.as_deref())
-            .map_err(|_| "InvalidCommandCwd")?;
+            .map_err(|_| command_failure("InvalidCommandCwd"))?;
         #[cfg(windows)]
         let filesystem = FileSystemPolicy {
-            readwrite: paths(self.permissions.readwrite())?,
-            readonly: paths(self.permissions.readonly())?,
-            denied: paths(self.permissions.denied())?,
+            readwrite: paths(self.permissions.readwrite()).map_err(command_failure)?,
+            readonly: paths(self.permissions.readonly()).map_err(command_failure)?,
+            denied: paths(self.permissions.denied()).map_err(command_failure)?,
             readonly_volume_snapshot: if self.permissions.broad_read()
                 && !self.permissions.is_unrestricted()
             {
                 Some(ReadOnlyVolumeSnapshot {
-                    policy_cwd: path_text(self.permissions.workspace())?,
+                    policy_cwd: path_text(self.permissions.workspace()).map_err(command_failure)?,
                 })
             } else {
                 None
@@ -327,14 +304,17 @@ impl CommandExecution {
         };
         #[cfg(target_os = "macos")]
         let filesystem = FileSystemPolicy {
-            readwrite: paths(self.permissions.readwrite())?,
-            readonly: paths(self.permissions.readonly())?,
-            denied: paths(self.permissions.denied())?,
+            readwrite: paths(self.permissions.readwrite()).map_err(command_failure)?,
+            readonly: paths(self.permissions.readonly()).map_err(command_failure)?,
+            denied: paths(self.permissions.denied()).map_err(command_failure)?,
             broad_read: self.permissions.broad_read(),
             include_platform_defaults: true,
             include_temp: self.permissions.include_temp(),
         };
-        let command = self.shell.prepare(&args.command, &cwd)?;
+        let command = self
+            .shell
+            .prepare(&args.command, &cwd)
+            .map_err(command_failure)?;
         let request = ExecutionRequest {
             argv: command.argv,
             cwd: command.cwd,
@@ -347,7 +327,7 @@ impl CommandExecution {
         };
         request
             .validate()
-            .map_err(|_| "UnsupportedExecutionRequest")?;
+            .map_err(|_| command_failure("UnsupportedExecutionRequest"))?;
         Ok((
             request,
             ExecutionOptions {
@@ -356,6 +336,28 @@ impl CommandExecution {
             },
         ))
     }
+}
+
+fn command_failure(code: &'static str) -> ToolResult {
+    let message = match code {
+        "InvalidArguments" => {
+            "Command was not started: supply a nonempty command, optional cwd, timeout from 1 to 86400 seconds and optional yield_time_ms from 1 to 30000, and completion resume or notify; other fields are not supported."
+        }
+        "CommandInputTooLarge" => {
+            "Command was not started: the script exceeds the 32 KiB input limit."
+        }
+        "CommandTooLarge" => {
+            "Command was not started: the final Windows command line exceeds 32,767 UTF-16 code units. Split the script into smaller commands."
+        }
+        "InvalidCommandCwd" => {
+            "Command was not started: cwd must resolve to an existing directory outside denied paths. Changing cwd does not grant access."
+        }
+        "UnsupportedPathEncoding" => {
+            "Command was not started: a required path cannot be represented as Unicode."
+        }
+        _ => "Command was not started: the execution request cannot be represented by the backend.",
+    };
+    failure(code, message)
 }
 
 fn path_text(path: &Path) -> Result<String, &'static str> {
@@ -397,7 +399,7 @@ fn specification_for(windows: bool) -> ToolSpec {
             "type": "object",
             "properties": {
                 "command": {"type": "string", "minLength": 1},
-                "cwd": {"type": "string"},
+                "cwd": super::tool_cwd_schema(),
                 "timeout": {"type": "integer", "minimum": 1, "maximum": 86400, "default": 120},
                 "yield_time_ms": {"type": "integer", "minimum": 1, "maximum": 30000},
                 "completion": {"type":"string","enum":["resume","notify"],"default":"resume","description":"For a yielded command: resume permits its result to continue the original live session; notify only updates its activity without starting a new turn."}
@@ -491,6 +493,30 @@ mod tests {
         let (request, _) = command
             .request(&json!({"command":"exit 0"}).to_string())
             .unwrap();
+        let (null_cwd, _) = command
+            .request(&json!({"command":"exit 0", "cwd":null}).to_string())
+            .unwrap();
+        assert_eq!(null_cwd.cwd, request.cwd);
+        assert_eq!(
+            specification().parameters()["properties"]["cwd"]["type"],
+            json!(["string", "null"])
+        );
+        let result = command
+            .request(r#"{"command":"exit 0","cwd":42}"#)
+            .err()
+            .unwrap();
+        let error: serde_json::Value = serde_json::from_str(result.content()).unwrap();
+        assert_eq!(error["error"]["code"], "InvalidArguments");
+        assert!(
+            error["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("invalid type")
+        );
+        assert_eq!(
+            result.failed_execution,
+            Some(crate::history::FailedExecution::NotStarted)
+        );
         assert_eq!(request.network, NetworkMode::Allow);
         assert!(request.filesystem.readwrite.is_empty());
         assert!(request.filesystem.readonly.is_empty());
@@ -605,7 +631,9 @@ mod tests {
             json!({"command":"exit 0", "helper":"evil.exe"}),
         ] {
             assert!(
-                matches!(command.request(&value.to_string()), Err("InvalidArguments")),
+                command.request(&value.to_string()).is_err_and(|result| {
+                    serde_json::from_str::<serde_json::Value>(result.content()).unwrap()["error"]["code"] == "InvalidArguments"
+                }),
                 "{value}"
             );
         }

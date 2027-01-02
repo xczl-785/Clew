@@ -3273,10 +3273,34 @@ fn block4_stdio_path_env_literals_and_launch_guards() {
     for command in ["npx", "uvx", "node", "python3"] {
         let row: McpServerConfig = serde_json::from_value(json!({
             "transport":"stdio","command":command,"args":["server.js"],
-            "env_literals":{"LOG_LEVEL":"debug","PORT":"8080"}
+            "env_literals":{"LOG_LEVEL":"debug","PORT":"8080","CACHE_KEY":"cache","SORT_KEY":"name","HOTKEY":"Ctrl+A"}
         }))
         .unwrap();
         assert!(row.endpoint("local").is_ok(), "{command}");
+    }
+    for key in [
+        "API_KEY",
+        "ACCESS_KEY",
+        "PRIVATE_KEY",
+        "SECRET_KEY",
+        "AUTH_KEY",
+        "SIGNING_KEY",
+        "ENCRYPTION_KEY",
+        "MASTER_KEY",
+        "CLIENT_KEY",
+        "TOKEN",
+        "SECRET",
+        "PASSWORD",
+        "PASSWD",
+        "CREDENTIAL",
+        "AUTHORIZATION",
+    ] {
+        let row: McpServerConfig = serde_json::from_value(json!({
+            "transport":"stdio","command":"node","args":["server.js"],
+            "env_literals":{(key):"ordinary-looking-value"}
+        }))
+        .unwrap();
+        assert!(row.endpoint("local").is_err(), "{key}");
     }
     for (command, args, env) in [
         ("node", json!(["-e", "unsafe"]), json!({})),
@@ -3290,11 +3314,32 @@ fn block4_stdio_path_env_literals_and_launch_guards() {
             json!({"NPM_CONFIG_NODE_OPTIONS":"--eval=unsafe"}),
         ),
         ("node", json!(["server.js"]), json!({"TOKEN":"secret"})),
-        ("node", json!(["server.js"]), json!({"MY_KEY":"secret"})),
         (
             "node",
             json!(["server.js"]),
-            json!({"VALUE":"ghp_01234567890123456789"}),
+            json!({"SERVICE_API_KEY":"secret"}),
+        ),
+        (
+            "node",
+            json!(["server.js"]),
+            json!({"aws_access_key_id":"secret"}),
+        ),
+        ("node", json!(["server.js"]), json!({"KEY":"secret"})),
+        (
+            "node",
+            json!(["server.js"]),
+            json!({"CLIENT_SECRET":"secret"}),
+        ),
+        ("node", json!(["server.js"]), json!({"DB_PASSWD":"secret"})),
+        (
+            "node",
+            json!(["server.js"]),
+            json!({"CREDENTIALS":"secret"}),
+        ),
+        (
+            "node",
+            json!(["server.js"]),
+            json!({"CACHE_KEY":"ghp_01234567890123456789"}),
         ),
     ] {
         let row: McpServerConfig = serde_json::from_value(json!({
