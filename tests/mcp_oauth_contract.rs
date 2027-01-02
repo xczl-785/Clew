@@ -59,17 +59,24 @@ fn oauth_settings_public_clients_allow_loopback_http_and_https_without_address_c
         "http://127.0.0.1:1234/mcp",
         "http://[::1]:1234/mcp",
     ] {
-        saved(location, Some(json!({})))
+        let config = saved(location, Some(json!({}))).unwrap();
+        let binding = OAuthBinding::for_server("fixture", &config.servers["fixture"])
             .unwrap()
-            .validate()
-            .unwrap();
+            .expect("valid address must produce an OAuth binding");
+        assert_eq!(binding.resource(), location);
     }
     for bad in [
         json!({"client_id":"unbound-public-fixture"}),
         json!({"issuer":"http://remote.example.test/tenant","client_id":"public-fixture"}),
     ] {
-        assert!(saved(resource, Some(bad)).map_or(true, |cfg| cfg.validate().is_err()));
+        let cfg = saved(resource, Some(bad)).unwrap();
+        assert!(
+            OAuthBinding::for_server("fixture", &cfg.servers["fixture"]).is_err(),
+            "invalid public client must not produce an OAuth binding"
+        );
     }
+    let remote_http = saved("http://remote.example.test/mcp", Some(json!({}))).unwrap();
+    assert!(OAuthBinding::for_server("fixture", &remote_http.servers["fixture"]).is_err());
     // Unknown persisted fields are forward-compatible. Public clients still
     // only retain issuer/client_id, never the supplied unrecognized secret.
     let with_unknown = saved(
