@@ -647,7 +647,14 @@ fn configure_profile(
         return Err("invalid_model_setup");
     }
     if context != profile.context_window_tokens || output != profile.max_output_tokens {
-        let reserve = output.max(profile.output_reserve_tokens.min(context.saturating_sub(1)));
+        // For a new profile, or when the reserve simply matched the previous
+        // output budget, follow the chosen output. Keep an independently
+        // configured reserve on existing profiles under the same validation.
+        let reserve = if old.is_none_or(|old| old.output_reserve_tokens == old.max_output_tokens) {
+            output
+        } else {
+            output.max(profile.output_reserve_tokens.min(context.saturating_sub(1)))
+        };
         let soft = context.checked_sub(reserve).ok_or("invalid_model_setup")?;
         profile.context_window_tokens = context;
         profile.max_output_tokens = output;

@@ -1130,6 +1130,27 @@ fn standalone_model_setup_bootstraps_without_project_preserves_scope_and_restore
     let second = extra["savedProfileId"].as_str().unwrap();
     assert_eq!(extra["profiles"].as_array().unwrap().len(), 2);
     assert_eq!(extra["defaultProfile"], id);
+    let bytes = fs::read(c.root.config_path()).unwrap();
+    let document: Value = serde_json::from_slice(&bytes).unwrap();
+    let budget = &document["models"]["profiles"][second];
+    assert_eq!(budget["context_window_tokens"], 32768);
+    assert_eq!(budget["max_output_tokens"], 2048);
+    assert_eq!(budget["output_reserve_tokens"], 2048);
+    assert_eq!(budget["compact_threshold_tokens"], 24576);
+    // A genuine zero-input budget remains invalid and cannot replace the
+    // previously accepted configuration.
+    assert_eq!(
+        c.call(
+            json!({"op":"saveModelSetup","version":extra["version"],"draft":{
+                "profileId":second,"serviceId":service,"model":"other-fixture",
+                "protocol":"chat_completions","auth":{"kind":"keep"},
+                "contextWindowTokens":2048,"maxOutputTokens":2048
+            }}),
+            false
+        )["error"]["code"],
+        "invalid_model_setup"
+    );
+    assert_eq!(fs::read(c.root.config_path()).unwrap(), bytes);
     let change_shared = json!({"profileId":second,"serviceId":service,"baseUrl":"http://127.0.0.1:49124/v1",
         "model":"other-fixture","protocol":"chat_completions","auth":{"kind":"keep"}});
     assert_eq!(
@@ -1141,12 +1162,21 @@ fn standalone_model_setup_bootstraps_without_project_preserves_scope_and_restore
     );
     let edited_extra = c.call(json!({"op":"saveModelSetup","version":extra["version"],"draft":{
         "profileId":second,"serviceId":service,"model":"other-fixture","displayName":"Updated other profile",
-        "protocol":"chat_completions","auth":{"kind":"keep"},"makeDefault":false
+        "protocol":"chat_completions","auth":{"kind":"keep"},"makeDefault":false,
+        "contextWindowTokens":2048,"maxOutputTokens":1024
     }}), true);
     assert_eq!(
         edited_extra["defaultProfile"], id,
         "editing B must preserve A"
     );
+    // Reserve previously tracked output, so editing to a smaller valid budget
+    // must not leave the former reserve consuming the new entire context.
+    let document: Value = serde_json::from_slice(&fs::read(c.root.config_path()).unwrap()).unwrap();
+    let budget = &document["models"]["profiles"][second];
+    assert_eq!(budget["context_window_tokens"], 2048);
+    assert_eq!(budget["max_output_tokens"], 1024);
+    assert_eq!(budget["output_reserve_tokens"], 1024);
+    assert_eq!(budget["compact_threshold_tokens"], 819);
     let reason = c.call(
         json!({"op":"setReasoning","version":edited_extra["version"],"profile":id,"effort":"high"}),
         true,
@@ -1172,7 +1202,7 @@ fn standalone_model_setup_bootstraps_without_project_preserves_scope_and_restore
             .iter()
             .find(|p| p["id"] == second)
             .unwrap()["maxOutputTokens"],
-        2048
+        1024
     );
     assert!(!c.root.threads_dir().exists(), "setup cannot open a writer");
 
