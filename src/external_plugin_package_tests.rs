@@ -396,8 +396,8 @@ async fn github_publisher_v1_really_reads_exact_pinned_package() {
     assert!(valid_digest(&package.digest));
 }
 
-#[test]
-fn managed_stdio_round_trips_without_exposing_arguments_in_metadata() {
+#[tokio::test]
+async fn managed_stdio_round_trips_without_exposing_arguments_in_metadata() {
     use crate::mcp::{McpConfig, McpOwner, McpServerConfig, McpTransport};
     let root = fixture();
     let command = if cfg!(windows) {
@@ -454,8 +454,25 @@ fn managed_stdio_round_trips_without_exposing_arguments_in_metadata() {
         )]),
     };
     runtime.validate().unwrap();
+    // Malformed rows remain repairable without blocking the rest of the MCP configuration.
+    let healthy = runtime.servers["local"].clone();
+    runtime.servers.insert("healthy".into(), healthy.clone());
     runtime.servers.get_mut("local").unwrap().allow_resources = true;
-    assert!(runtime.validate().is_err());
+    runtime.validate().unwrap();
+    assert!(runtime.servers["healthy"] == healthy);
+    let report = crate::mcp::McpSession::probe_saved(
+        "local",
+        &runtime.servers["local"],
+        None,
+        &crate::TurnCancellation::new(),
+    )
+    .await;
+    assert_eq!(
+        report.code,
+        Some(crate::mcp::McpError::InvalidConfig.code())
+    );
+    assert_eq!(report.cleanup, crate::mcp::McpProbeCleanup::NotStarted);
+    assert_eq!(report.status, crate::mcp::McpProbeStatus::Unavailable);
 }
 
 #[test]
