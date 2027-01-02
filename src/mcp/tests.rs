@@ -3599,42 +3599,50 @@ async fn block4_resource_multiple_contents_null_and_parameterized_text_mime() {
 
 #[tokio::test]
 async fn block4_agent_registry_dispatches_other_server_while_first_call_is_waiting() {
+    for fixed_dispatch in [false, true] {
+        exercise_parallel_mcp_agent_batch(fixed_dispatch).await;
+    }
+}
+
+async fn exercise_parallel_mcp_agent_batch(fixed_dispatch: bool) {
     use crate::approvals::{ApprovalBroker, ApprovalMode};
-    use crate::tools::ToolConcurrency;
     use crate::{
-        Agent, AgentLimits, Model, ModelError, ModelRequest, ModelResponse, ProviderCallId,
-        RepositoryBinding, SessionIdentity, ToolCallIntent, ToolRegistry,
+        Agent, AgentLimits, Model, ModelCapabilities, ModelError, ModelRequest, ModelResponse,
+        ProviderCallId, RepositoryBinding, SessionIdentity, ToolCallIntent, ToolRegistry,
     };
-    struct BatchModel(bool);
+    struct BatchModel {
+        sampled: bool,
+        fixed_dispatch: bool,
+    }
     impl Model for BatchModel {
+        fn capabilities(&self) -> ModelCapabilities {
+            ModelCapabilities {
+                mcp_tool_dispatch: self.fixed_dispatch,
+                ..Default::default()
+            }
+        }
+
         async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
-            if self.0 {
+            if self.sampled {
                 return Ok(ModelResponse::final_text("done"));
             }
-            self.0 = true;
-            for alias in ["mcp__slow__lookup", "mcp__fast__lookup"] {
-                assert_eq!(
-                    request
-                        .tools()
-                        .iter()
-                        .find(|s| s.name() == alias)
-                        .unwrap()
-                        .concurrency(),
-                    ToolConcurrency::Shared
-                );
-            }
-            Ok(ModelResponse::tool_calls([
-                ToolCallIntent::new(
-                    ProviderCallId::new("slow"),
-                    "mcp__slow__lookup",
-                    r#"{"query":"synthetic"}"#,
-                ),
-                ToolCallIntent::new(
-                    ProviderCallId::new("fast"),
-                    "mcp__fast__lookup",
-                    r#"{"query":"synthetic"}"#,
-                ),
-            ]))
+            self.sampled = true;
+            assert_eq!(request.dispatches_mcp_tools(), self.fixed_dispatch);
+            let names: Vec<_> = request.top_level_tools().map(|spec| spec.name()).collect();
+            let wrapper = "call_mcp_tool";
+            assert_eq!(names.contains(&wrapper), self.fixed_dispatch);
+            let calls = ["slow", "fast"].map(|id| {
+                let alias = format!("mcp__{id}__lookup");
+                assert_eq!(names.contains(&alias.as_str()), !self.fixed_dispatch);
+                let args = json!({"query":"synthetic"});
+                let (tool, args) = if self.fixed_dispatch {
+                    (wrapper.to_owned(), json!({"tool":alias, "arguments":args}))
+                } else {
+                    (alias, args)
+                };
+                ToolCallIntent::new(ProviderCallId::new(id), tool, args.to_string())
+            });
+            Ok(ModelResponse::tool_calls(calls))
         }
     }
     let handler = |request: &Request, slow| {
@@ -3674,7 +3682,10 @@ async fn block4_agent_registry_dispatches_other_server_while_first_call_is_waiti
         .unwrap();
     let shutdown = tools.shutdown_tool_catalog().unwrap();
     let mut agent = Agent::with_tool_executor(
-        BatchModel(false),
+        BatchModel {
+            sampled: false,
+            fixed_dispatch,
+        },
         tools,
         AgentLimits::new(4, 1024 * 1024).unwrap(),
         SessionIdentity::new("parallel-mcp", "parallel-session").unwrap(),
@@ -3693,7 +3704,18 @@ async fn block4_agent_registry_dispatches_other_server_while_first_call_is_waiti
             "tools/list",
             "tools/call",
         ] {
-            assert_eq!(recv(wire).await.body["method"], method);
+            let request = recv(wire).await;
+            assert_eq!(
+                request.body["method"], method,
+                "fixed dispatch: {fixed_dispatch}"
+            );
+            if method == "tools/call" {
+                assert_eq!(request.body["params"]["name"], "lookup");
+                assert_eq!(
+                    request.body["params"]["arguments"],
+                    json!({"query":"synthetic"})
+                );
+            }
         }
     }
     // The slow server still has not replied, yet the actual Agent batch sent fast.

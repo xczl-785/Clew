@@ -221,7 +221,7 @@ async fn exercise(protocol: &'static str, count: usize) {
     fs::write(&config, json!({
         "permissions":{"mode":"ask","include_temp":false},
         "mcp":{"servers":{"fixture":{"enabled":true,"transport":"streamable_http",
-            "url":server.url("/mcp")}}},
+            "trust_read_only_hints":true,"url":server.url("/mcp")}}},
         "models":{"default_profile":"fixture",
             "services":{"fixture":{"backend":"custom","base_url":model.url("/v1"),"auth":{"type":"none"}}},
             "profiles":{"fixture":{"service":"fixture","model":"fixture-model","protocol":protocol,
@@ -617,6 +617,7 @@ async fn changed_catalog_between_turns(cold_resume: bool) {
                     "enabled": true,
                     "transport": "streamable_http",
                     "url": mcp_server.url("/mcp"),
+                    "trust_read_only_hints": true,
                     "denied_tools": denied
                 }}},
                 "models": {
