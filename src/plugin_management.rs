@@ -851,9 +851,17 @@ pub(crate) async fn github_login(
     let plugin = plugins::by_id("github")
         .filter(|p| p.server == server_id)
         .ok_or("invalid_plugin_edit")?;
-    store.ensure_writable().map_err(|_| "protected_path")?;
-    let before = load(store, Some(version))?;
-    verify_github_login(document(&before)?, root, plugin)?;
+    let before = tokio::task::spawn_blocking({
+        let (store, root, version) = (store.clone(), root.clone(), version.to_owned());
+        move || {
+            store.ensure_writable().map_err(|_| "protected_path")?;
+            let before = load(&store, Some(&version))?;
+            verify_github_login(document(&before)?, &root, plugin)?;
+            Ok::<_, &'static str>(before)
+        }
+    })
+    .await
+    .map_err(|_| "settings_unavailable")??;
     let client = github_device::client_id()
         .filter(|_| McpAuthVault::supported())
         .ok_or("github_device_unavailable")?;
@@ -869,20 +877,31 @@ pub(crate) async fn github_login(
     if cancellation.is_cancelled() {
         return Err("oauth_cancelled");
     }
-    let current = load_plugin_current(store, &before, plugin.id)?;
-    // edit_with rechecks the current revision and ownership under the lifecycle lock.
-    edit_with(
-        store,
-        root,
-        &current.desktop_revision(),
-        plugin.id,
-        Edit {
-            action: Action::CredentialSave,
-            secret: Some(Credential::Device(&grant)),
-            options: None,
-        },
-        &McpAuthVault::system(root, store),
-    )?;
+    tokio::task::spawn_blocking({
+        let (store, root, cancel) = (store.clone(), root.clone(), cancellation.clone());
+        move || {
+            if cancel.is_cancelled() {
+                return Err("oauth_cancelled");
+            }
+            let current = load_plugin_current(&store, &before, plugin.id)?;
+            // edit_with rechecks the current revision and ownership under the lifecycle lock.
+            edit_with(
+                &store,
+                &root,
+                &current.desktop_revision(),
+                plugin.id,
+                Edit {
+                    action: Action::CredentialSave,
+                    secret: Some(Credential::Device(&grant)),
+                    options: None,
+                },
+                &McpAuthVault::system(&root, &store),
+            )?;
+            Ok::<_, &'static str>(())
+        }
+    })
+    .await
+    .map_err(|_| "plugin_credential_unavailable")??;
     Ok(json!({"authorized":true}))
 }
 
@@ -2369,27 +2388,42 @@ pub(crate) async fn google_login(
     open: impl FnOnce(&str) -> Result<(), &'static str>,
 ) -> Reply {
     use clew::mcp::{GoogleBinding, oauth::google};
-    let plugin = plugins::by_id("google-workspace").unwrap();
-    let base = load(store, Some(version))?;
-    let doc = document(&base)?;
-    let wanted = doc
-        .plugins
-        .installed
-        .get(plugin.id)
-        .filter(|p| p.enabled && plugin.options_valid(&p.options))
-        .ok_or("invalid_plugin_edit")?;
-    if !plugin.mcp_present(root)
-        || doc
-            .mcp
-            .servers
-            .get(plugin.server)
-            .is_some_and(|row| !owned(plugin, row))
-    {
-        return Err("plugin_mcp_owner_conflict");
-    }
-    store.ensure_writable().map_err(|_| "protected_path")?;
-    let vault = McpAuthVault::system(root, store);
-    let old = vault.google_account()?;
+    let plugin = plugins::by_id("google-workspace").ok_or("invalid_plugin_edit")?;
+    let (base, want, old) = tokio::task::spawn_blocking({
+        let (store, root, version) = (store.clone(), root.clone(), version.to_owned());
+        move || {
+            let base = load(&store, Some(&version))?;
+            let doc = document(&base)?;
+            let wanted = doc
+                .plugins
+                .installed
+                .get(plugin.id)
+                .filter(|p| p.enabled && plugin.options_valid(&p.options))
+                .ok_or("invalid_plugin_edit")?;
+            if !plugin.mcp_present(&root)
+                || doc
+                    .mcp
+                    .servers
+                    .get(plugin.server)
+                    .is_some_and(|row| !owned(plugin, row))
+            {
+                return Err("plugin_mcp_owner_conflict");
+            }
+            store.ensure_writable().map_err(|_| "protected_path")?;
+            let old = McpAuthVault::system(&root, &store).google_account()?;
+            let options = &wanted.options;
+            let want = GoogleBinding {
+                id: String::new(),
+                drive: options.drive_enabled(),
+                gmail: options.gmail_enabled(),
+                can_drive_write: options.drive_enabled() && options.drive_write_requested(),
+                can_gmail_write: options.gmail_enabled() && options.gmail_write_requested(),
+            };
+            Ok::<_, &'static str>((base, want, old))
+        }
+    })
+    .await
+    .map_err(|_| "plugin_credential_unavailable")??;
     let prior = old
         .as_ref()
         .and_then(|a| a.grant.as_ref())
@@ -2406,35 +2440,36 @@ pub(crate) async fn google_login(
             .client_id
             .clone();
     }
-    let options = &wanted.options;
-    let want = GoogleBinding {
-        id: String::new(),
-        drive: options.drive_enabled(),
-        gmail: options.gmail_enabled(),
-        can_drive_write: options.drive_enabled() && options.drive_write_requested(),
-        can_gmail_write: options.gmail_enabled() && options.gmail_write_requested(),
-    };
     let account = tokio::select! {biased;
     _=cancel.cancelled()=>return Err("oauth_cancelled"),
     res=tokio::time::timeout(std::time::Duration::from_secs(600),google::authorize(client,want,prior,replace,open))=>res.map_err(|_|"google_expired")??};
-    let _lock = lifecycle_lock(root)?;
-    let current = load_plugin_current(store, &base, plugin.id)?;
-    let mut next = document(&current)?.clone();
-    if cancel.is_cancelled() {
-        return Err("oauth_cancelled");
-    }
-    project(
-        &mut next,
-        plugin,
-        Some(McpTransport::GoogleWorkspace(
-            account
-                .grant
-                .as_ref()
-                .ok_or("google_invalid_grant")?
-                .binding
-                .clone(),
-        )),
-    );
-    vault.commit_google(Some(&account), || save(store, &current, &next))?;
+    tokio::task::spawn_blocking({
+        let (store, root, cancel) = (store.clone(), root.clone(), cancel.clone());
+        move || {
+            let _lock = lifecycle_lock(&root)?;
+            let current = load_plugin_current(&store, &base, plugin.id)?;
+            let mut next = document(&current)?.clone();
+            if cancel.is_cancelled() {
+                return Err("oauth_cancelled");
+            }
+            project(
+                &mut next,
+                plugin,
+                Some(McpTransport::GoogleWorkspace(
+                    account
+                        .grant
+                        .as_ref()
+                        .ok_or("google_invalid_grant")?
+                        .binding
+                        .clone(),
+                )),
+            );
+            McpAuthVault::system(&root, &store)
+                .commit_google(Some(&account), || save(&store, &current, &next))?;
+            Ok::<_, &'static str>(())
+        }
+    })
+    .await
+    .map_err(|_| "plugin_credential_unavailable")??;
     Ok(json!({"authorized":true}))
 }

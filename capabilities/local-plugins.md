@@ -26,11 +26,11 @@ failure only has a code, so neither client guesses the service.
 | Context7 | Optional API Key; anonymous access when no key is saved | The two named documentation tools only |
 | GitHub | GitHub App device login | Read-only; repositories, issues and pull requests toolsets |
 | Notion | Browser OAuth with PKCE; no manually entered key | Read-only Notion tools |
-| Google Workspace | Personal Web OAuth with a Google Cloud client | Search/read Drive files and Gmail threads; optional writes are off by default and controlled per service |
+| Google Workspace | Personal OAuth with a Google Cloud Web or Desktop client | Search/read Drive files and Gmail threads; optional writes are off by default and controlled per service |
 
 ## GitHub device login
 
-On Windows and macOS, builds configured with a GitHub App offer device login
+On Windows, macOS and Linux, builds configured with a GitHub App offer device login
 for the built-in plugin. Desktop first shows that it is requesting a code, then
 asks you to confirm in the native dialog. Note the short code and enter it only
 at [GitHub device verification](https://github.com/login/device). Desktop shows
@@ -39,8 +39,8 @@ request to open the page. This does not confirm that the page loaded.
 Only the attempt ID and phase reach the workbench. Cancelled or superseded
 attempts cannot advance the display. Connection failures, timeouts, browser
 launch failures and expired codes have separate messages.
-A completed login replaces the previous credential only if the settings revision
-still matches. Cancelling before authorization leaves the old credential intact.
+A completed login replaces the previous credential only if the target plugin state and its owned MCP configuration
+still match; unrelated settings changes do not cancel login. Cancelling before authorization leaves the old credential intact.
 Clew keeps the token pair in protected storage and refreshes it on demand.
 Clew keeps the login across temporary failures and lost refresh responses.
 After an uncertain rotation it stops the current request. The next active
@@ -127,7 +127,7 @@ platforms supported in [MCP-006](mcp-client.md#mcp-006-http-oauth-显式授权).
 Install and enable Google Workspace under Extensions & Plugins. Select Gmail, Drive or both. Both write switches default to off.
 
 1. Choose **Create personal client**. Register the exact Web redirect URI `http://127.0.0.1:42863/api/handoff/google/callback` and enable the selected APIs. You can also use an external application.
-2. Choose or drop the downloaded Web client JSON. Clew checks the redirect locally, then opens browser authorization. You can enter the client ID and secret manually. No CLI, terminal login or recheck is needed.
+2. Choose or drop a downloaded Web or Desktop client JSON. Clew checks the redirect locally, then opens browser authorization. Web clients use the registered fixed callback above; a Desktop client may fall back to an available loopback port when that port is occupied. You can enter the client ID and secret manually for the Web flow. No CLI login or recheck is needed.
 3. Verify the account and each service’s actual access. If an API is disabled, use the project link to enable it and retry. Choose **Update access** to grant additional services or writes.
 
 | Service | Read tools | Opt-in write tools |
@@ -135,7 +135,7 @@ Install and enable Google Workspace under Extensions & Plugins. Select Gmail, Dr
 | Drive | `search_files`, `read_file_content` | `create_file`, `upload_file` |
 | Gmail | `search_threads`, `get_thread`, `extract_attachment` | `create_draft`, `send_message`, `reply` |
 
-An existing CLI installation and its tokens are left untouched. Users upgrading from the CLI need a one-time Web authorization. Credentials use Windows protected storage or macOS Keychain. The ten-minute replacement flow keeps the existing connection until the same account, selected services, requested permissions and new refresh token are verified. Disconnect before switching accounts. Disconnecting removes local access only. Clearing the client also removes its stored secret.
+An existing CLI installation and its tokens are left untouched. Users upgrading from the CLI need a one-time browser authorization. Credentials use Windows protected storage, macOS Keychain or Linux Secret Service with a permission-restricted local fallback. If Linux cannot launch the browser, the terminal prints a login URL. The ten-minute replacement flow keeps the existing connection until the same account, selected services, requested permissions and new refresh token are verified. Disconnect before switching accounts. Disconnecting removes local access only. Clearing the client also removes its stored secret.
 
 Desktop and TUI use the same runtime and Ask / Auto / Full Access approvals. Sending and replying are irreversible. Drafts are never sent automatically. The connector cannot change sharing permissions or delete files. Only a verified, project-readable, repository-relative regular file can be uploaded (up to 100 MiB, in 4 MiB chunks). Drive text reads are limited to 10 MiB. Google Sheets CSV export covers the first sheet. The JSON argument limit is 8 MiB for `create_file`, `create_draft`, `send_message` and `reply`.
 
