@@ -516,9 +516,9 @@ export function createExternalPluginHandlers(
       version,
       source: input,
     });
-    const pkg = parsed(() =>
-      visibleExternalPackage(versioned(result, version).package),
-    );
+    const inspected = parsed(() => extObject(result));
+    const reviewedVersion = parsed(() => text(inspected.version, 256));
+    const pkg = parsed(() => visibleExternalPackage(inspected.package));
     if (!pkg.source || !pkg.digest) throw bad();
     let pinned: InstallArgs["source"];
     if (pkg.source.kind === "local") {
@@ -540,7 +540,7 @@ export function createExternalPluginHandlers(
     return {
       kind: "package",
       package: pkg,
-      ticket: retain(owner, version, {
+      ticket: retain(owner, reviewedVersion, {
         kind: "install",
         args: {
           source: pinned,

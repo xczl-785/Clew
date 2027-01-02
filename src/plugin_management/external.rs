@@ -350,7 +350,7 @@ pub(crate) async fn preview(
     version: &str,
     source: &PackageSource,
 ) -> Reply {
-    load(store, Some(version))?;
+    let before = load(store, Some(version))?;
     if !matches!(source, PackageSource::Local { .. }) {
         store.ensure_writable().map_err(|_| "protected_path")?;
     }
@@ -367,8 +367,9 @@ pub(crate) async fn preview(
             return package_limit_error(error).ok_or_else(|| intake_failure(store, version, error));
         }
     };
-    conflict_for(document(&load(store, None)?)?, &package)?;
-    Ok(json!({"version":version,"package":preview_document(&package)}))
+    let current = load_plugin_current(store, &before, &package.id)?;
+    conflict_for(document(&current)?, &package)?;
+    Ok(json!({"version":current.desktop_revision(),"package":preview_document(&package)}))
 }
 
 // Settings-only read: callers send installed ids, never arbitrary URLs or

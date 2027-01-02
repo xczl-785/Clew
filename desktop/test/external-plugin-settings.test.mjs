@@ -1047,3 +1047,18 @@ test("registry skipped-row diagnostics remain visible alongside healthy choices"
   assert.equal(preview.entries[0].id, "healthy");
   assert.deepEqual(preview.diagnostics, ["Entry 2: invalid repository or reference; skipped."]);
 });
+
+test("a long package preview uses its returned current revision for the pinned installation", async () => {
+  const sent = [];
+  const { handlers } = fixture({
+    query: async (request) => {
+      sent.push(request);
+      if (request.op === "pluginsExternalPreview") return { version: "rev-after-unrelated-edit", package: data };
+      return externalState;
+    },
+  });
+  const preview = await handlers.pluginsExternalPreview(undefined, "rev1", "github", data.source.repository);
+  await handlers.pluginsExternalInstall(undefined, preview.ticket);
+  assert.equal(sent[1].version, "rev-after-unrelated-edit");
+  assert.equal(sent[1].expectedDigest, digest);
+});
