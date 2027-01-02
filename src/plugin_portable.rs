@@ -696,7 +696,10 @@ mod tests {
             "kind":"builtin", "id":"notion", "enabled":true,
             "options":{"gmail_write":true}
         }));
-        assert_eq!(decode(&other), Err("invalid_builtin_options"));
+        assert_eq!(
+            decode(&other).unwrap().rejected[0].1,
+            "invalid_builtin_options"
+        );
     }
 
     #[test]
@@ -711,7 +714,10 @@ mod tests {
             denied_tools: None,
         });
         let raw = with_one(serde_json::to_value(&entry).unwrap());
-        assert_eq!(decode(&raw), Err("invalid_external_tool_selection"));
+        assert_eq!(
+            decode(&raw).unwrap().rejected[0].1,
+            "invalid_external_tool_selection"
+        );
         assert_eq!(
             PortableFile::new(vec![entry]),
             Err("invalid_external_tool_selection")
@@ -723,6 +729,25 @@ mod tests {
         for repository in [
             "https://github.com/example/project/",
             "https://github.com/example/project.git",
+        ] {
+            let file = PortableFile::new(vec![external(
+                "external",
+                PortableSource::Github {
+                    repository: repository.into(),
+                    commit: "ba".repeat(20),
+                    digest: "af".repeat(32),
+                    reference: None,
+                    subdirectory: None,
+                },
+            )])
+            .unwrap();
+            let value: Value = serde_json::from_str(&file.to_json().unwrap()).unwrap();
+            assert_eq!(
+                value["plugins"][0]["source"]["repository"],
+                "https://github.com/example/project"
+            );
+        }
+        for repository in [
             "https://github.com/example/project?api_key=secret",
             "https://github.com/example/project#token",
             "https://example@github.com/example/project",
@@ -774,7 +799,10 @@ mod tests {
             "x".repeat(201),
         ] {
             draft["plugins"][0]["source"]["reference"] = json!(bad);
-            assert_eq!(decode(&draft), Err("invalid_external_plugin_source"));
+            assert_eq!(
+                decode(&draft).unwrap().rejected[0].1,
+                "invalid_external_plugin_source"
+            );
         }
     }
 
@@ -802,7 +830,10 @@ mod tests {
             "plugins/github_pat_secret",
         ] {
             draft["plugins"][0]["source"]["subdirectory"] = json!(path);
-            assert_eq!(decode(&draft), Err("invalid_external_plugin_source"));
+            assert_eq!(
+                decode(&draft).unwrap().rejected[0].1,
+                "invalid_external_plugin_source"
+            );
         }
     }
 
