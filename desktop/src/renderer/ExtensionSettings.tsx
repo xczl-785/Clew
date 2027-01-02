@@ -2059,12 +2059,14 @@ export function ExtensionSettings({
             <h2>{st("扩展与插件")}</h2>
             <p>{st("管理本机插件、技能和 MCP 服务。")}</p>
           </header>
-          {!!state.diagnostics?.length && (
+          {!!state?.diagnostics?.length && (
             <div role="status" className="cba-settings-footnote">
               {st("部分插件配置无效，已隔离；其他插件仍可使用。")}
-              {state.diagnostics.map((row) => <p key={row.entry}>{row.entry}: {row.code}</p>)}
+              {state.diagnostics.map((row) => (
+                <p key={row.entry}>{row.entry}: {row.code}</p>
+              ))}
             </div>
-          )
+          )}
           <div
             className="clew-extension-tabs flex w-fit max-w-full items-center gap-[3px] rounded-[10px] border border-solid border-subtle bg-surface p-1"
             role="tablist"
