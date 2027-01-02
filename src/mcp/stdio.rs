@@ -352,6 +352,8 @@ pub(super) fn prepare_start(
                 || same_tree(&canonical, &managed.root)
         })
         || config::is_shell_launcher(&canonical)
+        || super::plugin_runner::interpreter_name(&canonical).is_some_and(|name|
+            !super::plugin_runner::valid_runner_args(name, &launch_args))
         || !permissions.can_read(program)
         || !permissions.can_read(&canonical)
         || permissions.can_write_declared(program)
@@ -1114,6 +1116,7 @@ fn resolve_command(command: &str) -> Result<PathBuf, McpError> {
         return Ok(path.to_owned());
     }
     let search = std::env::var_os("PATH").ok_or(McpError::Unavailable)?;
+    #[allow(unused_mut)]
     let mut names = vec![command.to_owned()];
     #[cfg(windows)]
     if path.extension().is_none() {
@@ -1230,4 +1233,52 @@ fn resolve_windows_shim(
             .map_err(|_| McpError::RunnerUnavailable)?,
         argv,
     ))
+}
+
+#[cfg(test)]
+mod block4_tests {
+    use super::*;
+
+    #[test]
+    fn banners_are_ignored_but_json_rpc_corruption_is_not_hidden() {
+        for line in [
+            b"\n".as_slice(),
+            b"Starting MCP v1",
+            b"   ",
+            b"[info] listening",
+        ] {
+            assert!(is_banner(line));
+        }
+        assert!(!is_banner(br#" {"jsonrpc":"2.0","broken": }"#));
+    }
+
+    #[test]
+    fn stderr_tail_retains_only_bounded_recent_bytes() {
+        let mut tail = StderrTail::default();
+        tail.push(&vec![b'a'; 20_000]);
+        tail.push(b"last error");
+        assert_eq!(tail.0.len(), 8192);
+        assert!(tail.0.ends_with(b"last error"));
+    }
+
+    #[test]
+    fn npm_cmd_and_bat_shims_resolve_literal_noncanonical_entry_without_shell() {
+        let root = tempfile::tempdir().unwrap();
+        let entry = root.path().join("node_modules/fixture/custom-entry.cjs");
+        std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        std::fs::write(&entry, "// synthetic fixture").unwrap();
+        for extension in ["cmd", "bat"] {
+            let shim = root.path().join(format!("fixture.{extension}"));
+            std::fs::write(
+                &shim,
+                r#"@ECHO off
+"%_prog%" "%dp0%\node_modules\fixture\custom-entry.cjs" %*
+"#,
+            )
+            .unwrap();
+            assert_eq!(npm_shim_entry(&shim), Some(entry.clone()));
+            std::fs::write(&shim, "@echo off\ncmd /c %1\n").unwrap();
+            assert!(npm_shim_entry(&shim).is_none());
+        }
+    }
 }

@@ -26,6 +26,7 @@ fn validates_only_explicit_anonymous_endpoints() {
     );
     for allowed in [
         "http://127.0.0.1:8080/mcp",
+        "http://localhost:8080/mcp",
         "http://[::1]:8080/mcp",
         "https://mcp.example.org/mcp",
     ] {
@@ -33,7 +34,6 @@ fn validates_only_explicit_anonymous_endpoints() {
         assert!(config.validate().is_ok());
     }
     for denied in [
-        "http://localhost:8080/mcp",
         "http://192.168.0.1/mcp",
         "http://2130706433/mcp",
         "http://0177.0.0.1/mcp",
@@ -1669,7 +1669,7 @@ fn typed_png_tool_projection_caps_attempts_and_excludes_raw_portable_data() {
             {"type":"text","text":"normal tool text"},
             {"type":"text","text":MCP_PNG_FIXTURE},
             {"type":"text","text":format!("  {raw_image_url}\n")},
-            {"type":"image","mimeType":"image/jpeg","data":"mcp-synthetic-not-jpeg"},
+            {"type":"image","mimeType":"image/unsupported","data":"mcp-synthetic-not-jpeg"},
             {"type":"image","mimeType":"image/png","data":invalid},
             image,
             image
@@ -3193,4 +3193,379 @@ async fn github_issues_scope_only_offers_account_lookup_when_peer_publishes_it()
         );
         worker.abort();
     }
+}
+
+#[test]
+fn block4_configuration_isolates_bad_rows_and_preserves_repair_data() {
+    let raw = json!({"future":true,"servers": {
+        "healthy":{"transport":"streamable_http","url":"https://example.org/mcp", "enabled":true, "future":"accepted"},
+        "bad":{"transport":"future_transport","enabled":true,"opaque":{"future":3}},
+        "disabled":{"transport":"stdio","command":"node","args":["-e","unsafe"],"enabled":false}
+    }});
+    let config: McpConfig = serde_json::from_value(raw.clone()).unwrap();
+    assert!(config.validate().is_ok());
+    assert_eq!(
+        config
+            .endpoints()
+            .unwrap()
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect::<Vec<_>>(),
+        ["healthy"]
+    );
+    assert!(config.servers["bad"].invalid_config.is_some());
+    assert_eq!(
+        serde_json::to_value(&config).unwrap()["servers"]["bad"],
+        raw["servers"]["bad"]
+    );
+    assert!(!format!("{config:?}").contains("opaque"));
+    let duplicate =
+        r#"{"servers":{"bad":{"transport":"stdio","command":"node","command":"python"}}}"#;
+    assert!(serde_json::from_str::<McpConfig>(duplicate).is_err());
+}
+
+#[test]
+fn block4_stdio_path_env_literals_and_launch_guards() {
+    for command in ["npx", "uvx", "node", "python3"] {
+        let row: McpServerConfig = serde_json::from_value(json!({
+            "transport":"stdio","command":command,"args":["server.js"],
+            "env_literals":{"LOG_LEVEL":"debug","PORT":"8080"}
+        }))
+        .unwrap();
+        assert!(row.endpoint("local").is_ok(), "{command}");
+    }
+    for (command, args, env) in [
+        ("node", json!(["-e", "unsafe"]), json!({})),
+        ("python3", json!(["-c", "unsafe"]), json!({})),
+        ("cmd", json!(["/c", "unsafe"]), json!({})),
+        ("node", json!(["server.js"]), json!({"TOKEN":"secret"})),
+        ("node", json!(["server.js"]), json!({"MY_KEY":"secret"})),
+        (
+            "node",
+            json!(["server.js"]),
+            json!({"VALUE":"ghp_01234567890123456789"}),
+        ),
+    ] {
+        let row: McpServerConfig = serde_json::from_value(json!({
+            "transport":"stdio","command":command,"args":args,"env_literals":env
+        }))
+        .unwrap();
+        assert!(row.endpoint("local").is_err());
+    }
+}
+
+#[tokio::test]
+async fn block4_third_party_read_only_requires_explicit_local_trust() {
+    for trusted in [false, true] {
+        let (mut config, _requests, server) = fixture(|request| {
+            if request.method == "DELETE" {
+                return Some(response("204 No Content", "", ""));
+            }
+            Some(match request.body["method"].as_str().unwrap() {
+                "initialize" => init_response(request),
+                "notifications/initialized" => response("200 OK", "", ""),
+                "tools/list" => {
+                    let mut tool = definition("lookup");
+                    tool["annotations"] = json!({"readOnlyHint":true});
+                    json_response(request, json!({"tools":[tool]}))
+                }
+                _ => panic!("no business request expected"),
+            })
+        })
+        .await;
+        config
+            .servers
+            .get_mut("fixture")
+            .unwrap()
+            .trust_read_only_hints = trusted;
+        let session = McpSession::new(config).unwrap();
+        session.discover(&TurnCancellation::new()).await.unwrap();
+        assert_eq!(
+            session
+                .resolve("mcp__fixture__lookup")
+                .unwrap()
+                .requires_approval(),
+            !trusted
+        );
+        session.shutdown().await;
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn block4_http_404_reinitializes_without_replaying_tool() {
+    let initialized = Arc::new(AtomicUsize::new(0));
+    let called = Arc::new(AtomicUsize::new(0));
+    let inits = initialized.clone();
+    let calls = called.clone();
+    let (config, _requests, server) = fixture(move |request| {
+        if request.method == "DELETE" {
+            return Some(response("204 No Content", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => {
+                let n = inits.fetch_add(1, Ordering::SeqCst);
+                assert!(!request.headers.contains("mcp-session-id:"));
+                init_response(request)
+                    .replace("fixture-only", if n == 0 { "initial" } else { "renewed" })
+            }
+            "notifications/initialized" => response("200 OK", "", ""),
+            "tools/list" => json_response(request, json!({"tools":[definition("lookup")]})),
+            "tools/call" => {
+                calls.fetch_add(1, Ordering::SeqCst);
+                response("404 Not Found", "", "")
+            }
+            _ => panic!("unexpected request"),
+        })
+    })
+    .await;
+    let session = McpSession::new(config).unwrap();
+    let cancel = TurnCancellation::new();
+    session.discover(&cancel).await.unwrap();
+    let tool = session.resolve("mcp__fixture__lookup").unwrap();
+    let result = session
+        .call_async(&tool, r#"{"query":"fixture"}"#, &cancel)
+        .await;
+    assert!(result.is_error());
+    assert_eq!(initialized.load(Ordering::SeqCst), 2);
+    assert_eq!(called.load(Ordering::SeqCst), 1);
+    assert!(session.resolve("mcp__fixture__lookup").is_none());
+    session.shutdown().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn block4_rotated_http_session_and_legacy_protocol_are_accepted() {
+    let (config, _requests, server) = fixture(|request| {
+        if request.method == "DELETE" { return Some(response("204 No Content", "", "")); }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_response(request).replace("2025-06-18", "2024-11-05"),
+            "notifications/initialized" => response("200 OK", "", ""),
+            "tools/list" => json_response(request, json!({"tools":[definition("lookup")]}))
+                .replace("Content-Type: application/json", "Mcp-Session-Id: rotated\r\nContent-Type: application/json"),
+            "tools/call" => {
+                assert!(request.headers.contains("mcp-session-id: rotated"));
+                json_response(request, json!({"isError":true,"content":[{"type":"text","text":"precise service error"}]}))
+            }
+            _ => panic!("unexpected request"),
+        })
+    }).await;
+    let session = McpSession::new(config).unwrap();
+    let cancel = TurnCancellation::new();
+    session.discover(&cancel).await.unwrap();
+    let tool = session.resolve("mcp__fixture__lookup").unwrap();
+    let result = session
+        .call_async(&tool, r#"{"query":"fixture"}"#, &cancel)
+        .await;
+    assert!(result.is_error());
+    assert!(result.content().contains("precise service error"));
+    assert!(session.resolve("mcp__fixture__lookup").is_some());
+    session.shutdown().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn block4_allowlist_filters_before_catalog_entry_quota() {
+    let (config, _requests, server) = fixture(|request| {
+        if request.method == "DELETE" {
+            return Some(response("204 No Content", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_response(request),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "tools/list" => {
+                let mut tools = (0..300)
+                    .map(|n| definition(&format!("irrelevant_{n}")))
+                    .collect::<Vec<_>>();
+                tools.push(definition("lookup"));
+                json_response(request, json!({"tools":tools}))
+            }
+            _ => panic!("no business call expected"),
+        })
+    })
+    .await;
+    let session = McpSession::new(config).unwrap();
+    session.discover(&TurnCancellation::new()).await.unwrap();
+    assert_eq!(session.specifications().len(), 1);
+    session.shutdown().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn block4_other_server_executes_while_one_server_lock_is_held() {
+    let handler = |request: &Request| {
+        if request.method == "DELETE" {
+            return Some(response("204 No Content", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_response(request),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "tools/list" => json_response(request, json!({"tools":[definition("lookup")]})),
+            "tools/call" => {
+                json_response(request, json!({"content":[{"type":"text","text":"ok"}]}))
+            }
+            _ => panic!("unexpected request"),
+        })
+    };
+    let (mut config, _requests, server) = fixture(handler).await;
+    let (mut sibling, _other_requests, other_server) = fixture(handler).await;
+    config
+        .servers
+        .insert("other".into(), sibling.servers.remove("fixture").unwrap());
+    let session = McpSession::new(config).unwrap();
+    let cancel = TurnCancellation::new();
+    session.discover(&cancel).await.unwrap();
+    let held = session.server_operation("fixture");
+    let guard = held.lock().await;
+    let tool = session.resolve("mcp__other__lookup").unwrap();
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        session.call_async(&tool, r#"{"query":"fixture"}"#, &cancel),
+    )
+    .await
+    .unwrap();
+    assert!(!result.is_error());
+    drop(guard);
+    session.shutdown().await;
+    server.abort();
+    other_server.abort();
+}
+
+#[tokio::test]
+async fn block4_sse_plain_heartbeat_and_server_requests_do_not_interrupt_result() {
+    let unsupported = Arc::new(AtomicUsize::new(0));
+    let replies = unsupported.clone();
+    let (config, _requests, server) = fixture(move |request| {
+        if request.method == "DELETE" { return Some(response("204 No Content", "", "")); }
+        if request.body.get("error").is_some() {
+            assert_eq!(request.body["error"]["code"], -32601);
+            replies.fetch_add(1, Ordering::SeqCst); return Some(response("200 OK", "", ""));
+        }
+        if request.body.get("result").is_some() { return Some(response("200 OK", "", "")); }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_response(request),
+            "notifications/initialized" => response("200 OK", "", ""),
+            "tools/list" => json_response(request, json!({"tools":[definition("lookup")]})),
+            "tools/call" => {
+                let frames = [
+                    json!({"jsonrpc":"2.0","id":"roots","method":"roots/list","params":{}}),
+                    json!({"jsonrpc":"2.0","id":"ping","method":"ping"}),
+                    json!({"jsonrpc":"2.0","id":request.body["id"],"result":{"content":[{"type":"text","text":"after heartbeat"}]}}),
+                ];
+                let body = format!("data: heartbeat\n\n{}", frames.iter().map(|v| format!("data: {v}\n\n")).collect::<String>());
+                response("200 OK", "Content-Type: text/event-stream\r\n", body)
+            }
+            _ => panic!("unexpected request"),
+        })
+    }).await;
+    let session = McpSession::new(config).unwrap();
+    let cancel = TurnCancellation::new();
+    session.discover(&cancel).await.unwrap();
+    let tool = session.resolve("mcp__fixture__lookup").unwrap();
+    let result = session
+        .call_async(&tool, r#"{"query":"fixture"}"#, &cancel)
+        .await;
+    assert!(!result.is_error());
+    assert!(result.content().contains("after heartbeat"));
+    assert_eq!(unsupported.load(Ordering::SeqCst), 1);
+    session.shutdown().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn block4_bad_reload_keeps_good_connection_and_explicit_removal_still_retires() {
+    let (config, _requests, server) = fixture(|request| {
+        if request.method == "DELETE" {
+            return Some(response("204 No Content", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_response(request),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "tools/list" => json_response(request, json!({"tools":[definition("lookup")]})),
+            _ => panic!("no business call expected"),
+        })
+    })
+    .await;
+    let permissions = EffectivePermissions::repository_read_only(std::env::current_dir().unwrap());
+    let session = McpSession::new_with_permissions(config.clone(), permissions).unwrap();
+    let saved = Arc::new(Mutex::new(Ok(config.clone())));
+    let source: McpConfigSource = {
+        let saved = saved.clone();
+        Arc::new(move || saved.lock().unwrap().clone())
+    };
+    let broker = crate::approvals::ApprovalBroker::new(crate::approvals::ApprovalMode::Ask, 2);
+    let version = broker.mode_snapshot().1;
+    let cancel = TurnCancellation::new();
+    session.reload(&source, &broker, version, &cancel).await;
+    let tool = session.resolve("mcp__fixture__lookup").unwrap();
+    let connection = session.bound_connection(&tool).unwrap();
+    *saved.lock().unwrap() = Err(McpError::InvalidConfig);
+    session.reload(&source, &broker, version, &cancel).await;
+    assert!(Arc::ptr_eq(
+        &connection,
+        &session.bound_connection(&tool).unwrap()
+    ));
+    let mut bad_row = config;
+    bad_row.servers.get_mut("fixture").unwrap().url = "invalid".into();
+    *saved.lock().unwrap() = Ok(bad_row);
+    session.reload(&source, &broker, version, &cancel).await;
+    assert!(Arc::ptr_eq(
+        &connection,
+        &session.bound_connection(&tool).unwrap()
+    ));
+    *saved.lock().unwrap() = Ok(McpConfig::default());
+    session.reload(&source, &broker, version, &cancel).await;
+    assert!(session.bound_connection(&tool).is_none());
+    session.shutdown().await;
+    server.abort();
+}
+
+#[test]
+fn block4_stdio_cleanup_keys_are_per_server_and_argv() {
+    let row: McpServerConfig =
+        serde_json::from_value(json!({"transport":"stdio","command":"node","args":["one.js"]}))
+            .unwrap();
+    let alpha = row.endpoint("alpha").unwrap();
+    let beta = row.endpoint("beta").unwrap();
+    assert_ne!(alpha.stdio_identity(), beta.stdio_identity());
+    let other: McpServerConfig =
+        serde_json::from_value(json!({"transport":"stdio","command":"node","args":["two.js"]}))
+            .unwrap();
+    assert_ne!(
+        alpha.stdio_identity(),
+        other.endpoint("alpha").unwrap().stdio_identity()
+    );
+}
+
+#[tokio::test]
+async fn block4_resource_multiple_contents_null_and_parameterized_text_mime() {
+    let (mut config, _requests, server) = fixture(|request| {
+        if request.method == "DELETE" { return Some(response("204 No Content", "", "")); }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_resources(request, json!({"resources":{}})),
+            "notifications/initialized" => response("200 OK", "", ""),
+            "resources/list" => json_response(request, json!({"resources":[{"uri":"test://bundle","name":"Bundle","mimeType":null}], "nextCursor":null})),
+            "resources/read" => json_response(request, json!({"contents":[
+                {"uri":"test://bundle/one","text":"SELECT 1","blob":null,"mimeType":"application/sql; charset=utf-8"},
+                {"uri":"test://bundle/two","text":"enabled = true","mimeType":"application/toml"}
+            ]})),
+            _ => panic!("unexpected request"),
+        })
+    }).await;
+    resources_only(&mut config);
+    let session = McpSession::new(config).unwrap();
+    let cancel = TurnCancellation::new();
+    session.discover(&cancel).await.unwrap();
+    let list = session.resolve_resource_list("fixture").unwrap();
+    let listed = session.execute_resource(&list, &cancel).await;
+    let listed: Value = serde_json::from_str(listed.content()).unwrap();
+    let id = listed["resources"][0]["id"].as_str().unwrap();
+    let read = session.resolve_resource_read("fixture", id).unwrap();
+    let result = session.execute_resource(&read, &cancel).await;
+    assert!(!result.is_error(), "{}", result.content());
+    assert!(result.content().contains("SELECT 1"));
+    assert!(result.content().contains("enabled = true"));
+    assert!(!result.content().contains("test://"));
+    session.shutdown().await;
+    server.abort();
 }

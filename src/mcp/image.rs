@@ -693,3 +693,56 @@ mod tests {
         assert!(verify(&input).unwrap().png_len() <= MAX_OUTPUT_PNG_BYTES);
     }
 }
+
+#[cfg(test)]
+mod block4_tests {
+    use super::*;
+
+    #[test]
+    fn jpeg_webp_and_gif_decode_first_frame_to_metadata_free_png() {
+        let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            16,
+            8,
+            image::Rgb([64, 128, 192]),
+        ));
+        for (mime, format) in [
+            ("image/jpeg", image::ImageFormat::Jpeg),
+            ("image/webp", image::ImageFormat::WebP),
+            ("image/gif", image::ImageFormat::Gif),
+        ] {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image.write_to(&mut bytes, format).unwrap();
+            let verified =
+                VerifiedMcpImage::from_mcp(mime, &STANDARD.encode(bytes.into_inner())).unwrap();
+            assert_eq!((verified.width(), verified.height()), (16, 8));
+            assert!(verified.png.starts_with(PNG_SIGNATURE));
+        }
+    }
+
+    #[test]
+    fn image_over_legacy_88k_limit_is_accepted_but_input_cap_stays_bounded() {
+        let mut seed = 1u32;
+        let pixels: Vec<u8> = (0..320 * 320 * 4)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                seed as u8
+            })
+            .collect();
+        let frame = png::OutputInfo {
+            width: 320,
+            height: 320,
+            color_type: png::ColorType::Rgba,
+            bit_depth: png::BitDepth::Eight,
+            line_size: 1280,
+        };
+        let raw = encode(&pixels, &frame).unwrap();
+        assert!(raw.len() > 88 * 1024);
+        assert!(VerifiedMcpImage::from_mcp("image/png", &STANDARD.encode(raw)).is_ok());
+        assert_eq!(
+            VerifiedMcpImage::from_mcp("image/png", &"A".repeat(MAX_BASE64_BYTES + 1)),
+            Err(ImageError::InputTooLarge)
+        );
+    }
+}

@@ -421,3 +421,30 @@ fn local_recursive_schema_and_diagnostic_projection_are_bounded() {
     assert!(path.len() <= 256);
     assert!(!path.contains('\n'));
 }
+
+#[cfg(test)]
+#[test]
+fn block4_legacy_drafts_omitted_type_and_format_annotations_are_supported() {
+    for draft in [
+        "http://json-schema.org/draft-04/schema#",
+        "http://json-schema.org/draft-06/schema#",
+    ] {
+        let schema = serde_json::json!({"$schema":draft, "properties":{
+            "value":{"type":"string","format":"email"}}, "required":["value"],
+            "description":"x".repeat(16384)});
+        let validator = compile(&schema).unwrap();
+        assert!(
+            validator
+                .arguments(r#"{"value":"local-identifier"}"#)
+                .is_ok()
+        );
+        assert!(validator.arguments(r#"{"value":42}"#).is_err());
+        assert!(validator.arguments("[]").is_err());
+    }
+    let schema = compile(&serde_json::json!({"properties":{"text":{"type":"string"}}})).unwrap();
+    assert!(
+        schema
+            .arguments(&serde_json::json!({"text":"x".repeat(65536)}).to_string())
+            .is_ok()
+    );
+}

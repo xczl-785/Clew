@@ -985,9 +985,14 @@ pub(super) fn project_output(result: CallToolResult) -> Result<ProjectedOutput, 
                     text.push(json!({"type":"resource", "mimeType":mime_type,
                             "binaryBytes": decoded_binary_len(blob), "dataOmitted": true}));
                 }
+                _ => {}
             },
             ContentBlock::Image(part) => {
-                if attempted < MAX_IMAGE_ATTEMPTS {
+                if matches!(
+                    part.mime_type.as_str(),
+                    "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+                ) && attempted < MAX_IMAGE_ATTEMPTS
+                {
                     // Count rejected files too: wire byte limits do not bound decode work alone.
                     attempted += 1;
                     if let Ok(image) = VerifiedMcpImage::from_mcp(&part.mime_type, &part.data) {
@@ -1310,4 +1315,54 @@ fn decoded_binary_len(data: &str) -> Option<usize> {
         .decode(data)
         .ok()
         .map(|bytes| bytes.len())
+}
+
+#[cfg(test)]
+mod block4_tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_server_requests_receive_method_not_found_without_disconnect() {
+        let catalog = CatalogUpdates::new(false);
+        for method in [
+            "roots/list",
+            "sampling/createMessage",
+            "elicitation/create",
+            "future/method",
+        ] {
+            let frame = json!({"jsonrpc":"2.0","id":"server-request","method":method,"params":{}});
+            let incoming = catalog
+                .decode::<Value>(&serde_json::to_vec(&frame).unwrap(), None)
+                .unwrap();
+            let Incoming::Pong(reply) = incoming else {
+                panic!("expected protocol reply")
+            };
+            let reply = serde_json::to_value(reply).unwrap();
+            assert_eq!(reply["error"]["code"], -32601);
+            assert_eq!(reply["id"], "server-request");
+        }
+        let Incoming::Pong(reply) = catalog
+            .decode::<Value>(br#"{"jsonrpc":"2.0","id":0,"method":"ping"}"#, None)
+            .unwrap()
+        else {
+            panic!("pong")
+        };
+        assert_eq!(serde_json::to_value(reply).unwrap()["result"], json!({}));
+    }
+
+    #[test]
+    fn standard_binary_and_link_blocks_are_visible_without_fetch_or_base64_history() {
+        let wire = serde_json::from_value(json!({"content":[
+            {"type":"resource_link","uri":"https://example.org/private","name":"Reference","mimeType":"text/plain"},
+            {"type":"audio","data":"YWJj","mimeType":"audio/wav"},
+            {"type":"resource","resource":{"uri":"file:///private","blob":"YWJj","mimeType":"application/octet-stream"}}
+        ]})).unwrap();
+        let output = project(wire).unwrap();
+        let value: Value = serde_json::from_str(output.content()).unwrap();
+        assert_eq!(value["content"][0]["type"], "resource_link");
+        assert_eq!(value["content"][1]["binaryBytes"], 3);
+        assert_eq!(value["content"][2]["binaryBytes"], 3);
+        assert!(!output.content().contains("YWJj"));
+        assert!(!output.content().contains("private"));
+    }
 }

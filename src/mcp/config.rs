@@ -533,7 +533,8 @@ fn unique_servers<'de, D: Deserializer<'de>>(
             mut map: A,
         ) -> Result<Self::Value, A::Error> {
             let mut result = BTreeMap::<String, McpServerConfig>::new();
-            while let Some((key, raw)) = map.next_entry::<String, serde_json::Value>()? {
+            while let Some((key, raw)) = map.next_entry::<String, UniqueJson>()? {
+                let raw = raw.0;
                 let value =
                     serde_json::from_value(raw.clone()).unwrap_or_else(|_| McpServerConfig {
                         trust_read_only_hints: false,
@@ -604,6 +605,14 @@ fn endpoint(raw: &str) -> Result<Url, McpError> {
             }
         }
         ("http", Some(Host::Ipv6(ip))) if ip.is_loopback() => Ok(url),
+        ("http", Some(Host::Domain("localhost")))
+            if authority
+                .split(':')
+                .next()
+                .is_some_and(|h| h.eq_ignore_ascii_case("localhost")) =>
+        {
+            Ok(url)
+        }
         _ => Err(McpError::InvalidConfig),
     }
 }
@@ -1044,4 +1053,65 @@ fn looks_like_secret(value: &str) -> bool {
     .iter()
     .any(|prefix| value.starts_with(prefix) && value.len() >= prefix.len() + 16)
         || value.starts_with("-----BEGIN ")
+}
+
+/// Preserve serde's duplicate-key rejection before retaining a malformed row.
+struct UniqueJson(serde_json::Value);
+impl<'de> Deserialize<'de> for UniqueJson {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = UniqueJson;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("JSON with unique keys")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut out = serde_json::Map::new();
+                while let Some((key, value)) = map.next_entry::<String, UniqueJson>()? {
+                    if out.insert(key, value.0).is_some() {
+                        return Err(serde::de::Error::custom("duplicate JSON key"));
+                    }
+                }
+                Ok(UniqueJson(out.into()))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut out = Vec::new();
+                while let Some(value) = seq.next_element::<UniqueJson>()? {
+                    out.push(value.0);
+                }
+                Ok(UniqueJson(out.into()))
+            }
+            fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(UniqueJson(v.into()))
+            }
+            fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(UniqueJson(v.into()))
+            }
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(UniqueJson(v.into()))
+            }
+            fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Self::Value, E> {
+                Ok(UniqueJson(serde_json::json!(v)))
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(UniqueJson(v.into()))
+            }
+            fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+                Ok(UniqueJson(v.into()))
+            }
+            fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+                Ok(UniqueJson(serde_json::Value::Null))
+            }
+            fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+                self.visit_unit()
+            }
+        }
+        d.deserialize_any(Visitor)
+    }
 }

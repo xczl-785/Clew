@@ -501,6 +501,20 @@ impl McpSession {
                 {
                     failure = Some(McpError::CleanupUnconfirmed);
                 }
+                if let Ok(config) = &saved {
+                    state.server_errors.retain(|id, error| {
+                        *error != McpError::InvalidConfig || config.servers.contains_key(id)
+                    });
+                    for (id, row) in &config.servers {
+                        if row.endpoint(id).is_err() {
+                            state
+                                .server_errors
+                                .insert(id.clone(), McpError::InvalidConfig);
+                        } else if state.server_errors.get(id) == Some(&McpError::InvalidConfig) {
+                            state.server_errors.remove(id);
+                        }
+                    }
+                }
                 state.live.endpoints = desired;
                 // A later legacy window may resume only the last adopted
                 // configuration. It must never restore a withdrawn binding.

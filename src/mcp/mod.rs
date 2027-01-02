@@ -356,7 +356,21 @@ impl McpSession {
         }) {
             return Err(McpError::LaunchDenied);
         }
-        Ok(Self::with_endpoints(endpoints, None, None))
+        let owner = Self::with_endpoints(endpoints, None, None);
+        owner
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .server_errors
+            .extend(
+                config
+                    .servers
+                    .iter()
+                    .filter(|(id, row)| row.endpoint(id).is_err())
+                    .map(|(id, _)| (id.clone(), McpError::InvalidConfig)),
+            );
+        Ok(owner)
     }
 
     /// Application-only configuration with the bound, restricted permission
@@ -1145,6 +1159,8 @@ async fn collect_catalog(
                 tracing::warn!(
                     event = "mcp_invalid_tool_schema",
                     code = diagnostic.code,
+                    server = endpoint.id.as_str(),
+                    tool = tool.name.as_ref(),
                     "An MCP tool was omitted because its input schema is unsupported"
                 );
                 continue;

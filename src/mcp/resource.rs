@@ -130,6 +130,9 @@ struct Lease {
 enum LeaseFormat {
     Text,
     Png,
+    Jpeg,
+    Webp,
+    Gif,
     Unspecified,
     Unsupported,
 }
@@ -138,21 +141,35 @@ impl LeaseFormat {
     fn from_declared(raw: Option<&str>, safe: Option<&str>) -> Self {
         match (raw, safe) {
             (None, _) => Self::Unspecified,
-            (_, Some("image/png" | "image/jpeg" | "image/webp" | "image/gif")) => Self::Png,
+            (_, Some("image/png")) => Self::Png,
+            (_, Some("image/jpeg")) => Self::Jpeg,
+            (_, Some("image/webp")) => Self::Webp,
+            (_, Some("image/gif")) => Self::Gif,
             (_, Some(mime)) if is_textual(mime) => Self::Text,
             _ => Self::Unsupported,
         }
     }
 
+    fn image_mime(self) -> Option<&'static str> {
+        match self {
+            Self::Png => Some("image/png"),
+            Self::Jpeg => Some("image/jpeg"),
+            Self::Webp => Some("image/webp"),
+            Self::Gif => Some("image/gif"),
+            _ => None,
+        }
+    }
+
     fn accepts_png(self, wire: Option<&str>) -> bool {
         match wire.and_then(safe_mime) {
-            None => self == Self::Png && wire.is_none(),
+            None => self.image_mime().is_some() && wire.is_none(),
             Some(mime) => {
-                matches!(self, Self::Png | Self::Unspecified)
-                    && matches!(
-                        mime,
-                        "image/png" | "image/jpeg" | "image/webp" | "image/gif"
-                    )
+                self.image_mime() == Some(mime)
+                    || self == Self::Unspecified
+                        && matches!(
+                            mime,
+                            "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+                        )
             }
         }
     }
@@ -631,7 +648,10 @@ impl ResourceWire<'_> {
                         attempted += 1;
                         if let Blob::Encoded(blob) = blob
                             && let Ok(image) = VerifiedMcpImage::from_mcp(
-                                wire_mime.and_then(safe_mime).unwrap_or("image/png"),
+                                wire_mime
+                                    .and_then(safe_mime)
+                                    .or_else(|| lease.format.image_mime())
+                                    .unwrap_or("image/png"),
                                 &blob,
                             )
                         {

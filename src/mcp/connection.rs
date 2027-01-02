@@ -31,7 +31,7 @@ pub(super) struct Negotiated {
 }
 
 pub(super) enum Connection {
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     GoogleWorkspace(super::google::Connection),
     Http(transport::Connection),
     #[cfg(any(windows, target_os = "macos"))]
@@ -141,13 +141,13 @@ impl Connection {
             }
             Target::GoogleWorkspace(receipt) => {
                 let permissions = permissions.ok_or(McpError::LaunchDenied)?;
-                #[cfg(any(windows, target_os = "macos"))]
+                #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                 return Ok(Self::GoogleWorkspace(super::google::Connection::new(
                     auth.ok_or(McpError::AuthRequired)?.clone(),
                     receipt,
                     permissions,
                 )?));
-                #[cfg(not(any(windows, target_os = "macos")))]
+                #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
                 {
                     let _ = (receipt, permissions);
                     Err(McpError::UnsupportedPlatform)
@@ -177,7 +177,7 @@ impl Connection {
     pub(super) fn observe_probe_challenge(&mut self) {
         match self {
             Self::Http(http) => http.observe_probe_challenge(),
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             Self::GoogleWorkspace(_) => {}
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { .. } => {}
@@ -187,7 +187,7 @@ impl Connection {
     pub(super) fn uses_network(&self) -> bool {
         match self {
             Self::Http(_) => true,
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             Self::GoogleWorkspace(_) => true,
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { .. } => false,
@@ -197,9 +197,9 @@ impl Connection {
     pub(super) fn catalog(&self) -> Option<&transport::CatalogUpdates> {
         match self {
             Self::Http(http) => Some(&http.catalog),
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             Self::Stdio { transport, .. } => Some(&transport.catalog),
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             Self::GoogleWorkspace(_) => None,
         }
     }
@@ -211,7 +211,7 @@ impl Connection {
     pub(super) fn connected(&self) -> bool {
         match self {
             Self::Http(http) => http.is_open(),
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             Self::GoogleWorkspace(google) => google.is_open(),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => transport.is_open(),
@@ -221,7 +221,7 @@ impl Connection {
     pub(super) async fn auth_current(&self) -> bool {
         match self {
             Self::Http(http) => http.auth_current().await,
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             Self::GoogleWorkspace(conn) => conn.auth_current().await,
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { .. } => true,
@@ -231,7 +231,7 @@ impl Connection {
     pub(super) fn call_dispatched(&self) -> bool {
         match self {
             Self::Http(http) => http.call_dispatched(),
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             Self::GoogleWorkspace(google) => google.call_dispatched(),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => transport.call_dispatched(),
@@ -241,7 +241,7 @@ impl Connection {
     fn next_id(&self) -> RequestId {
         match self {
             Self::Http(http) => http.call_id(),
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             Self::GoogleWorkspace(google) => google.call_id(),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { request_id, .. } => {
@@ -257,7 +257,7 @@ impl Connection {
     pub(super) fn begin_call(&self, id: RequestId) -> bool {
         match self {
             Self::Http(http) => http.begin_call(id),
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             Self::GoogleWorkspace(google) => google.begin_call(),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => transport.begin_call(),
@@ -267,7 +267,7 @@ impl Connection {
     pub(super) fn finish_call(&self) {
         match self {
             Self::Http(http) => http.finish_call(),
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             Self::GoogleWorkspace(_) => {}
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { .. } => {}
@@ -285,7 +285,7 @@ impl Connection {
         }
         let negotiated = match self {
             Self::Http(http) => http.initialize().await,
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             Self::GoogleWorkspace(google) => google.initialize().await,
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => {
@@ -313,7 +313,7 @@ impl Connection {
     ) -> Result<(ListToolsResult, usize), McpError> {
         match self {
             Self::Http(http) => http.list(cursor, limit).await,
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             Self::GoogleWorkspace(google) => google.list(cursor, limit),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => {
@@ -331,7 +331,7 @@ impl Connection {
     ) -> Result<(ListPage, usize), McpError> {
         match self {
             Self::Http(http) => http.list_resources(id, cursor, limit, admission).await,
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             Self::GoogleWorkspace(_) => Err(McpError::StaleResource),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => {
@@ -356,7 +356,7 @@ impl Connection {
     ) -> Result<(ReadPage, usize), McpError> {
         match self {
             Self::Http(http) => http.read_resource(id, uri, limit, admission).await,
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             Self::GoogleWorkspace(_) => Err(McpError::StaleResource),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => {
@@ -374,7 +374,7 @@ impl Connection {
     ) -> Result<CallToolResult, McpError> {
         match self {
             Self::Http(http) => http.call(id, name, arguments, admission).await,
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             Self::GoogleWorkspace(google) => google.call(name, arguments, admission).await,
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => Ok(stdio_exchange(
@@ -392,7 +392,7 @@ impl Connection {
     pub(super) fn close(&self, notify_current: bool, allow_network: bool) {
         match self {
             Self::Http(http) => http.close(notify_current, allow_network),
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             Self::GoogleWorkspace(google) => google.close(),
             #[cfg(any(windows, target_os = "macos"))]
             Self::Stdio { transport, .. } => transport.close(),
@@ -406,7 +406,7 @@ impl Connection {
                 // Local HTTP transport stopped. Remote retirement is best effort.
                 McpProbeCleanup::TransportClosed
             }
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             Self::GoogleWorkspace(google) => {
                 if google.wait_closed().await {
                     McpProbeCleanup::ProcessGroupReclaimed
