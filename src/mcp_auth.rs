@@ -27,6 +27,8 @@ use std::{
 
 mod github;
 mod google;
+#[cfg(test)]
+pub(crate) mod test_storage;
 pub(crate) use github::is_github_device;
 
 #[cfg(windows)]
@@ -288,6 +290,8 @@ impl McpAuthVault {
         let storage = Arc::new(NativeRecords);
         #[cfg(not(any(windows, target_os = "macos")))]
         let storage = Arc::new(NativeRecords { root: root.clone() });
+        #[cfg(test)]
+        let storage = test_storage::for_root(&root).unwrap_or(storage);
         Self {
             root,
             #[cfg(windows)]

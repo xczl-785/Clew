@@ -10,6 +10,7 @@ use tempfile::TempDir;
 
 struct Fixture {
     _temp: TempDir,
+    _mock_vault: crate::mcp_auth::test_storage::Registration,
     root: LocalDataRoot,
     store: ConfigStore,
     source: std::path::PathBuf,
@@ -20,6 +21,7 @@ impl Fixture {
         let path = temp.path().canonicalize().unwrap();
         let root = LocalDataRoot::new(path.join("app"));
         std::fs::create_dir(root.path()).unwrap();
+        let mock_vault = crate::mcp_auth::test_storage::register(root.path());
         let repository_path = path.join("repository");
         std::fs::create_dir(&repository_path).unwrap();
         let repository = RepositoryBinding::new(&repository_path).unwrap();
@@ -35,6 +37,7 @@ impl Fixture {
         .unwrap();
         let fixture = Self {
             _temp: temp,
+            _mock_vault: mock_vault,
             root,
             store,
             source,
