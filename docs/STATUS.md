@@ -52,7 +52,9 @@
 
 ## 插件与 MCP 待实机确认
 
-Windows 和 macOS 分别记录以下体验。反馈注明平台、客户端、版本及实际结果，诊断只保留脱敏错误码。
+MCP/插件底层已按[通用 MCP](../capabilities/mcp-client.md)及[本机插件](../capabilities/local-plugins.md)完成兼容收口：坏服务/目录项按条隔离、手动只读信任默认关闭、会话重建不重放工具、图片缩放与独立服务并发、目标作用域登录/更新、保留旧刷新凭据、外部清单和便携升级确认。Linux Secret Service 与私有文件回退已接入[凭据存储](guides/credential-storage.md)，不再作为延期能力。
+
+验证使用隔离配置、假凭据、回环服务与生产 Agent/app-server 入口，不代表真实账号或任意第三方兼容。Windows 原生文件占用/DPAPI/MTA/OneDrive、Linux 实际 Secret Service/浏览器授权、完整 Desktop/TUI 和用户体验仍待分别确认；没有替换日常应用、改标签或发版。反馈注明平台、客户端、版本及实际结果，诊断只保留脱敏信息。
 
 - **真实账号**。在已连接的 GitHub 和通用 [MCP OAuth](../capabilities/mcp-client.md) 服务上，遇到续期超时或临时故障，恢复连接后再发起只读操作，确认可以按需续期。服务明确拒绝旧授权时应提示重新登录。原业务调用不自动重放。
 - **Desktop**。更新可用的外部插件后，在插件详情[恢复前版](../capabilities/local-plugins.md#recovering-an-external-package)。核对原有停用选择和工具限制，确认旧凭据与执行授权未恢复，重新授权后再试用。

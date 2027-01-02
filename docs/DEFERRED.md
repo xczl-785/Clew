@@ -39,7 +39,6 @@
 | --- | --- | --- |
 | 百炼标准 API | 原生 Anthropic Messages 已实现官方与 Custom 接入，见[模型服务能力](../capabilities/model-services.md)；百炼标准 API 尚未接入，暂未用到。 | 出现明确的百炼官方直连需求时，先明确 Responses 有效输入预算与截断边界。 |
 | 远端原生压缩 | 当前本地压缩（保留窗口 + 来源归属 + 独立计量）已满足跨协议续接。 | 目标厂商提供稳定、可校验且显著优于本地摘要的远端压缩接口时 |
-| 非 Windows 受保护凭据后端（Linux） | Windows（Credential Manager）与 macOS（Keychain）已支持；Linux 暂用环境凭据或无认证；非 Windows OAuth 账号保护未扩展。 | 实际在 Linux 桌面日常使用时 |
 | macOS 自动代理与企业认证代理 | Windows PAC/WPAD 已接入原生 WinHTTP，macOS PAC/WPAD 和企业代理集成认证不在当前范围。 | 存在明确使用场景时核对原生能力与认证边界 |
 | `World State` 字段级更新与存储优化 | 当前会话级快照与前缀投影已稳定运行。 | 长会话实测证明 World State 体积、落盘或缓存命中成为瓶颈时 |
 

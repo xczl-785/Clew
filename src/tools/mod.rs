@@ -583,6 +583,8 @@ pub(crate) fn mcp_dispatch_specification() -> ToolSpec {
             "additionalProperties":false
         }),
     )
+    .with_concurrency(ToolConcurrency::Shared)
+    .with_execution_kind(ToolExecutionKind::Worker)
 }
 
 pub(crate) fn is_mcp_operation(name: &str) -> bool {
@@ -1235,6 +1237,19 @@ impl ToolRegistry {
 }
 
 impl ToolExecutor for ToolRegistry {
+    fn concurrency(&self, name: &str) -> ToolConcurrency {
+        // Custom Chat uses one fixed declaration rather than each MCP alias.
+        // Its resolved server still owns the serial execution lock.
+        if name == MCP_DISPATCH_TOOL && self.mcp_access().is_some() {
+            return ToolConcurrency::Shared;
+        }
+        self.specifications()
+            .iter()
+            .find(|spec| spec.name() == name)
+            .map(ToolSpec::concurrency)
+            .unwrap_or_default()
+    }
+
     fn may_modify_workspace(&self, name: &str) -> bool {
         !repository_tool_specs().iter().any(|s| s.name() == name)
             && !matches!(
