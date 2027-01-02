@@ -653,7 +653,7 @@ async fn retirement_keeps_confirmed_siblings_when_one_wait_times_out() {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .live
         .retiring = vec![
-        (Some(PathBuf::from("confirmed-runner")), reclaimed),
+        (Some("confirmed-runner".into()), reclaimed),
         (None, stalled.clone()),
     ];
     assert!(!owner.settle_retiring().await);

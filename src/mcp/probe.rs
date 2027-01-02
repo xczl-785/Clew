@@ -285,6 +285,8 @@ mod external_tests {
             McpOwner::ExternalPlugin("notion".into()),
         ] {
             let row = McpServerConfig {
+                trust_read_only_hints: false,
+                invalid_config: None,
                 denied_tools: None,
                 owner,
                 enabled: true,
@@ -307,6 +309,8 @@ mod external_tests {
     #[test]
     fn external_destination_requires_https_not_public_ip_even_for_a_disabled_probe() {
         let mut row = McpServerConfig {
+            trust_read_only_hints: false,
+            invalid_config: None,
             denied_tools: None,
             owner: McpOwner::ExternalPlugin("catalog-reader".into()),
             enabled: false,

@@ -1155,8 +1155,7 @@ impl StderrTail {
 }
 impl Drop for StderrTail {
     fn drop(&mut self) {
-        use zeroize::Zeroize;
-        self.0.zeroize();
+        self.0.fill(0);
     }
 }
 

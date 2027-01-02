@@ -76,7 +76,7 @@ impl From<McpOwner> for String {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct McpPluginHeaders {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub custom: BTreeMap<String, String>,
     pub readonly: bool,
     pub toolsets: Vec<McpGitHubToolset>,

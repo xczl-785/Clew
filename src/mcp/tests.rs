@@ -885,13 +885,18 @@ async fn full_access_during_discovery_retires_the_candidate_without_network_clea
 }
 
 #[tokio::test]
-async fn reload_rejects_a_previously_unconfirmed_native_target_under_a_new_service_id() {
+async fn reload_rejects_a_previously_unconfirmed_native_server_with_same_argv() {
     let directory = std::env::current_dir().unwrap();
     let executable = directory.join("fixture-native-target-not-present.exe");
     let config: McpConfig = serde_json::from_value(json!({"servers":{"renamed":{
         "enabled":true,"transport":"stdio","command":executable,"enabled_tools":["lookup"]
     }}}))
     .unwrap();
+    let identity = config.servers["renamed"]
+        .endpoint("renamed")
+        .unwrap()
+        .stdio_identity()
+        .unwrap();
     let permissions = EffectivePermissions::repository_read_only(directory);
     let owner = McpSession::new_with_permissions(McpConfig::default(), permissions).unwrap();
     owner
@@ -901,7 +906,7 @@ async fn reload_rejects_a_previously_unconfirmed_native_target_under_a_new_servi
         .unwrap()
         .live
         .blocked_stdio
-        .insert(executable);
+        .insert(identity);
     let source: McpConfigSource = Arc::new(move || Ok(config.clone()));
     let broker = crate::approvals::ApprovalBroker::new(crate::approvals::ApprovalMode::Ask, 2);
     owner
@@ -1291,6 +1296,8 @@ async fn repository_free_probe_cannot_launch_stdio_or_google() {
         ),
     ] {
         let target = McpServerConfig {
+            trust_read_only_hints: false,
+            invalid_config: None,
             denied_tools: None,
             owner,
             enabled: false,
@@ -2040,6 +2047,7 @@ fn github_header_row(readonly: bool) -> McpServerConfig {
         description: None,
         enabled_tools: vec!["lookup".into()],
         plugin_headers: Some(McpPluginHeaders {
+            custom: Default::default(),
             readonly,
             toolsets: vec![McpGitHubToolset::Repos, McpGitHubToolset::PullRequests],
         }),
@@ -3608,7 +3616,8 @@ async fn exercise_parallel_mcp_agent_batch(fixed_dispatch: bool) {
     use crate::approvals::{ApprovalBroker, ApprovalMode};
     use crate::{
         Agent, AgentLimits, Model, ModelCapabilities, ModelError, ModelRequest, ModelResponse,
-        ProviderCallId, RepositoryBinding, SessionIdentity, ToolCallIntent, ToolRegistry,
+        ProviderCallId, RepositoryBinding, SessionIdentity, ToolCallIntent, ToolExecutor,
+        ToolRegistry,
     };
     struct BatchModel {
         sampled: bool,
@@ -3642,7 +3651,7 @@ async fn exercise_parallel_mcp_agent_batch(fixed_dispatch: bool) {
                 };
                 ToolCallIntent::new(ProviderCallId::new(id), tool, args.to_string())
             });
-            Ok(ModelResponse::tool_calls(calls))
+            Ok(ModelResponse::tool_calls(calls).unwrap())
         }
     }
     let handler = |request: &Request, slow| {
