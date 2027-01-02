@@ -510,6 +510,7 @@ export function createExternalPluginHandlers(
     owner: unknown,
     version: string,
     input: InstallArgs["source"],
+    trackedReference?: string,
   ): Promise<ExternalInstallPreview> {
     const result = await host.query({
       op: "pluginsExternalPreview",
@@ -546,8 +547,8 @@ export function createExternalPluginHandlers(
           source: pinned,
           expectedId: pkg.id,
           expectedDigest: pkg.digest,
-          ...(pkg.source.kind === "github" && pkg.source.reference != null
-            ? { trackedReference: pkg.source.reference }
+          ...(pkg.source.kind === "github" && (trackedReference ?? pkg.source.reference) != null
+            ? { trackedReference: trackedReference ?? pkg.source.reference }
             : {}),
         },
         title: [
@@ -919,12 +920,13 @@ export function createExternalPluginHandlers(
       url?: unknown,
       reference?: unknown,
       rawSubdirectory?: unknown,
+      rawTrackedReference?: unknown,
       ...extra: unknown[]
     ) {
       if (
         extra.length ||
         (kind !== "github" &&
-          (reference !== undefined || rawSubdirectory !== undefined))
+          (reference !== undefined || rawSubdirectory !== undefined || rawTrackedReference !== undefined))
       )
         throw invalid();
       return run(async (owner) => {
@@ -949,7 +951,7 @@ export function createExternalPluginHandlers(
             ...(rawSubdirectory === undefined
               ? {}
               : { subdirectory: subdirectory(rawSubdirectory) }),
-          });
+          }, rawTrackedReference === undefined ? undefined : text(rawTrackedReference, 256));
         const index = cleanHttps(url, [
           "github.com",
           "raw.githubusercontent.com",

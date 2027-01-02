@@ -1062,3 +1062,13 @@ test("a long package preview uses its returned current revision for the pinned i
   assert.equal(sent[1].version, "rev-after-unrelated-edit");
   assert.equal(sent[1].expectedDigest, digest);
 });
+
+test("portable update review pins downloaded commit without losing the requested tracking branch", async () => {
+  const { handlers, calls } = fixture();
+  const preview = await handlers.pluginsExternalPreview(undefined, "rev1", "github",
+    data.source.repository, sha, undefined, "main");
+  await handlers.pluginsExternalInstall(undefined, preview.ticket);
+  assert.equal(calls[0].source.reference, sha);
+  assert.equal(calls[1].source.reference, sha);
+  assert.equal(calls[1].trackedReference, "main");
+});

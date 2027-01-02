@@ -1267,6 +1267,7 @@ export interface DesktopAPI {
     url?: string,
     reference?: string,
     subdirectory?: string,
+    trackedReference?: string,
   ): Promise<ExternalInstallPreview | null>;
   pluginsCatalogList(): Promise<PluginCatalogSnapshot>;
   pluginsCatalogAdd(

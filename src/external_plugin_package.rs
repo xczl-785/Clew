@@ -1856,7 +1856,7 @@ fn script_scope(mcp: Option<&[u8]>) -> Result<ScriptScope, IntakeError> {
     let Some(data) = mcp else {
         return Ok(ScriptScope::default());
     };
-    let mcp: Mcp = strict_json(data, IntakeError::InvalidPackage)?;
+    let mcp: Mcp = strict_document(data, "mcp.json")?;
     let servers = mcp
         .servers
         .into_iter()

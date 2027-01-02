@@ -847,7 +847,7 @@ mod tests {
                 .find(|entry| entry.id() == "github")
         );
         assert_eq!(
-            &plan.rows[0].desired,
+            plan.rows[0].desired.as_ref().unwrap(),
             incoming
                 .entries()
                 .iter()

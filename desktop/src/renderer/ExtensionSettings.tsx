@@ -2013,7 +2013,7 @@ export function ExtensionSettings({
                 () => source.kind === "local"
                   ? api.pluginsExternalPreview(undefined, state.version, "local")
                   : api.pluginsExternalPreview(undefined, state.version, "github",
-                      source.repository, source.commit, source.subdirectory),
+                      source.repository, source.commit, source.subdirectory, source.reference),
                 (result) => {
                   if (!result) return;
                   if (result.kind !== "package" || result.package.id !== row.id
