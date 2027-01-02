@@ -2391,7 +2391,7 @@ fn completed_with_model_preparation(
     let preparation_failure = matches!(
         completion,
         TurnCompletion::Regular(Err(TurnError::Model {
-            kind: ModelErrorKind::RequestRejected,
+            kind: ModelErrorKind::LocalRejected,
             reason: None,
             facts: None,
             ..
