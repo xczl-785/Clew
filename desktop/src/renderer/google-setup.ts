@@ -38,8 +38,9 @@ export function parseGoogleClient(
     const project =
       typeof web.project_id === "string" ? web.project_id : undefined;
     if (
-      !desktop && (!Array.isArray(web.redirect_uris) ||
-      !web.redirect_uris.includes(callback))
+      !desktop &&
+      (!Array.isArray(web.redirect_uris) ||
+        !web.redirect_uris.includes(callback))
     )
       return {
         project,

@@ -262,10 +262,14 @@ export function visiblePluginSnapshot(raw: unknown): PluginSettings {
     if (!Array.isArray(value.items)) throw invalid();
     return {
       version: text(value.version, 256),
-      ...(Array.isArray(value.diagnostics) ? { diagnostics: value.diagnostics.map((entry) => {
-        const row = record(entry);
-        return { entry: text(row.entry, 160), code: text(row.code, 128) };
-      }) } : {}),
+      ...(Array.isArray(value.diagnostics)
+        ? {
+            diagnostics: value.diagnostics.map((entry) => {
+              const row = record(entry);
+              return { entry: text(row.entry, 160), code: text(row.code, 128) };
+            }),
+          }
+        : {}),
       items: value.items.map((entry) => {
         const item = record(entry),
           skill = item.skill == null ? null : record(item.skill);

@@ -547,7 +547,8 @@ export function createExternalPluginHandlers(
           source: pinned,
           expectedId: pkg.id,
           expectedDigest: pkg.digest,
-          ...(pkg.source.kind === "github" && (trackedReference ?? pkg.source.reference) != null
+          ...(pkg.source.kind === "github" &&
+          (trackedReference ?? pkg.source.reference) != null
             ? { trackedReference: trackedReference ?? pkg.source.reference }
             : {}),
         },
@@ -769,9 +770,13 @@ export function createExternalPluginHandlers(
           return {
             id: extId(catalog.id),
             name: copy(catalog.name, 128),
-            ...(catalog.diagnostics == null ? {} : {
-              diagnostics: list(catalog.diagnostics, 512, (v) => text(v, 256)),
-            }),
+            ...(catalog.diagnostics == null
+              ? {}
+              : {
+                  diagnostics: list(catalog.diagnostics, 512, (v) =>
+                    text(v, 256),
+                  ),
+                }),
             entries: unique(
               list(catalog.entries, 1000, (data) => {
                 const entry = extObject(data);
@@ -926,7 +931,9 @@ export function createExternalPluginHandlers(
       if (
         extra.length ||
         (kind !== "github" &&
-          (reference !== undefined || rawSubdirectory !== undefined || rawTrackedReference !== undefined))
+          (reference !== undefined ||
+            rawSubdirectory !== undefined ||
+            rawTrackedReference !== undefined))
       )
         throw invalid();
       return run(async (owner) => {
@@ -942,16 +949,23 @@ export function createExternalPluginHandlers(
         if (kind !== "github" && kind !== "registry") throw invalid();
         ownerIs(owner);
         if (kind === "github")
-          return preview(owner, version, {
-            kind,
-            repository: repository(url),
-            ...(reference === undefined
-              ? {}
-              : { reference: text(reference, 256) }),
-            ...(rawSubdirectory === undefined
-              ? {}
-              : { subdirectory: subdirectory(rawSubdirectory) }),
-          }, rawTrackedReference === undefined ? undefined : text(rawTrackedReference, 256));
+          return preview(
+            owner,
+            version,
+            {
+              kind,
+              repository: repository(url),
+              ...(reference === undefined
+                ? {}
+                : { reference: text(reference, 256) }),
+              ...(rawSubdirectory === undefined
+                ? {}
+                : { subdirectory: subdirectory(rawSubdirectory) }),
+            },
+            rawTrackedReference === undefined
+              ? undefined
+              : text(rawTrackedReference, 256),
+          );
         const index = cleanHttps(url, [
           "github.com",
           "raw.githubusercontent.com",
@@ -984,9 +998,15 @@ export function createExternalPluginHandlers(
           kind: "registry" as const,
           ticket: retain(owner, version, { kind: "registry", entries }),
           entries: entries.map(({ id, name }) => ({ id, name })),
-          ...(extObject(raw).diagnostics == null ? {} : {
-            diagnostics: list(extObject(raw).diagnostics, MAX_ENTRIES, (v) => text(v, 256)),
-          }),
+          ...(extObject(raw).diagnostics == null
+            ? {}
+            : {
+                diagnostics: list(
+                  extObject(raw).diagnostics,
+                  MAX_ENTRIES,
+                  (v) => text(v, 256),
+                ),
+              }),
         };
       });
     },

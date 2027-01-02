@@ -153,7 +153,10 @@ test("Google Web client JSON uses only the two fields, requires the exact callba
   });
   assert.ok(parseGoogleClient(json, "other").error);
   assert.deepEqual(
-    parseGoogleClient(JSON.stringify({ installed: web }), "http://127.0.0.1:12345/callback").client,
+    parseGoogleClient(
+      JSON.stringify({ installed: web }),
+      "http://127.0.0.1:12345/callback",
+    ).client,
     { clientId: "fixture", clientSecret: "secret", desktop: true },
   );
   assert.match(

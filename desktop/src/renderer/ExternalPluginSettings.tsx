@@ -99,12 +99,12 @@ const changeReason = (reason: string) =>
     plugin_id_conflict: "插件标识与本机已有设置冲突。",
     plugin_mcp_owner_conflict: "本机的同名 MCP 服务不会被覆盖。",
     plugin_source_conflict: "本机插件与导入的来源冲突。",
-    needs_review_update: "已保留本机版本。可检查导入版本后确认替换，或保留现状。",
+    needs_review_update:
+      "已保留本机版本。可检查导入版本后确认替换，或保留现状。",
     invalid_plugin_entry: "此条配置无效，已跳过，其他条目可继续导入。",
     invalid_external_plugin_source: "此条来源无效，已跳过。",
     plugin_state_contains_credentials: "此条配置包含疑似凭据，已拒绝导入。",
     duplicate_plugin_id: "重复的插件标识，已跳过。",
-
   })[reason] ?? "";
 
 export function PackageFacts({ item }: { item: PackageInfo }) {
@@ -364,7 +364,9 @@ export function InstallExternal({
         >
           <h3>{st("索引中的插件")}</h3>
           {preview.diagnostics?.map((message) => (
-            <p key={message} role="status" className="cba-settings-footnote">{message}</p>
+            <p key={message} role="status" className="cba-settings-footnote">
+              {message}
+            </p>
           ))}
           {preview.entries.length ? (
             <SegmentedControl
@@ -682,10 +684,15 @@ export function TransferPlugins({
                   )}
                   {row.kind === "needs_review_update" && (
                     <div className="clew-plugin-actions flex flex-wrap gap-2">
-                      <Button disabled={pending} onClick={() => reviewUpdate?.(row)}>
+                      <Button
+                        disabled={pending}
+                        onClick={() => reviewUpdate?.(row)}
+                      >
                         {st("检查并确认更新")}
                       </Button>
-                      <span className="cba-settings-row-description">{st("不更新则保留现状")}</span>
+                      <span className="cba-settings-row-description">
+                        {st("不更新则保留现状")}
+                      </span>
                     </div>
                   )}
                   {!!row.prerequisites.length && (
@@ -699,7 +706,10 @@ export function TransferPlugins({
                 <Badge
                   text={st(copy[row.kind])}
                   positive={row.kind === "add"}
-                  warning={row.kind === "conflict" || row.kind === "needs_review_update"}
+                  warning={
+                    row.kind === "conflict" ||
+                    row.kind === "needs_review_update"
+                  }
                 />
               </div>
             ))}

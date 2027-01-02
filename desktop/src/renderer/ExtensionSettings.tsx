@@ -2010,15 +2010,34 @@ export function ExtensionSettings({
               const source = row.desired?.source;
               if (!source) return;
               void runExternal(
-                () => source.kind === "local"
-                  ? api.pluginsExternalPreview(undefined, state.version, "local")
-                  : api.pluginsExternalPreview(undefined, state.version, "github",
-                      source.repository, source.commit, source.subdirectory, source.reference),
+                () =>
+                  source.kind === "local"
+                    ? api.pluginsExternalPreview(
+                        undefined,
+                        state.version,
+                        "local",
+                      )
+                    : api.pluginsExternalPreview(
+                        undefined,
+                        state.version,
+                        "github",
+                        source.repository,
+                        source.commit,
+                        source.subdirectory,
+                        source.reference,
+                      ),
                 (result) => {
                   if (!result) return;
-                  if (result.kind !== "package" || result.package.id !== row.id
-                      || result.package.digest !== source.digest) {
-                    setError(st("跟踪版本的插件标识、来源或内容校验不匹配，无法更新。"));
+                  if (
+                    result.kind !== "package" ||
+                    result.package.id !== row.id ||
+                    result.package.digest !== source.digest
+                  ) {
+                    setError(
+                      st(
+                        "跟踪版本的插件标识、来源或内容校验不匹配，无法更新。",
+                      ),
+                    );
                     return;
                   }
                   setExternalPreview(result);
@@ -2063,7 +2082,9 @@ export function ExtensionSettings({
             <div role="status" className="cba-settings-footnote">
               {st("部分插件配置无效，已隔离；其他插件仍可使用。")}
               {state.diagnostics.map((row) => (
-                <p key={row.entry}>{row.entry}: {row.code}</p>
+                <p key={row.entry}>
+                  {row.entry}: {row.code}
+                </p>
               ))}
             </div>
           )}

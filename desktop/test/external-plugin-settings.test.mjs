@@ -1003,35 +1003,63 @@ test("native STDIO review shows package constants but not inherited values", asy
 
 test("portable version changes remain review-only and never become an implicit install grant", async () => {
   const desired = {
-    kind: "external", id: "weather-notes", enabled: true,
-    source: { kind: "github", repository: data.source.repository, commit: sha, digest },
+    kind: "external",
+    id: "weather-notes",
+    enabled: true,
+    source: {
+      kind: "github",
+      repository: data.source.repository,
+      commit: sha,
+      digest,
+    },
     tools: [],
   };
   const { handlers, calls } = fixture({
     query: async ({ version }) => ({
       version,
       changes: [
-        { id: "weather-notes", kind: "needs_review_update", reason: "needs_review_update",
-          desired, details: [], prerequisites: [] },
-        { id: "invalid-entry-2", kind: "conflict", reason: "invalid_plugin_entry",
-          details: [], prerequisites: [] },
+        {
+          id: "weather-notes",
+          kind: "needs_review_update",
+          reason: "needs_review_update",
+          desired,
+          details: [],
+          prerequisites: [],
+        },
+        {
+          id: "invalid-entry-2",
+          kind: "conflict",
+          reason: "invalid_plugin_entry",
+          details: [],
+          prerequisites: [],
+        },
       ],
     }),
   });
   const preview = await handlers.pluginsPortablePreview(undefined, "rev1");
   assert.equal(preview.changes[0].kind, "needs_review_update");
   assert.equal(preview.changes[0].desired.source.commit, sha);
-  await assert.rejects(handlers.pluginsPortableImport(undefined, preview.ticket));
+  await assert.rejects(
+    handlers.pluginsPortableImport(undefined, preview.ticket),
+  );
   assert.equal(calls.length, 0);
 });
 
 test("isolated plugin diagnostics expose only the entry identity and safe code", () => {
   const snapshot = visiblePluginSnapshot({
     ...externalState,
-    diagnostics: [{ entry: "external:broken", code: "invalid_plugin_configuration", secret: "NEVER_RENDER" }],
+    diagnostics: [
+      {
+        entry: "external:broken",
+        code: "invalid_plugin_configuration",
+        secret: "NEVER_RENDER",
+      },
+    ],
   });
   assert.equal(snapshot.items[0].id, data.id);
-  assert.deepEqual(snapshot.diagnostics, [{ entry: "external:broken", code: "invalid_plugin_configuration" }]);
+  assert.deepEqual(snapshot.diagnostics, [
+    { entry: "external:broken", code: "invalid_plugin_configuration" },
+  ]);
   assert.ok(!JSON.stringify(snapshot).includes("NEVER_RENDER"));
 });
 
@@ -1042,10 +1070,16 @@ test("registry skipped-row diagnostics remain visible alongside healthy choices"
       diagnostics: ["Entry 2: invalid repository or reference; skipped."],
     }),
   });
-  const preview = await handlers.pluginsExternalPreview(undefined, "rev1", "registry",
-    "https://raw.githubusercontent.com/example/repo/main/registry.json");
+  const preview = await handlers.pluginsExternalPreview(
+    undefined,
+    "rev1",
+    "registry",
+    "https://raw.githubusercontent.com/example/repo/main/registry.json",
+  );
   assert.equal(preview.entries[0].id, "healthy");
-  assert.deepEqual(preview.diagnostics, ["Entry 2: invalid repository or reference; skipped."]);
+  assert.deepEqual(preview.diagnostics, [
+    "Entry 2: invalid repository or reference; skipped.",
+  ]);
 });
 
 test("a long package preview uses its returned current revision for the pinned installation", async () => {
@@ -1053,11 +1087,17 @@ test("a long package preview uses its returned current revision for the pinned i
   const { handlers } = fixture({
     query: async (request) => {
       sent.push(request);
-      if (request.op === "pluginsExternalPreview") return { version: "rev-after-unrelated-edit", package: data };
+      if (request.op === "pluginsExternalPreview")
+        return { version: "rev-after-unrelated-edit", package: data };
       return externalState;
     },
   });
-  const preview = await handlers.pluginsExternalPreview(undefined, "rev1", "github", data.source.repository);
+  const preview = await handlers.pluginsExternalPreview(
+    undefined,
+    "rev1",
+    "github",
+    data.source.repository,
+  );
   await handlers.pluginsExternalInstall(undefined, preview.ticket);
   assert.equal(sent[1].version, "rev-after-unrelated-edit");
   assert.equal(sent[1].expectedDigest, digest);
@@ -1065,8 +1105,15 @@ test("a long package preview uses its returned current revision for the pinned i
 
 test("portable update review pins downloaded commit without losing the requested tracking branch", async () => {
   const { handlers, calls } = fixture();
-  const preview = await handlers.pluginsExternalPreview(undefined, "rev1", "github",
-    data.source.repository, sha, undefined, "main");
+  const preview = await handlers.pluginsExternalPreview(
+    undefined,
+    "rev1",
+    "github",
+    data.source.repository,
+    sha,
+    undefined,
+    "main",
+  );
   await handlers.pluginsExternalInstall(undefined, preview.ticket);
   assert.equal(calls[0].source.reference, sha);
   assert.equal(calls[1].source.reference, sha);
@@ -1074,12 +1121,21 @@ test("portable update review pins downloaded commit without losing the requested
 });
 
 test("over one hundred invalid catalog rows cannot hide the healthy marketplace choice", async () => {
-  const diagnostics = Array.from({ length: 101 }, (_, n) => `Entry ${n + 2}: invalid source; skipped.`);
+  const diagnostics = Array.from(
+    { length: 101 },
+    (_, n) => `Entry ${n + 2}: invalid source; skipped.`,
+  );
   const { handlers } = fixture({
     query: async () => ({
       version: "rev1",
-      catalogs: [{ id: "market", name: "Mixed catalog",
-        entries: [{ id: "healthy", name: "Healthy plugin" }], diagnostics }],
+      catalogs: [
+        {
+          id: "market",
+          name: "Mixed catalog",
+          entries: [{ id: "healthy", name: "Healthy plugin" }],
+          diagnostics,
+        },
+      ],
     }),
   });
   const snapshot = await handlers.pluginsCatalogList();

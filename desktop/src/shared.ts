@@ -618,7 +618,11 @@ export type PluginOption = {
       choices: { id: string; label: string; labelZh?: string }[];
     }
 );
-export type GoogleClientInput = { clientId: string; clientSecret: string; desktop?: boolean };
+export type GoogleClientInput = {
+  clientId: string;
+  clientSecret: string;
+  desktop?: boolean;
+};
 export type GithubLoginProgress = {
   attemptId: string;
   phase: "confirming" | "browser";
@@ -690,7 +694,12 @@ export type ExternalPackage = {
 export type ExternalRegistryChoice = { id: string; name: string };
 export type ExternalInstallPreview =
   | { kind: "package"; ticket: string; package: ExternalPackage }
-  | { kind: "registry"; ticket: string; entries: ExternalRegistryChoice[]; diagnostics?: string[] };
+  | {
+      kind: "registry";
+      ticket: string;
+      entries: ExternalRegistryChoice[];
+      diagnostics?: string[];
+    };
 export type PluginPortableFacts = {
   enabled: boolean;
   options?: {
@@ -1173,7 +1182,11 @@ export interface DesktopAPI {
     projectId: string,
     request: MemoryRequest,
   ): Promise<MemoryResult>;
-  verification(projectId: string, thread: string, change?: VerifyAction): Promise<VerifyView>;
+  verification(
+    projectId: string,
+    thread: string,
+    change?: VerifyAction,
+  ): Promise<VerifyView>;
   hooks(projectId: string, change?: HookAction): Promise<HookSource[]>;
 
   policySnapshot(): Promise<PolicySnapshot>;
@@ -1731,7 +1744,30 @@ export type HookAction =
   | { action: "revoke"; layer: string }
   | { action: "enable"; layer: string; enabled: boolean };
 
-export type VerifyConfig = { enabled: boolean; commands: {command: string; timeout: number}[]; maxRetries: number; review: boolean; reviewMaxRetries: number };
-export type VerifySource = {layer: string; path: string; content: string; hash: string; exists: boolean; trusted: boolean; problem?: string | null};
-export type VerifyView = {sources: VerifySource[]; config: VerifyConfig; suggestions: VerifyConfig["commands"]; evidence: unknown[]};
-export type VerifyAction = {action: "trust"; layer: string; hash: string} | {action: "revoke"; layer: string} | {action: "save"; layer: string; content: string; hash: string} | {action: "session"; enabled?: boolean; review?: boolean};
+export type VerifyConfig = {
+  enabled: boolean;
+  commands: { command: string; timeout: number }[];
+  maxRetries: number;
+  review: boolean;
+  reviewMaxRetries: number;
+};
+export type VerifySource = {
+  layer: string;
+  path: string;
+  content: string;
+  hash: string;
+  exists: boolean;
+  trusted: boolean;
+  problem?: string | null;
+};
+export type VerifyView = {
+  sources: VerifySource[];
+  config: VerifyConfig;
+  suggestions: VerifyConfig["commands"];
+  evidence: unknown[];
+};
+export type VerifyAction =
+  | { action: "trust"; layer: string; hash: string }
+  | { action: "revoke"; layer: string }
+  | { action: "save"; layer: string; content: string; hash: string }
+  | { action: "session"; enabled?: boolean; review?: boolean };

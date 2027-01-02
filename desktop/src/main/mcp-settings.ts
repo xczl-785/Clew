@@ -218,7 +218,12 @@ function visibleSnapshot(raw: unknown): McpSettings {
         )
           throw invalid();
         const out: McpSettings["servers"][number] = {
-          id: typeof row.id === "string" ? row.id : (() => { throw invalid(); })(),
+          id:
+            typeof row.id === "string"
+              ? row.id
+              : (() => {
+                  throw invalid();
+                })(),
           transport: row.transport,
           enabled: boolean(row.enabled),
           enabledTools: tools(row.enabledTools),
@@ -230,7 +235,8 @@ function visibleSnapshot(raw: unknown): McpSettings {
         if (row.trustReadOnlyHints !== undefined)
           out.trustReadOnlyHints = boolean(row.trustReadOnlyHints);
         if (row.configurationError !== undefined) {
-          if (row.configurationError !== "invalid_configuration") throw invalid();
+          if (row.configurationError !== "invalid_configuration")
+            throw invalid();
           out.configurationError = row.configurationError;
         }
         if (row.owner !== undefined) {
@@ -248,7 +254,10 @@ function visibleSnapshot(raw: unknown): McpSettings {
           if (row.httpOrigin !== undefined) {
             const origin = literal(row.httpOrigin, 2048);
             const url = new URL(origin);
-            if ((url.protocol !== "https:" && url.protocol !== "http:") || url.origin !== origin)
+            if (
+              (url.protocol !== "https:" && url.protocol !== "http:") ||
+              url.origin !== origin
+            )
               throw invalid();
             out.httpOrigin = origin;
           } else if (!out.configurationError) throw invalid();
@@ -366,8 +375,14 @@ function visibleReport(raw: unknown): McpProbeReport {
       tools: visibleTools,
     };
     if (v.stderrTail != null) {
-      if (typeof v.stderrTail !== "string" || Buffer.byteLength(v.stderrTail) > 8192) throw invalid();
-      visible.stderrTail = v.stderrTail.replace(/[\p{Cc}\p{Cf}]/gu, (c) => c === "\n" || c === "\t" ? c : " ");
+      if (
+        typeof v.stderrTail !== "string" ||
+        Buffer.byteLength(v.stderrTail) > 8192
+      )
+        throw invalid();
+      visible.stderrTail = v.stderrTail.replace(/[\p{Cc}\p{Cf}]/gu, (c) =>
+        c === "\n" || c === "\t" ? c : " ",
+      );
     }
     if (v.resources !== undefined) {
       if (
@@ -392,7 +407,11 @@ export function checkedMcpAuthorizationUrl(raw: string): URL {
     // The Rust authority has checked metadata and binding. Permit the same
     // HTTPS and explicit loopback HTTP destinations at the browser handoff.
     if (
-      (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(host))) ||
+      (url.protocol !== "https:" &&
+        !(
+          url.protocol === "http:" &&
+          ["localhost", "127.0.0.1", "[::1]"].includes(host)
+        )) ||
       url.username ||
       url.password ||
       url.hash ||
