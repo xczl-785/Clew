@@ -1941,6 +1941,10 @@ pub fn is_auth_header(name: &str) -> bool {
             | "connection"
             | "content-length"
             | "transfer-encoding"
+            | "mcp-session-id"
+            | "mcp-protocol-version"
+            | "accept"
+            | "content-type"
     )
 }
 
@@ -2225,10 +2229,7 @@ pub fn strict_json<T: DeserializeOwned>(
 
 // Typed serde rejects duplicate fixed fields, but maps normally keep the last
 // entry. Validate raw nesting first so a reviewed endpoint can never be overwritten.
-pub fn strict_json<T: DeserializeOwned>(
-    bytes: &[u8],
-    error: IntakeError,
-) -> Result<T, IntakeError> {
+fn strict_json_diagnostic<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, serde_json::Error> {
     struct Unique;
     struct Check;
     impl<'de> serde::de::Visitor<'de> for Check {
