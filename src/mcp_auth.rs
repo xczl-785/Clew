@@ -53,15 +53,27 @@ trait ProtectedRecords: Send + Sync {
     fn put(&self, name: &str, value: &[u8]) -> Result<(), OAuthError>;
     fn clear(&self, name: &str) -> Result<(), OAuthError>;
 }
-#[cfg(target_os = "macos")]
-struct NativeRecords;
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(windows))]
 struct NativeRecords {
     root: PathBuf,
 }
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(windows))]
 impl NativeRecords {
+    #[cfg(target_os = "macos")]
+    fn use_existing_keychain(&self) -> Result<bool, OAuthError> {
+        use clew::protected_store::StorageMode;
+        // Keep existing native records and their service name intact. Honor
+        // only the user's explicit file choice, shared by other local stores.
+        Ok(StorageMode::from_environment().map_err(|_| OAuthError::Storage)? != StorageMode::File)
+    }
+
     fn store(&self) -> Result<clew::protected_store::ProtectedStore, OAuthError> {
+        #[cfg(target_os = "macos")]
+        return Ok(clew::protected_store::ProtectedStore::new(
+            self.root.join("credentials"),
+            clew::protected_store::StorageMode::File,
+        ));
+        #[cfg(not(target_os = "macos"))]
         clew::protected_store::ProtectedStore::from_environment(self.root.join("credentials"))
             .map_err(|_| OAuthError::Storage)
     }
@@ -70,8 +82,9 @@ impl NativeRecords {
 impl ProtectedRecords for NativeRecords {
     fn get(&self, name: &str) -> Result<Option<Vec<u8>>, OAuthError> {
         #[cfg(target_os = "macos")]
-        return crate::credentials::mcp_read(name).map_err(|_| OAuthError::Storage);
-        #[cfg(not(target_os = "macos"))]
+        if self.use_existing_keychain()? {
+            return crate::credentials::mcp_read(name).map_err(|_| OAuthError::Storage);
+        }
         {
             self.store()?
                 .read("mcp-oauth", name)
@@ -80,8 +93,9 @@ impl ProtectedRecords for NativeRecords {
     }
     fn put(&self, name: &str, value: &[u8]) -> Result<(), OAuthError> {
         #[cfg(target_os = "macos")]
-        return crate::credentials::mcp_write(name, value).map_err(|_| OAuthError::Storage);
-        #[cfg(not(target_os = "macos"))]
+        if self.use_existing_keychain()? {
+            return crate::credentials::mcp_write(name, value).map_err(|_| OAuthError::Storage);
+        }
         {
             self.store()?
                 .write("mcp-oauth", name, value)
@@ -90,8 +104,9 @@ impl ProtectedRecords for NativeRecords {
     }
     fn clear(&self, name: &str) -> Result<(), OAuthError> {
         #[cfg(target_os = "macos")]
-        return crate::credentials::mcp_clear(name).map_err(|_| OAuthError::Storage);
-        #[cfg(not(target_os = "macos"))]
+        if self.use_existing_keychain()? {
+            return crate::credentials::mcp_clear(name).map_err(|_| OAuthError::Storage);
+        }
         {
             self.store()?
                 .delete("mcp-oauth", name)
@@ -286,9 +301,7 @@ impl McpAuthVault {
         let storage = Arc::new(NativeRecords { root: root.clone() });
         #[cfg(windows)]
         let root_identity = windows_native::root_identity(&root);
-        #[cfg(target_os = "macos")]
-        let storage = Arc::new(NativeRecords);
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(not(windows))]
         let storage = Arc::new(NativeRecords { root: root.clone() });
         #[cfg(test)]
         let storage = test_storage::for_root(&root).unwrap_or(storage);
