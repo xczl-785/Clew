@@ -121,8 +121,8 @@ mod attempts {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn http_wait_is_a_lower_bound_and_does_not_override_the_deadline() {
-        for (seconds, expected) in [(2, true), (5, false), (u64::MAX, false)] {
+    async fn http_wait_is_bounded_and_does_not_spend_next_attempt_deadline() {
+        for (seconds, expected_wait) in [(2, 2_000), (5, 5_000), (u64::MAX, 30_000)] {
             let mut headers = HeaderMap::new();
             headers.insert(RETRY_AFTER, seconds.to_string().parse().unwrap());
             let error = ModelError::new(ModelErrorKind::RateLimited, "rate limited")
@@ -141,17 +141,20 @@ mod attempts {
             )
             .with_model_retry_policy(ModelRetryPolicy::new(2, Duration::from_millis(1)).unwrap())
             .unwrap();
-            let result = agent.run_turn("hello").await;
-            assert_eq!(result.is_ok(), expected, "{result:?}");
+            let started = tokio::time::Instant::now();
+            assert_eq!(agent.run_turn("hello").await.unwrap().content(), "ok");
+            assert!(started.elapsed() >= Duration::from_millis(expected_wait));
+            assert!(agent.trace_records().iter().any(|r| matches!(
+                r.event(),
+                TraceEvent::ModelRetryScheduled { delay_millis, .. } if *delay_millis == expected_wait
+            )));
             assert_eq!(
-                agent.trace_records().iter().any(|r| matches!(
-                    r.event(),
-                    TraceEvent::ModelRetryScheduled {
-                        delay_millis: 2000,
-                        ..
-                    }
-                )),
-                expected
+                agent
+                    .trace_records()
+                    .iter()
+                    .filter(|r| matches!(r.event(), TraceEvent::ModelRetryStarted { attempt: 2 }))
+                    .count(),
+                1
             );
         }
     }

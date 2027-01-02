@@ -37,22 +37,30 @@ fn completed(id: &str, output: Value) -> String {
 }
 
 #[test]
-fn kimi_sdk_validates_real_models_efforts_and_no_off_policy() {
+fn kimi_sdk_accepts_provider_model_and_effort_names_but_rejects_off() {
     let mut transport = config("http://127.0.0.1/v1").transport;
-    for policy in [
-        ReasoningPolicy::Off,
-        ReasoningPolicy::Enabled {
-            effort: Some("medium".into()),
-        },
-    ] {
-        transport.reasoning.policy = policy;
-        assert!(SdkModelConfig::new(SdkProvider::Kimi, transport.clone()).is_err());
+    transport.reasoning.policy = ReasoningPolicy::Off;
+    assert!(SdkModelConfig::new(SdkProvider::Kimi, transport.clone()).is_err());
+    for effort in ["high", "medium", "future-tier_1"] {
+        transport.reasoning.policy = ReasoningPolicy::Enabled {
+            effort: Some(effort.into()),
+        };
+        let frozen = SdkModelConfig::new(SdkProvider::Kimi, transport.clone()).unwrap();
+        let request = ModelRequest::new(
+            "instructions".into(),
+            vec![HistoryEntry::UserMessage("hello".into())],
+            vec![],
+        );
+        let body =
+            crate::model::sdk_stream::request_body(&request, &frozen.transport, SdkProvider::Kimi)
+                .unwrap();
+        assert_eq!(body["reasoning"]["effort"], effort);
     }
-    transport.reasoning.policy = ReasoningPolicy::Enabled {
-        effort: Some("high".into()),
-    };
-    assert!(SdkModelConfig::new(SdkProvider::Kimi, transport.clone()).is_ok());
     transport.model_name = "unknown-kimi-model".into();
+    assert!(SdkModelConfig::new(SdkProvider::Kimi, transport.clone()).is_ok());
+    transport.reasoning.policy = ReasoningPolicy::Enabled {
+        effort: Some("invalid token".into()),
+    };
     assert!(SdkModelConfig::new(SdkProvider::Kimi, transport).is_err());
 }
 

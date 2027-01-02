@@ -34,8 +34,12 @@ fn mimo_responses_config_and_wire_express_a_toggle_and_isolate_products() {
             ReasoningPolicy::Off,
             ReasoningPolicy::ServiceDefault,
             ReasoningPolicy::Enabled { effort: None },
+            ReasoningPolicy::Enabled {
+                effort: Some("high".into()),
+            },
         ] {
             let config = config(provider, "http://127.0.0.1/custom/v1", policy.clone());
+            assert_eq!(config.transport.reasoning.policy, policy);
             let req = ModelRequest::new(
                 "instructions".into(),
                 vec![HistoryEntry::UserMessage("hello".into())],
@@ -55,7 +59,7 @@ fn mimo_responses_config_and_wire_express_a_toggle_and_isolate_products() {
         let mut invalid =
             config(provider, "http://127.0.0.1/custom/v1", ReasoningPolicy::Off).transport;
         invalid.reasoning.policy = ReasoningPolicy::Enabled {
-            effort: Some("high".into()),
+            effort: Some("invalid token".into()),
         };
         assert!(SdkModelConfig::new(provider, invalid).is_err());
     }

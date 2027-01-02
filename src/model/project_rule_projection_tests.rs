@@ -219,25 +219,64 @@ fn earlier_rule_metadata_without_an_authorized_body_is_valid_and_silent() {
 }
 
 #[test]
-fn attaching_rules_cannot_repair_an_unfinished_tool_batch() {
+fn attaching_rules_keeps_interrupted_tool_batch_unknown_and_history_unchanged() {
     let mut history = fixture_history();
     history.remove(2);
-    let request = ModelRequest::new("fixed instruction".into(), history, vec![])
+    let base = ModelRequest::new("fixed instruction".into(), history.clone(), vec![]);
+    let request = base
+        .clone()
         .with_project_rule_messages(BTreeMap::from([(2, ProjectRuleMessage::new("rule"))]));
 
-    let chat = chat_wire::request_body(&request, "fixture", 100, &json!({}), &Default::default())
-        .unwrap_err();
-    let responses = responses::request_body(&request, "fixture", 100, &json!({})).unwrap_err();
-    for error in [chat, responses] {
-        assert_eq!(
-            error.reason(),
-            Some(ModelErrorReason::HistoryProjectionInvalid)
-        );
-        assert_eq!(
-            error.into_parts().2,
-            "Call batch crossed a History boundary before all Outputs"
-        );
+    // The request view closes interrupted calls independently of attached rules.
+    // It must not create successful execution evidence or mutate history.
+    for ((mut expected, _, _), (actual, key, host_role)) in
+        wires(&base).into_iter().zip(wires(&request))
+    {
+        let messages = expected[key].as_array_mut().unwrap();
+        let host = messages
+            .iter()
+            .position(|message| {
+                message["content"]
+                    .as_str()
+                    .is_some_and(|text| text.starts_with("<world_state>"))
+            })
+            .unwrap();
+        assert_eq!(messages[host]["role"], host_role);
+        let placeholder = &messages[host - 1];
+        if key == "messages" {
+            assert_eq!(placeholder["role"], "tool");
+            assert_eq!(placeholder["tool_call_id"], "fixture-call");
+            assert_eq!(messages[host - 2]["tool_calls"][0]["id"], "fixture-call");
+            assert!(
+                placeholder["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("execution=unknown")
+            );
+        } else {
+            assert_eq!(placeholder["type"], "function_call_output");
+            assert_eq!(placeholder["call_id"], "fixture-call");
+            assert_eq!(messages[host - 2]["type"], "function_call");
+            assert_eq!(messages[host - 2]["call_id"], "fixture-call");
+            assert!(
+                placeholder["output"]
+                    .as_str()
+                    .unwrap()
+                    .contains("execution=unknown")
+            );
+        }
+        assert!(placeholder.to_string().contains("status=error"));
+        messages.insert(host + 1, json!({"role":"user","content":"rule"}));
+        assert_eq!(actual, expected);
     }
+    assert_eq!(base.history(), history);
+    assert_eq!(request.history(), history);
+    assert!(
+        !request
+            .history()
+            .iter()
+            .any(|entry| matches!(entry, HistoryEntry::FunctionCallOutput(_)))
+    );
 }
 
 #[test]

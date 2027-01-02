@@ -37,12 +37,18 @@ fn terminal(id: &str, output: Value) -> String {
 }
 
 #[test]
-fn deepseek_responses_config_accepts_off_default_and_real_effort_only() {
+fn deepseek_responses_config_accepts_off_default_and_valid_provider_effort_tokens() {
     for policy in [
         ReasoningPolicy::Off,
         ReasoningPolicy::ServiceDefault,
         ReasoningPolicy::Enabled {
             effort: Some("high".into()),
+        },
+        ReasoningPolicy::Enabled {
+            effort: Some("medium".into()),
+        },
+        ReasoningPolicy::Enabled {
+            effort: Some("future-tier_1".into()),
         },
     ] {
         let frozen = config("https://api.deepseek.com/v1/", policy.clone());
@@ -69,14 +75,18 @@ fn deepseek_responses_config_accepts_off_default_and_real_effort_only() {
         match policy {
             ReasoningPolicy::Off => assert_eq!(body["reasoning"]["effort"], "none"),
             ReasoningPolicy::ServiceDefault => assert!(body.get("reasoning").is_none()),
-            ReasoningPolicy::Enabled { .. } => assert_eq!(body["reasoning"]["effort"], "high"),
+            ReasoningPolicy::Enabled { effort } => {
+                assert_eq!(body["reasoning"]["effort"], effort.unwrap())
+            }
         }
     }
-    let mut invalid = config("http://127.0.0.1/v1/", ReasoningPolicy::Off).transport;
-    invalid.reasoning.policy = ReasoningPolicy::Enabled {
-        effort: Some("medium".into()),
-    };
-    assert!(SdkModelConfig::new(SdkProvider::DeepSeek, invalid).is_err());
+    for effort in ["", "bad token", "bad/token"] {
+        let mut invalid = config("http://127.0.0.1/v1/", ReasoningPolicy::Off).transport;
+        invalid.reasoning.policy = ReasoningPolicy::Enabled {
+            effort: Some(effort.into()),
+        };
+        assert!(SdkModelConfig::new(SdkProvider::DeepSeek, invalid).is_err());
+    }
 }
 
 #[tokio::test]

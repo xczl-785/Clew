@@ -1452,8 +1452,9 @@ async fn retained_window_preserves_recent_results_and_avoids_a_fixture_reread() 
     assert!(!wire[4].to_string().contains("data:image"));
     let compactor_input = item_slots(route, &wire[3]);
     assert!(catalog_item(compactor_input, OLD));
-    assert_eq!(catalog_item(compactor_input, RECENT_A), !expect_b);
-    assert_eq!(catalog_item(compactor_input, RECENT_B), !expect_b);
+    // Tail facts also reach the compactor so summary-only fallback cannot lose them.
+    assert!(catalog_item(compactor_input, RECENT_A));
+    assert!(catalog_item(compactor_input, RECENT_B));
     assert!(wire[3]["tools"].as_array().is_none_or(Vec::is_empty));
     let store = JsonlThreadStore::open(&log).unwrap();
     if expect_b {
@@ -1563,8 +1564,8 @@ async fn compaction_retains_a_contiguous_recent_transcript_across_calls_and_repl
             );
             assert_eq!(
                 catalog_item(compactor, expected),
-                !keep_tail,
-                "summary source vs reserved fact {expected}"
+                true,
+                "summary source includes optional retained fact {expected}"
             );
         }
         assert_single_user_item(route, continuation, wording);
@@ -1723,7 +1724,10 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
         let summary = item_slots(route, &captured[2]);
         let first_resumed = item_slots(route, &captured[3]);
         let resumed_with_reply = item_slots(route, captured.last().unwrap());
-        assert!(catalog_item(resumed_with_reply, RECENT) && !catalog_item(summary, RECENT));
+        assert!(catalog_item(resumed_with_reply, RECENT));
+        // In the hard-batch cases the recent reply is generated after summary;
+        // otherwise the compactor also receives the optional retained reply.
+        assert_eq!(catalog_item(summary, RECENT), !hard_batch);
         let kept_batch = hard_batch && !large_arguments;
         if hard_batch {
             assert!(captured[2].to_string().len() > capacity);
@@ -1742,7 +1746,7 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
         } else {
             let first_resume_bytes = captured[3].to_string().len();
             assert!((24 * 1024..44 * 1024).contains(&first_resume_bytes));
-            assert!(first_resume_bytes > captured[2].to_string().len());
+            assert!(first_resume_bytes < captured[2].to_string().len());
         }
         for marker in [LEFT, RIGHT] {
             assert_eq!(

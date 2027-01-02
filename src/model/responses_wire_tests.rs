@@ -749,10 +749,11 @@ async fn rate_limit_exhaustion_reports_real_child_watermark_and_safe_category_to
 }
 
 #[tokio::test]
-async fn stream_limit_backoff_respects_stop_and_request_deadline() {
+async fn stream_limit_backoff_respects_stop_and_preserves_next_attempt_deadline() {
+    use super::configured::wire_tests::mock_sse_sequence;
     use crate::{
-        ModelErrorKind, ObservationDeliveryError, RunObservation, RunObserver, TraceEvent,
-        TurnCancellation, TurnError,
+        ObservationDeliveryError, RunObservation, RunObserver, TraceEvent, TurnCancellation,
+        TurnError,
     };
     struct CancelOnceScheduled(TurnCancellation);
     impl RunObserver for CancelOnceScheduled {
@@ -770,7 +771,14 @@ async fn stream_limit_backoff_respects_stop_and_request_deadline() {
     }
     for stop in [true, false] {
         let (_temp, repo, store) = fixture();
-        let (url, worker) = mock(stream_limit(), 200);
+        let mut replies = vec![stream_limit()];
+        if !stop {
+            replies.push(completed(json!([{
+                "id":"message", "type":"message", "role":"assistant",
+                "content":[{"type":"output_text","text":"recovered"}]
+            }])));
+        }
+        let (url, worker) = mock_sse_sequence(replies);
         let cancellation = TurnCancellation::new();
         let mut agent = retrying_agent(
             model(url, ModelAuth::None),
@@ -786,32 +794,40 @@ async fn stream_limit_backoff_respects_stop_and_request_deadline() {
         let result = agent
             .run_turn_with_cancellation("read main.rs", &cancellation)
             .await;
-        worker.join().unwrap();
         if stop {
             assert!(matches!(result, Err(TurnError::Cancelled)), "{result:?}");
         } else {
-            assert!(
-                matches!(
-                    result,
-                    Err(TurnError::Model {
-                        kind: ModelErrorKind::DeadlineExceeded,
-                        ..
-                    })
-                ),
-                "{result:?}"
+            assert_eq!(result.unwrap().content(), "recovered");
+        }
+        let captured = worker.join().unwrap();
+        assert_eq!(captured.len(), if stop { 1 } else { 2 });
+        if !stop {
+            assert_eq!(
+                captured[0].1, captured[1].1,
+                "retry must send the same request"
             );
         }
-        assert!(
+        assert_eq!(
             agent
                 .trace_records()
                 .iter()
-                .any(|r| matches!(r.event(), TraceEvent::ModelRetryScheduled { .. }))
+                .filter(|r| matches!(r.event(), TraceEvent::ModelRetryScheduled { .. }))
+                .count(),
+            1
+        );
+        assert_eq!(
+            agent
+                .trace_records()
+                .iter()
+                .filter(|r| matches!(r.event(), TraceEvent::ModelRetryStarted { attempt: 2 }))
+                .count(),
+            usize::from(!stop)
         );
         assert!(
             !agent
                 .trace_records()
                 .iter()
-                .any(|r| matches!(r.event(), TraceEvent::ModelRetryStarted { .. }))
+                .any(|r| matches!(r.event(), TraceEvent::ToolStarted { .. }))
         );
     }
 }
