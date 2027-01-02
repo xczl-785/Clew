@@ -299,6 +299,11 @@ pub fn valid_saved(catalogs: &BTreeMap<String, Catalog>) -> bool {
                     .normalized()
                     .is_ok_and(|normalized| normalized == item.source)
                 && optional_text(&Some(item.name.clone()), 100)
+                && item.diagnostics.len() <= INDEX_ENTRIES
+                && item
+                    .diagnostics
+                    .iter()
+                    .all(|s| optional_text(&Some(s.clone()), 256))
                 && item.entries.len() <= INDEX_ENTRIES
                 && item.entries.iter().all(|entry| {
                     ascii_name(&entry.id, 96)

@@ -205,6 +205,7 @@ fn checked_projection(
 ) -> Option<McpServerConfig> {
     let wanted = doc.plugins.installed.get(plugin.id)?;
     if !owned(plugin, row)
+        || row.invalid_config.is_some()
         || !plugin.options_valid(&wanted.options)
         || !valid_transport(plugin, &row.transport)
     {

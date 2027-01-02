@@ -2025,11 +2025,17 @@ fn parse_package(
         })?,
         "plugin.json",
     )?;
-    if !valid_plugin_id(&manifest.name)
-        || !optional_text(&manifest.version, 128)
-        || !optional_text(&manifest.description, 512)
-    {
-        return Err(IntakeError::InvalidPackage);
+    for (valid, field) in [
+        (valid_plugin_id(&manifest.name), "plugin.json.name"),
+        (optional_text(&manifest.version, 128), "plugin.json.version"),
+        (
+            optional_text(&manifest.description, 512),
+            "plugin.json.description",
+        ),
+    ] {
+        if !valid {
+            return Err(IntakeError::InvalidField { field });
+        }
     }
     let mut servers = Vec::new();
     if let Some(raw) = files.get("mcp.json") {
@@ -2203,17 +2209,18 @@ fn strict_document<T: DeserializeOwned>(
     bytes: &[u8],
     field: &'static str,
 ) -> Result<T, IntakeError> {
-    strict_json(bytes, IntakeError::InvalidPackage).map_err(|_| {
-        let (line, column) = serde_json::from_slice::<T>(bytes)
-            .err()
-            .map(|e| (e.line(), e.column()))
-            .unwrap_or_default();
-        IntakeError::InvalidDocument {
-            field,
-            line,
-            column,
-        }
+    strict_json_diagnostic(bytes).map_err(|error| IntakeError::InvalidDocument {
+        field,
+        line: error.line(),
+        column: error.column(),
     })
+}
+
+pub fn strict_json<T: DeserializeOwned>(
+    bytes: &[u8],
+    error: IntakeError,
+) -> Result<T, IntakeError> {
+    strict_json_diagnostic(bytes).map_err(|_| error)
 }
 
 // Typed serde rejects duplicate fixed fields, but maps normally keep the last
@@ -2267,8 +2274,8 @@ pub fn strict_json<T: DeserializeOwned>(
             deserializer.deserialize_any(Check)
         }
     }
-    serde_json::from_slice::<Unique>(bytes).map_err(|_| error)?;
-    serde_json::from_slice(bytes).map_err(|_| error)
+    serde_json::from_slice::<Unique>(bytes)?;
+    serde_json::from_slice(bytes)
 }
 
 #[cfg(test)]
