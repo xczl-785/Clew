@@ -214,6 +214,7 @@ struct ExternalProbe {
     initial_revision: String,
     target_scope: Option<[u8; 32]>,
 }
+#[derive(Clone)]
 pub(crate) struct LoginTicket {
     binding: OAuthBinding,
     target_scope: [u8; 32],

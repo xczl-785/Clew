@@ -393,9 +393,11 @@ mod tests {
 
 #[cfg(test)]
 #[test]
-fn missing_numeric_argument_and_oversized_subject_are_errors_not_panics() {
-    let missing = json!({"query":"files"});
-    assert!(validate("search_files", missing.as_object().unwrap()).is_err());
+fn optional_numeric_arguments_and_oversized_subject_are_checked_without_panics() {
+    let mut args = json!({"messageId":"message", "attachmentId":"attachment"});
+    assert!(validate("extract_attachment", args.as_object().unwrap()).is_ok());
+    args["limit"] = Value::Null;
+    assert!(validate("extract_attachment", args.as_object().unwrap()).is_err());
     let message = json!({"to":["fixture@example.test"], "subject":"x".repeat(8193), "body":"text"});
     assert!(validate("send_message", message.as_object().unwrap()).is_err());
 }
