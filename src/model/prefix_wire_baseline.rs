@@ -1737,8 +1737,8 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
                         crate::TraceEvent::ModelRequested { .. }
                     ))
                     .count(),
-                2,
-                "no extra ordinary sampling step"
+                1,
+                "the failed turn has only its initial ordinary sampling step"
             );
             let (_, executor, hot, _) = agent.into_components();
             assert_eq!(executor.received_invocations().len(), 2, "no tool replay");
