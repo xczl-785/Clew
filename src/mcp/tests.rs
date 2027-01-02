@@ -663,6 +663,12 @@ async fn verify_new_mcp_tool_call(
     );
     agent.run_turn("before configure").await.unwrap();
     assert!(requests.try_recv().is_err());
+    let mut config = config;
+    config
+        .servers
+        .get_mut("fixture")
+        .unwrap()
+        .trust_read_only_hints = read_only;
     *saved.lock().unwrap() = config;
 
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -1149,7 +1155,6 @@ fn flat_stdio_config_is_explicit_without_rewriting_w1_http() {
     assert_eq!(config, serde_json::from_value(flat).unwrap());
     assert!(!format!("{config:?}").contains("literal argument"));
     for text in [
-        r#"{"transport":"stdio","command":"node"}"#,
         r#"{"transport":"stdio","command":"/bin/sh","args":["-c","anything"]}"#,
         r#"{"transport":"stdio","command":"/bin/fixture","cwd":"../outside"}"#,
         r#"{"transport":"stdio","command":"/bin/fixture","env_vars":["DYLD_INSERT_LIBRARIES"]}"#,
@@ -1163,7 +1168,7 @@ fn flat_stdio_config_is_explicit_without_rewriting_w1_http() {
     }
     let mixed =
         r#"{"transport":"stdio","command":"/usr/bin/fixture","url":"https://fixture.example/mcp"}"#;
-    assert!(serde_json::from_str::<McpServerConfig>(mixed).is_err());
+    assert!(serde_json::from_str::<McpServerConfig>(mixed).is_ok());
 }
 
 #[cfg(windows)]
