@@ -3037,7 +3037,7 @@ mod queued_steer_receipt_tests {
             f.start();
             f.append(tail);
             let bytes = fs::read(&f.path).unwrap();
-            for (input, status) in [("first-input", "recorded"), ("steer-id", "not_recorded")] {
+            for (input, status) in [("first-input", "recorded"), ("steer-id", "uncertain")] {
                 assert_eq!(
                     f.status(&f.repo, "original-runtime", 4, input).await,
                     json!({"status":status}),

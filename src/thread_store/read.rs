@@ -338,6 +338,8 @@ impl JsonlThreadStore {
             let file = file_io::retry_io(|| File::open(path)).map_err(read_error)?;
             record::parse_reader(BufReader::new(file))?
         };
+        let uncertain_absence = !parsed.warnings.is_empty()
+            || parsed.valid_length != parsed.total_length;
         let records = parsed.records;
         let (saved_id, saved_repository) = validate_thread_header(&records, path)?;
         if saved_id != thread_id || header_origin(&records).is_some() {
@@ -348,7 +350,7 @@ impl JsonlThreadStore {
         }
         validate_display_body(&records, thread_id, None)?;
 
-        Ok(records.iter().any(|record| {
+        let found = records.iter().any(|record| {
             record.session_id.as_deref() == Some(runtime_session_id)
                 && record.turn_id == Some(turn)
                 && matches!(
@@ -359,7 +361,13 @@ impl JsonlThreadStore {
                         | ThreadEvent::InputReplacement { input_id: id, .. }
                         if id == input_id
                 )
-        }))
+        });
+        if !found && uncertain_absence {
+            // Display may recover a prefix, but absent bytes are not proof
+            // that a queued input was never committed.
+            return Err(ThreadStoreError::InvalidRecord);
+        }
+        Ok(found)
     }
 }
 
