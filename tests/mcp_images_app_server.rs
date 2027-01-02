@@ -15,7 +15,10 @@ use std::{
     future::Future,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{process::Command as Process, time::timeout};
@@ -240,7 +243,7 @@ fn app_prompt(item: &Value) -> Option<&str> {
     })
 }
 
-async fn provider(wire: Wire) -> Server {
+async fn provider(wire: Wire, expected_memory: Arc<OnceLock<String>>) -> Server {
     Server::listen(move |r| {
         assert_eq!(r.method, "POST");
         assert_eq!(r.path, wire.route());
@@ -248,16 +251,26 @@ async fn provider(wire: Wire) -> Server {
         assert_eq!(r.body["model"], wire.model());
         assert_clean(r.body.to_string().as_bytes());
         let input = wire.timeline(&r.body);
-        // Project rules are intentionally user-role messages since the prefix
-        // redesign. Exempt only the actual, deterministic rule projection (or
-        // its precise withdrawal), not arbitrary extra user/image messages.
-        let user: Vec<_> = input.iter().filter(|item| {
-            item["role"] == "user" && !app_prompt(item).is_some_and(|text| {
-                (text.starts_with("Current project guidance. This replaces previous project guidance in full.\n# AGENTS.md instructions\n<INSTRUCTIONS>\n")
+        // Project memory and project rules intentionally project as user-role
+        // context. Exempt only this isolated project's exact memory snapshot
+        // in its first user slot, and the deterministic rule projection (or
+        // precise withdrawal). Every other user message remains subject to
+        // the genuine-turn count and exact-text assertions below.
+        let user: Vec<_> = input
+            .iter()
+            .filter(|item| item["role"] == "user")
+            .enumerate()
+            .filter_map(|(index, item)| {
+                let Some(text) = app_prompt(item) else { return Some(item); };
+                if index == 0 && expected_memory.get().is_some_and(|memory| text == memory) {
+                    return None;
+                }
+                let rule_context = (text.starts_with("Current project guidance. This replaces previous project guidance in full.\n# AGENTS.md instructions\n<INSTRUCTIONS>\n")
                     && text.contains(FIXTURE_RULE) && text.ends_with("\n</INSTRUCTIONS>"))
-                    || text == "Project guidance withdrawn. No earlier AGENTS.md guidance in this request remains current."
+                    || text == "Project guidance withdrawn. No earlier AGENTS.md guidance in this request remains current.";
+                (!rule_context).then_some(item)
             })
-        }).collect();
+            .collect();
         let Some(prompt) = user
             .last()
             .and_then(|item| app_prompt(item))
@@ -270,7 +283,7 @@ async fn provider(wire: Wire) -> Server {
         assert_eq!(
             user.len(),
             expected_users,
-            "exact genuine user turns, never a synthetic image push"
+            "exact genuine user turns, never a synthetic image push; remaining synthetic fixture user items: {user:?}"
         );
         for (item, expected) in user.iter().zip(PROMPTS) {
             assert_eq!(app_prompt(item), Some(expected));
@@ -657,8 +670,15 @@ async fn prove(wire: Wire) {
         Server::listen(|_| Reply::status("400 Bad Request", "image links must not be fetched"))
             .await;
     let hub = mcp(foreign.url(&format!("/{PRIVATE_LINK}"))).await;
-    let model = provider(wire).await;
+    let expected_memory = Arc::new(OnceLock::new());
+    let model = provider(wire, expected_memory.clone()).await;
     let case = Case::new(wire, &model, &hub);
+    let root = clew::local_data_root::LocalDataRoot::new(case.0.join("home/.clew"));
+    let memory = clew::project_memory::MemoryStore::new(&root, &case.0.join("repo"))
+        .unwrap()
+        .context();
+    assert!(memory.starts_with("# Project working memory (not AGENTS.md or authority)\n"));
+    expected_memory.set(memory).unwrap();
     let mut client = connect(&case, None).await;
     assert_eq!(hub.accepted(), 0);
 
