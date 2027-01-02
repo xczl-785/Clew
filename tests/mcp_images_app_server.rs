@@ -243,6 +243,28 @@ fn app_prompt(item: &Value) -> Option<&str> {
     })
 }
 
+// Project memory and project rules intentionally project as user-role
+// context. Exempt only this isolated project's exact memory snapshot in its
+// first user slot, and the deterministic rule projection (or withdrawal).
+// Every other user item stays visible to the genuine-turn assertions.
+fn genuine_user_items<'a>(input: &'a [Value], expected_memory: &str) -> Vec<&'a Value> {
+    input
+        .iter()
+        .filter(|item| item["role"] == "user")
+        .enumerate()
+        .filter_map(|(index, item)| {
+            let Some(text) = app_prompt(item) else { return Some(item); };
+            if index == 0 && text == expected_memory {
+                return None;
+            }
+            let rule_context = (text.starts_with("Current project guidance. This replaces previous project guidance in full.\n# AGENTS.md instructions\n<INSTRUCTIONS>\n")
+                && text.contains(FIXTURE_RULE) && text.ends_with("\n</INSTRUCTIONS>"))
+                || text == "Project guidance withdrawn. No earlier AGENTS.md guidance in this request remains current.";
+            (!rule_context).then_some(item)
+        })
+        .collect()
+}
+
 async fn provider(wire: Wire, expected_memory: Arc<OnceLock<String>>) -> Server {
     Server::listen(move |r| {
         assert_eq!(r.method, "POST");
@@ -251,26 +273,7 @@ async fn provider(wire: Wire, expected_memory: Arc<OnceLock<String>>) -> Server 
         assert_eq!(r.body["model"], wire.model());
         assert_clean(r.body.to_string().as_bytes());
         let input = wire.timeline(&r.body);
-        // Project memory and project rules intentionally project as user-role
-        // context. Exempt only this isolated project's exact memory snapshot
-        // in its first user slot, and the deterministic rule projection (or
-        // precise withdrawal). Every other user message remains subject to
-        // the genuine-turn count and exact-text assertions below.
-        let user: Vec<_> = input
-            .iter()
-            .filter(|item| item["role"] == "user")
-            .enumerate()
-            .filter_map(|(index, item)| {
-                let Some(text) = app_prompt(item) else { return Some(item); };
-                if index == 0 && expected_memory.get().is_some_and(|memory| text == memory) {
-                    return None;
-                }
-                let rule_context = (text.starts_with("Current project guidance. This replaces previous project guidance in full.\n# AGENTS.md instructions\n<INSTRUCTIONS>\n")
-                    && text.contains(FIXTURE_RULE) && text.ends_with("\n</INSTRUCTIONS>"))
-                    || text == "Project guidance withdrawn. No earlier AGENTS.md guidance in this request remains current.";
-                (!rule_context).then_some(item)
-            })
-            .collect();
+        let user = genuine_user_items(input, expected_memory.get().unwrap());
         let Some(prompt) = user
             .last()
             .and_then(|item| app_prompt(item))
@@ -746,19 +749,54 @@ async fn prove(wire: Wire) {
         "a declared image link is not fetch authority"
     );
     let requests = model.requests();
+    let memory = expected_memory.get().unwrap();
     for prompt in &PROMPTS[..3] {
         let id = format!("provider-{prompt}");
-        let count = requests
+        // Use the same strict genuine-user classifier here as in the model
+        // handler. A rule update may be the newest *raw* user-role item, but
+        // it is not a new turn. Count actual matching wire continuations, not
+        // appearances of the old output in later turns or cold replay.
+        let turn_requests: Vec<_> = requests
+            .iter()
+            .filter(|r| {
+                let input = wire.timeline(&r.body);
+                genuine_user_items(input, memory)
+                    .last()
+                    .and_then(|item| app_prompt(item))
+                    == Some(*prompt)
+            })
+            .collect();
+        let continuations = turn_requests
             .iter()
             .filter(|r| {
                 wire.timeline(&r.body)
                     .iter()
                     .any(|item| wire.tool_output(item).is_some_and(|(out, _)| out == &id))
-                    && wire.timeline(&r.body).iter().rev().find_map(app_prompt) == Some(*prompt)
             })
             .count();
-        assert_eq!(count, 1, "one real wire model continuation for {prompt}");
+        assert_eq!(
+            continuations, 1,
+            "one real wire model continuation for {prompt}"
+        );
+        assert_eq!(
+            turn_requests.len(),
+            2,
+            "one initial model sample plus its one tool-result continuation for {prompt}"
+        );
     }
+    let reopened_requests = requests
+        .iter()
+        .filter(|r| {
+            genuine_user_items(wire.timeline(&r.body), memory)
+                .last()
+                .and_then(|item| app_prompt(item))
+                == Some(PROMPTS[3])
+        })
+        .count();
+    assert_eq!(
+        reopened_requests, 1,
+        "one reopened history inspection, with no extra remote call"
+    );
     case.no_raw_persistence();
 }
 
