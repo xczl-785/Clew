@@ -2439,7 +2439,7 @@ fn mcp_desktop_inventory_and_compare_write_are_passive_and_redacted() {
     assert_eq!(
         added["servers"],
         json!([{
-            "id":"fixture","transport":"streamable_http","httpOrigin":origin,"enabled":false,"enabledTools":[],"allowResources":false
+            "id":"fixture","transport":"streamable_http","httpOrigin":origin,"enabled":true,"enabledTools":[],"deniedTools":[],"allowResources":false
         }])
     );
     assert!(!added.to_string().contains("synthetic-private-endpoint"));
@@ -2698,11 +2698,22 @@ async fn mcp_resources_config_cli_and_probe_only_report_confirmed_declarations()
             cli(&c, &["set-resources", "fixture", "allow"], true).await;
             let readback = c.call(json!({"op":"mcpSettings","repo":c.repo}), true);
             assert_eq!(readback["servers"][0]["allowResources"], true);
-            assert_eq!(readback["servers"][0]["enabled"], false);
-            cli(&c, &["enable", "fixture"], true).await;
+            assert_eq!(readback["servers"][0]["enabled"], true);
+            assert_eq!(readback["servers"][0]["deniedTools"], json!([]));
+            // New registrations discover all eligible tools by default.
+            // Explicitly select resource-only operation before testing the
+            // unchanged stop-before-revoking last grant boundary.
+            let narrowed = c.call(
+                json!({"op":"mcpWrite","version":readback["version"],"edit":{
+                    "action":"update","id":"fixture","enabledTools":[]
+                }}),
+                true,
+            );
+            assert_eq!(narrowed["servers"][0]["enabled"], true);
             let enabled =
                 serde_json::from_slice::<Value>(&cli(&c, &["list", "--json"], true).await).unwrap();
             assert_eq!(enabled["servers"][0]["enabled"], true);
+            assert!(enabled["servers"][0].get("deniedTools").is_none());
             assert_eq!(enabled["servers"][0]["enabledTools"], json!([]));
             let saved = fs::read(c.root.config_path()).unwrap();
             cli(&c, &["set-resources", "fixture", "deny"], false).await;

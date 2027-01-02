@@ -69,8 +69,10 @@ async fn google_discovery_honors_tool_selection_and_scopes_large_arguments() {
         assert_eq!(tool.transport_name(), "google");
         let check = |args: serde_json::Value| tool.validate_arguments(&args.to_string());
         match tool.tool_name(){
- "create_draft"=>assert!(check(json!({"to":["fixture@example.invalid"],"threadId":"thread","body":"a".repeat(64000)})).is_ok()),
- "search_files"=>assert!(check(json!({"query":"a".repeat(64000)})).is_err()),
+ // Ordinary schema argument envelopes are now 2 MiB. Only the
+ // designated Google composition tools may exceed that envelope.
+ "create_draft"=>assert!(check(json!({"to":["fixture@example.invalid"],"threadId":"thread","body":"a".repeat(2 * 1024 * 1024)})).is_ok()),
+ "search_files"=>assert!(check(json!({"query":"a".repeat(2 * 1024 * 1024)})).is_err()),
  "extract_attachment"=>assert!(check(json!({"messageId":"message","attachmentId":"inline_0_1","section":0,"limit":100})).is_ok()),
  _=>{}
  }

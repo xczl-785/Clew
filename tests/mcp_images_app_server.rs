@@ -30,6 +30,7 @@ const INVALID_IMAGE: &str = "W4C_INVALID_IMAGE_BODY";
 const PRIVATE_LINK: &str = "w4c-not-an-authorized-image-fetch";
 const RECEIPT: &str = "SYNTHETIC_W4C_IMAGE_RECEIPT";
 const ANSWER: &str = "Synthetic model consumed the existing tool output.";
+const FIXTURE_RULE: &str = "W4C_PROJECT_GUIDANCE_FIXTURE: use only synthetic fixtures.";
 const PROMPTS: [&str; 4] = [
     "allow-image",
     "deny-image",
@@ -247,7 +248,16 @@ async fn provider(wire: Wire) -> Server {
         assert_eq!(r.body["model"], wire.model());
         assert_clean(r.body.to_string().as_bytes());
         let input = wire.timeline(&r.body);
-        let user: Vec<_> = input.iter().filter(|item| item["role"] == "user").collect();
+        // Project rules are intentionally user-role messages since the prefix
+        // redesign. Exempt only the actual, deterministic rule projection (or
+        // its precise withdrawal), not arbitrary extra user/image messages.
+        let user: Vec<_> = input.iter().filter(|item| {
+            item["role"] == "user" && !app_prompt(item).is_some_and(|text| {
+                (text.starts_with("Current project guidance. This replaces previous project guidance in full.\n# AGENTS.md instructions\n<INSTRUCTIONS>\n")
+                    && text.contains(FIXTURE_RULE) && text.ends_with("\n</INSTRUCTIONS>"))
+                    || text == "Project guidance withdrawn. No earlier AGENTS.md guidance in this request remains current."
+            })
+        }).collect();
         let Some(prompt) = user
             .last()
             .and_then(|item| app_prompt(item))
@@ -376,6 +386,7 @@ impl Case {
             fs::create_dir_all(root.join(dir)).unwrap();
         }
         let root = root.canonicalize().unwrap();
+        fs::write(root.join("repo/AGENTS.md"), FIXTURE_RULE).unwrap();
         fs::write(root.join("home/.clew/config.json"), json!({
             "permissions":{"mode":"ask","network":"allow","include_temp":false},
             "mcp":{"servers":{"fixture":{

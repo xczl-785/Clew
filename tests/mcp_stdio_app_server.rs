@@ -843,7 +843,7 @@ async fn invalid_and_unsafe_transport_values_do_not_launch_and_raw_faults_stay_p
     #[cfg(windows)]
     let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe");
     for (switches, argv) in [
-        (vec!["add", "fixture"], vec!["relative-peer"]),
+        (vec!["add", "fixture"], vec!["./relative-peer"]),
         (
             vec!["add", "fixture"],
             vec![shell.to_str().unwrap(), "--version"],
@@ -861,6 +861,14 @@ async fn invalid_and_unsafe_transport_values_do_not_launch_and_raw_faults_stay_p
         assert_eq!(fs::read(case.config()).unwrap(), before);
         assert!(!case.evidence().exists());
     }
+
+    // A plain executable basename is valid (PATH resolution is deferred
+    // until an explicit launch); saving it remains passive and disabled.
+    case.ok(&["add", "fixture"], &["relative-peer"]).await;
+    let listed = json_output(case.cli(&["list", "--json"], &[]).await);
+    assert_eq!(listed["servers"][0]["enabled"], false);
+    assert!(!case.evidence().exists());
+    case.ok(&["remove", "fixture"], &[]).await;
 
     // Structurally valid configuration, unsafe runtime trust location.
     // An unrestricted accidental spawn would write evidence before handshake.
@@ -909,6 +917,13 @@ async fn invalid_and_unsafe_transport_values_do_not_launch_and_raw_faults_stay_p
     let bad = json_output(case.cli(&["check", "fixture", "--json"], &[]).await);
     assert_eq!(bad["status"], "unavailable");
     assert_eq!(bad["cleanup"], "processGroupReclaimed");
+    assert!(
+        bad["stderrTail"]
+            .as_str()
+            .unwrap()
+            .contains("Fixture handshake failed")
+    );
+    assert_private(&bad.to_string());
     assert_eq!(fs::read(case.config()).unwrap(), saved);
     group_gone(case.group().await).await;
     assert_eq!(method_names(&case.methods()), ["initialize"]);

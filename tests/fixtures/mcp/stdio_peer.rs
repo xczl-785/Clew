@@ -113,7 +113,10 @@ fn main() {
             .next()
             .is_some_and(|s| s == "PRIVATE_FIXTURE_ARGV_f8dc")
     );
-    eprintln!("{STDERR_CANARY}");
+    eprintln!("token={STDERR_CANARY}");
+    if mode == "bad-stdout" {
+        eprintln!("Fixture handshake failed");
+    }
 
     let _worker = Command::new(std::env::current_exe().unwrap())
         .arg("group-worker")
@@ -154,11 +157,12 @@ fn main() {
         let id = scalar(&line, "id").unwrap();
         let result = match method {
             r#""initialize""# if mode == "bad-stdout" => {
-                writeln!(out, "{BROKEN_CANARY}").unwrap();
+                writeln!(out, "{{\"jsonrpc\":\"2.0\",\"broken\":{BROKEN_CANARY}}}").unwrap();
                 out.flush().unwrap();
                 continue;
             }
             r#""initialize""# => {
+                writeln!(out, "Starting synthetic MCP peer").unwrap();
                 r#"{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"managed synthetic STDIO","version":"1"}}"#
             }
             r#""tools/list""# => {
