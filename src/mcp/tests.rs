@@ -3782,12 +3782,18 @@ async fn exercise_parallel_mcp_agent_batch(fixed_dispatch: bool) {
     let repository = RepositoryBinding::new(std::env::current_dir().unwrap()).unwrap();
     let permissions = EffectivePermissions::repository_read_only(repository.root().to_owned());
     let broker = ApprovalBroker::new(ApprovalMode::FullAccess, 2);
+    // Production app-server binds the saved configuration source, which
+    // provides the runtime view and enables the Agent's frozen tool prefix.
+    // Static with_mcp_config is a different, non-reloadable host surface and
+    // would never enter Custom Chat's fixed dispatch route.
+    let saved = config.clone();
     let tools = ToolRegistry::new(repository)
         .with_permissions(permissions)
         .unwrap()
         .with_approvals(broker.session("parallel-mcp", "parallel-session"))
-        .with_mcp_config(config)
+        .with_mcp_config_source(config, None, Arc::new(move || Ok(saved.clone())))
         .unwrap();
+    assert!(tools.mcp_runtime_view().is_some());
     let shutdown = tools.shutdown_tool_catalog().unwrap();
     let mut agent = Agent::with_tool_executor(
         BatchModel {

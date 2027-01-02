@@ -307,7 +307,7 @@ mod external_tests {
     }
 
     #[test]
-    fn external_destination_requires_https_not_public_ip_even_for_a_disabled_probe() {
+    fn external_destination_allows_https_or_explicit_http_loopback_even_for_a_disabled_probe() {
         let mut row = McpServerConfig {
             trust_read_only_hints: false,
             invalid_config: None,
@@ -323,9 +323,17 @@ mod external_tests {
         };
         let endpoint = row.endpoint("reader").unwrap();
         assert!(endpoint.target.requires_https_client());
-        row.url = "http://127.0.0.1/mcp".into();
-        assert!(row.endpoint("reader").is_err());
-        for endpoint in ["https://127.0.0.1/mcp", "https://mcp.local/api"] {
+        for denied in ["http://192.168.1.3/mcp", "http://mcp.example.test/mcp"] {
+            row.url = denied.into();
+            assert!(row.endpoint("reader").is_err());
+        }
+        for endpoint in [
+            "https://127.0.0.1/mcp",
+            "https://mcp.local/api",
+            "http://127.0.0.1/mcp",
+            "http://[::1]/mcp",
+            "http://localhost/mcp",
+        ] {
             row.url = endpoint.into();
             assert!(
                 row.endpoint("reader")
