@@ -160,7 +160,7 @@ async fn challenge(http: &Http, resource: &Url) -> Result<Challenge, OAuthError>
             }
             challenges.push(value);
         }
-        return parse_challenges(&challenges.join(","));
+        return Ok(parse_header_lines(&challenges));
     }
     if response.status().is_success() {
         // An endpoint can accept anonymous initialization but still protect
@@ -470,6 +470,26 @@ fn parse_challenges(line: &str) -> Result<Challenge, OAuthError> {
     Ok(challenge)
 }
 
+fn parse_header_lines(lines: &[&str]) -> Challenge {
+    let mut merged = Challenge::default();
+    for line in lines {
+        let Ok(next) = parse_challenges(line) else {
+            continue;
+        };
+        merged.bearer |= next.bearer;
+        if merged.resource_metadata.is_none() {
+            merged.resource_metadata = next.resource_metadata;
+        }
+        if merged.scope.is_none() {
+            merged.scope = next.scope;
+        }
+        if merged.error.is_none() {
+            merged.error = next.error;
+        }
+    }
+    merged
+}
+
 fn header_challenge(headers: &HeaderMap) -> Option<Challenge> {
     let mut size = 0;
     let mut challenges = Vec::new();
@@ -483,7 +503,7 @@ fn header_challenge(headers: &HeaderMap) -> Option<Challenge> {
         }
         challenges.push(header);
     }
-    parse_challenges(&challenges.join(",")).ok()
+    Some(parse_header_lines(&challenges))
 }
 
 pub(in crate::mcp) fn has_bearer_challenge(headers: &HeaderMap) -> bool {
@@ -530,6 +550,10 @@ mod compatibility_tests {
         headers.append(
             WWW_AUTHENTICATE,
             HeaderValue::from_bytes(b"Basic realm=\"\xff\"").unwrap(),
+        );
+        headers.append(
+            WWW_AUTHENTICATE,
+            HeaderValue::from_static("Basic realm=\"unterminated"),
         );
         headers.append(
             WWW_AUTHENTICATE,
