@@ -307,11 +307,13 @@ pub(crate) fn project_with_reference(
     }
     // ProviderSpec owns these exact model/schema facts. AccessContext still
     // enforces the original issuer boundary and this projection only fills gaps.
-    let sdk_accepts_responses = service
+    let sdk_documents_responses = service
         .backend
         .provider()
-        .is_some_and(|provider| provider.supports_protocol(id, clew::ModelProtocol::Responses));
-    if context == AccessContext::Kimi && sdk_accepts_responses && result.responses.state == Unknown
+        .is_some_and(|provider| provider.has_documented_responses(id));
+    if context == AccessContext::Kimi
+        && sdk_documents_responses
+        && result.responses.state == Unknown
     {
         let url = "https://platform.kimi.ai/docs/api/responses";
         result.responses = Evidence::new(
@@ -325,7 +327,7 @@ pub(crate) fn project_with_reference(
     }
     // Responses is separately documented; Chat support does not imply it.
     if context == AccessContext::Deepseek
-        && sdk_accepts_responses
+        && sdk_documents_responses
         && result.responses.state == Support::Unknown
     {
         let url = "https://api-docs.deepseek.com/guides/responses_api/";
@@ -341,7 +343,7 @@ pub(crate) fn project_with_reference(
     if matches!(
         context,
         AccessContext::MimoApi | AccessContext::MimoTokenPlan
-    ) && sdk_accepts_responses
+    ) && sdk_documents_responses
         && result.responses.state == Support::Unknown
     {
         let schema = "https://mimo.mi.com/docs/en-US/api/chat/responses";
@@ -750,6 +752,17 @@ mod tests {
         assert_eq!(
             project(&service, "deepseek-future", None).responses.state,
             Support::Unknown
+        );
+        let mut future = crate::model_catalog::parse(&serde_json::json!({
+            "data":[{"id":"deepseek-future"}]
+        }))
+        .unwrap();
+        future[0].metadata.responses = Evidence::new(Support::Supported, "actual catalog");
+        assert_eq!(
+            project(&service, "deepseek-future", Some(&future[0]))
+                .responses
+                .state,
+            Support::Supported
         );
         service.base_url = "https://api.deepseek.com/".to_owned();
         assert_eq!(

@@ -164,13 +164,19 @@ impl SdkProvider {
             .copied()
             .find(|protocol| {
                 self.supports_protocol(model, *protocol)
-                    && (*protocol != Responses || self.spec().responses_models.contains(model))
+                    && (*protocol != Responses || self.has_documented_responses(model))
             })
             .unwrap_or_else(|| self.protocol())
     }
 
     pub fn protocol_priority(self) -> &'static [ModelProtocol] {
         self.spec().priority
+    }
+
+    /// Model-specific Responses evidence, distinct from the adapter's ability
+    /// to attempt an explicitly selected protocol on a newly named model.
+    pub fn has_documented_responses(self, model: &str) -> bool {
+        self.spec().responses_models.contains(model)
     }
 
     pub fn supports_protocol(self, model: &str, protocol: ModelProtocol) -> bool {
@@ -347,6 +353,16 @@ mod tests {
             ChatCompletions
         );
         assert!(SdkProvider::Kimi.supports_protocol("unknown", Responses));
+        for (provider, known) in [
+            (SdkProvider::DeepSeek, "deepseek-v4-pro"),
+            (SdkProvider::MimoApi, "mimo-v2.6-flash"),
+            (SdkProvider::MimoTokenPlan, "mimo-v2.6-pro"),
+            (SdkProvider::Kimi, "kimi-k3"),
+        ] {
+            assert!(provider.has_documented_responses(known));
+            assert!(!provider.has_documented_responses("future-model"));
+            assert!(provider.supports_protocol("future-model", Responses));
+        }
     }
 
     #[test]
