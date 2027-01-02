@@ -2734,11 +2734,8 @@ mod reasoning_tests {
                 .clone()
         };
         assert_eq!(find(&first)["reasoningSource"], "unknown");
-        let unready = if cfg!(windows) {
-            "siwc_signed_out"
-        } else {
-            "siwc_unsupported"
-        };
+        // SIWC's protected-store implementation now works cross-platform.
+        let unready = "siwc_signed_out";
         assert_eq!(find(&first)["credentialStatus"], unready);
         let setup = model_setup::inspect(&root, Some(&repo)).unwrap();
         assert_eq!(find(&setup)["credentialStatus"], unready);

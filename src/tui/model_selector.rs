@@ -1330,7 +1330,13 @@ mod tests {
                         }
                         rows.push(line);
                     }
-                    std::fs::write("target/model-selector-preview.txt", rows.join("\n")).unwrap();
+                    let rendered = rows.join("\n");
+                    for marker in ["1.05M", "833K", "128K", "F5", "F6", "Esc"] {
+                        assert!(
+                            rendered.contains(marker),
+                            "missing rendered footer marker {marker}"
+                        );
+                    }
                 }
             }
         }
@@ -1608,7 +1614,7 @@ mod tests {
     }
 
     #[test]
-    fn minimax_m3_sdk_keeps_toggle_without_flash_efforts() {
+    fn minimax_m3_sdk_keeps_toggle_and_uses_reported_efforts() {
         let mut view = view();
         let document = view.document.as_mut().unwrap();
         document
@@ -1639,7 +1645,13 @@ mod tests {
             &[
                 ReasoningPolicy::Off,
                 ReasoningPolicy::ServiceDefault,
-                ReasoningPolicy::Enabled { effort: None }
+                ReasoningPolicy::Enabled { effort: None },
+                ReasoningPolicy::Enabled {
+                    effort: Some("medium".into())
+                },
+                ReasoningPolicy::Enabled {
+                    effort: Some("xhigh".into())
+                }
             ]
         );
     }
@@ -2814,9 +2826,29 @@ mod tests {
             for restored in [true, false] {
                 let mut selector = Selector::new(view());
                 selector.selected_id = Some("strata".to_owned());
-                let Action::Use(choice) = selector.key(key(KeyCode::Enter)) else {
-                    panic!()
+                let initial = selector
+                    .view
+                    .rows
+                    .iter()
+                    .find(|row| row.id == "strata")
+                    .unwrap()
+                    .working_reasoning
+                    .clone();
+                assert!(matches!(
+                    selector.key(key(KeyCode::Enter)),
+                    Action::Continue
+                ));
+                let Page::Thinking {
+                    options, selected, ..
+                } = &selector.page
+                else {
+                    panic!("unknown thinking is an explicit choice stage")
                 };
+                assert_eq!(options[*selected], initial);
+                let Action::Use(choice) = selector.key(key(KeyCode::Enter)) else {
+                    panic!("accept the current policy before testing recovery feedback")
+                };
+                assert_eq!(choice.reasoning, initial);
                 let candidate = SessionPreparationError::History(Some(reason));
                 let error = if restored {
                     ModelSelectionError::Restored(candidate)
@@ -2857,9 +2889,37 @@ mod tests {
             selector.key(key(KeyCode::Char(ch)));
         }
         assert_eq!(selector.filtered().len(), 2);
-        let Action::Use(choice) = selector.key(key(KeyCode::Enter)) else {
-            panic!("unknown thinking skips stage")
+        assert!(
+            selector
+                .filtered()
+                .iter()
+                .all(|row| row.service_id == "strata")
+        );
+        selector.selected_id = Some("strata".into());
+        let initial = selector
+            .view
+            .rows
+            .iter()
+            .find(|row| row.id == "strata")
+            .unwrap()
+            .working_reasoning
+            .clone();
+        assert!(matches!(
+            selector.key(key(KeyCode::Enter)),
+            Action::Continue
+        ));
+        let Page::Thinking {
+            options, selected, ..
+        } = &selector.page
+        else {
+            panic!("unknown thinking remains selectable")
         };
+        assert_eq!(options[*selected], initial);
+        let Action::Use(choice) = selector.key(key(KeyCode::Enter)) else {
+            panic!("explicitly use the existing reasoning policy")
+        };
+        assert_eq!(choice.profile, "strata");
+        assert_eq!(choice.reasoning, initial);
         selector.failed(
             choice,
             crate::model_runtime::ModelSelectionError::Rejected(
