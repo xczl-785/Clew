@@ -1499,7 +1499,7 @@ async fn manual_compact_is_a_distinct_task_without_a_synthetic_user_message() {
 }
 
 #[tokio::test]
-async fn desktop_titles_use_only_the_first_successful_turn_without_blocking_live_work() {
+async fn desktop_titles_retry_until_committed_without_blocking_live_work() {
     use tokio::net::tcp::OwnedWriteHalf;
     async fn request(listener: &TcpListener) -> (Value, OwnedWriteHalf) {
         bounded(async {
@@ -1789,8 +1789,9 @@ async fn desktop_titles_use_only_the_first_successful_turn_without_blocking_live
 
     // Generic stdio can elect DirectStdio display for itself. That still
     // cannot start a Desktop title even if a Start carries a manual bit.
-    // The first successful regular turn nevertheless fixes eligibility for
-    // the same conversation when reopened later as a real Desktop writer.
+    // It does not consume eligibility for the same conversation when reopened
+    // as a real Desktop writer. Only a successful title or manual decision
+    // durably ends automatic generation.
     let mut direct = open(&f, None, false).await;
     start(&direct, "external", "Direct stdio first success", true).await;
     let (body, reply) = request(&listener).await;
@@ -1803,7 +1804,22 @@ async fn desktop_titles_use_only_the_first_successful_turn_without_blocking_live
         "completed"
     );
     close(direct).await;
+    let direct_path = catalog_path(&root, &binding, direct_thread);
+    let direct_title = direct_path.with_extension("title.json");
+    assert!(!direct_title.exists());
+    assert!(
+        timeout(Duration::from_millis(300), listener.accept())
+            .await
+            .is_err(),
+        "DirectStdio cannot generate a Desktop title"
+    );
     let mut resumed = open(&f, Some(direct_thread), true).await;
+    assert!(
+        timeout(Duration::from_millis(300), listener.accept())
+            .await
+            .is_err(),
+        "opening an existing thread alone must not generate a title"
+    );
     start(
         &resumed,
         "resumed",
@@ -1821,16 +1837,84 @@ async fn desktop_titles_use_only_the_first_successful_turn_without_blocking_live
         event(&mut resumed, "turn_result").await["outcome"],
         "completed"
     );
+    let (retry, reply) = request(&listener).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(
+            retry["messages"].as_array().unwrap().last().unwrap()["content"]
+                .as_str()
+                .unwrap()
+        )
+        .unwrap(),
+        json!({"user":"This existing history is not a first success","assistant":"Same history answer"})
+    );
+    // A failed title attempt must leave the local fallback and permit
+    // another successful ordinary Desktop turn after reopening.
+    answer(reply, "not a title").await;
+    close(resumed).await;
+    assert!(!direct_title.exists());
+    let mut resumed = open(&f, Some(direct_thread), true).await;
+    start(
+        &resumed,
+        "retry-title",
+        "Another successful turn can retry the title",
+        true,
+    )
+    .await;
+    let (body, reply) = request(&listener).await;
+    assert!(
+        body.to_string()
+            .contains("Another successful turn can retry the title")
+    );
+    answer(reply, "Retry task answer").await;
+    assert_eq!(
+        event(&mut resumed, "turn_result").await["outcome"],
+        "completed"
+    );
+    let (retry, reply) = request(&listener).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(
+            retry["messages"].as_array().unwrap().last().unwrap()["content"]
+                .as_str()
+                .unwrap()
+        )
+        .unwrap(),
+        json!({"user":"Another successful turn can retry the title","assistant":"Retry task answer"})
+    );
+    answer(reply, r#"{"title":"Recovered title"}"#).await;
+    bounded(async {
+        while !direct_title.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&direct_title).unwrap()).unwrap()["title"],
+        "Recovered title"
+    );
+    // A committed title blocks all later generation, not only its in-flight
+    // duplicate; ordinary sampling must continue.
+    start(
+        &resumed,
+        "titled",
+        "Continue the already named thread",
+        true,
+    )
+    .await;
+    let (body, reply) = request(&listener).await;
+    assert!(
+        body.to_string()
+            .contains("Continue the already named thread")
+    );
+    answer(reply, "Follow-up answer").await;
+    assert_eq!(
+        event(&mut resumed, "turn_result").await["outcome"],
+        "completed"
+    );
     assert!(
         timeout(Duration::from_millis(300), listener.accept())
             .await
             .is_err(),
-        "a follow-up or resumed later success started auxiliary sampling"
-    );
-    let direct_path = catalog_path(&root, &binding, direct_thread);
-    assert!(
-        !direct_path.with_extension("title.json").exists(),
-        "neither DirectStdio nor a later manual turn should claim a title"
+        "a committed title must not be regenerated"
     );
     close(resumed).await;
 }
