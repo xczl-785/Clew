@@ -1860,6 +1860,16 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
                 }
                 assert_eq!(catalog_item(items, "bytes omitted"), keep);
             }
+            if large_arguments {
+                let left = summary
+                    .iter()
+                    .find(|item| item["type"] == "function_call" && item["call_id"] == "left-call")
+                    .expect("summary keeps the complete argument-bearing call");
+                assert_eq!(
+                    serde_json::from_str::<Value>(left["arguments"].as_str().unwrap()).unwrap()["large"],
+                    "argument".repeat(argument_repetitions)
+                );
+            }
         } else {
             let first_resume_bytes = captured[3].to_string().len();
             assert!((24 * 1024..44 * 1024).contains(&first_resume_bytes));
