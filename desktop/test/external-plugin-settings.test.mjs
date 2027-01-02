@@ -1072,3 +1072,17 @@ test("portable update review pins downloaded commit without losing the requested
   assert.equal(calls[1].source.reference, sha);
   assert.equal(calls[1].trackedReference, "main");
 });
+
+test("over one hundred invalid catalog rows cannot hide the healthy marketplace choice", async () => {
+  const diagnostics = Array.from({ length: 101 }, (_, n) => `Entry ${n + 2}: invalid source; skipped.`);
+  const { handlers } = fixture({
+    query: async () => ({
+      version: "rev1",
+      catalogs: [{ id: "market", name: "Mixed catalog",
+        entries: [{ id: "healthy", name: "Healthy plugin" }], diagnostics }],
+    }),
+  });
+  const snapshot = await handlers.pluginsCatalogList();
+  assert.equal(snapshot.catalogs[0].entries[0].id, "healthy");
+  assert.equal(snapshot.catalogs[0].diagnostics.length, 101);
+});

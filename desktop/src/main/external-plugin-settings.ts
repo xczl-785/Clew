@@ -770,7 +770,7 @@ export function createExternalPluginHandlers(
             id: extId(catalog.id),
             name: copy(catalog.name, 128),
             ...(catalog.diagnostics == null ? {} : {
-              diagnostics: list(catalog.diagnostics, 100, (v) => text(v, 256)),
+              diagnostics: list(catalog.diagnostics, 512, (v) => text(v, 256)),
             }),
             entries: unique(
               list(catalog.entries, 1000, (data) => {
