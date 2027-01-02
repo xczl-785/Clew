@@ -2830,9 +2830,9 @@ mod turn_failure_projection_tests {
             crate::model_runtime::ModelSnapshot::prepare(config.resolve_model(Some("qa")).unwrap())
                 .unwrap(),
         );
-        let rejected = || {
+        let rejected = |kind| {
             TurnCompletion::Regular(Err(TurnError::Model {
-                kind: ModelErrorKind::RequestRejected,
+                kind,
                 reason: None,
                 facts: None,
                 diagnostic: "private error data".into(),
@@ -2840,7 +2840,10 @@ mod turn_failure_projection_tests {
         };
         *state.error.lock().unwrap() = Some("private local configuration detail".into());
         assert_eq!(
-            completed_with_model_preparation(&rejected(), Some(&state)),
+            completed_with_model_preparation(
+                &rejected(ModelErrorKind::LocalRejected),
+                Some(&state)
+            ),
             json!({"type":"turn_result","outcome":"failed","failure_kind":"model_configuration_unavailable"})
         );
         assert_eq!(
@@ -2850,14 +2853,42 @@ mod turn_failure_projection_tests {
             )["outcome"],
             "cancelled"
         );
+        *state.error.lock().unwrap() =
+            Some(clew::i18n::messages::config_reasoning_reselect("qa").into());
+        assert_eq!(
+            completed_with_model_preparation(
+                &rejected(ModelErrorKind::LocalRejected),
+                Some(&state)
+            ),
+            json!({"type":"turn_result","outcome":"failed","failure_kind":"reasoning_selection_stale"})
+        );
+        // Even if a preparation diagnostic is present, a provider rejection
+        // must not be relabeled as a local preparation failure.
+        assert_eq!(
+            completed_with_model_preparation(
+                &rejected(ModelErrorKind::RequestRejected),
+                Some(&state)
+            )["failure_kind"],
+            "model_rejected"
+        );
         // Successful preparation clears the previous failure before HTTP.
         *state.error.lock().unwrap() = None;
         assert_eq!(
-            completed_with_model_preparation(&rejected(), Some(&state))["failure_kind"],
+            completed_with_model_preparation(
+                &rejected(ModelErrorKind::LocalRejected),
+                Some(&state)
+            )["failure_kind"],
+            "local_rejected"
+        );
+        assert_eq!(
+            completed_with_model_preparation(
+                &rejected(ModelErrorKind::RequestRejected),
+                Some(&state)
+            )["failure_kind"],
             "model_rejected"
         );
         assert_eq!(
-            completed_with_model_preparation(&rejected(), None)["failure_kind"],
+            completed_with_model_preparation(&rejected(ModelErrorKind::RequestRejected), None)["failure_kind"],
             "model_rejected"
         );
     }
