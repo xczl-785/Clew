@@ -2312,7 +2312,7 @@ mod explicit_tool_target {
             ),
             (
                 "apply_patch",
-                json!({"patch":format!("*** Begin Patch\n*** Add File: prefix.txt\n{}*** Update File: exists.txt\n@@\n-missing expected\n+not written\n*** End Patch",block("CONFIRMED_PREFIX"))}),
+                json!({"patch":format!("*** Begin Patch\n*** Add File: prefix.txt\n{}*** Update File: exists.txt\n@@\n-missing expected\n+not written\n*** End Patch",block("UNCOMMITTED_PREFIX"))}),
             ),
             ("get_turn_diff", json!({})),
         ];
@@ -2403,7 +2403,7 @@ mod explicit_tool_target {
         assert_eq!(live.len(), 5);
         let (values, counts): (Vec<_>, Vec<_>) = captured.into_iter().unzip();
         println!(
-            "actual model Tool Output UTF-8 bytes per call (three successes, partial failure, requested diff): {counts:?}"
+            "actual model Tool Output UTF-8 bytes per call (three successes, preflight failure, requested diff): {counts:?}"
         );
         assert_eq!(values, cold);
         assert_eq!(
@@ -2413,7 +2413,6 @@ mod explicit_tool_target {
         for (path, needle) in [
             ("first.txt", "CONFIRMED_FIRST"),
             ("second.txt", "CONFIRMED_SECOND"),
-            ("prefix.txt", "CONFIRMED_PREFIX"),
         ] {
             assert!(
                 fs::read_to_string(repo.join(path))
@@ -2425,7 +2424,13 @@ mod explicit_tool_target {
         assert_eq!(values[0]["paths"], json!(["first.txt"]));
         assert_eq!(values[1]["paths"], json!(["second.txt"]));
         assert_eq!(values[3]["status"], "failed");
-        assert_eq!(values[3]["paths"], json!(["prefix.txt"]));
+        // The entire patch is preflighted before any write. A later context
+        // conflict must not leave even an earlier valid Add File on disk.
+        assert!(!repo.join("prefix.txt").exists());
+        assert_eq!(values[3]["paths"], json!([]));
+        assert_eq!(values[3]["changed_count"], 0);
+        assert_eq!(values[3]["write_attempted"], false);
+        assert_eq!(values[3]["net_change"], "none");
         assert_eq!(values[3]["error"]["code"], "PatchConflict");
         assert!(
             values[4]["diff"]
@@ -2440,10 +2445,10 @@ mod explicit_tool_target {
                 .contains("CONFIRMED_SECOND")
         );
         assert!(
-            values[4]["diff"]
+            !values[4]["diff"]
                 .as_str()
                 .unwrap()
-                .contains("CONFIRMED_PREFIX")
+                .contains("UNCOMMITTED_PREFIX")
         );
         let local = LocalDataRoot::new(f.0.join("home/.clew"));
         let found = ConversationCatalog::find_thread(&local, &thread).unwrap();
@@ -2479,11 +2484,15 @@ mod explicit_tool_target {
                 .unwrap()
                 .contains("CONFIRMED_FIRST")
         );
+        assert_eq!(raw[3]["diff"], "");
+        assert_eq!(raw[3]["changed_count"], 0);
+        assert_eq!(raw[3]["write_attempted"], false);
+        assert_eq!(raw[3]["exact"], true);
         assert!(
-            raw[3]["diff"]
+            !raw[3]["turn_diff"]
                 .as_str()
                 .unwrap()
-                .contains("CONFIRMED_PREFIX")
+                .contains("UNCOMMITTED_PREFIX")
         );
         assert!(
             raw[3]["turn_diff"]
@@ -2498,7 +2507,7 @@ mod explicit_tool_target {
             );
         }
         assert_eq!(values[2]["net_change"], "none");
-        assert_eq!(values[3]["partial"], true);
+        assert!(values[3].get("partial").is_none());
     }
 
     async fn exercise(writable: bool) {
@@ -3329,7 +3338,9 @@ mod explicit_tool_target {
             let mut incremental = first["stdout"].as_str().unwrap().to_owned();
             assert_eq!(first["stdout_chunk"]["start_offset"], 0);
             assert_eq!(first["stdout_chunk"]["end_offset"], incremental.len());
-            assert!(incremental.len() <= 2048);
+            // Block 3 budgets each stream by escaped JSON text (7 KiB),
+            // not the historical 2 KiB raw-byte cap.
+            assert!(serde_json::to_string(&incremental).unwrap().len() <= 7 * 1024);
             assert_eq!(incremental, expected[..incremental.len()]);
             let mut step = 1;
             // Inspect is non-waiting. If capture is still progressing, repeat
@@ -3426,7 +3437,7 @@ mod explicit_tool_target {
                 );
                 assert!(value["stdout_chunk"]["dropped"].is_null(), "{value}");
                 let text = value["stdout"].as_str().unwrap();
-                assert!(text.len() <= 2048);
+                assert!(serde_json::to_string(text).unwrap().len() <= 7 * 1024);
                 incremental.push_str(text);
                 assert_eq!(value["stdout_chunk"]["end_offset"], incremental.len());
                 assert_eq!(value["state"], "exited");
