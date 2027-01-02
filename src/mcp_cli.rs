@@ -294,7 +294,13 @@ pub(crate) async fn run(
                 println!("{}", locale.format(&messages::cli_mcp_empty()));
             }
             for entry in snapshot.servers {
-                let state = if entry.enabled { "enabled" } else { "disabled" };
+                let state = if entry.configuration_error.is_some() {
+                    "invalid_configuration"
+                } else if entry.enabled {
+                    "enabled"
+                } else {
+                    "disabled"
+                };
                 let destination = entry
                     .http_origin
                     .unwrap_or_else(|| locale.format(&messages::cli_mcp_local_program()));
@@ -357,6 +363,9 @@ pub(crate) async fn run(
                 if let Some(code) = report.code {
                     println!("{}", locale.format(&messages::cli_mcp_check_reason(code)));
                 }
+                if let Some(tail) = &report.stderr_tail {
+                    eprintln!("{tail}");
+                }
                 if matches!(report.status, McpProbeStatus::Available) {
                     println!(
                         "{}",
@@ -412,7 +421,24 @@ pub(crate) async fn run(
                 &id,
                 root,
                 &cancellation,
-                |url| async move { crate::mcp_auth::open_system_browser(&url) },
+                |url| async move {
+                    let browser_url = url.clone();
+                    let opened = tokio::task::spawn_blocking(move || {
+                        crate::mcp_auth::open_system_browser(&browser_url)
+                    })
+                    .await;
+                    match opened {
+                        Ok(Ok(())) => Ok(()),
+                        Ok(Err(clew::mcp::oauth::OAuthError::CallbackUnavailable)) => {
+                            // The explicit CLI login owns this URL; never write it to
+                            // diagnostics or model context. Headless users can open it themselves.
+                            println!("Open this URL to authorize MCP: {url}");
+                            Ok(())
+                        }
+                        Ok(Err(error)) => Err(error),
+                        Err(_) => Err(clew::mcp::oauth::OAuthError::CallbackUnavailable),
+                    }
+                },
             );
             tokio::pin!(auth);
             tokio::select! {

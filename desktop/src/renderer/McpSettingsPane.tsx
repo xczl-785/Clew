@@ -379,8 +379,8 @@ function DestinationForm({
       const pinnedIssuer = issuer.trim();
       const publicId = clientId.trim();
       if (httpAuth === "oauth") {
-        if (address.protocol !== "https:") {
-          setValidation(st("OAuth 服务需要 HTTPS 地址。"));
+        if (address.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(address.hostname)) {
+          setValidation(st("OAuth 服务需要 HTTPS 地址，本机回环地址可使用 HTTP。"));
           return;
         }
         if (publicId && !pinnedIssuer) {
@@ -594,7 +594,7 @@ function DestinationForm({
                 onChange={(event) => setCommand(event.target.value)}
               />
               <small>
-                {st("受信任的本机可执行文件绝对路径。不经过 Shell。")}
+                {st("受信任的本机程序路径或 PATH 中的命令（如 npx、uvx）。不经过 Shell。")}
               </small>
             </label>
             <div className="cba-mcp-field grid min-w-0 gap-1.5 text-sm font-medium text-primary [&>small]:m-0 [&>small]:text-xs [&>small]:font-normal [&>small]:leading-[1.5] [&>small]:text-muted [&>small]:[overflow-wrap:anywhere]">
@@ -807,6 +807,22 @@ function ServerDetails({
           </div>
         </section>
       )}
+      {!pluginOwner(server.owner) && (
+        <label className="flex items-start gap-2 rounded-lg border border-subtle bg-surface p-3 text-sm">
+          <Checkbox
+            data-testid="mcp-trust-read-only"
+            checked={server.trustReadOnlyHints === true}
+            disabled={working || view === "remove" || !!server.configurationError}
+            onCheckedChange={(checked) => write({action:"setTrustReadOnlyHints", id:server.id, trusted:checked === true})}
+          />
+          <span>
+            {st("信任此服务的只读标注")}
+            <small className="block text-xs text-muted">
+              {st("仅在你信任该服务时开启：标记为只读的工具可免确认，仍受已保存权限限制。")}
+            </small>
+          </span>
+        </label>
+      )}
       <section
         className="cba-mcp-field-card cba-mcp-detail-work rounded-[10px] border border-solid border-subtle bg-surface px-3 py-2.5 grid min-w-0 gap-2"
         aria-label={st("检查与工具")}
@@ -853,6 +869,11 @@ function ServerDetails({
               ? st("，没有发现工具。")
               : "。"}
           </p>
+        )}
+        {report?.stderrTail && (
+          <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded border border-subtle bg-raised p-2 text-xs text-muted" aria-label={st("服务诊断日志")}>
+            {report.stderrTail}
+          </pre>
         )}
         {choices.length > 0 && (
           <>
@@ -1531,7 +1552,8 @@ export function McpSettingsPane({
                 !allowResourceOnly;
               const description = "cba-mcp-status-" + server.id;
               const summaryParts: string[] = [];
-              if (server.enabled) summaryParts.push(st("已启用"));
+              if (server.configurationError) summaryParts.push(st("配置异常，请替换连接配置或移除服务"));
+              else if (server.enabled) summaryParts.push(st("已启用"));
               else if (needsSetup)
                 summaryParts.push(
                   t(

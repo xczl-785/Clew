@@ -34,6 +34,10 @@ pub(crate) struct ServerSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub denied_tools: Option<Vec<String>>,
     pub allow_resources: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub trust_read_only_hints: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub configuration_error: Option<&'static str>,
     /// Endpoint paths may be opaque or credential-bearing. An editor can keep
     /// the current destination or replace it explicitly; it does not echo it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -124,6 +128,10 @@ pub(crate) enum Edit {
         denied_tools: Option<Vec<String>>,
         allow_resources: Option<bool>,
     },
+    SetTrustReadOnlyHints {
+        id: String,
+        trusted: bool,
+    },
     SetEnabled {
         id: String,
         enabled: bool,
@@ -206,18 +214,22 @@ fn view(base: &ConfigSnapshot, vault: Option<&McpAuthVault>) -> Result<Snapshot,
         .servers
         .iter()
         .map(|(id, entry)| {
-            let http_origin = match &entry.transport {
+            let binding = OAuthBinding::for_server(id, entry);
+            let configuration_error = binding.as_ref().err().map(|_| "invalid_configuration");
+            let http_origin = if matches!(
+                entry.transport,
                 McpTransport::StreamableHttp
-                | McpTransport::OAuthHttp(_)
-                | McpTransport::BearerHttp(_) => Some(
-                    Url::parse(&entry.url)
-                        .map_err(|_| EditError::InvalidConfiguration)?
-                        .origin()
-                        .ascii_serialization(),
-                ),
-                McpTransport::Stdio(_) | McpTransport::GoogleWorkspace(_) => None,
+                    | McpTransport::OAuthHttp(_)
+                    | McpTransport::BearerHttp(_)
+            ) {
+                Url::parse(&entry.url)
+                    .ok()
+                    .filter(|url| matches!(url.scheme(), "https" | "http"))
+                    .map(|url| url.origin().ascii_serialization())
+            } else {
+                None
             };
-            Ok(ServerSummary {
+            ServerSummary {
                 id: id.clone(),
                 owner: entry.owner.clone(),
                 transport: if matches!(entry.transport, McpTransport::GoogleWorkspace(_)) {
@@ -226,21 +238,28 @@ fn view(base: &ConfigSnapshot, vault: Option<&McpAuthVault>) -> Result<Snapshot,
                     entry.transport.name()
                 },
                 enabled: entry.enabled,
-                enabled_tools: entry.enabled_tools.clone(),
-                denied_tools: entry.denied_tools.clone(),
+                enabled_tools: if configuration_error.is_none() {
+                    entry.enabled_tools.clone()
+                } else {
+                    Vec::new()
+                },
+                denied_tools: if configuration_error.is_none() {
+                    entry.denied_tools.clone()
+                } else {
+                    Some(Vec::new())
+                },
                 allow_resources: entry.allow_resources,
+                trust_read_only_hints: entry.trust_read_only_hints,
+                configuration_error,
                 http_origin,
-                authorization: OAuthBinding::for_server(id, entry)
-                    .map_err(EditError::Authorization)?
-                    .as_ref()
-                    .map(|binding| {
-                        vault.map_or(AuthorizationStatus::Unavailable, |vault| {
-                            vault.status(binding)
-                        })
-                    }),
-            })
+                authorization: binding.ok().flatten().as_ref().map(|binding| {
+                    vault.map_or(AuthorizationStatus::Unavailable, |vault| {
+                        vault.status(binding)
+                    })
+                }),
+            }
         })
-        .collect::<Result<_, EditError>>()?;
+        .collect();
     Ok(Snapshot {
         version: base.desktop_revision(),
         servers,
@@ -287,6 +306,7 @@ pub(crate) fn apply_with_auth(
     let target_id = match &edit {
         Edit::Add { id, .. }
         | Edit::Update { id, .. }
+        | Edit::SetTrustReadOnlyHints { id, .. }
         | Edit::SetEnabled { id, .. }
         | Edit::Remove { id } => id.clone(),
     };
@@ -351,6 +371,8 @@ pub(crate) fn apply_with_auth(
                     enabled_tools: Vec::new(),
                     denied_tools: Some(Vec::new()),
                     allow_resources: false,
+                    trust_read_only_hints: false,
+                    invalid_config: None,
                 },
             );
         }
@@ -376,6 +398,8 @@ pub(crate) fn apply_with_auth(
                     server.enabled_tools.clear();
                     server.denied_tools = Some(Vec::new());
                     server.allow_resources = false;
+                    server.trust_read_only_hints = false;
+                    server.invalid_config = None;
                 }
             }
             if enabled_tools.is_some() && denied_tools.is_some() {
@@ -399,6 +423,12 @@ pub(crate) fn apply_with_auth(
             {
                 return Err(EditError::StopBeforeRevoking);
             }
+        }
+        Edit::SetTrustReadOnlyHints { id, trusted } => {
+            servers
+                .get_mut(&id)
+                .ok_or(EditError::NotFound)?
+                .trust_read_only_hints = trusted;
         }
         Edit::SetEnabled { id, enabled } => {
             let server = servers.get_mut(&id).ok_or(EditError::NotFound)?;
@@ -430,7 +460,8 @@ pub(crate) fn apply_with_auth(
             .map(Option::flatten)
             .map_err(EditError::Authorization)
     };
-    let changed = binding(original)? != binding(&next).map_err(|_| EditError::InvalidEdit)?;
+    let changed =
+        binding(original).unwrap_or(None) != binding(&next).map_err(|_| EditError::InvalidEdit)?;
     let grant_scope = match (changed, vault) {
         (true, Some(vault)) if McpAuthVault::supported() => Some(
             vault
@@ -1057,5 +1088,58 @@ mod tests {
         assert_eq!(saved.servers.len(), 2);
         let actual = store.load_unobserved().unwrap().document.unwrap();
         assert_eq!(actual.permissions.mode, ApprovalMode::Auto);
+    }
+    #[test]
+    fn bad_server_is_a_visible_row_not_a_global_settings_failure() {
+        let (_root, store) = test_store();
+        let json = serde_json::json!({"mcp":{"servers":{
+            "broken":{"url":"not-a-url","enabled":true},
+            "healthy":{"url":"https://example.test/mcp","enabled":true}
+        }}});
+        fs::write(store.path(), serde_json::to_vec(&json).unwrap()).unwrap();
+        let listing = read(&store).unwrap();
+        assert_eq!(listing.servers.len(), 2);
+        assert_eq!(
+            listing.servers[0].configuration_error,
+            Some("invalid_configuration")
+        );
+        assert_eq!(listing.servers[1].configuration_error, None);
+        assert_eq!(
+            listing.servers[1].http_origin.as_deref(),
+            Some("https://example.test")
+        );
+    }
+
+    #[test]
+    fn manual_read_only_trust_is_explicit_and_reset_on_destination_replace() {
+        let (_root, store) = test_store();
+        let initial = apply(&store, "missing", add("manual")).unwrap();
+        assert!(!initial.servers[0].trust_read_only_hints);
+        let trusted = apply(
+            &store,
+            &initial.version,
+            Edit::SetTrustReadOnlyHints {
+                id: "manual".into(),
+                trusted: true,
+            },
+        )
+        .unwrap();
+        assert!(trusted.servers[0].trust_read_only_hints);
+        let replaced = apply(
+            &store,
+            &trusted.version,
+            Edit::Update {
+                id: "manual".into(),
+                destination: Some(Destination::StreamableHttp {
+                    url: "https://replacement.example/mcp".into(),
+                    oauth: None,
+                }),
+                enabled_tools: None,
+                denied_tools: None,
+                allow_resources: None,
+            },
+        )
+        .unwrap();
+        assert!(!replaced.servers[0].trust_read_only_hints);
     }
 }

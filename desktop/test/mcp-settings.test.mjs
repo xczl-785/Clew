@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   checkedMcpEdit,
+  checkedMcpAuthorizationUrl,
   createMcpSettingsHandlers,
   visibleMcpRuntimeStatus,
   visibleMcpProbeTools,
@@ -677,4 +678,30 @@ test("Google setup uses only the private login pipe before the first server proj
     JSON.stringify(f.calls.slice(1)).includes("private-fixture"),
     false,
   );
+});
+
+
+test("read-only trust requires an explicit boolean management action", () => {
+  const edit = {action:"setTrustReadOnlyHints", id:"local", trusted:true};
+  assert.deepEqual(checkedMcpEdit(edit), edit);
+  assert.throws(() => checkedMcpEdit({...edit, trusted:"true"}));
+  assert.throws(() => checkedMcpEdit({...edit, owner:"plugin:github"}));
+});
+
+
+test("one invalid MCP row remains visible without hiding healthy services", async () => {
+  const h = fixture();
+  h.settings({version, servers:[{...local, id:"broken", transport:"streamable_http", configurationError:"invalid_configuration"}, online]});
+  const listing = await h.routes.mcpSettings(undefined);
+  assert.equal(listing.servers.length, 2);
+  assert.equal(listing.servers[0].configurationError, "invalid_configuration");
+  assert.equal(listing.servers[1].httpOrigin, online.httpOrigin);
+});
+
+
+test("OAuth browser handoff accepts HTTPS intranet and explicit HTTP loopback only", () => {
+  for (const url of ["http://localhost/auth?state=test", "http://127.0.0.1/auth?state=test", "http://[::1]/auth?state=test", "https://intranet/auth?state=test", "https://192.168.1.2/auth?state=test"])
+    assert.equal(checkedMcpAuthorizationUrl(url).href, url);
+  for (const url of ["http://intranet/auth?state=test", "http://192.168.1.2/auth?state=test", "https://user:secret@example.test/auth?state=test", "file:///auth?state=test"])
+    assert.throws(() => checkedMcpAuthorizationUrl(url));
 });

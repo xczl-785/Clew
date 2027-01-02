@@ -9,7 +9,7 @@ use std::{
     ptr::{null, null_mut},
 };
 use windows_sys::Win32::{
-    Foundation::LocalFree,
+    Foundation::{LocalFree, RPC_E_CHANGED_MODE},
     Security::Cryptography::{
         CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
     },
@@ -23,7 +23,6 @@ use windows_sys::Win32::{
 };
 
 const MAX_CIPHERTEXT: usize = MAX_RECORD_BYTES * 2;
-const DRIVE_FIXED: u32 = 3;
 
 fn wide(text: &OsStr) -> Result<Vec<u16>, OAuthError> {
     let mut wide = text.encode_wide().collect::<Vec<_>>();
@@ -53,7 +52,8 @@ pub(super) fn root_identity(root: &Path) -> PathBuf {
 /// MoveFileExW opens the destination directory for adding a file. Permit that
 /// on the records/locks directory and on the application root, where config
 /// replacement must succeed while the OAuth destination lock is held.
-/// Ancestors above the application root still deny write sharing.
+/// All ancestors allow write sharing; delete sharing stays disabled so the
+/// validated path cannot be renamed or replaced while an operation uses it.
 pub(super) struct GuardedDirectory {
     pub(super) path: PathBuf,
     handles: Vec<File>,
@@ -75,7 +75,10 @@ impl GuardedDirectory {
         let mut path = PathBuf::from(prefix.as_os_str());
         path.push("\\");
         // SAFETY: drive root is a live, NUL-terminated W string.
-        if unsafe { GetDriveTypeW(wide(path.as_os_str())?.as_ptr()) } != DRIVE_FIXED {
+        if !matches!(
+            unsafe { GetDriveTypeW(wide(path.as_os_str())?.as_ptr()) },
+            2 | 3 | 4 | 6
+        ) {
             return Err(OAuthError::Storage);
         }
         let mut handles = Vec::new();
@@ -99,11 +102,7 @@ impl GuardedDirectory {
             }
             let dir = match OpenOptions::new()
                 .read(true)
-                .share_mode(if path == target || path == root {
-                    FILE_SHARE_READ | FILE_SHARE_WRITE
-                } else {
-                    FILE_SHARE_READ
-                })
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
                 .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
                 .open(&path)
             {
@@ -142,7 +141,7 @@ fn ordinary_file(file: &File) -> Result<(), OAuthError> {
     Ok(())
 }
 fn open_optional(options: &OpenOptions, path: &Path) -> Result<Option<File>, OAuthError> {
-    match options.open(path) {
+    match retry_file_operation(|| options.open(path)) {
         Ok(file) => {
             ordinary_file(&file)?;
             Ok(Some(file))
@@ -186,6 +185,22 @@ pub(super) fn read_file(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, OA
     Ok(Some(bytes))
 }
 
+// Antivirus/indexers may briefly hold a file. Retry only idempotent file
+// operations and only the documented sharing/access failures, never DPAPI.
+fn retry_file_operation<T>(
+    mut operation: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    for attempt in 0..4 {
+        match operation() {
+            Err(error) if attempt < 3 && matches!(error.raw_os_error(), Some(5 | 32)) => {
+                std::thread::sleep(std::time::Duration::from_millis(25 << attempt));
+            }
+            result => return result,
+        }
+    }
+    unreachable!("last attempt returns")
+}
+
 fn clear_file(path: &Path) -> Result<(), OAuthError> {
     let Some(file) = open_optional(
         OpenOptions::new()
@@ -200,18 +215,22 @@ fn clear_file(path: &Path) -> Result<(), OAuthError> {
     // Delete the inspected object through its handle, not a second name lookup.
     let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
     // SAFETY: the live handle has DELETE access and disposition has the API layout.
-    if unsafe {
-        SetFileInformationByHandle(
-            file.as_raw_handle(),
-            FileDispositionInfo,
-            (&raw const disposition).cast(),
-            std::mem::size_of_val(&disposition) as u32,
-        )
-    } == 0
-    {
-        return Err(OAuthError::Storage);
-    }
-    Ok(())
+    retry_file_operation(|| {
+        if unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileDispositionInfo,
+                (&raw const disposition).cast(),
+                std::mem::size_of_val(&disposition) as u32,
+            )
+        } == 0
+        {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    })
+    .map_err(|_| OAuthError::Storage)
 }
 
 pub(super) fn atomic_replace(
@@ -255,17 +274,21 @@ pub(super) fn atomic_replace(
         let to = wide(path.as_os_str())?;
         // SAFETY: both W strings are live and NUL terminated; both paths are
         // in the same guarded directory. No copy/delete fallback is enabled.
-        if unsafe {
-            MoveFileExW(
-                from.as_ptr(),
-                to.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
-        } == 0
-        {
-            return Err(OAuthError::Storage);
-        }
-        Ok(())
+        retry_file_operation(|| {
+            if unsafe {
+                MoveFileExW(
+                    from.as_ptr(),
+                    to.as_ptr(),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+                )
+            } == 0
+            {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        })
+        .map_err(|_| OAuthError::Storage)
     })();
     if result.is_err() {
         let _ = clear_file(&stage);
@@ -399,16 +422,16 @@ pub(super) fn open_browser(url: &url::Url) -> Result<(), OAuthError> {
     };
     let wide = wide(OsStr::new(url.as_str())).map_err(|_| OAuthError::CallbackUnavailable)?;
     // SAFETY: initialize this thread for shell handlers that require COM.
-    if unsafe {
+    let initialized = unsafe {
         CoInitializeEx(
             null(),
             (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
         )
-    } < 0
-    {
+    };
+    if initialized < 0 && initialized != RPC_E_CHANGED_MODE {
         return Err(OAuthError::CallbackUnavailable);
     }
-    // SAFETY: exact validated HTTPS URL, no executable name, no argument
+    // SAFETY: exact validated authorization URL, no executable name, no argument
     // string or shell interpolation. Balances the successful COM init.
     let result = unsafe {
         let result = ShellExecuteW(
@@ -419,11 +442,53 @@ pub(super) fn open_browser(url: &url::Url) -> Result<(), OAuthError> {
             null(),
             SW_SHOWNORMAL,
         );
-        CoUninitialize();
+        if initialized >= 0 {
+            CoUninitialize();
+        }
         result
     };
     if result as isize <= 32 {
         return Err(OAuthError::CallbackUnavailable);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    #[test]
+    fn transient_file_failures_retry_but_other_errors_do_not() {
+        for code in [5, 32] {
+            let mut calls = 0;
+            let result = retry_file_operation(|| {
+                calls += 1;
+                if calls < 3 {
+                    Err(std::io::Error::from_raw_os_error(code))
+                } else {
+                    Ok(())
+                }
+            });
+            assert!(result.is_ok());
+            assert_eq!(calls, 3);
+        }
+        let mut calls = 0;
+        let result: std::io::Result<()> = retry_file_operation(|| {
+            calls += 1;
+            Err(std::io::Error::from_raw_os_error(2))
+        });
+        assert_eq!(result.unwrap_err().raw_os_error(), Some(2));
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn persistent_sharing_failure_is_bounded() {
+        let mut calls = 0;
+        let result: std::io::Result<()> = retry_file_operation(|| {
+            calls += 1;
+            Err(std::io::Error::from_raw_os_error(32))
+        });
+        assert!(result.is_err());
+        assert_eq!(calls, 4);
+    }
 }

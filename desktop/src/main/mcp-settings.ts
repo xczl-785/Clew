@@ -190,6 +190,9 @@ export function checkedMcpEdit(raw: unknown): McpEdit {
             ? undefined
             : boolean(v.allowResources),
       };
+    case "setTrustReadOnlyHints":
+      record(v, ["action", "id", "trusted"]);
+      return { action: v.action, id, trusted: boolean(v.trusted) };
     case "setEnabled":
       record(v, ["action", "id", "enabled"]);
       return { action: v.action, id, enabled: boolean(v.enabled) };
@@ -215,7 +218,7 @@ function visibleSnapshot(raw: unknown): McpSettings {
         )
           throw invalid();
         const out: McpSettings["servers"][number] = {
-          id: name(row.id),
+          id: typeof row.id === "string" ? row.id : (() => { throw invalid(); })(),
           transport: row.transport,
           enabled: boolean(row.enabled),
           enabledTools: tools(row.enabledTools),
@@ -224,6 +227,12 @@ function visibleSnapshot(raw: unknown): McpSettings {
             : { deniedTools: tools(row.deniedTools) }),
           allowResources: boolean(row.allowResources),
         };
+        if (row.trustReadOnlyHints !== undefined)
+          out.trustReadOnlyHints = boolean(row.trustReadOnlyHints);
+        if (row.configurationError !== undefined) {
+          if (row.configurationError !== "invalid_configuration") throw invalid();
+          out.configurationError = row.configurationError;
+        }
         if (row.owner !== undefined) {
           const owner = literal(row.owner, 128);
           if (
@@ -236,14 +245,13 @@ function visibleSnapshot(raw: unknown): McpSettings {
         if (row.transport === "google" && !out.owner?.startsWith("plugin:"))
           throw invalid();
         if (row.transport === "streamable_http") {
-          const origin = literal(row.httpOrigin, 2048);
-          const url = new URL(origin);
-          if (
-            (url.protocol !== "https:" && url.protocol !== "http:") ||
-            url.origin !== origin
-          )
-            throw invalid();
-          out.httpOrigin = origin;
+          if (row.httpOrigin !== undefined) {
+            const origin = literal(row.httpOrigin, 2048);
+            const url = new URL(origin);
+            if ((url.protocol !== "https:" && url.protocol !== "http:") || url.origin !== origin)
+              throw invalid();
+            out.httpOrigin = origin;
+          } else if (!out.configurationError) throw invalid();
           if (row.authorization !== undefined) {
             const status = row.authorization;
             if (
@@ -357,6 +365,10 @@ function visibleReport(raw: unknown): McpProbeReport {
       cleanup,
       tools: visibleTools,
     };
+    if (v.stderrTail != null) {
+      if (typeof v.stderrTail !== "string" || Buffer.byteLength(v.stderrTail) > 8192) throw invalid();
+      visible.stderrTail = v.stderrTail.replace(/[\p{Cc}\p{Cf}]/gu, (c) => c === "\n" || c === "\t" ? c : " ");
+    }
     if (v.resources !== undefined) {
       if (
         status !== "available" ||
@@ -377,13 +389,10 @@ export function checkedMcpAuthorizationUrl(raw: string): URL {
   try {
     const url = new URL(raw);
     const host = url.hostname;
-    // Rust also validates discovered/connected public addresses. Do not pass
-    // ambiguous, local or non-HTTPS links across the browser boundary.
+    // The Rust authority has checked metadata and binding. Permit the same
+    // HTTPS and explicit loopback HTTP destinations at the browser handoff.
     if (
-      url.protocol !== "https:" ||
-      !host.includes(".") ||
-      /(^|\.)(?:localhost|local|internal)\.?$/.test(host) ||
-      /^[0-9.]+$/.test(host) ||
+      (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(host))) ||
       url.username ||
       url.password ||
       url.hash ||

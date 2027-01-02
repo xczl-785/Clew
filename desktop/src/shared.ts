@@ -583,6 +583,7 @@ export type McpEdit =
       deniedTools?: string[];
       allowResources?: boolean;
     }
+  | { action: "setTrustReadOnlyHints"; id: string; trusted: boolean }
   | { action: "setEnabled"; id: string; enabled: boolean }
   | { action: "remove"; id: string };
 export type PluginAction =
@@ -828,6 +829,8 @@ export type McpSettings = {
     /** Presence (including an empty array) identifies default admission. */
     deniedTools?: string[];
     allowResources: boolean;
+    trustReadOnlyHints?: boolean;
+    configurationError?: "invalid_configuration";
     owner?: string;
     /** An HTTP origin only. Saved full path and local launch data are write-only. */
     httpOrigin?: string;
@@ -852,6 +855,8 @@ export type McpProbeReport = {
   /** A verified initialize declaration, not current runtime availability. */
   resources?: "advertised" | "notAdvertised";
   code: string | null;
+  /** Bounded, redacted diagnostics from an explicit local probe only. */
+  stderrTail?: string;
   cleanup:
     "notStarted" | "processGroupReclaimed" | "transportClosed" | "unconfirmed";
 };
