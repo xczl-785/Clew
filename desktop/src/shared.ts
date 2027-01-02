@@ -690,7 +690,7 @@ export type ExternalPackage = {
 export type ExternalRegistryChoice = { id: string; name: string };
 export type ExternalInstallPreview =
   | { kind: "package"; ticket: string; package: ExternalPackage }
-  | { kind: "registry"; ticket: string; entries: ExternalRegistryChoice[] };
+  | { kind: "registry"; ticket: string; entries: ExternalRegistryChoice[]; diagnostics?: string[] };
 export type PluginPortableFacts = {
   enabled: boolean;
   options?: {

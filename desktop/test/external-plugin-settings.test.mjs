@@ -1034,3 +1034,16 @@ test("isolated plugin diagnostics expose only the entry identity and safe code",
   assert.deepEqual(snapshot.diagnostics, [{ entry: "external:broken", code: "invalid_plugin_configuration" }]);
   assert.ok(!JSON.stringify(snapshot).includes("NEVER_RENDER"));
 });
+
+test("registry skipped-row diagnostics remain visible alongside healthy choices", async () => {
+  const { handlers } = fixture({
+    query: async () => ({
+      entries: [{ id: "healthy", repository: data.source.repository }],
+      diagnostics: ["Entry 2: invalid repository or reference; skipped."],
+    }),
+  });
+  const preview = await handlers.pluginsExternalPreview(undefined, "rev1", "registry",
+    "https://raw.githubusercontent.com/example/repo/main/registry.json");
+  assert.equal(preview.entries[0].id, "healthy");
+  assert.deepEqual(preview.diagnostics, ["Entry 2: invalid repository or reference; skipped."]);
+});

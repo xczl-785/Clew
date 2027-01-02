@@ -867,3 +867,48 @@ fn registry_bad_row_does_not_hide_healthy_entries_or_allow_duplicate_keys() {
     assert_eq!(entries[0].repository, "https://github.com/acme/plugin");
     assert!(parse_registry(br#"{"version":1,"version":2,"plugins":[]}"#).is_err());
 }
+
+#[test]
+fn github_tree_accepts_claude_metadata_parent_without_admitting_other_dot_trees() {
+    let entry = |path: &str, kind: &str, mode: &str| GitEntry {
+        path: path.into(),
+        kind: kind.into(),
+        mode: mode.into(),
+        sha: "a".repeat(40),
+        size: (kind == "blob").then_some(32),
+    };
+    let tree = GitTree {
+        sha: "a".repeat(40),
+        truncated: false,
+        tree: vec![
+            entry(".claude-plugin", "tree", "040000"),
+            entry(".claude-plugin/plugin.json", "blob", "100644"),
+            entry(".mcp.json", "blob", "100644"),
+            entry(".git", "tree", "040000"),
+            entry(".git/config", "blob", "100644"),
+        ],
+    };
+    let files = selected_git_entries(tree).unwrap();
+    assert_eq!(
+        files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+        [".claude-plugin/plugin.json", ".mcp.json"]
+    );
+}
+
+#[test]
+fn registry_diagnostics_identify_each_bad_row_without_echoing_untrusted_values() {
+    let report = parse_registry_report(
+        br#"{"version":1,"plugins":[
+        {"id":"healthy","repository":"https://github.com/acme/plugin"},
+        {"id":"bad","repository":"https://example.org/?secret=NEVER_PRINT"},
+        {"id":"bad-type","repository":42},
+        {"id":"healthy","repository":"https://github.com/acme/other"}
+    ]}"#,
+    )
+    .unwrap();
+    assert_eq!(report.entries.len(), 1);
+    assert_eq!(report.diagnostics.len(), 3);
+    assert!(report.diagnostics[0].starts_with("Entry 2:"));
+    assert!(report.diagnostics[2].contains("duplicate"));
+    assert!(!report.diagnostics.join(" ").contains("NEVER_PRINT"));
+}

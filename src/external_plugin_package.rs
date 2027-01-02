@@ -300,11 +300,26 @@ pub async fn registry_with_network_gate(
     url: &str,
     network_allowed: impl Fn() -> bool + Send + Sync,
 ) -> Result<Vec<RegistryEntry>, IntakeError> {
+    Ok(registry_report_with_network_gate(url, network_allowed)
+        .await?
+        .entries)
+}
+
+pub struct RegistryReport {
+    pub entries: Vec<RegistryEntry>,
+    pub diagnostics: Vec<String>,
+}
+
+pub async fn registry_report_with_network_gate(
+    url: &str,
+    network_allowed: impl Fn() -> bool + Send + Sync,
+) -> Result<RegistryReport, IntakeError> {
     network_gate(network_allowed())?;
     let url = registry_url(url)?;
     let data = fetch(&github_client()?, url, FILE, &network_allowed).await?;
-    parse_registry(&data)
+    parse_registry_report(&data)
 }
+
 fn network_gate(allowed: bool) -> Result<(), IntakeError> {
     if allowed {
         Ok(())
@@ -564,38 +579,52 @@ fn registry_url(raw: &str) -> Result<Url, IntakeError> {
     }
     Ok(repo.raw(reference, path.iter().copied()))
 }
+#[cfg(test)]
 fn parse_registry(data: &[u8]) -> Result<Vec<RegistryEntry>, IntakeError> {
+    Ok(parse_registry_report(data)?.entries)
+}
+
+fn parse_registry_report(data: &[u8]) -> Result<RegistryReport, IntakeError> {
     #[derive(Deserialize)]
     struct Registry {
         version: u32,
         plugins: Vec<serde_json::Value>,
     }
-    let mut registry: Registry = strict_json(data, IntakeError::InvalidRegistry)?;
+    let registry: Registry = strict_json(data, IntakeError::InvalidRegistry)?;
     if registry.version != 1 || registry.plugins.len() > 64 {
         return Err(IntakeError::InvalidRegistry);
     }
     let mut ids = BTreeSet::new();
-    let mut entries = Vec::new();
-    for node in registry.plugins.drain(..) {
-        let Ok(mut entry) = serde_json::from_value::<RegistryEntry>(node) else {
-            continue;
-        };
-        if !valid_plugin_id(&entry.id) || !optional_text(&entry.description, 512) {
-            continue;
+    let mut report = RegistryReport {
+        entries: Vec::new(),
+        diagnostics: Vec::new(),
+    };
+    for (index, node) in registry.plugins.into_iter().enumerate() {
+        let decoded = (|| -> Result<RegistryEntry, &'static str> {
+            let mut entry = serde_json::from_value::<RegistryEntry>(node)
+                .map_err(|_| "invalid entry fields")?;
+            if !valid_plugin_id(&entry.id) || !optional_text(&entry.description, 512) {
+                return Err("invalid plugin identity or description");
+            }
+            let (repo, reference) = github_source(&entry.repository, entry.reference.as_deref())
+                .map_err(|_| "invalid repository or reference")?;
+            if !ids.insert(entry.id.clone()) {
+                return Err("duplicate plugin identity");
+            }
+            entry.repository = repo.canonical();
+            entry.reference = Some(reference);
+            Ok(entry)
+        })();
+        match decoded {
+            Ok(entry) => report.entries.push(entry),
+            Err(reason) => report
+                .diagnostics
+                .push(format!("Entry {}: {reason}; skipped.", index + 1)),
         }
-        let Ok((repo, reference)) = github_source(&entry.repository, entry.reference.as_deref())
-        else {
-            continue;
-        };
-        if !ids.insert(entry.id.clone()) {
-            continue;
-        }
-        entry.repository = repo.canonical();
-        entry.reference = Some(reference);
-        entries.push(entry);
     }
-    Ok(entries)
+    Ok(report)
 }
+
 #[derive(Deserialize)]
 struct GitCommit {
     sha: String,
@@ -991,7 +1020,8 @@ fn selected_git_entries(tree: GitTree) -> Result<Vec<GitEntry>, IntakeError> {
         count_path(&mut names, &entry.path)?;
         if entry.mode == "040000"
             && entry.kind == "tree"
-            && (entry.path == "skills"
+            && (entry.path == ".claude-plugin"
+                || entry.path == "skills"
                 || entry.path.starts_with("skills/")
                 || entry.path == "scripts"
                 || entry.path.starts_with("scripts/"))

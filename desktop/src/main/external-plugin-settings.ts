@@ -982,6 +982,9 @@ export function createExternalPluginHandlers(
           kind: "registry" as const,
           ticket: retain(owner, version, { kind: "registry", entries }),
           entries: entries.map(({ id, name }) => ({ id, name })),
+          ...(extObject(raw).diagnostics == null ? {} : {
+            diagnostics: list(extObject(raw).diagnostics, MAX_ENTRIES, (v) => text(v, 256)),
+          }),
         };
       });
     },

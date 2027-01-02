@@ -338,10 +338,10 @@ pub(crate) async fn registry(store: &ConfigStore, url: &str) -> Reply {
     let base = load(store, None)?;
     store.ensure_writable().map_err(|_| "protected_path")?;
     let version = base.desktop_revision();
-    let entries = intake::registry_with_network_gate(url, || gate_current(store, &version))
+    let report = intake::registry_report_with_network_gate(url, || gate_current(store, &version))
         .await
         .map_err(|err| intake_failure(store, &version, err))?;
-    Ok(json!({"entries":entries}))
+    Ok(json!({"entries":report.entries,"diagnostics":report.diagnostics}))
 }
 
 pub(crate) async fn preview(

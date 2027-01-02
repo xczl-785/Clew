@@ -363,6 +363,9 @@ export function InstallExternal({
           data-testid="external-registry-entries"
         >
           <h3>{st("索引中的插件")}</h3>
+          {preview.diagnostics?.map((message) => (
+            <p key={message} role="status" className="cba-settings-footnote">{message}</p>
+          ))}
           {preview.entries.length ? (
             <SegmentedControl
               className="cba-settings-card cba-settings-group grid w-full gap-0 bg-raised p-0"

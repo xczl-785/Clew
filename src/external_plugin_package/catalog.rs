@@ -213,11 +213,15 @@ fn parse(id: String, source: Source, data: &[u8]) -> Result<Catalog, IntakeError
     if !optional_text(&Some(name.clone()), 100) {
         return Err(IntakeError::InvalidRegistry);
     }
-    let entries = if value
+    let mut diagnostics = Vec::new();
+    let entries: Vec<Entry> = if value
         .get("version")
         .is_some_and(|version| version.is_number())
     {
-        parse_registry(data)?
+        let report = parse_registry_report(data)?;
+        diagnostics = report.diagnostics;
+        report
+            .entries
             .into_iter()
             .map(|entry| Entry {
                 name: entry.id.clone(),
@@ -240,48 +244,41 @@ fn parse(id: String, source: Source, data: &[u8]) -> Result<Catalog, IntakeError
         }
         let mut entries = Vec::new();
         let mut ids = BTreeSet::new();
-        for node in nodes {
-            let Some(raw_source) = node.get("source") else {
-                continue;
-            };
-            let Ok(Some(candidate)) = entry_source(raw_source, &source) else {
-                continue;
-            };
-            let Some(name) = node.get("name").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            if !ascii_name(name, 96) || ids.contains(name) {
-                continue;
+        for (index, node) in nodes.iter().enumerate() {
+            let decoded = (|| -> Result<Entry, &'static str> {
+                let raw_source = node.get("source").ok_or("missing source")?;
+                let candidate = entry_source(raw_source, &source)
+                    .map_err(|_| "invalid source")?
+                    .ok_or("unsupported source")?;
+                let name = node
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .ok_or("missing or invalid name")?;
+                if !ascii_name(name, 96) || ids.contains(name) {
+                    return Err("invalid or duplicate name");
+                }
+                let description = node.get("description").filter(|v| !v.is_null());
+                if description.is_some_and(|v| !v.is_string()) {
+                    return Err("invalid description");
+                }
+                let description = description.and_then(|v| v.as_str()).map(str::to_owned);
+                if !optional_text(&description, 512) {
+                    return Err("invalid description");
+                }
+                ids.insert(name);
+                Ok(Entry {
+                    id: name.into(),
+                    name: name.into(),
+                    description,
+                    source: candidate,
+                })
+            })();
+            match decoded {
+                Ok(entry) => entries.push(entry),
+                Err(reason) => diagnostics.push(format!("Entry {}: {reason}; skipped.", index + 1)),
             }
-            let description = node.get("description").filter(|v| !v.is_null());
-            if description.is_some_and(|v| !v.is_string()) {
-                continue;
-            }
-            let description = description.and_then(|v| v.as_str()).map(str::to_owned);
-            if !optional_text(&description, 512) {
-                continue;
-            }
-            ids.insert(name);
-            entries.push(Entry {
-                id: name.into(),
-                name: name.into(),
-                description,
-                source: candidate,
-            });
         }
         entries
-    };
-    let total = value
-        .get("plugins")
-        .and_then(|v| v.as_array())
-        .map_or(0, Vec::len);
-    let diagnostics = if total > entries.len() {
-        vec![format!(
-            "{} catalog entries were invalid, duplicated or unsupported and were skipped.",
-            total - entries.len()
-        )]
-    } else {
-        Vec::new()
     };
     Ok(Catalog {
         diagnostics,
