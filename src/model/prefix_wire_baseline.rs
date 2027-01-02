@@ -1730,19 +1730,33 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
         assert_eq!(catalog_item(summary, RECENT), !hard_batch);
         let kept_batch = hard_batch && !large_arguments;
         if hard_batch {
-            assert!(captured[2].to_string().len() > capacity);
+            // Block2 bounds the compactor request itself before dispatch. A
+            // large output can be excerpted; oversized indivisible call
+            // arguments require dropping the entire batch from that request.
+            assert!(
+                captured[2].to_string().len() < capacity,
+                "summary request must fit the capacity"
+            );
             assert!(captured[3].to_string().len() < capacity);
-            for call_id in ["left-call", "right-call"] {
-                assert_eq!(
-                    first_resumed
+            for (phase, items) in [("summary", summary), ("resume", first_resumed)] {
+                for call_id in ["left-call", "right-call"] {
+                    let types = items
                         .iter()
                         .filter(|item| item["call_id"] == call_id)
-                        .count(),
-                    if kept_batch { 2 } else { 0 },
-                    "both the call and result survive together, or neither"
-                );
+                        .map(|item| item["type"].as_str().unwrap())
+                        .collect::<Vec<_>>();
+                    assert_eq!(
+                        types,
+                        if kept_batch {
+                            vec!["function_call", "function_call_output"]
+                        } else {
+                            vec![]
+                        },
+                        "{phase}: both the call and result survive together, or neither"
+                    );
+                }
+                assert_eq!(catalog_item(items, "bytes omitted"), kept_batch);
             }
-            assert_eq!(catalog_item(first_resumed, "bytes omitted"), kept_batch);
         } else {
             let first_resume_bytes = captured[3].to_string().len();
             assert!((24 * 1024..44 * 1024).contains(&first_resume_bytes));
@@ -1751,11 +1765,20 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
         for marker in [LEFT, RIGHT] {
             assert_eq!(
                 catalog_item(summary, marker),
-                hard_batch,
-                "whole batch enters old portion"
+                kept_batch,
+                "summary source keeps the whole batch only when it fits"
             );
             assert_eq!(catalog_item(first_resumed, marker), kept_batch);
             assert_eq!(catalog_item(resumed_with_reply, marker), kept_batch);
+        }
+        if hard_batch {
+            // Dropping a source batch from the model request never erases the
+            // original tool outputs from the durable transcript.
+            let durable = std::fs::read_to_string(&log).unwrap();
+            assert!(durable.contains(LEFT) && durable.contains(RIGHT));
+            if large_arguments {
+                assert!(durable.contains(&"argument".repeat(4500)));
+            }
         }
         let recovered = JsonlThreadStore::open(log).unwrap();
         let (chat, _) = capture(
