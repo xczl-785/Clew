@@ -684,61 +684,95 @@ where
     if !McpAuthVault::supported() {
         return Err(EditError::AuthorizationUnsupported);
     }
-    let snapshot = load_expected(store, expected)?;
-    let doc = document(&snapshot)?;
-    let binding = saved_oauth(doc, id)?;
-    let external_owner = match &doc.mcp.servers[id].owner {
-        McpOwner::Manual => None,
-        McpOwner::Plugin(_) => {
-            if !crate::plugin_management::effective_mcp(doc, Some(root))
-                .servers
-                .contains_key(id)
-            {
-                return Err(EditError::PluginManaged);
+    let setup_store = store.clone();
+    let setup_root = root.clone();
+    let setup_expected = expected.to_owned();
+    let setup_id = id.to_owned();
+    let setup_cancel = cancel.clone();
+    let (vault, ticket, binding, owner) = tokio::task::spawn_blocking(move || {
+        let snapshot = load_expected(&setup_store, &setup_expected)?;
+        let doc = document(&snapshot)?;
+        let binding = saved_oauth(doc, &setup_id)?;
+        let owner = doc.mcp.servers[&setup_id].owner.clone();
+        match &owner {
+            McpOwner::Manual => {}
+            McpOwner::Plugin(_) => {
+                if !crate::plugin_management::effective_mcp(doc, Some(&setup_root))
+                    .servers
+                    .contains_key(&setup_id)
+                {
+                    return Err(EditError::PluginManaged);
+                }
             }
-            None
+            McpOwner::ExternalPlugin(plugin) => {
+                check_external_oauth_claim(
+                    &setup_store,
+                    &setup_root,
+                    &setup_expected,
+                    plugin,
+                    &setup_id,
+                )?;
+            }
         }
-        McpOwner::ExternalPlugin(owner) => {
-            check_external_oauth_claim(store, root, expected, owner, id)?;
-            Some(owner.as_str())
+        setup_store
+            .ensure_writable()
+            .map_err(|_| EditError::ProtectedPath)?;
+        if setup_cancel.is_cancelled() {
+            return Err(EditError::Authorization(OAuthError::Cancelled));
         }
-    };
-    store
-        .ensure_writable()
-        .map_err(|_| EditError::ProtectedPath)?;
-    if cancel.is_cancelled() {
-        return Err(EditError::Authorization(OAuthError::Cancelled));
-    }
-    let vault = McpAuthVault::system(root, store);
-    let vault = if external_owner.is_some() {
-        vault.for_external_probe(id, expected)
-    } else {
-        vault
-    };
-    let ticket = vault
-        .reserve(binding.clone(), expected)
-        .map_err(|error| match error {
-            ReserveError::AlreadyAuthorized => EditError::AlreadyAuthorized,
-            ReserveError::OAuth(error) => EditError::Authorization(error),
-        })?;
+        let vault = McpAuthVault::system(&setup_root, &setup_store);
+        let vault = if matches!(owner, McpOwner::ExternalPlugin(_)) {
+            vault.for_external_probe(&setup_id, &setup_expected)
+        } else {
+            vault
+        };
+        let ticket =
+            vault
+                .reserve(binding.clone(), &setup_expected)
+                .map_err(|error| match error {
+                    ReserveError::AlreadyAuthorized => EditError::AlreadyAuthorized,
+                    ReserveError::OAuth(error) => EditError::Authorization(error),
+                })?;
+        Ok((vault, Arc::new(ticket), binding, owner))
+    })
+    .await
+    .map_err(|_| EditError::Authorization(OAuthError::Storage))??;
     let outcome = async {
-        let client = OAuthClient::for_binding(&binding, &doc.mcp.servers[id].owner)?;
+        let client = OAuthClient::for_binding(&binding, &owner)?;
         let attempt = client.begin_login(binding, cancel).await?;
         if cancel.is_cancelled() {
             return Err(OAuthError::Cancelled);
         }
-        vault.login_current(&ticket)?;
+        let check_vault = vault.clone();
+        let check_ticket = ticket.clone();
+        tokio::task::spawn_blocking(move || check_vault.login_current(&check_ticket))
+            .await
+            .map_err(|_| OAuthError::Storage)??;
         launch(attempt.authorization_url().into()).await?;
         let candidate = attempt.complete(cancel).await?;
-        vault.install(&ticket, candidate, cancel)
+        let install_vault = vault.clone();
+        let install_ticket = ticket.clone();
+        let install_cancel = cancel.clone();
+        tokio::task::spawn_blocking(move || {
+            install_vault.install(&install_ticket, candidate, &install_cancel)
+        })
+        .await
+        .map_err(|_| OAuthError::Storage)?
     }
     .await;
     if let Err(error) = outcome {
-        let _ = vault.abandon(&ticket);
+        let _ = tokio::task::spawn_blocking(move || vault.abandon(&ticket)).await;
         return Err(EditError::Authorization(error));
     }
-    let current = store.load_unobserved().map_err(|_| EditError::Unreadable)?;
-    view(&current, Some(&vault))
+    let current_store = store.clone();
+    tokio::task::spawn_blocking(move || {
+        let current = current_store
+            .load_unobserved()
+            .map_err(|_| EditError::Unreadable)?;
+        view(&current, Some(&vault))
+    })
+    .await
+    .map_err(|_| EditError::Authorization(OAuthError::Storage))?
 }
 
 pub(crate) fn logout(
