@@ -911,7 +911,7 @@ mod tests {
             {"kind":"builtin","id":"notion","enabled":"wrong"},
             {"kind":"external","id":"secret-entry","enabled":true,"apiKey":"never-copy",
                 "source":{"kind":"local","digest":"b".repeat(64)},"tools":[]},
-            {"kind":"builtin","id":"context7","enabled":true}
+            {"kind":"builtin","id":"context7","enabled":true,"options":{"future_option":"ordinary"}}
         ]});
         let file = decode(&input).unwrap();
         assert_eq!(file.entries().len(), 2);
@@ -931,7 +931,13 @@ mod tests {
                 .count(),
             2
         );
-        assert!(!file.to_json().unwrap().contains("never-copy"));
+        let encoded = file.to_json().unwrap();
+        assert!(!encoded.contains("never-copy"));
+        assert!(!encoded.contains("future_option"));
+        assert!(
+            serde_json::from_value::<PluginOptions>(json!({"Authorization":"Bearer never-copy"}))
+                .is_err()
+        );
         for name in ["sk-learn", "sk-utils", "sk-docs"] {
             assert!(!looks_like_credential(name));
         }
