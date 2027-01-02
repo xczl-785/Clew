@@ -189,27 +189,43 @@ mod tests {
         let doc = load(&store, None).unwrap();
         assert!(document(&doc).unwrap().plugins.external.is_empty());
         assert_eq!(doc.desktop_revision(), rev);
-        std::fs::write(
-            market.join("marketplace.json"),
-            br#"{"name":"fixture","plugins":[{"name":"escape","source":"../escape"}]}"#,
-        )
-        .unwrap();
+        // A broken index cannot erase the saved snapshot.
+        std::fs::write(market.join("marketplace.json"), "{ broken").unwrap();
         assert_eq!(
             refresh(&store, &root, rev, id).await,
-            Err("unsafe_plugin_path")
+            Err("invalid_plugin_registry")
         );
         assert_eq!(list(&store).unwrap(), made);
+        // A valid index with one unsafe entry isolates that entry and updates
+        // the healthy listing. The rejected source cannot be selected.
         std::fs::write(
             market.join("marketplace.json"),
-            br#"{"name":"fixture","plugins":[{"name":"two","source":"./plugins/two"}]}"#,
+            br#"{"name":"fixture","plugins":[{"name":"escape","source":"../escape"},
+                {"name":"two","source":"./plugins/two"}]}"#,
         )
         .unwrap();
         let changed = refresh(&store, &root, rev, id).await.unwrap();
+        assert_eq!(changed["catalogs"][0]["entries"][0]["id"], "two");
+        assert_eq!(
+            changed["catalogs"][0]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
         assert_eq!(remove(&store, rev, id), Err("version_conflict"));
         let rev = changed["version"].as_str().unwrap();
         assert_eq!(
             select(&store, rev, id, "one"),
             Err("plugin_catalog_entry_missing")
+        );
+        assert_eq!(
+            select(&store, rev, id, "escape"),
+            Err("plugin_catalog_entry_missing")
+        );
+        assert_eq!(
+            select(&store, rev, id, "two").unwrap()["source"]["subdirectory"],
+            "plugins/two"
         );
         assert_eq!(remove(&store, rev, id).unwrap()["catalogs"], json!([]));
     }

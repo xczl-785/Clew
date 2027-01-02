@@ -3501,7 +3501,7 @@ mod tests {
                 assert_eq!(declarations.len(), 1, "{name}");
                 assert_eq!(
                     declarations[0].parameters()["properties"]["cwd"]["type"],
-                    "string",
+                    serde_json::json!(["string", "null"]),
                     "{name} not upgraded"
                 );
             }

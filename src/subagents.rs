@@ -1384,19 +1384,8 @@ mod tests {
     #[tokio::test]
     async fn rejected_preparation_does_not_pin_a_prior_durable_child() {
         use std::sync::atomic::{AtomicBool, Ordering};
-        struct PreparationGate(Arc<AtomicBool>);
+        struct PreparationGate;
         impl ToolExecutor for PreparationGate {
-            fn refresh_project_instructions(
-                &mut self,
-            ) -> Result<(), crate::project_instructions::InstructionLoadError> {
-                if self.0.load(Ordering::SeqCst) {
-                    return Err(crate::project_instructions::InstructionLoadError {
-                        path: "AGENTS.md".into(),
-                        cause: crate::repository::RepositoryError::AccessDenied,
-                    });
-                }
-                Ok(())
-            }
             fn idle_child_unload_check(&self) -> Option<Arc<dyn Fn() -> bool + Send + Sync>> {
                 Some(Arc::new(|| true))
             }
@@ -1429,10 +1418,20 @@ mod tests {
                         let store = JsonlThreadStore::create(&path, id, &repo).unwrap();
                         Ok(Agent::with_tool_executor(
                             AnswerModel,
-                            PreparationGate(gate),
+                            PreparationGate,
                             AgentLimits::new(2, 100_000).unwrap(),
                             identity,
                         )
+                        .with_turn_preparation(move |_| {
+                            if gate.load(Ordering::SeqCst) {
+                                Err(crate::ModelError::new(
+                                    crate::ModelErrorKind::Authentication,
+                                    "fixture model preparation unavailable",
+                                ))
+                            } else {
+                                Ok(None)
+                            }
+                        })
                         .with_thread_store(store)
                         .unwrap())
                     },

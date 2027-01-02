@@ -368,7 +368,7 @@ pub struct PluginInstall {
 
 // Closed vocabulary: no arbitrary header, free-text option or secret-bearing field.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct PluginOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub readonly: Option<bool>,

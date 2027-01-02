@@ -313,7 +313,7 @@ impl PortableFile {
             }
             id
         };
-        for (index, node) in input.plugins.into_iter().enumerate() {
+        for (index, mut node) in input.plugins.into_iter().enumerate() {
             let id = node
                 .get("id")
                 .and_then(|v| v.as_str())
@@ -328,6 +328,21 @@ impl PortableFile {
             let result = if contains_credentials(&node) {
                 Err("plugin_state_contains_credentials")
             } else {
+                // The portable read boundary is forward-compatible, but the
+                // local plugin-options edit API remains a closed vocabulary.
+                if let Some(options) = node.get_mut("options").and_then(|v| v.as_object_mut()) {
+                    options.retain(|key, _| {
+                        matches!(
+                            key.as_str(),
+                            "readonly"
+                                | "toolsets"
+                                | "drive"
+                                | "gmail"
+                                | "drive_write"
+                                | "gmail_write"
+                        )
+                    });
+                }
                 serde_json::from_value::<PortablePlugin>(node)
                     .map_err(|_| "invalid_plugin_entry")
                     .and_then(|mut entry| {
