@@ -1142,6 +1142,67 @@ mod tests {
     }
 
     #[test]
+    fn malformed_plugin_rows_keep_ownership_at_manual_management_entry() {
+        let (_root, store) = test_store();
+        let original = serde_json::json!({"mcp":{"servers":{
+            "github":{"transport":"streamable_http","url":false,"owner":"plugin:github"},
+            "external":{"transport":"streamable_http","url":false,"owner":"external-plugin:fixture"},
+            "healthy":{"transport":"streamable_http","url":"https://example.test/mcp","enabled":true}
+        }}});
+        fs::write(store.path(), serde_json::to_vec(&original).unwrap()).unwrap();
+        let bytes = fs::read(store.path()).unwrap();
+        let snapshot = read(&store).unwrap();
+        assert_eq!(snapshot.servers.len(), 3);
+        for id in ["github", "external"] {
+            for edit in [
+                Edit::Remove { id: id.into() },
+                Edit::SetEnabled {
+                    id: id.into(),
+                    enabled: true,
+                },
+                Edit::Update {
+                    id: id.into(),
+                    destination: Some(Destination::StreamableHttp {
+                        url: "https://replacement.example/mcp".into(),
+                        oauth: None,
+                    }),
+                    enabled_tools: None,
+                    denied_tools: None,
+                    allow_resources: None,
+                },
+            ] {
+                assert_eq!(
+                    apply(&store, &snapshot.version, edit),
+                    Err(EditError::PluginManaged)
+                );
+                assert_eq!(fs::read(store.path()).unwrap(), bytes);
+            }
+        }
+        let next = apply(
+            &store,
+            &snapshot.version,
+            Edit::SetEnabled {
+                id: "healthy".into(),
+                enabled: false,
+            },
+        )
+        .unwrap();
+        assert!(
+            !next
+                .servers
+                .iter()
+                .find(|row| row.id == "healthy")
+                .unwrap()
+                .enabled
+        );
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(store.path()).unwrap()).unwrap();
+        for id in ["github", "external"] {
+            assert_eq!(saved["mcp"]["servers"][id], original["mcp"]["servers"][id]);
+        }
+    }
+
+    #[test]
     fn manual_read_only_trust_is_explicit_and_reset_on_destination_replace() {
         let (_root, store) = test_store();
         let initial = apply(&store, "missing", add("manual")).unwrap();
