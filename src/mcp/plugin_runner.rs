@@ -900,4 +900,24 @@ mod tests {
             Err(McpError::LaunchDenied)
         ));
     }
+    #[cfg(unix)]
+    #[test]
+    fn unix_npx_accepts_executable_version_manager_shim_without_npm_symlink() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let root = canonical_path(temp.path()).unwrap();
+        let shim = root.join("npx");
+        std::fs::write(&shim, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::join_paths([&root]).unwrap();
+        let resolved =
+            resolve_with_path(&declaration("npx", &["-y", "example"], None), &root, &path).unwrap();
+        assert_eq!(resolved.command, shim.to_str().unwrap());
+        assert_eq!(resolved.args, ["-y", "example"]);
+        assert!(
+            declaration("npx", &["--call", "sh -c bad"], None)
+                .validate_external_declaration()
+                .is_err()
+        );
+    }
 }

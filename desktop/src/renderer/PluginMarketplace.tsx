@@ -138,6 +138,9 @@ export function PluginMarketplace({
           >
             <div className="clew-marketplace-row flex min-w-0 flex-wrap items-center gap-2 [&>:first-child]:min-w-0 [&>:first-child]:flex-1 [&>:first-child]:wrap-anywhere">
               <h3>{catalog.name}</h3>
+              {catalog.diagnostics?.map((message) => (
+                <p key={message} role="status" className="cba-settings-footnote">{message}</p>
+              ))}
               <Button
                 type="button"
                 variant="secondary"

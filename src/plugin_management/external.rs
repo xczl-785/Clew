@@ -579,7 +579,7 @@ pub(super) fn retire(doc: &mut ConfigFile, root: &LocalDataRoot, id: &str, old: 
         let path = external_directory(root, id, digest);
         doc.skills
             .disabled
-            .retain(|choice| !choice.starts_with(&path));
+            .retain(|choice| !plugins::skill_path_within(choice, &path));
     }
     if pending.is_empty() {
         doc.plugins.cleanup.remove(id);
@@ -805,7 +805,7 @@ fn activate(
                 old.skills
                     .disabled
                     .iter()
-                    .filter(|p| p.starts_with(&kept))
+                    .filter(|p| plugins::skill_path_within(p, &kept))
                     .cloned(),
             );
         }

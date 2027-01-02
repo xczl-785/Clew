@@ -645,6 +645,7 @@ export type PluginCatalog = {
   id: string;
   name: string;
   entries: { id: string; name: string; description?: string }[];
+  diagnostics?: string[];
 };
 export type PluginCatalogSnapshot = {
   version: string;

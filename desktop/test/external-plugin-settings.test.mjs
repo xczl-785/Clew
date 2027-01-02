@@ -1000,3 +1000,37 @@ test("native STDIO review shows package constants but not inherited values", asy
   assert.match(prompts[0][2], /"LOG_LEVEL":"info"/);
   assert.match(prompts[0][2], /"LOCAL_TOKEN"/);
 });
+
+test("portable version changes remain review-only and never become an implicit install grant", async () => {
+  const desired = {
+    kind: "external", id: "weather-notes", enabled: true,
+    source: { kind: "github", repository: data.source.repository, commit: sha, digest },
+    tools: [],
+  };
+  const { handlers, calls } = fixture({
+    query: async ({ version }) => ({
+      version,
+      changes: [
+        { id: "weather-notes", kind: "needs_review_update", reason: "needs_review_update",
+          desired, details: [], prerequisites: [] },
+        { id: "invalid-entry-2", kind: "conflict", reason: "invalid_plugin_entry",
+          details: [], prerequisites: [] },
+      ],
+    }),
+  });
+  const preview = await handlers.pluginsPortablePreview(undefined, "rev1");
+  assert.equal(preview.changes[0].kind, "needs_review_update");
+  assert.equal(preview.changes[0].desired.source.commit, sha);
+  await assert.rejects(handlers.pluginsPortableImport(undefined, preview.ticket));
+  assert.equal(calls.length, 0);
+});
+
+test("isolated plugin diagnostics expose only the entry identity and safe code", () => {
+  const snapshot = visiblePluginSnapshot({
+    ...externalState,
+    diagnostics: [{ entry: "external:broken", code: "invalid_plugin_configuration", secret: "NEVER_RENDER" }],
+  });
+  assert.equal(snapshot.items[0].id, data.id);
+  assert.deepEqual(snapshot.diagnostics, [{ entry: "external:broken", code: "invalid_plugin_configuration" }]);
+  assert.ok(!JSON.stringify(snapshot).includes("NEVER_RENDER"));
+});

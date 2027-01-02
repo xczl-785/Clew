@@ -26,7 +26,7 @@ fn response(snapshot: &ConfigSnapshot) -> Reply {
                     })
                 })
                 .collect::<Vec<_>>();
-            json!({"id": catalog.id, "name": catalog.name, "entries": entries})
+            json!({"id": catalog.id, "name": catalog.name, "entries": entries, "diagnostics":catalog.diagnostics})
         })
         .collect::<Vec<_>>();
     Ok(json!({"version": snapshot.desktop_revision(), "catalogs": items}))

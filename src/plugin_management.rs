@@ -561,13 +561,19 @@ fn lifecycle_lock(root: &LocalDataRoot) -> Result<File, &'static str> {
 }
 // Only an already owned, broken snapshot may be replaced in place. New
 // versions have distinct directories and switch through the configuration.
+#[cfg(any(windows, test))]
+fn windows_file_retry_delay(error: &std::io::Error, attempt: u32) -> Option<Duration> {
+    (matches!(error.raw_os_error(), Some(5 | 32 | 33)) && attempt < 5)
+        .then(|| Duration::from_millis(25 << attempt))
+}
+
 fn retry_filesystem<T>(mut operation: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
     let mut attempt = 0;
     loop {
         match operation() {
             #[cfg(windows)]
-            Err(error) if matches!(error.raw_os_error(), Some(5 | 32 | 33)) && attempt < 5 => {
-                std::thread::sleep(Duration::from_millis(25 << attempt));
+            Err(error) if windows_file_retry_delay(&error, attempt).is_some() => {
+                std::thread::sleep(windows_file_retry_delay(&error, attempt).unwrap_or_default());
                 attempt += 1;
             }
             result => {
@@ -1009,7 +1015,7 @@ fn edit_with(
             }
             next.skills
                 .disabled
-                .retain(|path| !path.starts_with(plugin.directory(root)));
+                .retain(|path| !plugins::skill_path_within(path, &plugin.directory(root)));
         }
         Action::RetryCleanup => return settle_builtin(store, root, base, plugin, vault),
         Action::OAuthDisconnect | Action::Restore => return Err("invalid_plugin_edit"),

@@ -141,6 +141,9 @@ fn contains_credentials(value: &serde_json::Value) -> bool {
                     | "password"
                     | "authorization"
                     | "credentials"
+                    | "pat"
+                    | "bearer_ref"
+                    | "authreceipt"
             ) || contains_credentials(value)
         }),
         _ => false,
@@ -225,6 +228,12 @@ impl PortablePlugin {
                 {
                     return Err("invalid_external_plugin_id");
                 }
+                if let PortableSource::Github { repository, .. } = source {
+                    *repository = repository
+                        .trim_end_matches('/')
+                        .trim_end_matches(".git")
+                        .to_owned();
+                }
                 if !source.is_valid() {
                     return Err("invalid_external_plugin_source");
                 }
@@ -292,18 +301,27 @@ impl PortableFile {
         let mut plugins = Vec::new();
         let mut rejected = Vec::new();
         let mut ids = BTreeSet::new();
+        let reserved: BTreeSet<_> = input
+            .plugins
+            .iter()
+            .filter_map(|v| v.get("id").and_then(|v| v.as_str()).map(str::to_owned))
+            .collect();
+        let diagnostic_id = |index: usize| {
+            let mut id = format!("invalid-entry-{}", index + 1);
+            while reserved.contains(&id) {
+                id.push_str("-x");
+            }
+            id
+        };
         for (index, node) in input.plugins.into_iter().enumerate() {
             let id = node
                 .get("id")
                 .and_then(|v| v.as_str())
                 .filter(|id| valid_plugin_id(id) && !looks_like_credential(id))
                 .map(str::to_owned)
-                .unwrap_or_else(|| format!("invalid-entry-{}", index + 1));
+                .unwrap_or_else(|| diagnostic_id(index));
             if !ids.insert(id.clone()) {
-                rejected.push((
-                    format!("duplicate-entry-{}", index + 1),
-                    "duplicate_plugin_id",
-                ));
+                rejected.push((diagnostic_id(index), "duplicate_plugin_id"));
                 continue;
             }
             // Unknown future fields are ignored, but cannot carry credential-shaped data.
@@ -519,22 +537,24 @@ mod tests {
             "access_token",
             "refresh_token",
             "bearer_ref",
-            "path",
             "authReceipt",
         ] {
             let mut payload = entry.clone();
             payload[forbidden] = json!("not-exportable");
-            assert_eq!(decode(&with_one(payload)), Err("invalid_plugin_state"));
+            let decoded = decode(&with_one(payload)).unwrap();
+            assert!(decoded.entries().is_empty(), "{forbidden}");
+            assert_eq!(decoded.rejected[0].1, "plugin_state_contains_credentials");
         }
         let mut absolute = entry.clone();
         absolute["source"]["path"] = json!("/Users/example/local-plugin");
-        assert_eq!(decode(&with_one(absolute)), Err("invalid_plugin_state"));
+        let decoded = decode(&with_one(absolute)).unwrap();
+        assert!(!decoded.to_json().unwrap().contains("/Users/"));
         let mut cross_owner = entry;
         cross_owner["source"] = json!({"kind":"github","repository":"https://alice:token@evil.test/example",
             "commit":"10".repeat(20),"digest":"10".repeat(32)});
         assert_eq!(
-            decode(&with_one(cross_owner)),
-            Err("invalid_external_plugin_source")
+            decode(&with_one(cross_owner)).unwrap().rejected[0].1,
+            "invalid_external_plugin_source"
         );
         let mut future = with_one(json!({"kind":"builtin","id":"github","enabled":true}));
         future["formatVersion"] = json!(2);
@@ -614,13 +634,19 @@ mod tests {
             ImportDisposition::Skip
         );
         declared["plugins"][0]["options"]["token"] = json!("do-not-import");
-        assert_eq!(decode(&declared), Err("invalid_plugin_state"));
+        assert_eq!(
+            decode(&declared).unwrap().rejected[0].1,
+            "plugin_state_contains_credentials"
+        );
 
         let workspace = with_one(json!({
             "kind":"builtin", "id":"google-workspace", "enabled":true,
             "options":{"drive":false,"gmail":false}
         }));
-        assert_eq!(decode(&workspace), Err("invalid_builtin_options"));
+        assert_eq!(
+            decode(&workspace).unwrap().rejected[0].1,
+            "invalid_builtin_options"
+        );
     }
 
     #[test]
@@ -829,5 +855,42 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(current.entries()[0], builtin("context7", true));
+    }
+    #[test]
+    fn future_fields_and_short_sk_names_survive_while_bad_entries_are_isolated() {
+        let input = json!({"format":FORMAT,"formatVersion":VERSION,"future":{"revision":2},"plugins":[
+            {"kind":"external","id":"sk-learn","enabled":true,
+             "source":{"kind":"github","repository":"https://github.com/demo/example.git/",
+                "commit":"a".repeat(40),"digest":"b".repeat(64),"future":true},"tools":[],"future":"value"},
+            {"kind":"builtin","id":"notion","enabled":"wrong"},
+            {"kind":"external","id":"secret-entry","enabled":true,"apiKey":"never-copy",
+                "source":{"kind":"local","digest":"b".repeat(64)},"tools":[]},
+            {"kind":"builtin","id":"context7","enabled":true}
+        ]});
+        let file = decode(&input).unwrap();
+        assert_eq!(file.entries().len(), 2);
+        assert_eq!(file.rejected.len(), 2);
+        let plan = file.diff(&PortableFile::new(vec![]).unwrap(), &BTreeMap::new());
+        assert_eq!(
+            plan.rows
+                .iter()
+                .filter(|r| r.disposition == ImportDisposition::Add)
+                .count(),
+            2
+        );
+        assert_eq!(
+            plan.rows
+                .iter()
+                .filter(|r| r.disposition == ImportDisposition::Conflict)
+                .count(),
+            2
+        );
+        assert!(!file.to_json().unwrap().contains("never-copy"));
+        for name in ["sk-learn", "sk-utils", "sk-docs"] {
+            assert!(!looks_like_credential(name));
+        }
+        assert!(looks_like_credential(
+            "sk-abcdefghijklmnopqrstuvwxyz0123456789"
+        ));
     }
 }

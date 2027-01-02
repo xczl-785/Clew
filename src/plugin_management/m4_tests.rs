@@ -944,7 +944,7 @@ async fn github_check_resolves_only_inspected_installed_ids_and_does_not_write_s
         "repository":"https://github.com/lab/fixture","commit":"b".repeat(40),"digest":"c".repeat(64)},"tools":[]}
     ]}).to_string();
     let plan = portable_preview(&f.store, &f.root, &f.version(), &different).unwrap();
-    assert_eq!(plan["changes"][0]["kind"], "conflict");
+    assert_eq!(plan["changes"][0]["kind"], "needs_review_update");
     let version = f.version();
     let before = std::fs::read(f.store.path()).unwrap();
     let ids = [
@@ -1608,4 +1608,69 @@ async fn exact_repair_and_retired_cleanup_keep_active_snapshot() {
     assert!(!stale.exists());
     assert_eq!(f.config().plugins.external[id], old);
     assert!(effective_mcp(&f.config(), Some(&f.root)).servers["m4_reader"].enabled);
+}
+
+#[tokio::test]
+async fn portable_changed_package_requests_review_without_replacing_active_revision() {
+    let f = Fixture::new();
+    let first = f.preview(&f.version()).await.unwrap();
+    f.install(&first).await.unwrap();
+    let original = f.config().plugins.external["m4-fixture"].clone();
+    let input = json!({"format":"clew-plugin-desired-state","formatVersion":1,"plugins":[
+        {"kind":"external","id":"m4-fixture","enabled":true,
+         "source":{"kind":"local","digest":"a".repeat(64)},"tools":[]},
+        {"kind":"builtin","id":"context7","enabled":true},
+        {"kind":"builtin","id":"notion","enabled":"wrong"}
+    ]})
+    .to_string();
+    let preview = portable_preview(&f.store, &f.root, &f.version(), &input).unwrap();
+    assert!(
+        preview["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == "m4-fixture" && row["kind"] == "needs_review_update")
+    );
+    portable_apply(&f.store, &f.root, &f.version(), &input).unwrap();
+    assert_eq!(f.config().plugins.external["m4-fixture"], original);
+    assert!(f.config().plugins.enabled("context7"));
+    assert!(!f.config().plugins.installed.contains_key("notion"));
+}
+
+#[test]
+fn scoped_plugin_compare_preserves_unrelated_changes_but_detects_target_edits() {
+    let f = Fixture::new();
+    let before = f.snap();
+    f.add_manual("unrelated");
+    assert!(load_plugin_current(&f.store, &before, "context7").is_ok());
+    let base = f.snap();
+    let mut doc = document(&base).unwrap().clone();
+    doc.plugins
+        .installed
+        .insert("context7".into(), PluginInstall::default());
+    save(&f.store, &base, &doc).unwrap();
+    assert_eq!(
+        load_plugin_current(&f.store, &before, "context7").err(),
+        Some("version_conflict")
+    );
+}
+
+#[test]
+fn windows_file_lock_retry_is_bounded_and_only_handles_transient_lock_codes() {
+    for code in [5, 32, 33] {
+        let error = std::io::Error::from_raw_os_error(code);
+        assert_eq!(
+            windows_file_retry_delay(&error, 0),
+            Some(Duration::from_millis(25))
+        );
+        assert_eq!(
+            windows_file_retry_delay(&error, 4),
+            Some(Duration::from_millis(400))
+        );
+        assert_eq!(windows_file_retry_delay(&error, 5), None);
+    }
+    assert_eq!(
+        windows_file_retry_delay(&std::io::Error::from_raw_os_error(2), 0),
+        None
+    );
 }

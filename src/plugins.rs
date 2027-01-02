@@ -653,6 +653,26 @@ pub fn same_skill_path(a: &Path, b: &Path) -> bool {
     }
 }
 
+pub fn skill_path_within(path: &Path, root: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let path = dunce::simplified(path);
+        let root = dunce::simplified(root);
+        let prefix: Vec<_> = root.components().collect();
+        let parts: Vec<_> = path.components().collect();
+        parts.len() >= prefix.len()
+            && parts.iter().zip(prefix).all(|(a, b)| {
+                a.as_os_str()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
+            })
+    }
+    #[cfg(not(windows))]
+    {
+        path.starts_with(root)
+    }
+}
+
 fn direct_file(path: &Path, max_bytes: u64) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() <= max_bytes) && is_direct(path)
 }
@@ -688,4 +708,49 @@ pub(crate) fn skill_enabled(path: &Path) -> bool {
             .and_then(|data| serde_json::from_slice::<Config>(&data).ok())
             .is_some_and(|doc| doc.plugins.enabled(builtin.id))
         && builtin.skill_present(&LocalDataRoot::new(root))
+}
+
+#[cfg(test)]
+mod compatibility_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn invalid_installed_entry_keeps_healthy_plugin_and_preserves_raw_for_repair() {
+        let raw = json!({
+            "future": true,
+            "installed":{"context7":{"enabled":true,"future":1},"notion":{"enabled":"broken"}},
+            "external":{"bad":{"enabled":true}},
+            "cleanup":{}
+        });
+        let settings: PluginSettings = serde_json::from_value(raw).unwrap();
+        assert!(settings.enabled("context7"));
+        assert_eq!(settings.invalid.len(), 2);
+        let reread: PluginSettings =
+            serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();
+        assert!(reread.enabled("context7"));
+        assert_eq!(reread.invalid.len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn host_parent_alias_allowed_but_links_inside_managed_package_rejected() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join("real/plugins/example/skills")).unwrap();
+        fs::write(root.join("real/plugins/example/skills/SKILL.md"), b"inert").unwrap();
+        symlink(root.join("real"), root.join("alias")).unwrap();
+        assert!(is_direct(
+            &root.join("alias/plugins/example/skills/SKILL.md")
+        ));
+        symlink(
+            root.join("real/plugins/example/skills"),
+            root.join("real/plugins/example/linked"),
+        )
+        .unwrap();
+        assert!(!is_direct(
+            &root.join("alias/plugins/example/linked/SKILL.md")
+        ));
+    }
 }

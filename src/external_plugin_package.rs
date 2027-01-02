@@ -1501,7 +1501,8 @@ fn verify_windows_handle(file: &File, expected: &Path) -> Result<(), IntakeError
         return Err(IntakeError::UnsafePath);
     }
     let path = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..used]));
-    if dunce::simplified(&path) != dunce::simplified(expected) {
+    let expected = dunce::canonicalize(expected).map_err(|_| IntakeError::UnsafePath)?;
+    if !crate::plugins::same_skill_path(&path, &expected) {
         return Err(IntakeError::UnsafePath);
     }
     Ok(())
@@ -2352,11 +2353,11 @@ mod proxy_tests {
         // independently of proxy CONNECT handshake responses above.
         assert_eq!(
             accept_fetch_status(reqwest::StatusCode::FOUND),
-            Err(IntakeError::FetchFailed)
+            Err(IntakeError::HttpStatus { status: 302 })
         );
         assert_eq!(
             accept_fetch_status(reqwest::StatusCode::TEMPORARY_REDIRECT),
-            Err(IntakeError::FetchFailed)
+            Err(IntakeError::HttpStatus { status: 307 })
         );
     }
 

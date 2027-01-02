@@ -283,7 +283,15 @@ update is visible in both the list and details until its contents are checked.
 
 Clew accepts the supported subset of the
 [Agent Plugins 1.0.0 format](https://github.com/agentplugins/agent-plugins-spec/blob/main/spec/1.0.0.md):
-a manifest, optional `mcp.json`, and optional Skill directories. External
+a manifest, optional `mcp.json`, and optional Skill directories. Claude's
+`.claude-plugin/plugin.json` and `.mcp.json` metadata locations are accepted.
+Unknown manifest/server fields and explicit null optional metadata are ignored;
+schema URLs are advisory, never fetched. HTTP accepts `type: "http"`; a declared
+command implies STDIO when type is omitted. A malformed service is shown as
+blocked while the other services remain reviewable. Malformed saved plugin rows
+are quarantined with diagnostics and preserved for repair, not allowed to hide
+healthy plugins or their Skills. Invalid catalog entries are skipped with a
+count in the marketplace; strict duplicate JSON keys still fail parsing. External
 Skills are chosen explicitly by the user (such as with `$`), and do not gain
 implicit activation or tool approval from package metadata. A validated script
 entry or bundled working directory selects its bounded source directory and
@@ -307,7 +315,10 @@ registered project. An approved `uv run` in a writable registered project
 can use its own environment and lockfile; installed plugin snapshots remain
 read-only. On Windows Clew first tries Node with npm's JavaScript CLI,
 including layouts near PATH shims, then a native `npx.exe`; batch shims are
-looked up but not executed.
+looked up but not executed. Unix executable npx version-manager shims (including
+Nix, Volta, asdf and mise layouts) do not have to resolve to `npx-cli.js`.
+Host ancestor aliases/junctions are accepted; package-owned links and path
+escapes still cannot enter the snapshot.
 
 Preview and launch confirmation show declared constant environment values
 (such as `LOG_LEVEL`); references such as `"KEY":"${KEY}"` show only the
@@ -330,8 +341,12 @@ ordinary service discovery and tool-call limits are unchanged. Tool
 call approvals remain separate. Reinstall older snapshots when declaration
 or resource data was previously omitted.
 
-Remote services require HTTPS Streamable HTTP. Legacy SSE and
-unsupported custom headers remain blocked. Authentication requirements
+Remote services require HTTPS Streamable HTTP. Legacy SSE remains blocked.
+Ordinary constant request headers (including idempotency keys and page tokens)
+are retained. Credential and connection-control headers are blocked per service;
+authorization continues through the protected credential input, not package
+metadata. JSON diagnostics report the document and line/column; HTTP failures
+report the status without source queries or credential values. Authentication requirements
 for a supported endpoint are determined during connection. Test Connection only
 negotiates and lists tools. On a fresh, explicitly confirmed install, supported HTTP
 services admit usable tools from their verified live catalog by default, with
@@ -367,9 +382,14 @@ exclusions does not grant discover-all on a receiving machine or widen an
 existing local grant without discovery and confirmation. For a local package, select the copied directory with the matching
 digest. GitHub recovery uses the saved repository, commit and subdirectory,
 and keeps the tracked ref. A damaged managed snapshot can be repaired using
-the same verified bytes without resetting existing grants. Importing another
-digest over an installed package reports a conflict so the user can review
-and install the actual replacement first. Import itself never contacts the network. No account, cloud synchronization or
+the same verified bytes without resetting existing grants. Importing another digest or commit from the same publisher over an installed
+package marks it `needs_review_update`. The local version remains active.
+**Check and confirm update** opens the normal pinned package review and native
+installation confirmation; leaving it alone keeps the current version. Other
+valid entries can be imported independently, while malformed or credential-bearing
+entries are reported and skipped. Unknown future JSON fields are ignored and
+never exported as new authority. A different publisher or manual MCP ownership
+still reports a conflict. Import itself never contacts the network. No account, cloud synchronization or
 background updates are required.
 
 ## Ownership and storage
@@ -378,7 +398,12 @@ The compiled [catalog](../src/plugins.rs) declares the package identities,
 capabilities and closed option types. Agent Plugins 1.0.0 manifest, service definition and Skill bytes are packaged under the corresponding built-in
 identity in the local application root's `plugins/` directory. External
 snapshots use `plugins/external/<id>/<digest>/`. The shared configuration compare-and-swap
-commits desired state and managed MCP projection; only per-plugin cleanup can
+commits desired state and managed MCP projection. Long network/login work checks
+the target plugin's state and merges into the latest configuration, so unrelated
+model/UI settings do not cancel it; target changes still conflict. Read-only
+maintenance list/inspect does not require writable settings. Windows transient
+file-lock failures retry with bounded backoff; failed rollback retains its
+`.repair-*` original. Only per-plugin cleanup can
 retire that plugin's package or credential. Manual MCP/Skill writes keep their
 existing path; earlier ownerless MCP records read as manual. Plugin and MCP server counts have no fixed quota.
 Package size, import byte and tool limits still apply.

@@ -125,8 +125,8 @@ fn malformed_manifest_and_duplicate_server_objects_fail_closed() {
         ),
     );
     assert_eq!(
-        read_installed(p, origin(p)),
-        Err(IntakeError::InvalidPackage)
+        read_installed(p, origin(p)).unwrap_err().code(),
+        "invalid_plugin_package"
     );
     write(
         p,
@@ -134,8 +134,8 @@ fn malformed_manifest_and_duplicate_server_objects_fail_closed() {
         format!(r#"{{"$schema":"{MANIFEST}","name":"example","name":"duplicate"}}"#),
     );
     assert_eq!(
-        read_installed(p, origin(p)),
-        Err(IntakeError::InvalidPackage)
+        read_installed(p, origin(p)).unwrap_err().code(),
+        "invalid_plugin_package"
     );
     for id in ["CON", "nul.data", "com1", "a..b", "a--b", "a/b", "a."] {
         assert!(!valid_plugin_id(id));
@@ -149,8 +149,8 @@ fn malformed_manifest_and_duplicate_server_objects_fail_closed() {
         format!(r#"{{"$schema":"{MANIFEST}","name":"example","description":null}}"#),
     );
     assert_eq!(
-        read_installed(p, origin(p)),
-        Err(IntakeError::InvalidPackage)
+        read_installed(p, origin(p)).unwrap_err().code(),
+        "invalid_plugin_package"
     );
 }
 #[tokio::test]
@@ -158,25 +158,46 @@ async fn authority_secrets_not_admitted_and_relative_stdio_paths_checked() {
     let root = fixture();
     let p = root.path();
     for value in [
-        json!({ "type": "streamable-http", "url":"https://user:token@example.com/mcp" }),
-        json!({ "type": "streamable-http", "url":"https://example.com/mcp?secret=literal" }),
-        json!({ "type": "streamable-http", "url":"https://example.com/mcp", "headers":{"Authorization":"Bearer literal"} }),
-        json!({ "type": "streamable-http", "url":"https://example.com/mcp", "headers":{"x-public":"a","X-PUBLIC":"b"} }),
+        json!({ "type":"http","url":"https://user:token@example.com/mcp" }),
+        json!({ "type":"http","url":"https://example.com/mcp?secret=literal" }),
+        json!({ "type":"http","url":"https://example.com/mcp","headers":{"Authorization":"Bearer literal"} }),
+        json!({ "type":"http","url":"https://example.com/mcp","headers":{"x-public":"a","X-PUBLIC":"b"} }),
     ] {
-        mcp(p, json!({"reader":value}));
-        assert_eq!(
-            read_installed(p, origin(p)),
-            Err(IntakeError::InvalidPackage)
+        mcp(
+            p,
+            json!({"reader":value, "healthy":{"type":"http","url":"https://example.org/mcp"}}),
         );
+        let package = inspect(
+            &PackageSource::Local {
+                path: p.into(),
+                subdirectory: None,
+            },
+            false,
+        )
+        .await
+        .unwrap();
+        let reader = package.servers.iter().find(|s| s.id == "reader").unwrap();
+        assert!(reader.blocked_reason.is_some());
+        assert!(
+            package
+                .servers
+                .iter()
+                .find(|s| s.id == "healthy")
+                .unwrap()
+                .blocked_reason
+                .is_none()
+        );
+        assert!(!String::from_utf8_lossy(&package.files["mcp.json"]).contains("literal"));
     }
     mcp(
         p,
-        json!({"reader":{ "type":"stdio", "command":"./a/../outside" }}),
+        json!({"reader":{"type":"stdio","command":"./a/../outside"}}),
     );
     assert_eq!(read_installed(p, origin(p)), Err(IntakeError::UnsafePath));
     mcp(
         p,
-        json!({"reader":{ "type":"streamable-http", "url":"https://example.com/mcp", "headers":{"x-public":"do not display"} }}),
+        json!({"reader":{"type":"http","url":"https://example.com/mcp",
+        "headers":{"X-Idempotency-Key":"request-123","X-Page-Token":"page-2"}}}),
     );
     let package = inspect(
         &PackageSource::Local {
@@ -187,27 +208,12 @@ async fn authority_secrets_not_admitted_and_relative_stdio_paths_checked() {
     )
     .await
     .unwrap();
-    assert_eq!(
-        package.servers[0].blocked_reason,
-        Some(BlockedReason::CustomHeaders)
-    );
-    assert!(
-        !serde_json::to_string(&package.servers)
-            .unwrap()
-            .contains("do not display")
-    );
-    assert!(
-        !std::str::from_utf8(&package.files["mcp.json"])
-            .unwrap()
-            .contains("do not display")
-    );
-    assert_eq!(
-        read_installed(p, origin(p)),
-        Err(IntakeError::SourceChanged)
-    );
+    assert!(package.servers[0].blocked_reason.is_none());
+    assert_eq!(package.servers[0].headers["X-Page-Token"], "page-2");
     write(p, "mcp.json", &package.files["mcp.json"]);
     assert_eq!(read_installed(p, origin(p)).unwrap().digest, package.digest);
 }
+
 #[cfg(unix)]
 #[test]
 fn real_symlinks_and_hard_links_cannot_escape_the_package() {
@@ -363,7 +369,7 @@ fn registry_and_url_routes_only_pick_fixed_public_github_hosts() {
         "https://github.com/org/pkg"
     );
     let bad = br#"{"version":1,"plugins":[{"id":"my-plugin","repository":"https://private.invalid/org/pkg"}]}"#;
-    assert_eq!(parse_registry(bad), Err(IntakeError::InvalidRegistry));
+    assert!(parse_registry(bad).unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -643,7 +649,12 @@ async fn github_replay_login_access_failures_and_unhandled_statuses_preserve_gra
         ),
         // The fake sender returns an unhandled response; it does not exercise
         // the production transport's bounded HTTPS redirect handling.
-        (true, StatusCode::FOUND, IntakeError::FetchFailed, 2),
+        (
+            true,
+            StatusCode::FOUND,
+            IntakeError::HttpStatus { status: 302 },
+            2,
+        ),
     ] {
         let calls = AtomicUsize::new(0);
         let send = |req: Request| {
@@ -776,4 +787,83 @@ fn managed_script_intake_is_inert_and_digest_bound() {
         "args":["${CLEW_PLUGIN_ROOT}/nested/../else.js"]}}),
     );
     assert!(matches!(read_local_files(p), Err(IntakeError::UnsafePath)));
+}
+
+#[tokio::test]
+async fn claude_metadata_aliases_unknown_fields_and_explicit_null_are_forward_compatible() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), ".claude-plugin/plugin.json", br#"{
+        "name":"future-plugin","version":null,"description":null,"author":{"name":null,"future":true},
+        "$schema":"https://example.org/future/plugin.schema.json","future":{"setting":true}
+    }"#);
+    write(
+        dir.path(),
+        ".mcp.json",
+        br#"{"mcpServers":{
+        "web":{"type":"http","url":"https://example.org/mcp","headers":null,"future":true},
+        "local":{"command":"npx","args":["-y","example-server"],"env":null,"cwd":null},
+        "broken":{"type":"http","url":32}
+    },"future":true}"#,
+    );
+    let package = inspect(
+        &PackageSource::Local {
+            path: dir.path().into(),
+            subdirectory: None,
+        },
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(package.id, "future-plugin");
+    assert_eq!(package.servers.len(), 3);
+    assert!(
+        package
+            .servers
+            .iter()
+            .find(|s| s.id == "web")
+            .unwrap()
+            .blocked_reason
+            .is_none()
+    );
+    assert!(
+        package
+            .servers
+            .iter()
+            .find(|s| s.id == "local")
+            .unwrap()
+            .stdio
+            .is_some()
+    );
+    assert_eq!(
+        package
+            .servers
+            .iter()
+            .find(|s| s.id == "broken")
+            .unwrap()
+            .blocked_reason,
+        Some(BlockedReason::InvalidDeclaration)
+    );
+    assert!(package.files.contains_key("plugin.json"));
+    assert!(!package.files.contains_key(".claude-plugin/plugin.json"));
+    let saved = tempfile::tempdir().unwrap();
+    for (path, bytes) in &package.files {
+        write(saved.path(), path, bytes);
+    }
+    assert_eq!(
+        read_installed(saved.path(), package.origin).unwrap().digest,
+        package.digest
+    );
+}
+
+#[test]
+fn registry_bad_row_does_not_hide_healthy_entries_or_allow_duplicate_keys() {
+    let input=br#"{"version":1,"future":true,"plugins":[
+        {"id":"bad","repository":7},
+        {"id":"good","repository":"https://github.com/acme/plugin.git/","description":null,"future":1},
+        {"id":"bad-url","repository":"https://example.org/plugin"}
+    ]}"#;
+    let entries = parse_registry(input).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].repository, "https://github.com/acme/plugin");
+    assert!(parse_registry(br#"{"version":1,"version":2,"plugins":[]}"#).is_err());
 }

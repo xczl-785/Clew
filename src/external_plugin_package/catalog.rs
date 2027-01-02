@@ -68,6 +68,8 @@ pub struct Catalog {
     pub name: String,
     pub source: Source,
     pub entries: Vec<Entry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diagnostics: Vec<String>,
 }
 
 impl Source {
@@ -269,7 +271,20 @@ fn parse(id: String, source: Source, data: &[u8]) -> Result<Catalog, IntakeError
         }
         entries
     };
+    let total = value
+        .get("plugins")
+        .and_then(|v| v.as_array())
+        .map_or(0, Vec::len);
+    let diagnostics = if total > entries.len() {
+        vec![format!(
+            "{} catalog entries were invalid, duplicated or unsupported and were skipped.",
+            total - entries.len()
+        )]
+    } else {
+        Vec::new()
+    };
     Ok(Catalog {
+        diagnostics,
         id,
         name,
         source,
