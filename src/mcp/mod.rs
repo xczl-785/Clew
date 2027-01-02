@@ -11,6 +11,7 @@ mod http_route;
 pub(crate) mod image;
 pub mod oauth;
 mod output;
+pub(crate) use output::MAX_READ_BYTES;
 mod probe;
 mod reload;
 mod resource;
