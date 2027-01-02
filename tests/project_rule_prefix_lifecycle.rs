@@ -2,8 +2,9 @@
 // one isolated repository. The loopback peer provides only synthetic replies.
 use clew::{
     Agent, AgentLimits, ConfiguredModelConfig, HistoryEntry, JsonlThreadStore, ModelAuth,
-    ModelProtocol, ModelRequestTiming, ModelRetryPolicy, ProductionModel, ProductionModelConfig,
-    RepositoryBinding, SessionIdentity, ToolRegistry, TraceEvent,
+    ModelProtocol, ModelRequestTiming, ModelRetryPolicy, ObservationDeliveryError, ProductionModel,
+    ProductionModelConfig, RepositoryBinding, RunObservation, RunObserver, SessionIdentity,
+    ToolRegistry, TraceEvent,
 };
 use serde_json::{Value, json};
 use std::{
@@ -22,6 +23,24 @@ const THREAD: &str = "fixture-rules-thread";
 const RULE_A: &str = "RULE_BODY_A_9A6F: Use the first fixture formatter.";
 const RULE_B: &str = "RULE_BODY_B_496D: Use the second fixture formatter.";
 const RULE_SECRET: &str = "RULE_BODY_BLOCKED_3E90: Does not grant read permission.";
+
+#[derive(Clone, Default)]
+struct Notices(Arc<Mutex<Vec<String>>>);
+impl RunObserver for Notices {
+    fn observe(&mut self, event: &RunObservation) -> Result<(), ObservationDeliveryError> {
+        if let RunObservation::SessionNotice { message } = event {
+            self.0.lock().unwrap().push(message.clone());
+        }
+        Ok(())
+    }
+}
+impl Notices {
+    fn reported(&self, expected: &str) -> bool {
+        self.0.lock().unwrap().iter().any(|message| {
+            message.contains("Project instructions unavailable") && message.contains(expected)
+        })
+    }
+}
 
 struct RepositoryFixture {
     root: tempfile::TempDir,
@@ -464,26 +483,32 @@ async fn blank_override_and_deleted_source_withdraw_without_resending_old_bodies
 }
 
 #[tokio::test]
-async fn invalid_utf8_stops_before_sampling_and_does_not_advance_the_accepted_rule_baseline() {
+async fn invalid_utf8_warns_and_withdraws_stale_guidance_before_sampling() {
     let fixture = RepositoryFixture::new();
     fs::write(fixture.rules(), RULE_A).unwrap();
     let peer = Loopback::start(FirstReply::Normal).await;
-    let mut agent = fixture.agent(&peer, "decode-failure");
+    let notices = Notices::default();
+    let mut agent = fixture
+        .agent(&peer, "decode-failure")
+        .with_run_observer(notices.clone());
     agent.run_turn("Before source read failure.").await.unwrap();
 
     let override_path = fixture.repository.root().join("AGENTS.override.md");
-    // The still-readable default must not mask an error in the selected override.
+    // The selected unreadable override must not authorize the readable default.
     fs::write(&override_path, [0xff, 0xfe, 0x80]).unwrap();
-    let failure = agent
+    agent
         .run_turn("The rule now contains invalid UTF-8.")
         .await
-        .expect_err("invalid actual source text must not become an empty or re-used rule");
-    let failure = format!("{failure:?}");
-    assert!(
-        failure.contains("AGENTS.override.md"),
-        "failure should identify the unreadable rule source"
+        .unwrap();
+    assert!(notices.reported("AGENTS.override.md"));
+    let requests = peer.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(marker_count(input(&requests[1]), RULE_A), 0);
+    assert_rule_user_item(input(&requests[1]), "Project guidance withdrawn.");
+    assert_eq!(
+        marker_count(input(&requests[1]), "Before source read failure."),
+        1
     );
-    assert_eq!(peer.requests().len(), 1, "there was no new HTTP request");
     fixture.assert_unpersisted();
 
     fs::remove_file(&override_path).unwrap();
@@ -492,10 +517,12 @@ async fn invalid_utf8_stops_before_sampling_and_does_not_advance_the_accepted_ru
         .await
         .unwrap();
     let requests = peer.requests();
-    assert_eq!(requests.len(), 2);
-    let tail = assert_extends(&requests[0], &requests[1]);
-    assert_eq!(marker_count(&input(&requests[1])[tail..], RULE_A), 0);
-    assert_eq!(fixture.accepted_rule_identities().len(), 1);
+    assert_eq!(requests.len(), 3);
+    assert_rule_user_item(input(&requests[2]), RULE_A);
+    let durable = fixture.accepted_rule_identities();
+    assert_eq!(durable.len(), 3);
+    assert!(durable[1]["revision"].is_null());
+    assert_eq!(durable[0]["revision"], durable[2]["revision"]);
     fixture.assert_unpersisted();
 }
 
@@ -513,14 +540,17 @@ fn registry_denying(fixture: &RepositoryFixture, target: &Path) -> ToolRegistry 
 
 #[cfg(unix)]
 #[tokio::test]
-async fn rule_retargeting_to_a_denied_file_fails_closed_before_sampling() {
+async fn rule_retargeting_to_denied_file_warns_without_sending_denied_or_stale_guidance() {
     let fixture = RepositoryFixture::new();
     fs::write(fixture.rules(), RULE_A).unwrap();
     let inaccessible = fixture.repository.root().join("blocked-rules.txt");
     fs::write(&inaccessible, RULE_SECRET).unwrap();
     let peer = Loopback::start(FirstReply::Normal).await;
     let registry = registry_denying(&fixture, &inaccessible);
-    let mut agent = fixture.agent_with(&peer, "permission-failure", registry);
+    let notices = Notices::default();
+    let mut agent = fixture
+        .agent_with(&peer, "permission-failure", registry)
+        .with_run_observer(notices.clone());
     agent
         .run_turn("Before changing rule target.")
         .await
@@ -528,15 +558,17 @@ async fn rule_retargeting_to_a_denied_file_fails_closed_before_sampling() {
 
     fs::remove_file(fixture.rules()).unwrap();
     std::os::unix::fs::symlink(&inaccessible, fixture.rules()).unwrap();
-    let failure = agent
+    agent
         .run_turn("The same path now resolves to a denied target.")
         .await
-        .expect_err("denied resolved target must not be read as guidance");
-    assert!(
-        format!("{failure:?}").contains("AccessDenied"),
-        "a denied rule target should be reported, not silently treated as absent"
-    );
-    assert_eq!(peer.requests().len(), 1, "there was no new HTTP request");
+        .unwrap();
+    assert!(notices.reported("AccessDenied"));
+    let requests = peer.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(marker_count(input(&requests[1]), RULE_SECRET), 0);
+    assert_eq!(marker_count(input(&requests[1]), RULE_A), 0);
+    assert_rule_user_item(input(&requests[1]), "Project guidance withdrawn.");
+    assert_eq!(fs::read_to_string(&inaccessible).unwrap(), RULE_SECRET);
     fixture.assert_unpersisted();
 }
 

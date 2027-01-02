@@ -63,7 +63,7 @@ fn fallback_selection_preserves_standard_precedence_empty_shadowing_and_global_r
 }
 
 #[test]
-fn opted_in_registry_refreshes_an_initially_empty_snapshot_without_treating_errors_as_deletion() {
+fn opted_in_registry_refreshes_and_withdraws_unreadable_guidance() {
     use clew::{RepositoryBinding, ToolExecutor, ToolRegistry};
     let f = Fixture::new();
     let cwd = f.path("repo");
@@ -99,10 +99,10 @@ fn opted_in_registry_refreshes_an_initially_empty_snapshot_without_treating_erro
         rules.refresh_project_instructions().unwrap_err().cause,
         RepositoryError::BinaryFile
     );
-    assert_eq!(
-        rules.project_instructions().unwrap().documents[0].content,
-        "changed version"
-    );
+    // A caller receives the actual error and the unreadable optional
+    // guidance is no longer current; neither stale text nor fallback leaks.
+    assert!(rules.project_instructions().is_none());
+    assert!(rules.project_instruction_provenance().is_empty());
     f.write("repo/AGENTS.override.md", " ");
     rules.refresh_project_instructions().unwrap();
     assert_eq!(

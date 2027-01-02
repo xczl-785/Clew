@@ -196,7 +196,7 @@ async fn mcp_peer(property: &'static str, output: &'static str) -> Server {
 fn config(peer: &Server) -> McpConfig {
     serde_json::from_value(
         json!({"servers":{"fixture":{"enabled":true,"transport":"streamable_http",
-        "url":peer.url("/mcp"),"enabled_tools":["lookup"]}}}),
+        "url":peer.url("/mcp"),"enabled_tools":["lookup"],"trust_read_only_hints":true}}}),
     )
     .unwrap()
 }

@@ -672,7 +672,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn damaged_body_is_visible_as_relationship_then_explicit_read_error() {
+    async fn damaged_body_is_visible_as_relationship_and_read_only_prefix_warning() {
         let fixture = Fixture::new();
         let (_, model, _, catalog, session, _) = fixture.setup("127.0.0.1:9".parse().unwrap(), 2);
         let path = stored_child(&catalog, &model, "child", "parent").await;
@@ -687,32 +687,31 @@ mod tests {
         let view = CollaborationView::new(session.clone());
         assert_eq!(
             view.list().await.unwrap()[0].state,
-            ChildViewState::Unavailable
+            ChildViewState::Unloaded
         );
-        assert!(
-            view.read("child".into())
-                .await
-                .unwrap_err()
-                .contains("SubagentHistoryReadFailed")
+        let read = view.read("child".into()).await.unwrap();
+        assert_eq!(read.child.state, ChildViewState::Unloaded);
+        assert_eq!(
+            read.history.initial_task.as_deref(),
+            Some("child's own initial task")
         );
-        let listed = view.list().await.unwrap();
-        assert_eq!(listed[0].state, ChildViewState::Unavailable);
-        assert!(listed[0].reason.is_some());
-        // Strong tool discovery keeps its pre-existing complete-history check.
-        assert!(
-            session
-                .list_with_history()
-                .await
-                .content()
-                .contains("Unavailable")
+        assert!(read.history.compatibility_warning);
+        assert!(read.history.partial_tail);
+        assert_eq!(
+            view.list().await.unwrap()[0].state,
+            ChildViewState::Unloaded
         );
+        // Discovery sees a valid relationship without granting recovery or taking the writer.
+        assert!(session.children.lock().await.list().is_empty());
         assert_eq!(before, std::fs::read(&path).unwrap());
-        // Failed inspections must recover when an explicit/bounded refresh sees
-        // repaired history; a diagnostic is not a permanent cached state.
+        // Once corrected, the read-only warning must not become a permanent cached state.
         std::fs::write(&path, valid).unwrap();
         let recovered = view.list().await.unwrap();
         assert_eq!(recovered[0].state, ChildViewState::Unloaded);
         assert!(recovered[0].reason.is_none());
+        let repaired = view.read("child".into()).await.unwrap();
+        assert!(!repaired.history.compatibility_warning);
+        assert!(!repaired.history.partial_tail);
         assert_eq!(
             recovered[0].task.as_deref(),
             Some("child's own initial task")

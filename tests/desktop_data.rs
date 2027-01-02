@@ -281,10 +281,20 @@ fn damaged_body_is_not_scanned_for_sidebar_and_bad_headers_are_not_imported() {
     let threads = listed["threads"].as_array().unwrap();
     assert_eq!(threads.len(), 1);
     assert_eq!(threads[0]["title"], "Display only");
+    let damaged = fs::read(store.path()).unwrap();
+    let history = c.call(json!({"op":"read","repo":c.repo,"id":"good-header"}), true);
+    assert_eq!(history["authority"], "read_only_snapshot");
+    assert_eq!(history["compatibilityWarning"], true);
+    assert_eq!(history["partialTail"], true);
+    assert_eq!(history["sequence"], 1);
+    assert_eq!(history["entries"], json!([]));
+    assert_eq!(history["occupied"], true);
     assert_eq!(
-        c.call(json!({"op":"read","repo":c.repo,"id":"good-header"}), false)["error"]["code"],
-        "history_unavailable"
+        fs::read(store.path()).unwrap(),
+        damaged,
+        "read-only inspection must not truncate"
     );
+
     assert_eq!(
         c.call(json!({"op":"list","repo":c.repo,"limit":0}), false)["error"]["code"],
         "invalid_limit"
