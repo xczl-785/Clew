@@ -9062,24 +9062,34 @@ mod tests {
             );
         }
         for width in [24, 40, 80] {
-            state.input = "/".to_owned().into();
-            state.reset_slash_completion();
-            let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
-            terminal.draw(|frame| draw(frame, &mut state)).unwrap();
-            let rendered = terminal
-                .backend()
-                .buffer()
-                .content()
-                .iter()
-                .map(|cell| cell.symbol())
-                .collect::<String>();
-            assert!(rendered.contains("查") && rendered.contains("新"));
-            assert!(!rendered.contains("open conversations"));
-            assert!(matches!(
-                state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
-                UiAction::Continue
-            ));
-            assert_eq!(state.input.text, "/agents");
+            for (input, selected, guidance) in [
+                ("/", "/rewind", "选"),
+                ("/n", "/new", "新"),
+                ("/res", "/sessions", "查"),
+            ] {
+                state.input = input.to_owned().into();
+                state.reset_slash_completion();
+                let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+                terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+                let rendered = terminal
+                    .backend()
+                    .buffer()
+                    .content()
+                    .iter()
+                    .map(|cell| cell.symbol())
+                    .collect::<String>();
+                assert!(
+                    rendered.contains(guidance),
+                    "width={width}, input={input}: {rendered}"
+                );
+                assert!(rendered.contains(selected));
+                assert!(!rendered.contains("open conversations"));
+                assert!(matches!(
+                    state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+                    UiAction::Continue
+                ));
+                assert_eq!(state.input.text, selected);
+            }
         }
     }
 
