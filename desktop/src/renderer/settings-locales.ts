@@ -85,9 +85,9 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "Local port 42863 is in use. Finish other sign-ins and try again.",
     "本機回呼連接埠 42863 已佔用，請結束其他授權後重試。",
   ],
-  "请选择有效的 Google Web 客户端 JSON。": [
-    "Choose a valid Google Web client JSON file.",
-    "請選擇有效的 Google Web 用戶端 JSON。",
+  "请选择有效的 Google Web 或桌面客户端 JSON。": [
+    "Choose a valid Google Web or Desktop client JSON file.",
+    "請選擇有效的 Google Web 或桌面用戶端 JSON。",
   ],
   "回调地址不匹配。请登记上方地址并重新下载 JSON。": [
     "Redirect URI mismatch. Register the URI above and download the JSON file again.",
@@ -114,9 +114,9 @@ export const settingsCatalog: Record<string, [string, string]> = {
   ],
   使用外部应用: ["Use an external app", "使用外部應用程式"],
   创建个人模式客户端: ["Create personal client", "建立個人模式用戶端"],
-  "创建个人模式 Web 客户端，登记此回调地址后下载 JSON。": [
-    "Create a personal Web client, register this redirect URI and download its JSON file.",
-    "建立個人模式 Web 用戶端，登記此回呼網址後下載 JSON。",
+  "支持 Web 或桌面客户端 JSON；Web 客户端需登记下方回调地址。": [
+    "Import a Web or Desktop client JSON file. Web clients must register the redirect URI below.",
+    "支援 Web 或桌面用戶端 JSON；Web 用戶端需登記下方回呼網址。",
   ],
   "将使用原账号验证新客户端。验证失败时保留当前连接。": [
     "Verify with the current account. If verification fails, your current connection stays active.",

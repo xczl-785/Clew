@@ -11,15 +11,15 @@ use tokio::{
 };
 
 #[derive(Clone, Debug)]
-struct Request {
-    method: String,
-    path: String,
-    body: String,
+pub(super) struct Request {
+    pub(super) method: String,
+    pub(super) path: String,
+    pub(super) body: String,
 }
 
-struct Peer {
-    url: String,
-    requests: Arc<Mutex<Vec<Request>>>,
+pub(super) struct Peer {
+    pub(super) url: String,
+    pub(super) requests: Arc<Mutex<Vec<Request>>>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -36,7 +36,7 @@ fn reply(status: &str, extra: &str, body: &str) -> String {
     )
 }
 
-fn json_reply(status: &str, value: &Value) -> String {
+pub(super) fn json_reply(status: &str, value: &Value) -> String {
     reply(
         status,
         "Content-Type: application/json\r\n",
@@ -78,7 +78,9 @@ async fn read_request(socket: &mut TcpStream) -> Request {
     Request { method, path, body }
 }
 
-async fn peer(handler: impl Fn(&str, &Request) -> String + Send + Sync + 'static) -> Peer {
+pub(super) async fn peer(
+    handler: impl Fn(&str, &Request) -> String + Send + Sync + 'static,
+) -> Peer {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let requests: Arc<Mutex<Vec<Request>>> = Arc::default();
@@ -787,6 +789,8 @@ async fn saved_anonymous_check_classifies_actual_bearer_only_without_login_or_to
         let config = McpServerConfig {
             denied_tools: None,
             plugin_headers: None,
+            trust_read_only_hints: false,
+            invalid_config: None,
             owner: crate::mcp::McpOwner::Manual,
             enabled: false,
             transport: McpTransport::StreamableHttp,
@@ -861,4 +865,34 @@ async fn discovery_defaults_scope_and_accepts_json_suffix_cross_origin_and_path_
     assert!(found.scopes.is_empty());
     assert_eq!(found.token.as_str(), "https://tokens.example.test/token");
     assert!(!found.require_iss);
+}
+
+#[tokio::test]
+async fn dynamic_registration_accepts_omitted_echo_fields_for_public_client() {
+    let peer = peer(|_, _| {
+        json_reply(
+            "201 Created",
+            &json!({"client_id":"registered-client","future_metadata":"ignored"}),
+        )
+    })
+    .await;
+    let meta = discovery::Discovered {
+        issuer: "https://issuer.example.test".into(),
+        authorize: Url::parse("https://issuer.example.test/authorize").unwrap(),
+        token: Url::parse("https://issuer.example.test/token").unwrap(),
+        registration: Some(Url::parse(&peer.url).unwrap()),
+        client_metadata_document_supported: false,
+        require_iss: false,
+        scopes: vec![],
+    };
+    assert_eq!(
+        discovery::register(
+            &fake_client().http,
+            &meta,
+            "http://127.0.0.1:12345/callback"
+        )
+        .await
+        .unwrap(),
+        "registered-client"
+    );
 }

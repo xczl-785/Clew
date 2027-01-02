@@ -164,7 +164,7 @@ pub(crate) struct McpAuthVault {
     storage: Arc<dyn ProtectedRecords>,
     // Temporary explicit discovery/authentication of one saved, versioned
     // external service. The ordinary runtime vault never has this grant.
-    external_probe: Option<(String, String)>,
+    external_probe: Option<ExternalProbe>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -208,9 +208,15 @@ impl DestinationChange<'_> {
     }
 }
 
+#[derive(Clone)]
+struct ExternalProbe {
+    id: String,
+    initial_revision: String,
+    target_scope: Option<[u8; 32]>,
+}
 pub(crate) struct LoginTicket {
     binding: OAuthBinding,
-    revision: String,
+    target_scope: [u8; 32],
     epoch: u64,
 }
 enum Access {
@@ -292,21 +298,28 @@ impl McpAuthVault {
     }
 
     pub(crate) fn for_external_probe(mut self, id: &str, revision: &str) -> Self {
-        self.external_probe = Some((id.into(), revision.into()));
+        let target_scope = self.target_scope(id, Some(revision)).ok();
+        self.external_probe = Some(ExternalProbe {
+            id: id.into(),
+            initial_revision: revision.into(),
+            target_scope,
+        });
         self
     }
 
     fn external_authorized(
         &self,
-        snapshot: &crate::config_store::ConfigSnapshot,
+        _snapshot: &crate::config_store::ConfigSnapshot,
         doc: &crate::app_config::ConfigFile,
         id: &str,
         owner: &str,
         row: &McpServerConfig,
     ) -> bool {
         let permitted = match &self.external_probe {
-            Some((expected, revision)) => {
-                id == expected && snapshot.desktop_revision() == *revision
+            Some(probe) => {
+                id == probe.id
+                    && probe.target_scope.is_some()
+                    && Self::scope_for(doc, id).ok() == probe.target_scope
             }
             None => row.enabled,
         };
@@ -317,6 +330,52 @@ impl McpAuthVault {
                 owner,
                 id,
             ) == Some(row)
+    }
+
+    fn scope_for(doc: &crate::app_config::ConfigFile, id: &str) -> Result<[u8; 32], OAuthError> {
+        let row = doc.mcp.servers.get(id).ok_or(OAuthError::BindingChanged)?;
+        let owner = match &row.owner {
+            McpOwner::Manual => None,
+            McpOwner::Plugin(owner) | McpOwner::ExternalPlugin(owner) => Some(owner),
+        };
+        let bytes = serde_json::to_vec(&(
+            row,
+            owner.and_then(|owner| doc.plugins.installed.get(owner)),
+            owner.and_then(|owner| doc.plugins.external.get(owner)),
+            owner.and_then(|owner| doc.plugins.cleanup.get(owner)),
+        ))
+        .map_err(|_| OAuthError::Storage)?;
+        Ok(ring::digest::digest(&ring::digest::SHA256, &bytes)
+            .as_ref()
+            .try_into()
+            .expect("SHA-256 size"))
+    }
+    fn target_scope(&self, id: &str, revision: Option<&str>) -> Result<[u8; 32], OAuthError> {
+        let snapshot = ConfigStore::new(&self.config, None)
+            .map_err(|_| OAuthError::Storage)?
+            .load_unobserved()
+            .map_err(|_| OAuthError::Storage)?;
+        if revision.is_some_and(|at| snapshot.desktop_revision() != at) {
+            return Err(OAuthError::BindingChanged);
+        }
+        Self::scope_for(
+            snapshot
+                .document
+                .as_ref()
+                .map_err(|_| OAuthError::Storage)?,
+            id,
+        )
+    }
+    pub(crate) fn login_current(&self, ticket: &LoginTicket) -> Result<(), OAuthError> {
+        self.validate(&ticket.binding, None)?;
+        if self.target_scope(ticket.binding.server_id(), None)? != ticket.target_scope {
+            return Err(OAuthError::BindingChanged);
+        }
+        let base = self.read(ticket.binding.server_id())?;
+        if base.epoch != ticket.epoch || !matches!(base.phase, Phase::PendingLogin) {
+            return Err(OAuthError::BindingChanged);
+        }
+        Ok(())
     }
 
     fn label(&self, kind: &str, id: &str) -> String {
@@ -1032,11 +1091,12 @@ impl McpAuthVault {
         };
         // An abandoned Refreshing record contains only its binding, not the
         // possibly consumed refresh token. Start fresh authorization.
+        let target_scope = self.target_scope(id, Some(revision))?;
         let pending = base.advance(Phase::PendingLogin)?;
         self.write(id, &pending)?;
         Ok(LoginTicket {
             binding,
-            revision: revision.to_owned(),
+            target_scope,
             epoch: pending.epoch,
         })
     }
@@ -1060,7 +1120,7 @@ impl McpAuthVault {
         if cancel.is_cancelled() {
             return Err(OAuthError::Cancelled);
         }
-        self.validate(&ticket.binding, Some(&ticket.revision))?;
+        self.login_current(ticket)?;
         let base = self.read(id)?;
         if base.epoch != ticket.epoch
             || !matches!(base.phase, Phase::PendingLogin)
@@ -1111,7 +1171,7 @@ impl McpAuthVault {
     fn require_external_scope(&self, id: &str, revision: &str) -> Result<(), OAuthError> {
         self.external_probe
             .as_ref()
-            .filter(|(expected, at)| expected == id && at == revision)
+            .filter(|probe| probe.id == id && probe.initial_revision == revision)
             .map(|_| ())
             .ok_or(OAuthError::BindingChanged)
     }

@@ -258,7 +258,10 @@ impl Reply<TokenReply> {
     }
 }
 
-pub async fn finish(mut challenge: Challenge) -> Result<Tokens, &'static str> {
+pub async fn finish(challenge: Challenge) -> Result<Tokens, &'static str> {
+    finish_at(challenge, TOKEN_ENDPOINT).await
+}
+async fn finish_at(mut challenge: Challenge, token_endpoint: &str) -> Result<Tokens, &'static str> {
     timeout_at(challenge.deadline, async {
         loop {
             let delay = Duration::from_secs(challenge.interval);
@@ -269,7 +272,7 @@ pub async fn finish(mut challenge: Challenge) -> Result<Tokens, &'static str> {
             let started = now()?;
             let reply = post::<TokenReply>(
                 &challenge.http,
-                TOKEN_ENDPOINT,
+                token_endpoint,
                 &[
                     ("client_id", &challenge.client_id),
                     ("device_code", &challenge.device_code),
@@ -322,13 +325,21 @@ pub struct PreparedRefresh {
 
 impl PreparedRefresh {
     pub async fn send(self, client_id: &str, refresh_token: &str) -> Result<Tokens, OAuthError> {
+        self.send_to(TOKEN_ENDPOINT, client_id, refresh_token).await
+    }
+    async fn send_to(
+        self,
+        endpoint: &str,
+        client_id: &str,
+        refresh_token: &str,
+    ) -> Result<Tokens, OAuthError> {
         if !valid_client_id(client_id) || !tokens::valid_access(refresh_token) {
             return Err(OAuthError::RefreshRejected);
         }
         let started = now().map_err(|_| OAuthError::DiscoveryUnavailable)?;
         match post::<TokenReply>(
             &self.http,
-            TOKEN_ENDPOINT,
+            endpoint,
             &[
                 ("client_id", client_id),
                 ("grant_type", "refresh_token"),
@@ -471,4 +482,56 @@ fn github_optional_lifetimes_and_default_poll_interval_are_supported() {
     let tokens = reply.grant(100).unwrap();
     assert_eq!(tokens.refresh_token.as_deref(), Some("synthetic-refresh"));
     assert_eq!(tokens.refresh_token_expires_at, None);
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn device_poll_recovers_from_transient_503_and_refresh_keeps_omitted_refresh_token() {
+    use super::tests::{json_reply, peer};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let requests = Arc::new(AtomicUsize::new(0));
+    let count = requests.clone();
+    let peer = peer(move |_, _| {
+        if count.fetch_add(1, Ordering::SeqCst) == 0 {
+            json_reply("503 Service Unavailable", &serde_json::json!({"error":"invalid_grant"}))
+        } else {
+            json_reply("200 OK", &serde_json::json!({"token_type":"bearer","access_token":"synthetic-access","expires_in":60}))
+        }
+    }).await;
+    let http = || {
+        http::Http::for_tests(
+            reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap(),
+        )
+    };
+    let tokens = finish_at(
+        Challenge {
+            user_code: "ABCD-EFGH".into(),
+            expires_in: 30,
+            client_id: "client".into(),
+            device_code: "synthetic-device".into(),
+            deadline: Instant::now() + Duration::from_secs(30),
+            interval: 1,
+            http: http(),
+        },
+        &peer.url,
+    )
+    .await
+    .unwrap();
+    assert_eq!(tokens.access_token, "synthetic-access");
+    assert_eq!(requests.load(Ordering::SeqCst), 2);
+    let rotated = PreparedRefresh {
+        http: http(),
+        deadline: Instant::now() + NETWORK_DEADLINE,
+    }
+    .send_to(&peer.url, "client", "prior-refresh")
+    .await
+    .unwrap();
+    assert_eq!(rotated.refresh_token.as_deref(), Some("prior-refresh"));
 }

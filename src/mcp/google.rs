@@ -344,11 +344,11 @@ fn tool_definition(action: &Action) -> Value {
     })
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod native;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub(super) use native::Connection;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod attachment;
 
 #[cfg(test)]
@@ -389,4 +389,13 @@ mod tests {
         assert!(check(&"m".repeat(257), "opaque").is_err());
         assert!(check("message", "bad/id").is_err());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn missing_numeric_argument_and_oversized_subject_are_errors_not_panics() {
+    let missing = json!({"query":"files"});
+    assert!(validate("search_files", missing.as_object().unwrap()).is_err());
+    let message = json!({"to":["fixture@example.test"], "subject":"x".repeat(8193), "body":"text"});
+    assert!(validate("send_message", message.as_object().unwrap()).is_err());
 }

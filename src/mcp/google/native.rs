@@ -244,6 +244,25 @@ fn open_upload(path: &Path) -> Result<File, McpError> {
     Ok(file)
 }
 
+#[cfg(target_os = "linux")]
+fn open_upload(path: &Path) -> Result<File, McpError> {
+    use std::os::{
+        fd::AsRawFd,
+        unix::fs::{MetadataExt, OpenOptionsExt},
+    };
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|_| McpError::AccessDenied)?;
+    let resolved = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
+        .map_err(|_| McpError::AccessDenied)?;
+    if resolved != path || file.metadata().map_err(|_| McpError::AccessDenied)?.nlink() != 1 {
+        return Err(McpError::AccessDenied);
+    }
+    Ok(file)
+}
+
 #[cfg(windows)]
 fn open_upload(path: &Path) -> Result<File, McpError> {
     use std::{

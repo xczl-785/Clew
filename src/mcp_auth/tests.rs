@@ -199,7 +199,7 @@ async fn mcp_oauth_lazy_status_superseeds_stale_ticket_and_never_exposes_secret(
             .lock()
             .unwrap()
             .values()
-            .any(|v| String::from_utf8_lossy(v).contains("SYNTHETIC_ROTATION_SECRET"))
+            .all(|v| !String::from_utf8_lossy(v).contains("SYNTHETIC_"))
     );
 }
 
@@ -330,7 +330,7 @@ async fn mcp_oauth_refresh_rotates_same_epoch_and_crash_preserves_grant() {
             .lock()
             .unwrap()
             .values()
-            .all(|v| !String::from_utf8_lossy(v).contains("SYNTHETIC_"))
+            .any(|v| String::from_utf8_lossy(v).contains("SYNTHETIC_ROTATION_SECRET"))
     );
     let refreshed = f
         .vault
@@ -369,7 +369,7 @@ async fn mcp_oauth_refresh_rotates_same_epoch_and_crash_preserves_grant() {
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[tokio::test]
-async fn mcp_oauth_abandoned_refresh_can_explicitly_reauthorize_without_replaying() {
+async fn mcp_oauth_crash_preserves_credentials_and_explicit_logout_allows_reauthorization() {
     let f = Fixture::new();
     f.install(Some(time_now().saturating_sub(1)));
     let Access::Refresh {
@@ -394,10 +394,7 @@ async fn mcp_oauth_abandoned_refresh_can_explicitly_reauthorize_without_replayin
         .get(&f.vault.record_name("fixture"))
         .unwrap()
         .unwrap();
-    assert_eq!(
-        other.status(&f.binding),
-        AuthorizationStatus::ReauthorizationRequired
-    );
+    assert_eq!(other.status(&f.binding), AuthorizationStatus::Authorized);
     assert_eq!(
         f.memory
             .get(&f.vault.record_name("fixture"))
@@ -406,15 +403,13 @@ async fn mcp_oauth_abandoned_refresh_can_explicitly_reauthorize_without_replayin
         bytes,
         "status does not rewrite protected records"
     );
-    assert!(!String::from_utf8_lossy(&bytes).contains("SYNTHETIC_ROTATION_SECRET"));
+    assert!(String::from_utf8_lossy(&bytes).contains("SYNTHETIC_ROTATION_SECRET"));
     // A missing flight file also indicates no owner. Reading status must not
     // create one, and direct reauthorization must still work.
     fs::remove_file(&lock_path).unwrap();
-    assert_eq!(
-        other.status(&f.binding),
-        AuthorizationStatus::ReauthorizationRequired
-    );
+    assert_eq!(other.status(&f.binding), AuthorizationStatus::Authorized);
     assert!(!lock_path.exists());
+    other.logout(&f.binding, &f.version).unwrap();
     let ticket = other.reserve(f.binding.clone(), &f.version).ok().unwrap();
     assert!(ticket.epoch > epoch);
     assert!(!lock_path.exists());
@@ -562,6 +557,8 @@ pub(super) fn managed_fixture_server(
         enabled_tools: plugin.tools(&installed.options),
         allow_resources: false,
         plugin_headers: plugin.headers(&installed.options),
+        trust_read_only_hints: false,
+        invalid_config: None,
     };
     let base = f.store.load_unobserved().unwrap();
     let mut doc = base.document.as_ref().unwrap().clone();
@@ -1038,6 +1035,8 @@ fn external_oauth_cleanup_checks_plugin_receipt_native_binding_and_current_owner
         enabled_tools: vec![],
         allow_resources: false,
         plugin_headers: None,
+        trust_read_only_hints: false,
+        invalid_config: None,
     };
     let binding = OAuthBinding::for_server(id, &row).unwrap().unwrap();
     let grant: OAuthGrant = serde_json::from_value(json!({
@@ -1168,6 +1167,8 @@ fn external_oauth_fixture(f: &Fixture) -> (LocalDataRoot, McpServerConfig, Strin
         enabled_tools: vec![],
         allow_resources: false,
         plugin_headers: None,
+        trust_read_only_hints: false,
+        invalid_config: None,
     };
     let base = f.store.load_unobserved().unwrap();
     let mut doc = base.document.as_ref().unwrap().clone();
@@ -1192,7 +1193,7 @@ fn external_oauth_fixture(f: &Fixture) -> (LocalDataRoot, McpServerConfig, Strin
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[test]
-fn explicit_external_oauth_is_bound_to_one_projected_server_and_config_version() {
+fn explicit_external_oauth_is_bound_to_one_projected_server_not_unrelated_config() {
     let f = Fixture::new();
     let (root, row, revision) = external_oauth_fixture(&f);
     let id = "external-reader";
@@ -1239,7 +1240,7 @@ fn explicit_external_oauth_is_bound_to_one_projected_server_and_config_version()
     .unwrap();
     assert_eq!(
         scoped.install(&ticket, grant, &TurnCancellation::new()),
-        Err(OAuthError::BindingChanged)
+        Ok(())
     );
     scoped.abandon(&ticket).unwrap();
 }
@@ -1384,4 +1385,31 @@ fn google_commit_rollback_preserves_previous_protected_client() {
     );
     f.vault.commit_google(None, || Ok(())).unwrap();
     assert!(f.vault.google_account().unwrap().is_none());
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[test]
+fn oauth_login_survives_unrelated_changes_but_not_target_changes() {
+    for change_target in [false, true] {
+        let f = Fixture::new();
+        let ticket = f.vault.reserve(f.binding.clone(), &f.version).ok().unwrap();
+        let base = f.store.load_unobserved().unwrap();
+        let mut doc = base.document.as_ref().unwrap().clone();
+        if change_target {
+            doc.mcp.servers.get_mut("fixture").unwrap().enabled = false;
+        } else {
+            doc.mcp.servers.get_mut("other").unwrap().url = "https://unrelated.example.test".into();
+        }
+        f.store.save(&base, &doc).unwrap();
+        let result = f.vault.install(
+            &ticket,
+            f.grant(None, "synthetic"),
+            &TurnCancellation::new(),
+        );
+        if change_target {
+            assert_eq!(result, Err(OAuthError::BindingChanged));
+        } else {
+            assert_eq!(result, Ok(()));
+        }
+    }
 }

@@ -144,7 +144,7 @@ export function GoogleWorkspaceSetup({
               </p>
             )}
             <p className="cba-settings-row-description">
-              {st("创建个人模式 Web 客户端，登记此回调地址后下载 JSON。")}
+              {st("支持 Web 或桌面客户端 JSON；Web 客户端需登记下方回调地址。")}
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <code className="break-all">{setup.callback}</code>

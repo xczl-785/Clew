@@ -315,7 +315,7 @@ mod native {
         }
     }
 }
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod native {
     pub fn read(_: &str, _: &str) -> Result<Option<Vec<u8>>, String> {
         Err("native credential vault unavailable; select auto or file storage".into())
@@ -327,6 +327,12 @@ mod native {
         Ok(())
     }
 }
+
+#[cfg(any(target_os = "linux", all(test, unix)))]
+#[path = "protected_store/linux.rs"]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as native;
 
 #[cfg(windows)]
 fn crypt(bytes: &[u8], encrypt: bool) -> Result<Vec<u8>, String> {
