@@ -338,8 +338,8 @@ impl JsonlThreadStore {
             let file = file_io::retry_io(|| File::open(path)).map_err(read_error)?;
             record::parse_reader(BufReader::new(file))?
         };
-        let uncertain_absence = !parsed.warnings.is_empty()
-            || parsed.valid_length != parsed.total_length;
+        let uncertain_absence =
+            !parsed.warnings.is_empty() || parsed.valid_length != parsed.total_length;
         let records = parsed.records;
         let (saved_id, saved_repository) = validate_thread_header(&records, path)?;
         if saved_id != thread_id || header_origin(&records).is_some() {
