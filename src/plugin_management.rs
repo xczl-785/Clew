@@ -223,7 +223,15 @@ fn checked_projection(
             .iter()
             .all(|name| expected.enabled_tools.contains(name))
     {
-        // Do not expand an older local tool grant just because the catalog gained a tool.
+        // Preserve the existing explicit get_me migration for GitHub's historical
+        // context toolset; do not implicitly add other newly catalogued tools.
+        if matches!(plugin.settings, SettingsKind::GitHub) {
+            let mut prior = expected.enabled_tools.clone();
+            prior.retain(|name| name != "get_me");
+            if row.enabled_tools == prior {
+                return Some(expected);
+            }
+        }
         let mut compatible = expected;
         compatible.enabled_tools = row.enabled_tools.clone();
         return Some(compatible);
