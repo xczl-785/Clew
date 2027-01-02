@@ -47,6 +47,7 @@ impl Case {
         c.env_clear()
             .env("HOME", self.dir.join("home"))
             .env("USERPROFILE", self.dir.join("home"))
+            .env("CLEW_CREDENTIAL_STORE", "file")
             .env("NO_PROXY", "127.0.0.1")
             .env("no_proxy", "127.0.0.1");
         #[cfg(windows)]
@@ -1101,7 +1102,7 @@ fn standalone_model_setup_bootstraps_without_project_preserves_scope_and_restore
         json!(["low", "high"])
     );
     assert_eq!(created["profiles"][0]["contextWindowTokens"], 262_144);
-    assert_eq!(created["profiles"][0]["maxOutputTokens"], 4096);
+    assert_eq!(created["profiles"][0]["maxOutputTokens"], 32768);
     let old = fs::read(c.root.config_path()).unwrap();
     assert_eq!(
         c.call(
@@ -1481,19 +1482,19 @@ fn service_lifecycle_and_profile_visibility_preserve_hidden_models_until_explici
         "profileId":id,"serviceId":service,"model":"fixture-edited","protocol":"chat_completions","auth":{"kind":"keep"}
     }}), true);
     assert_eq!(edited["profiles"][0]["visible"], false);
-    let forbidden_rename = json!({"serviceId":service,"serviceName":"Shared fixture","auth":{"kind":"keep"},"confirmShared":true});
-    assert_eq!(
-        c.call(
-            json!({"op":"saveModelService","version":edited["version"],"draft":forbidden_rename}),
-            false
-        )["error"]["code"],
-        "custom_name_read_only",
+    let rename = json!({"serviceId":service,"serviceName":"Shared fixture","auth":{"kind":"keep"},"confirmShared":true});
+    let renamed = c.call(
+        json!({"op":"saveModelService","version":edited["version"],"draft":rename}),
+        true,
     );
+    assert_eq!(renamed["services"][0]["displayName"], "Shared fixture");
+    assert_eq!(renamed["profiles"][0]["id"], id);
+    assert_eq!(renamed["profiles"][0]["visible"], false);
     let change_service =
         json!({"serviceId":service,"baseUrl":"http://127.0.0.1:49124/v1","auth":{"kind":"keep"}});
     assert_eq!(
         c.call(
-            json!({"op":"saveModelService","version":edited["version"],"draft":change_service}),
+            json!({"op":"saveModelService","version":renamed["version"],"draft":change_service}),
             false
         )["error"]["code"],
         "shared_service_confirmation"
@@ -1501,7 +1502,7 @@ fn service_lifecycle_and_profile_visibility_preserve_hidden_models_until_explici
     let mut confirmed = change_service;
     confirmed["confirmShared"] = json!(true);
     let updated = c.call(
-        json!({"op":"saveModelService","version":edited["version"],"draft":confirmed}),
+        json!({"op":"saveModelService","version":renamed["version"],"draft":confirmed}),
         true,
     );
     let service_hidden = c.call(json!({"op":"modelServiceAction","version":updated["version"],"serviceId":service,"action":"visibility","visible":false}), true);
@@ -2327,69 +2328,87 @@ fn custom_draft_probe_uses_only_ephemeral_key_and_never_creates_configuration() 
 }
 
 #[test]
-fn catalog_refresh_discards_result_after_external_configuration_change() {
+fn catalog_refresh_accepts_label_edit_but_discards_result_after_scope_change() {
     use std::{
         io::{BufRead, BufReader, ErrorKind},
         net::TcpListener,
         time::{Duration, Instant},
     };
-    let c = Case::new();
-    let remote = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = remote.local_addr().unwrap();
-    let empty = c.call(json!({"op":"modelSettings"}), true);
-    let saved = c.call(json!({"op":"saveModelService","version":empty["version"],"draft":{"backend":"openai_sdk","auth":{"kind":"environment","variable":"CLEW_STALE_FIXTURE_TOKEN"}}}), true);
-    let id = saved["savedServiceId"].as_str().unwrap();
-    let mut doc: Value = serde_json::from_slice(&fs::read(c.root.config_path()).unwrap()).unwrap();
-    doc["models"]["services"][id]["base_url"] = json!(format!("http://{address}/v1"));
-    fs::write(c.root.config_path(), doc.to_string()).unwrap();
-    let ready = c.call(json!({"op":"modelSettings"}), true);
-    doc["models"]["services"][id]["display_name"] = json!("Changed while fetching");
-    let changed = doc.to_string();
-    let config = c.root.config_path();
-    remote.set_nonblocking(true).unwrap();
-    let worker = std::thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut stream = loop {
-            match remote.accept() {
-                Ok((stream, _)) => break stream,
-                Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "catalog request never reached the fixture"
-                    );
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                Err(error) => panic!("catalog fixture accept failed: {error}"),
-            }
-        };
-        stream.set_nonblocking(false).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        let mut data = BufReader::new(&mut stream);
-        let mut line = String::new();
-        loop {
-            line.clear();
-            assert_ne!(data.read_line(&mut line).unwrap(), 0);
-            if line == "\r\n" {
-                break;
-            }
+    for change_scope in [false, true] {
+        let c = Case::new();
+        let remote = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = remote.local_addr().unwrap();
+        let empty = c.call(json!({"op":"modelSettings"}), true);
+        let saved = c.call(json!({"op":"saveModelService","version":empty["version"],"draft":{"backend":"openai_sdk","auth":{"kind":"environment","variable":"CLEW_STALE_FIXTURE_TOKEN"}}}), true);
+        let id = saved["savedServiceId"].as_str().unwrap();
+        let mut doc: Value =
+            serde_json::from_slice(&fs::read(c.root.config_path()).unwrap()).unwrap();
+        doc["models"]["services"][id]["base_url"] = json!(format!("http://{address}/v1"));
+        fs::write(c.root.config_path(), doc.to_string()).unwrap();
+        let ready = c.call(json!({"op":"modelSettings"}), true);
+        doc["models"]["services"][id]["display_name"] = json!("Changed while fetching");
+        if change_scope {
+            doc["models"]["services"][id]["base_url"] = json!("http://127.0.0.1:1/v1");
         }
-        fs::write(config, &changed).unwrap();
-        let body = json!({"data":[{"id":"late-must-not-exist"}]}).to_string();
-        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
-        changed
-    });
-    let failed = c.call_with_env(json!({"op":"modelServiceAction","version":ready["version"],"serviceId":id,"action":"refresh"}), true, &[("CLEW_STALE_FIXTURE_TOKEN","synthetic-stale-token")]);
-    let changed = worker.join().unwrap();
-    assert_eq!(failed["services"][0]["catalogErrorCode"], "catalog_failed");
-    assert_eq!(
-        failed["services"][0]["displayName"],
-        "Changed while fetching"
-    );
-    assert_eq!(failed["profiles"], json!([]));
-    assert_ne!(failed["version"], ready["version"]);
-    assert_eq!(fs::read_to_string(c.root.config_path()).unwrap(), changed);
+        let changed = doc.to_string();
+        let config = c.root.config_path();
+        remote.set_nonblocking(true).unwrap();
+        let worker = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut stream = loop {
+                match remote.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                        assert!(
+                            Instant::now() < deadline,
+                            "catalog request never reached the fixture"
+                        );
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("catalog fixture accept failed: {error}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut data = BufReader::new(&mut stream);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                assert_ne!(data.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            fs::write(config, &changed).unwrap();
+            let body = json!({"data":[{"id":"catalog-fixture-model"}]}).to_string();
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+            changed
+        });
+        let result = c.call_with_env(json!({"op":"modelServiceAction","version":ready["version"],"serviceId":id,"action":"refresh"}), true, &[("CLEW_STALE_FIXTURE_TOKEN","synthetic-stale-token")]);
+        let changed = worker.join().unwrap();
+        assert_eq!(
+            result["services"][0]["displayName"],
+            "Changed while fetching"
+        );
+        assert_ne!(result["version"], ready["version"]);
+        if change_scope {
+            assert_eq!(result["services"][0]["catalogErrorCode"], "catalog_failed");
+            assert_eq!(result["profiles"], json!([]));
+            assert_eq!(fs::read_to_string(c.root.config_path()).unwrap(), changed);
+        } else {
+            assert!(result["services"][0]["catalogErrorCode"].is_null());
+            assert_eq!(result["profiles"].as_array().unwrap().len(), 1);
+            assert_eq!(result["profiles"][0]["model"], "catalog-fixture-model");
+            let saved: Value =
+                serde_json::from_slice(&fs::read(c.root.config_path()).unwrap()).unwrap();
+            assert_eq!(
+                saved["models"]["services"][id]["display_name"],
+                "Changed while fetching"
+            );
+        }
+    }
 }
 
 #[test]

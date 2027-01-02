@@ -226,7 +226,12 @@ impl clew::Compactor for RetainingCompactor {
         &mut self,
         request: &clew::ModelRequest,
     ) -> Result<String, clew::CompactionError> {
-        assert!(!format!("{:?}", request.history()).contains("content-retain-original"));
+        let source = format!("{:?}", request.history());
+        assert!(!source.contains("content-retain-original"));
+        assert!(!source.contains("large-tail"));
+        // The input pin and pending collaboration are not compressible. The
+        // fixture must contain genuine old tool material to summarize.
+        assert!(source.contains("removable-tool-material"));
         self.inbox
             .send(message("during-compact", CollaborationKind::Message))
             .unwrap();
@@ -268,7 +273,7 @@ async fn compaction_preserves_unsampled_input_as_original_message_and_checkpoint
         clew::ModelResponse::tool_calls([clew::ToolCallIntent::new(
             clew::ProviderCallId::new("call"),
             "unknown",
-            "{}",
+            serde_json::json!({"details":"removable-tool-material ".repeat(450)}).to_string(),
         )])
         .unwrap(),
         clew::ModelResponse::final_text("done"),
@@ -410,7 +415,11 @@ async fn preserved_collaboration_tail_counts_toward_compaction_capacity() {
     let store = clew::JsonlThreadStore::create(&path, "child", &repo).unwrap();
     let inbox = CollaborationInbox::default();
     let model = ScriptedModel::from_responses([clew::ModelResponse::tool_calls([
-        clew::ToolCallIntent::new(clew::ProviderCallId::new("call"), "unknown", "{}"),
+        clew::ToolCallIntent::new(
+            clew::ProviderCallId::new("call"),
+            "unknown",
+            serde_json::json!({"details":"removable-tool-material ".repeat(450)}).to_string(),
+        ),
     ])
     .unwrap()]);
     let mut agent = Agent::new(
