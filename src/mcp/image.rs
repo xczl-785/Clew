@@ -8,11 +8,12 @@ use std::{
     sync::Arc,
 };
 
-pub(crate) const MAX_INPUT_PNG_BYTES: usize = 88 * 1024;
-pub(crate) const MAX_OUTPUT_PNG_BYTES: usize = 128 * 1024;
+pub(crate) const MAX_INPUT_PNG_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_OUTPUT_PNG_BYTES: usize = 4 * 1024 * 1024;
 const MAX_BASE64_BYTES: usize = MAX_INPUT_PNG_BYTES.div_ceil(3) * 4;
-const MAX_DIMENSION: u32 = 1024;
-const MAX_PIXELS: usize = 1_048_576;
+const MAX_DIMENSION: u32 = 16_384;
+const MODEL_DIMENSION: u32 = 2048;
+const MAX_PIXELS: usize = 32 * 1024 * 1024;
 const MAX_PIXEL_BYTES: usize = MAX_PIXELS * 8; // RGBA, 16-bit per channel
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
@@ -47,7 +48,10 @@ impl fmt::Debug for VerifiedMcpImage {
 
 impl VerifiedMcpImage {
     pub(crate) fn from_mcp(mime_type: &str, data: &str) -> Result<Self, ImageError> {
-        if mime_type != "image/png" {
+        if !matches!(
+            mime_type,
+            "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+        ) {
             return Err(ImageError::UnsupportedMime);
         }
         if data.len() > MAX_BASE64_BYTES {
@@ -61,6 +65,9 @@ impl VerifiedMcpImage {
             return Err(ImageError::InputTooLarge);
         }
 
+        if mime_type != "image/png" {
+            return Self::decode_other(mime_type, &raw);
+        }
         let (geometry, idat) = read_envelope(&raw)?;
         // png's decoder deliberately ignores bytes after the end of zlib and
         // treats the IHDR inflate size as a hint. Bound and verify it first,
@@ -75,7 +82,9 @@ impl VerifiedMcpImage {
         options.set_ignore_text_chunk(true);
         options.set_ignore_iccp_chunk(true);
         let mut decoder = png::Decoder::new_with_options(raw.as_slice(), options);
-        decoder.set_limits(png::Limits { bytes: 512 * 1024 });
+        decoder.set_limits(png::Limits {
+            bytes: MAX_PIXEL_BYTES,
+        });
         // Undo palette and sub-byte packing / explicit tRNS while preserving
         // 16-bit samples and alpha where present. Do not apply color metadata.
         decoder.set_transformations(png::Transformations::EXPAND);
@@ -95,12 +104,83 @@ impl VerifiedMcpImage {
             return Err(ImageError::InvalidPng);
         }
 
-        let png = encode(&pixels, &frame)?;
+        if frame.width > MODEL_DIMENSION || frame.height > MODEL_DIMENSION {
+            return Self::normalized(png_rgba(&pixels, &frame)?);
+        }
+        let png = match encode(&pixels, &frame) {
+            Ok(png) => png,
+            Err(ImageError::OutputTooLarge) => return Self::normalized(png_rgba(&pixels, &frame)?),
+            Err(error) => return Err(error),
+        };
         Ok(Self {
             width: frame.width,
             height: frame.height,
             png: png.into(),
         })
+    }
+
+    fn decode_other(mime: &str, raw: &[u8]) -> Result<Self, ImageError> {
+        use image::ImageDecoder;
+        let format = match mime {
+            "image/jpeg" => image::ImageFormat::Jpeg,
+            "image/webp" => image::ImageFormat::WebP,
+            "image/gif" => image::ImageFormat::Gif,
+            _ => return Err(ImageError::UnsupportedMime),
+        };
+        let mut reader = image::ImageReader::with_format(std::io::Cursor::new(raw), format);
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(MAX_DIMENSION);
+        limits.max_image_height = Some(MAX_DIMENSION);
+        limits.max_alloc = Some(MAX_PIXEL_BYTES as u64);
+        reader.limits(limits);
+        let decoder = reader.into_decoder().map_err(|_| ImageError::InvalidPng)?;
+        let (width, height) = decoder.dimensions();
+        if width == 0
+            || height == 0
+            || u64::from(width) * u64::from(height) > MAX_PIXELS as u64
+            || decoder.total_bytes() > MAX_PIXEL_BYTES as u64
+        {
+            return Err(ImageError::Dimensions);
+        }
+        // Only the first frame is decoded for animated GIF/WebP; no frame loop.
+        let image =
+            image::DynamicImage::from_decoder(decoder).map_err(|_| ImageError::InvalidPng)?;
+        Self::normalized(image.to_rgba8())
+    }
+
+    fn normalized(mut pixels: image::RgbaImage) -> Result<Self, ImageError> {
+        let mut bound = MODEL_DIMENSION;
+        loop {
+            let (width, height) = pixels.dimensions();
+            if width > bound || height > bound {
+                let ratio = f64::from(bound) / f64::from(width.max(height));
+                pixels = image::imageops::resize(
+                    &pixels,
+                    (f64::from(width) * ratio).round().max(1.0) as u32,
+                    (f64::from(height) * ratio).round().max(1.0) as u32,
+                    image::imageops::FilterType::Triangle,
+                );
+            }
+            let (width, height) = pixels.dimensions();
+            let frame = png::OutputInfo {
+                width,
+                height,
+                color_type: png::ColorType::Rgba,
+                bit_depth: png::BitDepth::Eight,
+                line_size: width as usize * 4,
+            };
+            match encode(pixels.as_raw(), &frame) {
+                Ok(png) => {
+                    return Ok(Self {
+                        width,
+                        height,
+                        png: png.into(),
+                    });
+                }
+                Err(ImageError::OutputTooLarge) if bound > 256 => bound /= 2,
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     pub(crate) fn width(&self) -> u32 {
@@ -129,6 +209,33 @@ impl VerifiedMcpImage {
         STANDARD.encode_string(&self.png, &mut url);
         url
     }
+}
+
+fn png_rgba(pixels: &[u8], frame: &png::OutputInfo) -> Result<image::RgbaImage, ImageError> {
+    let samples: Vec<u8>;
+    let pixels = if frame.bit_depth == png::BitDepth::Sixteen {
+        samples = pixels.chunks_exact(2).map(|p| p[0]).collect();
+        samples.as_slice()
+    } else {
+        pixels
+    };
+    let channels = match frame.color_type {
+        png::ColorType::Grayscale => 1,
+        png::ColorType::GrayscaleAlpha => 2,
+        png::ColorType::Rgb => 3,
+        png::ColorType::Rgba => 4,
+        _ => return Err(ImageError::InvalidPng),
+    };
+    let rgba: Vec<u8> = pixels
+        .chunks_exact(channels)
+        .flat_map(|p| match channels {
+            1 => [p[0], p[0], p[0], 255],
+            2 => [p[0], p[0], p[0], p[1]],
+            3 => [p[0], p[1], p[2], 255],
+            _ => [p[0], p[1], p[2], p[3]],
+        })
+        .collect();
+    image::RgbaImage::from_raw(frame.width, frame.height, rgba).ok_or(ImageError::InvalidPng)
 }
 
 struct ImageGeometry {
@@ -481,12 +588,13 @@ mod tests {
                 Err(ImageError::Dimensions)
             );
         }
-        let reference = vec![0; MAX_PIXELS * 4];
-        let input = rgba(MAX_DIMENSION, MAX_DIMENSION, &reference, false);
+        let reference = vec![0; 4096 * 2048 * 4];
+        let input = rgba(4096, 2048, &reference, false);
         assert!(input.len() < MAX_INPUT_PNG_BYTES);
         let decoded = verify(&input).unwrap();
         assert!(decoded.png_len() <= MAX_OUTPUT_PNG_BYTES);
-        assert_eq!(actual_pixels(&decoded).1, reference);
+        assert_eq!((decoded.width(), decoded.height()), (2048, 1024));
+        assert!(actual_pixels(&decoded).1.iter().all(|b| *b == 0));
     }
 
     #[test]
@@ -561,7 +669,7 @@ mod tests {
     }
 
     #[test]
-    fn expansion_to_canonical_pixel_encoding_can_fail_at_the_output_cap() {
+    fn expansion_to_canonical_pixel_encoding_fits_the_relaxed_output_cap() {
         let mut rng = 0x19f0_97f3_u32;
         let mut next = || {
             rng ^= rng << 13;
@@ -582,6 +690,6 @@ mod tests {
         writer.finish().unwrap();
 
         assert!(input.len() <= MAX_INPUT_PNG_BYTES);
-        assert_eq!(verify(&input), Err(ImageError::OutputTooLarge));
+        assert!(verify(&input).unwrap().png_len() <= MAX_OUTPUT_PNG_BYTES);
     }
 }

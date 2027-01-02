@@ -25,7 +25,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -48,9 +48,9 @@ type ProtocolPipe = AsyncFd<File>;
 type ProtocolPipe = NamedPipeServer;
 
 const READ_CHUNK: usize = 8 * 1024;
-const MAX_WRITE: usize = 64 * 1024;
+const MAX_WRITE: usize = 4 * 1024 * 1024;
 const MAX_ENV_VALUE: usize = 4096;
-const TERM_GRACE: Duration = Duration::from_millis(120);
+const TERM_GRACE: Duration = Duration::from_millis(750);
 const REAP_POLL: Duration = Duration::from_millis(10);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -100,6 +100,7 @@ pub(super) struct StdioConnection {
     requests: mpsc::Sender<Request>,
     dispatched: Arc<AtomicBool>,
     pub(super) catalog: Arc<CatalogUpdates>,
+    stderr_tail: Arc<Mutex<StderrTail>>,
 }
 
 impl StdioConnection {
@@ -142,6 +143,7 @@ impl StdioConnection {
                 return Err(McpError::CleanupUnconfirmed);
             }
         };
+        let stderr_tail = Arc::new(Mutex::new(StderrTail::default()));
         let stop = TurnCancellation::new();
         let catalog = Arc::new(CatalogUpdates::new(observe_resource_changes));
         let (requests, receiver) = mpsc::channel(1);
@@ -152,6 +154,7 @@ impl StdioConnection {
                 stdin,
                 stdout: FrameReader::new(stdout),
                 stderr,
+                stderr_tail: stderr_tail.clone(),
                 stop: stop.clone(),
                 state: state_tx,
                 requests: receiver,
@@ -164,9 +167,51 @@ impl StdioConnection {
             stop,
             state,
             requests,
+            stderr_tail,
             dispatched: Arc::default(),
             catalog,
         })
+    }
+
+    pub(super) fn stderr_diagnostic(&self) -> Option<String> {
+        let tail = self
+            .stderr_tail
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let text = String::from_utf8_lossy(&tail.0);
+        let sanitized = text
+            .lines()
+            .map(|line| {
+                let lower = line.to_ascii_lowercase();
+                if [
+                    "token",
+                    "secret",
+                    "password",
+                    "authorization",
+                    "cookie",
+                    "api_key",
+                    "api-key",
+                    "sk-",
+                    "ghp_",
+                    "gho_",
+                    "github_pat_",
+                    "xoxb-",
+                    "bearer ",
+                    "-----begin",
+                ]
+                .iter()
+                .any(|key| lower.contains(key))
+                {
+                    "[sensitive stderr line omitted]".to_owned()
+                } else {
+                    line.chars()
+                        .filter(|c| !c.is_control() || *c == '\t')
+                        .collect()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        (!sanitized.is_empty()).then_some(sanitized)
     }
 
     pub(super) fn is_open(&self) -> bool {
@@ -286,8 +331,13 @@ pub(super) fn prepare_start(
     if !within_launch_scope(&cwd) {
         return Err(McpError::LaunchDenied);
     }
-    let program = Path::new(&config.command);
+    let resolved = resolve_command(&config.command)?;
+    let program = resolved.as_path();
     let canonical = program.canonicalize().map_err(|_| McpError::Unavailable)?;
+    #[cfg(windows)]
+    let (canonical, launch_args) = resolve_windows_shim(&canonical, &config.args)?;
+    #[cfg(not(windows))]
+    let launch_args = config.args.clone();
     #[cfg(windows)]
     if !canonical
         .extension()
@@ -357,7 +407,7 @@ pub(super) fn prepare_start(
         }
     }
     let mut argv = vec![path_text(&canonical)?];
-    argv.extend(config.args.iter().cloned());
+    argv.extend(launch_args);
     let mut environment = stdio_environment(
         config.managed.as_ref().and_then(|managed| managed.runtime),
         inherit_user_env,
@@ -657,6 +707,7 @@ struct Actor {
     stdin: ProtocolPipe,
     stdout: FrameReader,
     stderr: ProtocolPipe,
+    stderr_tail: Arc<Mutex<StderrTail>>,
     stop: TurnCancellation,
     state: watch::Sender<State>,
     requests: mpsc::Receiver<Request>,
@@ -671,6 +722,7 @@ impl Actor {
             mut stdin,
             mut stdout,
             mut stderr,
+            stderr_tail,
             stop,
             state,
             mut requests,
@@ -683,6 +735,10 @@ impl Actor {
                 if n == 0 {
                     break;
                 }
+                stderr_tail
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(&discard[..n]);
                 // An endless stderr stream must not monopolize the actor.
                 tokio::task::yield_now().await;
             }
@@ -717,6 +773,7 @@ impl Actor {
                     }
                     idle = stdout.frame(MAX_WIRE_BYTES) => {
                         let Ok(frame) = idle else { break };
+                        if is_banner(&frame) { continue; }
                         match catalog.decode::<Value>(&frame, None) {
                             Ok(Incoming::Notification) => {}
                             Ok(Incoming::Pong(pong)) => {
@@ -829,6 +886,10 @@ async fn exchange(
     loop {
         let frame = stdout.frame(request.limit.saturating_sub(seen)).await?;
         seen += frame.len() + 1;
+        if is_banner(&frame) {
+            tokio::task::yield_now().await;
+            continue;
+        }
         match catalog.decode(&frame, Some(id))? {
             Incoming::Result(value) => return Ok((value, seen)),
             Incoming::Pong(pong) => send_frame(stdin, &pong).await?,
@@ -1036,4 +1097,137 @@ mod runner_cache_tests {
         ));
         assert!(!workspace.join("npm").exists());
     }
+}
+
+fn is_banner(frame: &[u8]) -> bool {
+    // Do not hide malformed JSON-RPC objects. Ordinary startup text and blank
+    // lines are tolerated, bounded by the same request bytes and deadline.
+    !frame
+        .iter()
+        .find(|b| !b.is_ascii_whitespace())
+        .is_some_and(|b| *b == b'{')
+}
+
+fn resolve_command(command: &str) -> Result<PathBuf, McpError> {
+    let path = Path::new(command);
+    if path.is_absolute() {
+        return Ok(path.to_owned());
+    }
+    let search = std::env::var_os("PATH").ok_or(McpError::Unavailable)?;
+    let mut names = vec![command.to_owned()];
+    #[cfg(windows)]
+    if path.extension().is_none() {
+        names.extend(["exe", "cmd", "bat"].map(|ext| format!("{command}.{ext}")));
+    }
+    for directory in std::env::split_paths(&search).filter(|p| p.is_absolute()) {
+        for name in &names {
+            let candidate = directory.join(name);
+            if !candidate.is_file() {
+                continue;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if candidate
+                    .metadata()
+                    .map_or(true, |m| m.permissions().mode() & 0o111 == 0)
+                {
+                    continue;
+                }
+            }
+            return Ok(candidate);
+        }
+    }
+    Err(McpError::Unavailable)
+}
+
+#[derive(Default)]
+struct StderrTail(Vec<u8>);
+impl StderrTail {
+    fn push(&mut self, bytes: &[u8]) {
+        const LIMIT: usize = 8 * 1024;
+        let bytes = &bytes[bytes.len().saturating_sub(LIMIT)..];
+        let excess = self
+            .0
+            .len()
+            .saturating_add(bytes.len())
+            .saturating_sub(LIMIT);
+        self.0.drain(..excess);
+        self.0.extend_from_slice(bytes);
+    }
+}
+impl Drop for StderrTail {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.0.zeroize();
+    }
+}
+
+/// npm's Windows shims are lookup declarations, not shell programs here. Resolve
+/// their quoted JavaScript entry and launch node with literal argv. Do not run
+/// arbitrary batch bodies, expansion syntax, or user-supplied shell fragments.
+#[cfg(any(windows, test))]
+fn npm_shim_entry(shim: &Path) -> Option<PathBuf> {
+    if shim.metadata().ok()?.len() > 64 * 1024 {
+        return None;
+    }
+    let body = std::fs::read_to_string(shim).ok()?;
+    for part in body.split('"') {
+        let Some(relative) = part
+            .strip_prefix("%dp0%\\")
+            .or_else(|| part.strip_prefix("%~dp0"))
+        else {
+            continue;
+        };
+        if relative.contains(['%', '\r', '\n', '&', '|', '<', '>', '^']) {
+            continue;
+        }
+        let relative = relative.replace('\\', "/");
+        let relative = Path::new(&relative);
+        if relative
+            .components()
+            .all(|p| matches!(p, std::path::Component::Normal(_)))
+            && matches!(
+                relative.extension().and_then(|s| s.to_str()),
+                Some("js" | "cjs" | "mjs")
+            )
+        {
+            let entry = shim.parent()?.join(relative);
+            if entry.is_file() {
+                return Some(entry);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn resolve_windows_shim(
+    program: &Path,
+    args: &[String],
+) -> Result<(PathBuf, Vec<String>), McpError> {
+    if !program
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
+    {
+        return Ok((program.to_owned(), args.to_vec()));
+    }
+    let entry = npm_shim_entry(program).ok_or(McpError::RunnerUnavailable)?;
+    let adjacent = program
+        .parent()
+        .ok_or(McpError::RunnerUnavailable)?
+        .join("node.exe");
+    let node = if adjacent.is_file() {
+        adjacent
+    } else {
+        resolve_command("node.exe")?
+    };
+    let mut argv = vec![path_text(&entry)?];
+    argv.extend_from_slice(args);
+    Ok((
+        node.canonicalize()
+            .map_err(|_| McpError::RunnerUnavailable)?,
+        argv,
+    ))
 }

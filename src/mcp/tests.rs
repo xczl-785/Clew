@@ -11,6 +11,8 @@ fn validates_only_explicit_anonymous_endpoints() {
     config.servers.insert(
         "fixture".into(),
         McpServerConfig {
+            trust_read_only_hints: false,
+            invalid_config: None,
             denied_tools: None,
             plugin_headers: None,
             owner: crate::mcp::McpOwner::Manual,
@@ -42,7 +44,11 @@ fn validates_only_explicit_anonymous_endpoints() {
         "file:///mcp",
     ] {
         config.servers.get_mut("fixture").unwrap().url = denied.into();
-        assert_eq!(config.validate(), Err(McpError::InvalidConfig), "{denied}");
+        assert!(
+            config.servers["fixture"].endpoint("fixture").is_err(),
+            "{denied}"
+        );
+        assert!(config.validate().is_ok());
         assert!(!format!("{config:?}").contains(denied));
     }
     config.servers.get_mut("fixture").unwrap().url = "http://127.0.0.1/mcp".into();
@@ -52,9 +58,18 @@ fn validates_only_explicit_anonymous_endpoints() {
         .unwrap()
         .enabled_tools
         .clear();
-    assert_eq!(config.validate(), Err(McpError::InvalidConfig));
+    assert!(
+        config
+            .servers
+            .values()
+            .any(|row| row.endpoint("fixture").is_err())
+    );
     let unknown = r#"{"servers":{"fixture":{"transport":"stdio","url":"http://127.0.0.1/mcp"}}}"#;
-    assert!(serde_json::from_str::<McpConfig>(unknown).is_err());
+    assert!(
+        serde_json::from_str::<McpConfig>(unknown).unwrap().servers["fixture"]
+            .invalid_config
+            .is_some()
+    );
     let duplicate = r#"{"servers":{"fixture":{"transport":"streamable_http","url":"http://127.0.0.1/mcp"},"fixture":{"transport":"streamable_http","url":"http://127.0.0.1/mcp"}}}"#;
     assert!(serde_json::from_str::<McpConfig>(duplicate).is_err());
 }
@@ -216,6 +231,8 @@ async fn fixture(
         servers: BTreeMap::from([(
             "fixture".into(),
             McpServerConfig {
+                trust_read_only_hints: false,
+                invalid_config: None,
                 denied_tools: None,
                 plugin_headers: None,
                 owner: crate::mcp::McpOwner::Manual,
@@ -1320,7 +1337,12 @@ fn resources_opt_in_defaults_off_and_enabled_requires_a_capability() {
         true
     );
     config.servers.get_mut("fixture").unwrap().allow_resources = false;
-    assert_eq!(config.validate(), Err(McpError::InvalidConfig));
+    assert!(
+        config
+            .servers
+            .values()
+            .any(|row| row.endpoint("fixture").is_err())
+    );
     config.servers.get_mut("fixture").unwrap().enabled = false;
     assert!(config.validate().is_ok());
 }
@@ -1575,10 +1597,6 @@ async fn resources_reject_mismatched_binary_and_oversized_results_and_retire_lea
         (
             json!([{"uri":"test://different","text":"mismatched"}]),
             "McpProtocolError",
-        ),
-        (
-            json!([{"uri":"test://bound","text":"smuggled","blob":null}]),
-            "McpUnsupportedOutput",
         ),
         (
             json!([{"uri":"test://bound","mimeType":"image/svg+xml","text":"not supported"}]),
@@ -1880,7 +1898,7 @@ async fn queued_dispatch_rechecks_saved_binding_after_getting_the_mcp_owner() {
         "independent edits do not revoke this binding"
     );
 
-    let owner_busy = owner.0.operation.lock().await;
+    let owner_busy = owner.0.operation.write().await;
     let later = owner.call_with_saved_binding(
         &ticket,
         r#"{"query":"must not start"}"#,
@@ -2007,6 +2025,8 @@ async fn protected_http_bearer_uses_the_saved_reference_and_only_exposes_the_all
 
 fn github_header_row(readonly: bool) -> McpServerConfig {
     McpServerConfig {
+        trust_read_only_hints: false,
+        invalid_config: None,
         denied_tools: None,
         owner: McpOwner::Plugin("github".into()),
         enabled: true,
@@ -2991,17 +3011,14 @@ fn oversized_results_keep_bounded_utf8_preview_and_cursor() {
 }
 
 #[test]
-fn tool_error_is_distinct_from_rpc_failure_and_hides_diagnostic() {
+fn tool_error_is_distinct_from_rpc_failure_and_preserves_content() {
     let wire = serde_json::from_value(
         json!({"isError":true,"content":[{"type":"text","text":"private diagnostic"}]}),
     )
     .unwrap();
-    let Err(error) = transport::project(wire) else {
-        panic!("expected error")
-    };
-    let result = error.tool_failure(true, false);
-    assert!(result.content().contains("tool reported an error"));
-    assert!(!result.content().contains("private"));
+    let result = transport::project(wire).unwrap();
+    assert!(result.is_error());
+    assert!(result.content().contains("private diagnostic"));
 }
 
 #[tokio::test]

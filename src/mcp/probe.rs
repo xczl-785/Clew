@@ -59,6 +59,9 @@ pub enum McpResourceCapability {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpProbeReport {
+    /// Bounded, redacted stderr from an explicit local diagnostic only. Never logged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stderr_tail: Option<String>,
     pub status: McpProbeStatus,
     pub tools: Vec<McpProbeTool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -99,6 +102,7 @@ impl McpProbeReport {
     }
     fn failed(error: McpError, cleanup: McpProbeCleanup) -> Self {
         Self {
+            stderr_tail: None,
             status: match error {
                 McpError::UnsupportedPlatform => McpProbeStatus::UnsupportedPlatform,
                 McpError::LaunchDenied | McpError::AccessDenied
@@ -200,7 +204,7 @@ impl McpSession {
         let inspect = async {
             let negotiated = connection.initialize().await?;
             let tools = if negotiated.tools {
-                collect_listing(&connection, negotiated.bytes).await?
+                collect_listing(&connection, negotiated.bytes, None).await?
             } else {
                 super::ToolListing::default()
             };
@@ -220,7 +224,11 @@ impl McpSession {
             return McpProbeReport::failed(McpError::CleanupUnconfirmed, cleanup);
         }
         match result {
-            Err(error) => McpProbeReport::failed(error, cleanup),
+            Err(error) => {
+                let mut report = McpProbeReport::failed(error, cleanup);
+                report.stderr_tail = connection.stderr_diagnostic();
+                report
+            }
             Ok((listed, resources)) => {
                 let tools = listed
                     .tools
@@ -247,6 +255,7 @@ impl McpSession {
                     }))
                     .collect();
                 McpProbeReport {
+                    stderr_tail: None,
                     status: McpProbeStatus::Available,
                     tools,
                     resources: Some(if resources {

@@ -50,7 +50,7 @@ use std::{
 use tokio::{runtime::Handle, time::Instant};
 use transport::MAX_WIRE_BYTES;
 
-const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(12);
+const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(45);
 const PACKAGE_BOOTSTRAP_TIMEOUT: Duration = Duration::from_secs(75);
 
 fn discovery_timeout(target: &Target) -> Duration {
@@ -68,7 +68,7 @@ fn discovery_timeout(target: &Target) -> Duration {
         _ => DISCOVERY_TIMEOUT,
     }
 }
-const CALL_TIMEOUT: Duration = Duration::from_secs(8);
+const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_CATALOG_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CATALOG_ENTRIES: usize = 256;
 const MAX_DESCRIPTION_BYTES: usize = 2 * 1024;
@@ -294,7 +294,8 @@ struct Inner {
     fixture_http: Option<reqwest::Client>,
     state: Mutex<State>,
     stopped: TurnCancellation,
-    operation: tokio::sync::Mutex<()>,
+    operation: tokio::sync::RwLock<()>,
+    server_operations: Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>,
     output_store: Mutex<output::Store>,
 }
 
@@ -303,8 +304,22 @@ struct Inner {
 pub struct McpSession(Arc<Inner>);
 
 impl McpSession {
+    fn server_operation(&self, server: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.0
+            .server_operations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(server.to_owned())
+            .or_default()
+            .clone()
+    }
+
     pub(crate) fn external_binding(&self, id: &str) -> Option<McpServerConfig> {
-        let state = self.0.state.lock().unwrap();
+        let state = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state
             .live
             .pinned
@@ -316,7 +331,11 @@ impl McpSession {
     }
 
     pub(crate) fn invalidate_catalog(&self, id: &str) {
-        let state = self.0.state.lock().unwrap();
+        let state = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(catalog) = state
             .connections
             .get(id)
@@ -366,7 +385,21 @@ impl McpSession {
             return Err(McpError::LaunchDenied);
         }
         let endpoints = config.endpoints()?;
-        Ok(Self::with_endpoints(endpoints, Some(permissions), auth))
+        let owner = Self::with_endpoints(endpoints, Some(permissions), auth);
+        owner
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .server_errors
+            .extend(
+                config
+                    .servers
+                    .iter()
+                    .filter(|(id, server)| server.endpoint(id).is_err())
+                    .map(|(id, _)| (id.clone(), McpError::InvalidConfig)),
+            );
+        Ok(owner)
     }
 
     fn with_endpoints(
@@ -382,7 +415,8 @@ impl McpSession {
             fixture_http: None,
             state: Mutex::new(State::default()),
             stopped: TurnCancellation::new(),
-            operation: tokio::sync::Mutex::new(()),
+            operation: tokio::sync::RwLock::new(()),
+            server_operations: Mutex::new(BTreeMap::new()),
             output_store: Mutex::new(output::Store::default()),
         }))
     }
@@ -411,15 +445,23 @@ impl McpSession {
     /// publication point. Each endpoint has its own deadline across all pages.
     pub async fn discover(&self, cancellation: &TurnCancellation) -> Result<(), McpError> {
         if self.0.endpoints.is_empty() {
-            let mut state = self.0.state.lock().unwrap();
+            let mut state = self
+                .0
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.result.get_or_insert(Ok(()));
             return Ok(());
         }
         let discover = async {
-            let _operation = self.0.operation.lock().await;
+            let _operation = self.0.operation.write().await;
             let handle = Handle::current();
             let cached_result = {
-                let mut state = self.0.state.lock().unwrap();
+                let mut state = self
+                    .0
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if self.0.stopped.is_cancelled() {
                     return Err(McpError::Stopped);
                 }
@@ -444,7 +486,11 @@ impl McpSession {
                 published: false,
             };
             let result = self.collect(handle, cancellation).await;
-            let mut state = self.0.state.lock().unwrap();
+            let mut state = self
+                .0
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if self.0.stopped.is_cancelled() {
                 return Err(McpError::Stopped);
             }
@@ -502,12 +548,12 @@ impl McpSession {
             if self.0.stopped.is_cancelled() {
                 return Err(McpError::Stopped);
             }
-            let stdio = endpoint.target.stdio_executable();
+            let stdio = endpoint.stdio_identity();
             if stdio.as_ref().is_some_and(|target| {
                 self.0
                     .state
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .live
                     .blocked_stdio
                     .contains(target)
@@ -519,7 +565,7 @@ impl McpSession {
                 .0
                 .state
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .connections
                 .get(&endpoint.id)
                 .cloned();
@@ -547,7 +593,7 @@ impl McpSession {
                             self.0
                                 .state
                                 .lock()
-                                .unwrap()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .live
                                 .blocked_stdio
                                 .insert(target);
@@ -556,7 +602,11 @@ impl McpSession {
                     }
                 };
                 {
-                    let mut state = self.0.state.lock().unwrap();
+                    let mut state = self
+                        .0
+                        .state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     state
                         .connections
                         .insert(endpoint.id.clone(), connection.clone());
@@ -595,7 +645,11 @@ impl McpSession {
         };
         let results = futures::future::join_all(self.0.endpoints.iter().map(discover)).await;
         let mut catalogs = Catalogs::default();
-        let mut state = self.0.state.lock().unwrap();
+        let mut state = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for (endpoint, result) in self.0.endpoints.iter().zip(results) {
             let (connection, tools, resources) = match result {
                 Ok(result) => result,
@@ -614,12 +668,19 @@ impl McpSession {
                 );
             }
             let had_tools = !tools.is_empty();
+            if tools.iter().any(|item| {
+                state.live.reserved_tools.contains_key(item.alias())
+                    || catalogs.tools.contains_key(item.alias())
+            }) {
+                catalogs.resources.remove(&endpoint.id);
+                state
+                    .server_errors
+                    .insert(endpoint.id.clone(), McpError::Catalog);
+                connection.close(false, true);
+                continue;
+            }
             for item in tools {
-                if state.live.reserved_tools.contains_key(item.alias())
-                    || catalogs.tools.insert(item.alias().into(), item).is_some()
-                {
-                    return Err(McpError::Catalog);
-                }
+                catalogs.tools.insert(item.alias().into(), item);
             }
             if !had_tools && !resources {
                 connection.close(false, true);
@@ -641,7 +702,7 @@ impl McpSession {
             .0
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .connections
             .values()
             .cloned()
@@ -654,7 +715,11 @@ impl McpSession {
     }
 
     pub fn specifications(&self) -> Vec<ToolSpec> {
-        let state = self.0.state.lock().unwrap();
+        let state = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state
             .tools
             .values()
@@ -669,7 +734,11 @@ impl McpSession {
     }
 
     pub fn resolve(&self, alias: &str) -> Option<McpToolSnapshot> {
-        let state = self.0.state.lock().unwrap();
+        let state = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let tool = state.tools.get(alias)?;
         state
             .connections
@@ -689,7 +758,13 @@ impl McpSession {
         if Handle::try_current().is_ok() {
             return McpError::Unavailable.tool_failure(false, false);
         }
-        let handle = self.0.state.lock().unwrap().handle.clone();
+        let handle = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .handle
+            .clone();
         match handle {
             Some(handle) => handle.block_on(self.call_async(tool, arguments, cancellation)),
             None => McpError::StaleTool.tool_failure(false, false),
@@ -746,7 +821,15 @@ impl McpSession {
             _ = self.0.stopped.cancelled() => return McpError::Stopped.tool_failure(false, false),
             _ = cancellation.cancelled() => return McpError::Cancelled.tool_failure(false, false),
             _ = tokio::time::sleep_until(deadline) => return McpError::Timeout.tool_failure(false, false),
-            guard = self.0.operation.lock() => guard,
+            guard = self.0.operation.read() => guard,
+        };
+        let server_operation = self.server_operation(tool.server_id());
+        let _server_operation = tokio::select! {
+            biased;
+            _ = self.0.stopped.cancelled() => return McpError::Stopped.tool_failure(false, false),
+            _ = cancellation.cancelled() => return McpError::Cancelled.tool_failure(false, false),
+            _ = tokio::time::sleep_until(deadline) => return McpError::Timeout.tool_failure(false, false),
+            guard = server_operation.lock() => guard,
         };
         let Some(connection) = self.bound_connection(tool) else {
             return McpError::StaleTool.tool_failure(false, false);
@@ -828,6 +911,9 @@ impl McpSession {
                 // A JSON-RPC error from the remote also cannot prove a side effect
                 // did not occur. Retire this connection and do not start a duplicate.
                 let sent = flight.connection.call_dispatched();
+                if error == McpError::CatalogChanged {
+                    flight.complete();
+                }
                 if !matches!(
                     error,
                     McpError::Cancelled | McpError::Timeout | McpError::Stopped
@@ -849,7 +935,13 @@ impl McpSession {
             Ok(args) => args,
             Err(result) => return result,
         };
-        let Some(origin) = self.0.output_store.lock().unwrap().source(&args.path) else {
+        let Some(origin) = self
+            .0
+            .output_store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .source(&args.path)
+        else {
             return output::unavailable();
         };
         // Recheck the original tool binding rather than allowing a guessed
@@ -863,11 +955,19 @@ impl McpSession {
         {
             return output::unavailable();
         }
-        self.0.output_store.lock().unwrap().read(&args)
+        self.0
+            .output_store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .read(&args)
     }
 
     fn bound_connection(&self, tool: &McpToolSnapshot) -> Option<Arc<Connection>> {
-        let state = self.0.state.lock().unwrap();
+        let state = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if self.0.stopped.is_cancelled() {
             return None;
         }
@@ -897,9 +997,13 @@ impl McpSession {
         let settled = async {
             // Wait for a discovery already in its native launch to publish
             // the connection before collecting the owners to await.
-            let _operation = self.0.operation.lock().await;
+            let _operation = self.0.operation.write().await;
             let connections = {
-                let state = self.0.state.lock().unwrap();
+                let state = self
+                    .0
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let mut connections: Vec<_> = state.connections.values().cloned().collect();
                 state.live.extend_owned_connections(&mut connections);
                 connections
@@ -929,7 +1033,11 @@ impl McpSession {
     }
 
     fn terminate(&self, allow_network: bool) {
-        let mut state = self.0.state.lock().unwrap();
+        let mut state = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.tools.clear();
         state.resources.clear();
         // Close (or revoke) before waking active call/discovery cancellation guards.
@@ -940,7 +1048,11 @@ impl McpSession {
         }
         state.live.close(allow_network);
         self.0.stopped.cancel();
-        self.0.output_store.lock().unwrap().clear();
+        self.0
+            .output_store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
     }
 }
 
@@ -952,7 +1064,11 @@ struct Discovery<'a> {
 impl Drop for Discovery<'_> {
     fn drop(&mut self) {
         if !self.published {
-            let state = self.inner.state.lock().unwrap();
+            let state = self
+                .inner
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             for connection in state.connections.values() {
                 connection.close(false, true);
             }
@@ -979,7 +1095,11 @@ impl Drop for InFlight<'_> {
         if !self.finished {
             // Dropping an in-flight future (for example, a cancelled host job)
             // must revoke the same opaque ticket even when no result is observed.
-            let mut state = self.inner.state.lock().unwrap();
+            let mut state = self
+                .inner
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state
                 .tools
                 .retain(|_, tool| tool.server_id() != self.server);
@@ -1009,7 +1129,7 @@ async fn collect_catalog(
     initial_bytes: usize,
     resources: bool,
 ) -> Result<Vec<McpToolSnapshot>, McpError> {
-    let listing = collect_listing(connection, initial_bytes).await?;
+    let listing = collect_listing(connection, initial_bytes, Some(endpoint)).await?;
     let mut catalog = Vec::new();
     let mut matched = false;
     for tool in listing
@@ -1019,10 +1139,19 @@ async fn collect_catalog(
     {
         matched = true;
         let schema = Value::Object((*tool.input_schema).clone());
-        let Ok(arguments_schema) = schema::compile(&schema) else {
-            continue;
+        let arguments_schema = match schema::compile_detailed(&schema) {
+            Ok(schema) => schema,
+            Err(diagnostic) => {
+                tracing::warn!(
+                    event = "mcp_invalid_tool_schema",
+                    code = diagnostic.code,
+                    "An MCP tool was omitted because its input schema is unsupported"
+                );
+                continue;
+            }
         };
-        let requires_approval = requires_mcp_approval(tool.annotations.as_ref());
+        let requires_approval =
+            !endpoint.trust_read_only_hints || requires_mcp_approval(tool.annotations.as_ref());
         let mut description = format!("External MCP service {}, tool {}.", endpoint.id, tool.name);
         if let Some(note) = authentication_note(endpoint, &tool.name) {
             description.push_str(note);
@@ -1083,6 +1212,7 @@ struct ToolListing {
 async fn collect_listing(
     connection: &Connection,
     mut bytes: usize,
+    endpoint: Option<&Endpoint>,
 ) -> Result<ToolListing, McpError> {
     let mut cursor = None;
     let mut cursors = BTreeSet::new();
@@ -1108,11 +1238,14 @@ async fn collect_listing(
             cursors.clear();
             continue;
         }
-        entries += page.tools.len();
-        if entries > MAX_CATALOG_ENTRIES {
-            return Err(McpError::Catalog);
-        }
         for mut tool in page.tools {
+            if endpoint.is_some_and(|endpoint| !endpoint.includes_tool(&tool.name)) {
+                continue;
+            }
+            entries += 1;
+            if endpoint.is_some() && entries > MAX_CATALOG_ENTRIES {
+                return Err(McpError::Catalog);
+            }
             if !valid_tool_name(&tool.name) {
                 continue;
             }

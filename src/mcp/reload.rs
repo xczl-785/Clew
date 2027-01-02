@@ -1,6 +1,5 @@
 use super::*;
 use crate::approvals::ApprovalBroker;
-use std::path::PathBuf;
 
 pub type McpConfigSource = Arc<dyn Fn() -> Result<McpConfig, McpError> + Send + Sync>;
 pub type McpRuntimeView = Arc<dyn Fn() -> McpRuntimeStatus + Send + Sync>;
@@ -26,12 +25,12 @@ pub(super) struct LiveState {
     pub(super) endpoints: Vec<Endpoint>,
     // A candidate discovers only changed services, within the remaining shared budget.
     pub(super) reserved_tools: BTreeMap<String, McpToolSnapshot>,
-    pub(super) blocked_stdio: BTreeSet<PathBuf>,
+    pub(super) blocked_stdio: BTreeSet<String>,
     pub(super) pinned: Option<McpConfig>,
     revision: Option<Result<McpConfig, McpError>>,
     refreshing: bool,
     candidate: Option<McpSession>,
-    retiring: Vec<(Option<PathBuf>, Arc<Connection>)>,
+    retiring: Vec<(Option<String>, Arc<Connection>)>,
 }
 
 impl LiveState {
@@ -47,7 +46,7 @@ impl LiveState {
                     .0
                     .state
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .connections
                     .values()
                     .cloned(),
@@ -69,7 +68,11 @@ impl LiveState {
             return;
         };
         candidate.terminate(allow_network);
-        let mut state = candidate.0.state.lock().unwrap();
+        let mut state = candidate
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.blocked_stdio.append(&mut state.live.blocked_stdio);
         for (id, connection) in std::mem::take(&mut state.connections) {
             let target = candidate
@@ -77,7 +80,7 @@ impl LiveState {
                 .endpoints
                 .iter()
                 .find(|endpoint| endpoint.id == id)
-                .and_then(|endpoint| endpoint.target.stdio_executable());
+                .and_then(|endpoint| endpoint.stdio_identity());
             self.retiring.push((target, connection));
         }
     }
@@ -89,7 +92,12 @@ struct Refreshing<'a>(&'a Inner);
 
 impl Drop for Refreshing<'_> {
     fn drop(&mut self) {
-        self.0.state.lock().unwrap().live.refreshing = false;
+        self.0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .live
+            .refreshing = false;
     }
 }
 
@@ -119,7 +127,11 @@ impl McpSession {
             Some(tool) => desired.includes_tool(tool),
             None => desired.allow_resources,
         };
-        let state = self.0.state.lock().unwrap();
+        let state = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let same_target = state
             .live
             .endpoints
@@ -133,7 +145,11 @@ impl McpSession {
     }
 
     pub(crate) fn remember_initial_config(&self, config: McpConfig) {
-        let mut state = self.0.state.lock().unwrap();
+        let mut state = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.live.pinned = Some(config.clone());
         state.live.revision = Some(Ok(config));
     }
@@ -146,7 +162,11 @@ impl McpSession {
         cancellation: &TurnCancellation,
     ) {
         let pinned = {
-            let state = self.0.state.lock().unwrap();
+            let state = self
+                .0
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.result.is_some()
                 && state.live.revision.is_some()
                 && state.live.candidate.is_none()
@@ -167,7 +187,11 @@ impl McpSession {
 
     pub(crate) fn runtime_status(&self, source: &McpConfigSource) -> McpRuntimeStatus {
         let saved = source();
-        let state = self.0.state.lock().unwrap();
+        let state = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.live.refreshing {
             return McpRuntimeStatus::Refreshing;
         }
@@ -223,7 +247,11 @@ impl McpSession {
     /// Retire transport state when the same owning Thread loses MCP admission.
     /// The bound configuration can be used again after eligibility returns.
     pub(crate) fn suspend_reload(&self) {
-        let mut state = self.0.state.lock().unwrap();
+        let mut state = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         retire_changed(&mut state, &[], false);
         state.live.retire_candidate(false);
         state.live.close(false);
@@ -250,7 +278,7 @@ impl McpSession {
         version: u64,
         cancellation: &TurnCancellation,
     ) {
-        let operation = self.0.operation.lock();
+        let operation = self.0.operation.write();
         let _operation = tokio::select! {
             biased;
             _ = self.0.stopped.cancelled() => return,
@@ -270,7 +298,11 @@ impl McpSession {
             return;
         }
         let unchanged = {
-            let state = self.0.state.lock().unwrap();
+            let state = self
+                .0
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.result.is_some()
                 && state.live.revision.as_ref() == Some(&saved)
                 && state.live.candidate.is_none()
@@ -278,7 +310,11 @@ impl McpSession {
         };
         if unchanged {
             self.retire_stale_auth_connections().await;
-            let state = self.0.state.lock().unwrap();
+            let state = self
+                .0
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if state
                 .live
                 .endpoints
@@ -289,14 +325,39 @@ impl McpSession {
             }
         }
 
+        // Invalid top-level configuration is not a request to remove working servers.
+        if saved.is_err() {
+            return;
+        }
         let endpoints = saved
             .as_ref()
             .map_err(|error| *error)
             .and_then(McpConfig::endpoints);
-        let desired = endpoints.as_ref().map_or_else(|_| Vec::new(), Clone::clone);
+        let mut desired = endpoints.as_ref().map_or_else(|_| Vec::new(), Clone::clone);
+        // Preserve the last good binding of a malformed row; explicit disable/remove still retires it.
+        if let Ok(config) = &saved {
+            let state = self
+                .0
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for endpoint in &state.live.endpoints {
+                if config
+                    .servers
+                    .get(&endpoint.id)
+                    .is_some_and(|row| row.endpoint(&endpoint.id).is_err())
+                {
+                    desired.push(endpoint.clone());
+                }
+            }
+        }
         let mut failure = endpoints.as_ref().err().copied();
         {
-            let mut state = self.0.state.lock().unwrap();
+            let mut state = self
+                .0
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.live.refreshing = true;
             state.live.revision = None;
             let network = broker.mode_snapshot().1 == version;
@@ -310,7 +371,11 @@ impl McpSession {
         }
 
         let candidate = {
-            let mut state = self.0.state.lock().unwrap();
+            let mut state = self
+                .0
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let new_endpoints: Vec<_> = desired
                 .iter()
                 .filter(|endpoint| !keep_endpoint(&state, endpoint))
@@ -325,7 +390,11 @@ impl McpSession {
                     self.0.auth.clone(),
                 );
                 {
-                    let mut candidate = owner.0.state.lock().unwrap();
+                    let mut candidate = owner
+                        .0
+                        .state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     // Only unchanged but invalidated connections survive retire_changed.
                     // Withdraw their old tickets before the candidate clears the dirty flag.
                     for endpoint in &owner.0.endpoints {
@@ -375,11 +444,19 @@ impl McpSession {
         // MCP fragment, so an unrelated preference save need not restart it.
         let current = source() == saved && eligible();
         let published = {
-            let mut state = self.0.state.lock().unwrap();
+            let mut state = self
+                .0
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let published = current && eligible();
             if published {
                 if let Some(candidate) = &candidate {
-                    let mut next = candidate.0.state.lock().unwrap();
+                    let mut next = candidate
+                        .0
+                        .state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     state.server_errors.append(&mut next.server_errors);
                     if let Some(error) = failure {
                         for endpoint in &candidate.0.endpoints {
@@ -418,8 +495,7 @@ impl McpSession {
                     || !state.live.blocked_stdio.is_empty()
                         && desired.iter().any(|endpoint| {
                             endpoint
-                                .target
-                                .stdio_executable()
+                                .stdio_identity()
                                 .is_some_and(|target| state.live.blocked_stdio.contains(&target))
                         })
                 {
@@ -438,7 +514,11 @@ impl McpSession {
             published
         };
         if self.settle_retiring().await && published {
-            self.0.state.lock().unwrap().result = Some(Err(McpError::CleanupUnconfirmed));
+            self.0
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .result = Some(Err(McpError::CleanupUnconfirmed));
         }
     }
 
@@ -447,7 +527,7 @@ impl McpSession {
             .0
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .live
             .retiring
             .iter()
@@ -463,7 +543,11 @@ impl McpSession {
                 .unwrap_or(McpProbeCleanup::Unconfirmed)
         }))
         .await;
-        let mut state = self.0.state.lock().unwrap();
+        let mut state = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut cleanup_unconfirmed = false;
         for (index, (target, _)) in std::mem::take(&mut state.live.retiring)
             .into_iter()
@@ -504,7 +588,7 @@ fn retire_changed(state: &mut State, desired: &[Endpoint], allow_network: bool) 
                     .get(&endpoint.id)
                     .is_some_and(|c| c.connected())
         })
-        .map(|endpoint| (endpoint.id.clone(), endpoint.target.stdio_executable()))
+        .map(|endpoint| (endpoint.id.clone(), endpoint.stdio_identity()))
         .collect();
     for (id, target) in removals {
         state.live.endpoints.retain(|endpoint| endpoint.id != id);
@@ -532,11 +616,26 @@ async fn retirement_keeps_confirmed_siblings_when_one_wait_times_out() {
     let reclaimed = connection();
     reclaimed.close(false, false);
     let stalled = connection();
-    owner.0.state.lock().unwrap().live.retiring = vec![
+    owner
+        .0
+        .state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .live
+        .retiring = vec![
         (Some(PathBuf::from("confirmed-runner")), reclaimed),
         (None, stalled.clone()),
     ];
     assert!(!owner.settle_retiring().await);
-    assert!(owner.0.state.lock().unwrap().live.blocked_stdio.is_empty());
+    assert!(
+        owner
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .live
+            .blocked_stdio
+            .is_empty()
+    );
     stalled.close(false, false);
 }

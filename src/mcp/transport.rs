@@ -24,7 +24,7 @@ use reqwest::{
 use rmcp::model::{
     CallToolResult, CancelledNotification, CancelledNotificationParam, ClientJsonRpcMessage,
     ClientNotification, ClientRequest, ClientResult, ContentBlock, InitializeResult,
-    JsonRpcMessage, ListToolsResult, NumberOrString, PingRequest, RequestId, ResourceContents,
+    JsonRpcMessage, ListToolsResult, NumberOrString, RequestId, ResourceContents,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
@@ -42,7 +42,7 @@ use url::Url;
 
 pub(super) type DispatchAdmission = Option<Arc<dyn Fn() -> Result<(), McpError> + Send + Sync>>;
 
-pub(super) const MAX_WIRE_BYTES: usize = 512 * 1024;
+pub(super) const MAX_WIRE_BYTES: usize = 16 * 1024 * 1024;
 pub(super) const MAX_OUTPUT_BYTES: usize = 32 * 1024;
 const SESSION: &str = "mcp-session-id";
 const PROTOCOL: &str = "mcp-protocol-version";
@@ -93,7 +93,7 @@ struct ServerMethod {
     method: String,
 }
 
-type ServerMessage = JsonRpcMessage<PingRequest, Value, ServerMethod>;
+type ServerMessage = JsonRpcMessage<ServerMethod, Value, ServerMethod>;
 
 fn quiet() -> tracing::Dispatch {
     // Do not attach library-level spans/events containing URLs or remote data,
@@ -197,7 +197,7 @@ impl Connection {
         let epoch = self
             .wire
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .access
             .as_ref()
             .map(OAuthAccess::grant_epoch);
@@ -212,7 +212,10 @@ impl Connection {
     }
 
     pub(super) fn call_dispatched(&self) -> bool {
-        self.wire.lock().unwrap().call_dispatched
+        self.wire
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .call_dispatched
     }
 
     async fn authorized_access(&self) -> Result<Option<OAuthAccess>, McpError> {
@@ -231,7 +234,7 @@ impl Connection {
         let epoch = self
             .wire
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .access
             .as_ref()
             .map(OAuthAccess::grant_epoch);
@@ -294,11 +297,18 @@ impl Connection {
     }
 
     pub(super) fn is_open(&self) -> bool {
-        !self.wire.lock().unwrap().closed
+        !self
+            .wire
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .closed
     }
 
     pub(super) fn begin_call(&self, id: RequestId) -> bool {
-        let mut state = self.wire.lock().unwrap();
+        let mut state = self
+            .wire
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.closed || state.current_call.is_some() {
             return false;
         }
@@ -308,7 +318,10 @@ impl Connection {
     }
 
     pub(super) fn finish_call(&self) {
-        self.wire.lock().unwrap().current_call = None;
+        self.wire
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .current_call = None;
     }
 
     pub(super) async fn wait_closed(&self) {
@@ -323,7 +336,10 @@ impl Connection {
             .await?;
         let negotiated = initialized(&response, bytes)?;
         {
-            let mut state = self.wire.lock().unwrap();
+            let mut state = self
+                .wire
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.closed {
                 return Err(McpError::Stopped);
             }
@@ -331,8 +347,10 @@ impl Connection {
         }
         let initialized = initialized_notification();
         let response = self.post(&initialized, None).await?;
-        if response.status() != StatusCode::ACCEPTED && response.status() != StatusCode::NO_CONTENT
-        {
+        if !matches!(
+            response.status(),
+            StatusCode::OK | StatusCode::ACCEPTED | StatusCode::NO_CONTENT
+        ) {
             return Err(self.response_error(&response));
         }
         Ok(negotiated)
@@ -400,7 +418,10 @@ impl Connection {
             admit()?;
         }
         let request = {
-            let mut state = self.wire.lock().unwrap();
+            let mut state = self
+                .wire
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.closed {
                 return Err(McpError::Stopped);
             }
@@ -467,17 +488,50 @@ impl Connection {
         limit: usize,
         admission: DispatchAdmission,
     ) -> Result<(T, usize), McpError> {
-        let response = self
+        let mut response = self
             .post(
-                &ClientJsonRpcMessage::request(request, id.clone()),
+                &ClientJsonRpcMessage::request(request.clone(), id.clone()),
                 admission.clone(),
             )
             .await?;
+        if !initial && response.status() == StatusCode::NOT_FOUND {
+            // The spec requires a fresh initialize after session expiry. Never replay
+            // a possibly side-effecting tool call; only discovery can be repeated.
+            let had_session = {
+                let mut state = self
+                    .wire
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let had_session = state.session.take().is_some();
+                state.version = None;
+                had_session
+            };
+            if had_session {
+                if let Some(admit) = &admission {
+                    admit()?;
+                }
+                Box::pin(self.initialize()).await?;
+                self.catalog.invalidate();
+                if matches!(request, ClientRequest::ListToolsRequest(_)) {
+                    response = self
+                        .post(
+                            &ClientJsonRpcMessage::request(request, id.clone()),
+                            admission.clone(),
+                        )
+                        .await?;
+                } else {
+                    return Err(McpError::CatalogChanged);
+                }
+            }
+        }
         if response.status() != StatusCode::OK {
             return Err(self.response_error(&response));
         }
         {
-            let mut state = self.wire.lock().unwrap();
+            let mut state = self
+                .wire
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.closed {
                 return Err(McpError::Stopped);
             }
@@ -490,13 +544,9 @@ impl Connection {
                 {
                     return Err(McpError::Protocol);
                 }
-                if initial {
-                    let mut session = session.clone();
-                    session.set_sensitive(true);
-                    state.session = Some(session);
-                } else if state.session.as_ref() != Some(session) {
-                    return Err(McpError::Protocol);
-                }
+                let mut session = session.clone();
+                session.set_sensitive(true);
+                state.session = Some(session);
             }
         }
         read_response(response, id, limit, self, admission)
@@ -511,7 +561,10 @@ impl Connection {
             self.revoked.cancel();
         }
         let state = {
-            let mut state = self.wire.lock().unwrap();
+            let mut state = self
+                .wire
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.closed {
                 return;
             }
@@ -669,17 +722,22 @@ fn request_with_session(
         if headers.readonly {
             request = request.header("x-mcp-readonly", "true");
         }
-        request = request.header(
-            "x-mcp-toolsets",
-            headers
-                .toolsets
-                .iter()
-                .map(|toolset| toolset.name())
-                // GitHub serves get_me separately from all three selectable categories.
-                .chain(["context"])
-                .collect::<Vec<_>>()
-                .join(","),
-        );
+        if !headers.toolsets.is_empty() {
+            request = request.header(
+                "x-mcp-toolsets",
+                headers
+                    .toolsets
+                    .iter()
+                    .map(|toolset| toolset.name())
+                    // GitHub serves get_me separately from all three selectable categories.
+                    .chain(["context"])
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+        }
+        for (name, value) in &headers.custom {
+            request = request.header(name, value);
+        }
     }
     request
 }
@@ -753,11 +811,21 @@ impl CatalogUpdates {
                 }
                 Ok(Incoming::Notification)
             }
-            // PingRequest is the only accepted server request. No sampling or elicitation.
-            JsonRpcMessage::Request(request) => Ok(Incoming::Pong(ClientJsonRpcMessage::response(
-                ClientResult::empty(()),
-                request.id,
-            ))),
+            JsonRpcMessage::Request(request) => {
+                Ok(Incoming::Pong(if request.request.method == "ping" {
+                    ClientJsonRpcMessage::response(ClientResult::empty(()), request.id)
+                } else {
+                    // Unsupported requests receive an error, never execute or kill the peer.
+                    ClientJsonRpcMessage::error(
+                        rmcp::model::ErrorData::new(
+                            rmcp::model::ErrorCode::METHOD_NOT_FOUND,
+                            "Method not found",
+                            None,
+                        ),
+                        Some(request.id),
+                    )
+                }))
+            }
             _ => Err(McpError::Protocol),
         }
     }
@@ -819,6 +887,11 @@ async fn read_response<T: DeserializeOwned>(
                         let Some(data) = event.data.filter(|d| !d.is_empty()) else {
                             continue;
                         };
+                        // Some compatible servers emit plain-text heartbeat data. They
+                        // still consume the shared wire budget, but are not RPC frames.
+                        if serde_json::from_str::<Value>(&data).is_err() {
+                            continue;
+                        }
                         match connection.catalog.decode(data.as_bytes(), Some(&id))? {
                             Incoming::Result(value) => break Ok(value),
                             Incoming::Notification => continue,
@@ -826,7 +899,7 @@ async fn read_response<T: DeserializeOwned>(
                                 let ack = connection.post(&pong, admission.clone()).await?;
                                 if !matches!(
                                     ack.status(),
-                                    StatusCode::ACCEPTED | StatusCode::NO_CONTENT
+                                    StatusCode::OK | StatusCode::ACCEPTED | StatusCode::NO_CONTENT
                                 ) {
                                     return Err(connection.response_error(&ack));
                                 }
@@ -854,6 +927,7 @@ pub(super) fn project(result: CallToolResult) -> Result<ToolResult, McpError> {
 }
 
 pub(super) struct ProjectedOutput {
+    is_error: bool,
     output: String,
     image_summary: Option<Value>,
     images: Vec<VerifiedMcpImage>,
@@ -866,14 +940,17 @@ impl ProjectedOutput {
 
     pub(super) fn finish(self, spilled_path: Option<String>) -> ToolResult {
         let text = bounded_output(self.output, self.image_summary, spilled_path);
-        ToolResult::success(text).with_mcp_images(self.images)
+        let result = if self.is_error {
+            ToolResult::failure(text)
+        } else {
+            ToolResult::success(text)
+        };
+        result.with_mcp_images(self.images)
     }
 }
 
 pub(super) fn project_output(result: CallToolResult) -> Result<ProjectedOutput, McpError> {
-    if result.is_error == Some(true) {
-        return Err(McpError::RemoteError);
-    }
+    let is_error = result.is_error == Some(true);
     let raw: HashSet<&str> = result
         .content
         .iter()
@@ -898,13 +975,19 @@ pub(super) fn project_output(result: CallToolResult) -> Result<ProjectedOutput, 
             ContentBlock::Text(part) => {
                 push_text(&mut text, &part.text, &raw);
             }
-            ContentBlock::Resource(part) => {
-                if let ResourceContents::TextResourceContents { text: body, .. } = &part.resource {
-                    push_text(&mut text, body, &raw);
+            ContentBlock::Resource(part) => match &part.resource {
+                ResourceContents::TextResourceContents { text: body, .. } => {
+                    push_text(&mut text, body, &raw)
                 }
-            }
+                ResourceContents::BlobResourceContents {
+                    blob, mime_type, ..
+                } => {
+                    text.push(json!({"type":"resource", "mimeType":mime_type,
+                            "binaryBytes": decoded_binary_len(blob), "dataOmitted": true}));
+                }
+            },
             ContentBlock::Image(part) => {
-                if part.mime_type == "image/png" && attempted < MAX_IMAGE_ATTEMPTS {
+                if attempted < MAX_IMAGE_ATTEMPTS {
                     // Count rejected files too: wire byte limits do not bound decode work alone.
                     attempted += 1;
                     if let Ok(image) = VerifiedMcpImage::from_mcp(&part.mime_type, &part.data) {
@@ -914,7 +997,15 @@ pub(super) fn project_output(result: CallToolResult) -> Result<ProjectedOutput, 
                 }
                 omitted += 1;
             }
-            // No audio, links, blobs, arbitrary data-URL inspection or fetching.
+            ContentBlock::ResourceLink(link) => {
+                // Metadata only. A link never grants a host/network read.
+                text.push(json!({"type":"resource_link", "name":link.name,
+                    "description":link.description, "mimeType":link.mime_type, "size":link.size}));
+            }
+            ContentBlock::Audio(audio) => {
+                text.push(json!({"type":"audio", "mimeType":audio.mime_type,
+                    "binaryBytes":decoded_binary_len(&audio.data), "dataOmitted":true}));
+            }
             _ => {}
         }
     }
@@ -924,11 +1015,15 @@ pub(super) fn project_output(result: CallToolResult) -> Result<ProjectedOutput, 
     if !images.is_empty() || omitted > 0 {
         projection.insert("image_summary".into(), image_summary(images.len(), omitted));
     }
+    if is_error {
+        projection.insert("isError".into(), Value::Bool(true));
+    }
     if projection.is_empty() {
         return Err(McpError::UnsupportedOutput);
     }
     let image_summary = projection.get("image_summary").cloned();
     Ok(ProjectedOutput {
+        is_error,
         output: Value::Object(projection).to_string(),
         image_summary,
         images,
@@ -1205,4 +1300,14 @@ mod proxy_tests {
                 .contains("proxy-authorization")
         );
     }
+}
+
+fn decoded_binary_len(data: &str) -> Option<usize> {
+    use base64::Engine;
+    // Binary media remains a visible, typed result without feeding base64 to a
+    // text-only model or persisting remote executable/binary content.
+    base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .ok()
+        .map(|bytes| bytes.len())
 }

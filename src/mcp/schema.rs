@@ -3,10 +3,10 @@ use super::McpError;
 use jsonschema::{Draft, PatternOptions, PatternSyntax, Validator};
 use serde_json::{Map, Value};
 
-const MAX_SCHEMA_BYTES: usize = 8 * 1024;
+const MAX_SCHEMA_BYTES: usize = 128 * 1024;
 const MAX_SCHEMA_DEPTH: usize = 64;
 const MAX_SCHEMA_NODES: usize = 4096;
-const MAX_ARGUMENT_BYTES: usize = 32 * 1024;
+const MAX_ARGUMENT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_COMPILED_REGEX_BYTES: usize = 256 * 1024;
 const MAX_REGEX_DFA_CACHE_BYTES: usize = 64 * 1024;
 
@@ -39,6 +39,12 @@ impl SchemaDiagnostic {
 }
 fn dialect(value: &Value) -> Option<Draft> {
     match value.as_str()? {
+        "http://json-schema.org/draft-04/schema#" | "https://json-schema.org/draft-04/schema#" => {
+            Some(Draft::Draft4)
+        }
+        "http://json-schema.org/draft-06/schema#" | "https://json-schema.org/draft-06/schema#" => {
+            Some(Draft::Draft6)
+        }
         "http://json-schema.org/draft-07/schema#" | "https://json-schema.org/draft-07/schema#" => {
             Some(Draft::Draft7)
         }
@@ -55,7 +61,11 @@ pub(super) fn compile_detailed(schema: &Value) -> Result<ArgumentsSchema, Schema
     if serde_json::to_vec(schema).map_or(true, |v| v.len() > MAX_SCHEMA_BYTES) {
         return Err(SchemaDiagnostic::at("schema_size_limit", ""));
     }
-    if schema.get("type").and_then(Value::as_str) != Some("object") {
+    if !schema.is_object()
+        || schema
+            .get("type")
+            .is_some_and(|t| t.as_str() != Some("object"))
+    {
         return Err(SchemaDiagnostic::at("schema_object_required", "/type"));
     }
     budget(schema, 0, &mut 0, "")?;
@@ -67,7 +77,7 @@ pub(super) fn compile_detailed(schema: &Value) -> Result<ArgumentsSchema, Schema
     jsonschema::options()
         .with_draft(draft)
         .offline()
-        .should_validate_formats(true)
+        .should_validate_formats(false)
         .with_pattern_options(
             PatternOptions::regex()
                 .syntax(PatternSyntax::Ecma262)
@@ -318,7 +328,6 @@ fn standard_schema_constraints_references_and_extensions_are_enforced() {
         ("page", json!(1.5)),
         ("tags", json!(["ok", "ok"])),
         ("tags", json!(["other"])),
-        ("choice", json!("not-email")),
         ("choice", json!(false)),
         ("dependent", json!({"a":1})),
         ("tuple", json!(["a", 1, 2])),
@@ -373,7 +382,7 @@ fn offline_schema_rejects_external_references_and_bounded_work() {
         "schema_complexity_limit"
     );
     assert_eq!(
-        compile_detailed(&json!({"type":"object","description":"x".repeat(65536)}))
+        compile_detailed(&json!({"type":"object","description":"x".repeat(MAX_SCHEMA_BYTES + 1)}))
             .err()
             .unwrap()
             .code,
@@ -388,7 +397,7 @@ fn offline_schema_rejects_external_references_and_bounded_work() {
     );
     let schema = compile(&json!({"type":"object"})).unwrap();
     assert!(matches!(
-        schema.arguments(&json!({"value":"x".repeat(32768)}).to_string()),
+        schema.arguments(&json!({"value":"x".repeat(MAX_ARGUMENT_BYTES + 1)}).to_string()),
         Err(McpError::ArgumentsTooLarge)
     ));
 }

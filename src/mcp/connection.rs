@@ -55,6 +55,14 @@ impl Target {
 }
 
 impl Connection {
+    pub(super) fn stderr_diagnostic(&self) -> Option<String> {
+        match self {
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::Stdio { transport, .. } => transport.stderr_diagnostic(),
+            _ => None,
+        }
+    }
+
     pub(super) fn open(
         target: &Target,
         permissions: Option<&EffectivePermissions>,
@@ -111,6 +119,7 @@ impl Connection {
                 .with_managed(*managed),
             )),
             Target::OAuthHttp {
+                headers,
                 url,
                 binding,
                 managed,
@@ -126,6 +135,7 @@ impl Connection {
                         auth.clone(),
                         observe_resource_changes,
                     )
+                    .with_plugin_headers(headers.clone())
                     .with_managed(*managed),
                 ))
             }
@@ -449,6 +459,7 @@ pub(super) fn initialize_request() -> ClientRequest {
 
 pub(super) fn initialized(init: &InitializeResult, bytes: usize) -> Result<Negotiated, McpError> {
     let version = match init.protocol_version.as_str() {
+        "2024-11-05" => "2024-11-05",
         "2025-03-26" => "2025-03-26",
         "2025-06-18" => "2025-06-18",
         "2025-11-25" => "2025-11-25",

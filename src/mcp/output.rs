@@ -13,7 +13,7 @@ use std::{
 
 const MAX_RETAINED: usize = 32;
 const MAX_RETAINED_BYTES: usize = 8 * 1024 * 1024;
-pub(crate) const MAX_READ_BYTES: usize = 2048;
+pub(crate) const MAX_READ_BYTES: usize = 32 * 1024;
 const MIN_READ_BYTES: usize = 4;
 
 #[derive(Default)]

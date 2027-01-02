@@ -14,7 +14,6 @@ use url::{Host, Url};
 
 /// Only the application configuration owner supplies this value. It does not grant permission.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct McpConfig {
     #[serde(default, deserialize_with = "unique_servers")]
     pub servers: BTreeMap<String, McpServerConfig>,
@@ -77,6 +76,8 @@ impl From<McpOwner> for String {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct McpPluginHeaders {
+    #[serde(default)]
+    pub custom: BTreeMap<String, String>,
     pub readonly: bool,
     pub toolsets: Vec<McpGitHubToolset>,
 }
@@ -109,6 +110,11 @@ impl McpPluginHeaders {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct McpServerConfig {
+    /// Local user consent only; never inferred from a remote annotation.
+    pub trust_read_only_hints: bool,
+    /// Malformed saved row, retained for repair without losing user configuration.
+    /// Never included in Debug, diagnostics, or sent to the server.
+    pub invalid_config: Option<serde_json::Value>,
     pub owner: McpOwner,
     pub enabled: bool,
     pub transport: McpTransport,
@@ -177,7 +183,7 @@ pub struct McpStdioConfig {
 }
 
 #[derive(Deserialize)]
-#[serde(tag = "transport", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "transport", rename_all = "snake_case")]
 enum ServerInput {
     StreamableHttp {
         #[serde(default)]
@@ -195,6 +201,8 @@ enum ServerInput {
         denied_tools: Option<Vec<String>>,
         #[serde(default)]
         allow_resources: bool,
+        #[serde(default)]
+        trust_read_only_hints: bool,
     },
     #[serde(alias = "guided_local_cli")]
     GoogleWorkspace {
@@ -238,6 +246,8 @@ enum ServerInput {
         denied_tools: Option<Vec<String>>,
         #[serde(default)]
         allow_resources: bool,
+        #[serde(default)]
+        trust_read_only_hints: bool,
     },
 }
 
@@ -268,7 +278,10 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 enabled_tools,
                 denied_tools,
                 allow_resources,
+                trust_read_only_hints,
             } => Self {
+                trust_read_only_hints,
+                invalid_config: None,
                 owner: owner.clone(),
                 enabled,
                 transport: match (oauth, bearer_ref) {
@@ -298,6 +311,8 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 ..
             } => Self {
                 owner,
+                trust_read_only_hints: false,
+                invalid_config: None,
                 enabled: enabled && binding.as_ref().is_some_and(|b| !b.id.is_empty()),
                 description,
                 enabled_tools: if binding.is_some() {
@@ -324,7 +339,10 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 enabled_tools,
                 denied_tools,
                 allow_resources,
+                trust_read_only_hints,
             } => Self {
+                trust_read_only_hints,
+                invalid_config: None,
                 owner: owner.clone(),
                 enabled,
                 transport: McpTransport::Stdio(McpStdioConfig {
@@ -354,7 +372,13 @@ impl<'de> Deserialize<'de> for McpServerConfig {
 impl Serialize for McpServerConfig {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
+        if let Some(raw) = &self.invalid_config {
+            return raw.serialize(serializer);
+        }
         let mut map = serializer.serialize_map(None)?;
+        if self.trust_read_only_hints {
+            map.serialize_entry("trust_read_only_hints", &true)?;
+        }
         map.serialize_entry("enabled", &self.enabled)?;
         if self.owner != McpOwner::Manual {
             map.serialize_entry("owner", &self.owner)?;
@@ -432,6 +456,7 @@ pub(super) enum Target {
         catalog: bool,
     },
     OAuthHttp {
+        headers: Option<McpPluginHeaders>,
         url: Url,
         binding: OAuthBinding,
         managed: bool,
@@ -457,14 +482,6 @@ impl Target {
             Self::Http { .. } | Self::OAuthHttp { .. } | Self::BearerHttp { .. }
         )
     }
-
-    pub(super) fn stdio_executable(&self) -> Option<std::path::PathBuf> {
-        let Self::Stdio(config) = self else {
-            return None;
-        };
-        let path = Path::new(&config.command);
-        Some(path.canonicalize().unwrap_or_else(|_| path.to_owned()))
-    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -475,9 +492,20 @@ pub(super) struct Endpoint {
     pub allowed: BTreeSet<String>,
     pub denied: Option<BTreeSet<String>>,
     pub allow_resources: bool,
+    pub trust_read_only_hints: bool,
 }
 
 impl Endpoint {
+    pub(super) fn stdio_identity(&self) -> Option<String> {
+        let Target::Stdio(config) = &self.target else {
+            return None;
+        };
+        // Serialize separators unambiguously; do not expose argv in diagnostics.
+        let bytes = serde_json::to_vec(&(&self.id, &config.command, &config.args)).ok()?;
+        let digest = ring::digest::digest(&ring::digest::SHA256, &bytes);
+        Some(digest.as_ref().iter().map(|b| format!("{b:02x}")).collect())
+    }
+
     pub fn discovers_tools(&self) -> bool {
         self.denied.is_some() || !self.allowed.is_empty()
     }
@@ -505,27 +533,29 @@ fn unique_servers<'de, D: Deserializer<'de>>(
             mut map: A,
         ) -> Result<Self::Value, A::Error> {
             let mut result = BTreeMap::<String, McpServerConfig>::new();
-            while let Some((key, value)) = map.next_entry()? {
+            while let Some((key, raw)) = map.next_entry::<String, serde_json::Value>()? {
+                let value =
+                    serde_json::from_value(raw.clone()).unwrap_or_else(|_| McpServerConfig {
+                        trust_read_only_hints: false,
+                        invalid_config: Some(raw),
+                        owner: McpOwner::Manual,
+                        enabled: false,
+                        transport: McpTransport::StreamableHttp,
+                        url: String::new(),
+                        description: None,
+                        enabled_tools: vec![],
+                        denied_tools: None,
+                        plugin_headers: None,
+                        allow_resources: false,
+                    });
                 if result.insert(key, value).is_some() {
                     return Err(serde::de::Error::custom("duplicate MCP server identity"));
                 }
-            }
-            if !fits_builtin_catalog(&result) {
-                return Err(serde::de::Error::custom(
-                    "more built-in services than catalog entries",
-                ));
             }
             Ok(result)
         }
     }
     deserializer.deserialize_map(Unique)
-}
-
-fn fits_builtin_catalog(rows: &BTreeMap<String, McpServerConfig>) -> bool {
-    rows.values()
-        .filter(|row| matches!(row.owner, McpOwner::Plugin(_)))
-        .count()
-        <= plugins::CATALOG.len()
 }
 
 pub(super) fn valid_name(value: &str, max: usize) -> bool {
@@ -675,7 +705,7 @@ impl McpStdioConfig {
         if self.managed.is_some() {
             return Err(McpError::InvalidConfig);
         }
-        self.validate_fields(false, false)
+        self.validate_fields(true, false)
     }
 
     pub(crate) fn validate_external_declaration(&self) -> Result<(), McpError> {
@@ -736,7 +766,7 @@ impl McpStdioConfig {
                     "TOKEN",
                     "PASSWORD",
                     "SECRET",
-                    "API_KEY",
+                    "KEY",
                     "AUTHORIZATION",
                     "PRIVATE_KEY",
                 ]
@@ -745,11 +775,13 @@ impl McpStdioConfig {
                     && value.len() <= 4096
                     && !value.chars().any(char::is_control)
                     && !value.contains("${")
+                    && !looks_like_secret(value)
             })
     }
 
     fn validate_fields(&self, allow_runner: bool, external: bool) -> Result<(), McpError> {
-        if (!allow_runner && !literal_path(&self.command, true))
+        if !(literal_path(&self.command, true)
+            || (allow_runner && valid_command_name(&self.command)))
             || is_shell_launcher(Path::new(&self.command))
             || self.args.len() > 64
             || self.args.iter().map(String::len).sum::<usize>() > 16 * 1024
@@ -760,7 +792,8 @@ impl McpStdioConfig {
             || self.cwd.as_deref().is_some_and(|cwd| {
                 !literal_path(cwd, false) && !(external && literal_path(cwd, true))
             })
-            || (!external && !self.env_literals.is_empty())
+            || super::plugin_runner::interpreter_name(Path::new(&self.command))
+                .is_some_and(|name| !super::plugin_runner::valid_runner_args(name, &self.args))
             || !self.valid_environment(external)
         {
             return Err(McpError::InvalidConfig);
@@ -771,7 +804,8 @@ impl McpStdioConfig {
 
 impl McpServerConfig {
     pub(super) fn endpoint(&self, id: &str) -> Result<Endpoint, McpError> {
-        if !valid_name(id, 32)
+        if self.invalid_config.is_some()
+            || !valid_name(id, 32)
             || self
                 .description
                 .as_deref()
@@ -794,24 +828,35 @@ impl McpServerConfig {
         if allowed.len() != self.enabled_tools.len() {
             return Err(McpError::InvalidConfig);
         }
+        let external = matches!(self.owner, McpOwner::ExternalPlugin(_));
         if let Some(headers) = &self.plugin_headers {
-            if !headers.valid() || !plugins::by_server(id).is_some_and(|builtin| {
-                matches!(builtin.settings, SettingsKind::GitHub)
-                    && matches!(&self.owner, McpOwner::Plugin(plugin_id) if plugin_id == builtin.id)
-                    && self.url == builtin.endpoint
-            })
+            let builtin = headers.custom.is_empty() && headers.valid()
+                && plugins::by_server(id).is_some_and(|builtin| {
+                    matches!(builtin.settings, SettingsKind::GitHub)
+                        && matches!(&self.owner, McpOwner::Plugin(plugin_id) if plugin_id == builtin.id)
+                        && self.url == builtin.endpoint
+                });
+            let external_headers = external
+                && !headers.readonly
+                && headers.toolsets.is_empty()
+                && headers.custom.iter().all(|(name, value)| {
+                    !crate::external_plugin_package::is_auth_header(name)
+                        && reqwest::header::HeaderName::from_bytes(name.as_bytes()).is_ok()
+                        && reqwest::header::HeaderValue::from_str(value).is_ok()
+                });
+            if !(builtin || external_headers)
                 || !matches!(
                     self.transport,
-                    McpTransport::StreamableHttp | McpTransport::BearerHttp(_)
+                    McpTransport::StreamableHttp
+                        | McpTransport::BearerHttp(_)
+                        | McpTransport::OAuthHttp(_)
                 )
             {
                 return Err(McpError::InvalidConfig);
             }
         }
-        let external = matches!(self.owner, McpOwner::ExternalPlugin(_));
         if external
             && (self.allow_resources
-                || self.plugin_headers.is_some()
                 || !matches!(
                     self.transport,
                     McpTransport::Stdio(_)
@@ -863,6 +908,7 @@ impl McpServerConfig {
                 let binding =
                     OAuthBinding::new(id, &url, config).map_err(|_| McpError::InvalidConfig)?;
                 Target::OAuthHttp {
+                    headers: self.plugin_headers.clone(),
                     url,
                     binding,
                     managed: !self.owner.is_manual(),
@@ -918,13 +964,17 @@ impl McpServerConfig {
                 .as_ref()
                 .map(|names| names.iter().cloned().collect()),
             allow_resources: self.allow_resources,
+            trust_read_only_hints: self.trust_read_only_hints
+                || self.owner.catalog_entry(id, &self.url).is_some()
+                || matches!(self.transport, McpTransport::GoogleWorkspace(_)),
         })
     }
 }
 
 impl McpConfig {
     pub fn validate(&self) -> Result<(), McpError> {
-        self.endpoints().map(|_| ())
+        // Individual invalid rows are repairable and must not disable healthy peers.
+        Ok(())
     }
 
     pub fn has_enabled_servers(&self) -> bool {
@@ -932,13 +982,11 @@ impl McpConfig {
     }
 
     pub(super) fn endpoints(&self) -> Result<Vec<Endpoint>, McpError> {
-        if !fits_builtin_catalog(&self.servers) {
-            return Err(McpError::InvalidConfig);
-        }
         let mut endpoints = Vec::new();
         for (id, server) in &self.servers {
-            let endpoint = server.endpoint(id)?;
-            if server.enabled {
+            if server.enabled
+                && let Ok(endpoint) = server.endpoint(id)
+            {
                 endpoints.push(endpoint);
             }
         }
@@ -969,4 +1017,31 @@ pub(super) fn alias(server: &str, tool: &str) -> String {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     format!("mcp__h_{hex}")
+}
+
+fn valid_command_name(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 255
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+        && value != "."
+        && value != ".."
+}
+
+fn looks_like_secret(value: &str) -> bool {
+    let value = value.trim();
+    [
+        "sk-",
+        "ghp_",
+        "gho_",
+        "github_pat_",
+        "xoxb-",
+        "xoxp-",
+        "AIza",
+        "AKIA",
+    ]
+    .iter()
+    .any(|prefix| value.starts_with(prefix) && value.len() >= prefix.len() + 16)
+        || value.starts_with("-----BEGIN ")
 }
