@@ -1,6 +1,9 @@
 //! Accepted external packages share the lifecycle/config CAS; package reads only
 //! propose capabilities, and local runtime grants are independently bound.
-use super::{Action, Reply, bearer, direct_dir, document, lifecycle_lock, load, save, view};
+use super::{
+    Action, Reply, bearer, direct_dir, document, lifecycle_lock, load, load_plugin_current,
+    retry_filesystem, save, view,
+};
 use crate::{
     app_config::ConfigFile,
     config_store::{ConfigSnapshot, ConfigStore},
@@ -28,8 +31,8 @@ use std::{
 
 // Authorization of this host operation is independent of command networking.
 // Revoke the current request if the saved configuration changes during intake.
-pub(super) fn gate_current(store: &ConfigStore, version: &str) -> bool {
-    load(store, Some(version)).is_ok() && store.ensure_writable().is_ok()
+pub(super) fn gate_current(store: &ConfigStore, _version: &str) -> bool {
+    load(store, None).is_ok() && store.ensure_writable().is_ok()
 }
 
 pub(super) fn intake_failure(
@@ -44,19 +47,34 @@ pub(super) fn intake_failure(
 }
 
 fn package_limit_error(error: intake::IntakeError) -> Option<Value> {
-    let intake::IntakeError::LimitExceeded {
-        kind,
-        actual,
-        limit,
-    } = error
-    else {
-        return None;
+    let message = match error {
+        intake::IntakeError::LimitExceeded {
+            kind,
+            actual,
+            limit,
+        } => {
+            return Some(json!({"error": {
+                "code": error.code(),
+                "message": format!("{} exceeds its limit: observed {actual}, limit {limit}.", kind.label()),
+                "limitExceeded": {"kind": kind.code(), "actual": actual.to_string(), "limit": limit.to_string()},
+            }}));
+        }
+        intake::IntakeError::InvalidDocument {
+            field,
+            line,
+            column,
+        } => format!(
+            "{field}: invalid JSON or field type at line {line}, column {column}. Duplicate fields are not accepted."
+        ),
+        intake::IntakeError::InvalidField { field } => {
+            format!("Missing or invalid package field: {field}.")
+        }
+        intake::IntakeError::HttpStatus { status } => {
+            format!("Package request returned HTTP {status}.")
+        }
+        _ => return None,
     };
-    Some(json!({"error": {
-        "code": error.code(),
-        "message": format!("{} exceeds its limit: observed {actual}, limit {limit}.", kind.label()),
-        "limitExceeded": {"kind": kind.code(), "actual": actual.to_string(), "limit": limit.to_string()},
-    }}))
+    Some(json!({"error": {"code": error.code(), "message": message}}))
 }
 
 fn supports(server: &DeclaredServer) -> bool {
@@ -140,6 +158,8 @@ fn projected(
         .unwrap_or_default();
     let denied_tools = wanted.granted_denied_tools.get(&service.id).cloned();
     Some(McpServerConfig {
+        trust_read_only_hints: false,
+        invalid_config: None,
         owner: McpOwner::ExternalPlugin(id.into()),
         enabled: wanted.enabled && (!tools.is_empty() || denied_tools.is_some()),
         url: service.endpoint.clone().unwrap_or_default(),
@@ -147,7 +167,11 @@ fn projected(
         transport,
         enabled_tools: tools,
         denied_tools,
-        plugin_headers: None,
+        plugin_headers: (!service.headers.is_empty()).then(|| clew::mcp::McpPluginHeaders {
+            readonly: false,
+            toolsets: Vec::new(),
+            custom: service.headers.clone(),
+        }),
         allow_resources: false,
     })
 }
@@ -317,7 +341,6 @@ pub(crate) async fn registry(store: &ConfigStore, url: &str) -> Reply {
     let entries = intake::registry_with_network_gate(url, || gate_current(store, &version))
         .await
         .map_err(|err| intake_failure(store, &version, err))?;
-    load(store, Some(&version))?;
     Ok(json!({"entries":entries}))
 }
 
@@ -344,7 +367,7 @@ pub(crate) async fn preview(
             return package_limit_error(error).ok_or_else(|| intake_failure(store, version, error));
         }
     };
-    conflict_for(document(&load(store, Some(version))?)?, &package)?;
+    conflict_for(document(&load(store, None)?)?, &package)?;
     Ok(json!({"version":version,"package":preview_document(&package)}))
 }
 
@@ -397,7 +420,7 @@ pub(crate) async fn update_status(
                 let remote = intake::github_head(
                     repository,
                     reference,
-                    || load(store, Some(version)).is_ok(),
+                    || load(store, None).is_ok(),
                     || vault.github_package_access(false),
                 )
                 .await;
@@ -416,7 +439,6 @@ pub(crate) async fn update_status(
             items.push(json!({"id": id,"commit": remote,"status":status}));
         }
     }
-    load(store, Some(version))?;
     Ok(json!({"version": version, "items": items}))
 }
 
@@ -507,7 +529,7 @@ fn remove_revision_directory(path: &Path) -> Result<(), &'static str> {
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         Ok(_) if direct_dir(path) => {
-            fs::remove_dir_all(path).map_err(|_| "plugin_cleanup_pending")?;
+            retry_filesystem(|| fs::remove_dir_all(path)).map_err(|_| "plugin_cleanup_pending")?;
             if let Some(parent) = path.parent() {
                 let _ = fs::remove_dir(parent);
             }
@@ -714,7 +736,7 @@ pub(crate) async fn install(
     }
     store.ensure_writable().map_err(|_| "protected_path")?;
     let _lock = lifecycle_lock(root)?;
-    let base = load(store, Some(version))?;
+    let base = load_plugin_current(store, &preview_base, expected_id)?;
     let id = &package.id;
     let vault = McpAuthVault::system(root, store);
     let base = if document(&base)?.plugins.cleanup.contains_key(id) {
@@ -793,8 +815,16 @@ fn activate(
         let updated_skills = external_directory(root, id, &package.digest).join("skills");
         for skill in &package.skills {
             let file = Path::new(&skill.name).join("SKILL.md");
-            if old.skills.disabled.contains(&prior_skills.join(&file))
-                || old.skills.disabled.contains(&updated_skills.join(&file))
+            if old
+                .skills
+                .disabled
+                .iter()
+                .any(|p| plugins::same_skill_path(p, &prior_skills.join(&file)))
+                || old
+                    .skills
+                    .disabled
+                    .iter()
+                    .any(|p| plugins::same_skill_path(p, &updated_skills.join(&file)))
             {
                 next.skills.disabled.push(updated_skills.join(file));
             }
@@ -1375,11 +1405,7 @@ pub(super) fn items(
                 };
                 let oauth = row
                     .and_then(|r| OAuthBinding::for_server(&s.id, r).ok().flatten())
-                    .map(|binding| {
-                        McpAuthVault::system(root, &store)
-                            .for_external_probe(&s.id, &base.desktop_revision())
-                            .status(&binding)
-                    });
+                    .map(|binding| vault.status(&binding));
                 let rejected = row.and_then(bearer).is_some_and(|r| {
                     s.endpoint
                         .as_deref()

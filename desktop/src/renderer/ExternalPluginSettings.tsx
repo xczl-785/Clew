@@ -89,7 +89,8 @@ const blockedLabel = (reason: string) =>
     environment: "环境变量声明不受支持",
     legacyTransport: "不支持旧版 SSE",
     insecureEndpoint: "仅支持 HTTPS 端点",
-    customHeaders: "不加载包内自定义请求头",
+    customHeaders: "请求头含认证信息，请通过密钥库授权",
+    invalidDeclaration: "服务声明无效，其他服务仍可用",
   })[reason] ?? "不会启用";
 
 const changeReason = (reason: string) =>
@@ -97,7 +98,13 @@ const changeReason = (reason: string) =>
     plugin_cleanup_pending: "请先完成本机插件清理。",
     plugin_id_conflict: "插件标识与本机已有设置冲突。",
     plugin_mcp_owner_conflict: "本机的同名 MCP 服务不会被覆盖。",
-    plugin_source_conflict: "本机插件与导入的来源或锁定版本冲突。",
+    plugin_source_conflict: "本机插件与导入的来源冲突。",
+    needs_review_update: "已保留本机版本。可检查导入版本后确认替换，或保留现状。",
+    invalid_plugin_entry: "此条配置无效，已跳过，其他条目可继续导入。",
+    invalid_external_plugin_source: "此条来源无效，已跳过。",
+    plugin_state_contains_credentials: "此条配置包含疑似凭据，已拒绝导入。",
+    duplicate_plugin_id: "重复的插件标识，已跳过。",
+
   })[reason] ?? "";
 
 export function PackageFacts({ item }: { item: PackageInfo }) {
@@ -554,6 +561,7 @@ export function TransferPlugins({
   choose,
   apply,
   save,
+  reviewUpdate,
   ...feedback
 }: LocalFeedback & {
   mode: "import" | "export";
@@ -563,6 +571,7 @@ export function TransferPlugins({
   choose: () => void;
   apply: () => void;
   save: () => void;
+  reviewUpdate?: (row: ImportPreview["changes"][number]) => void;
 }) {
   const [operation, setOperation] = useState<"choose" | "apply" | "save">();
   const copy = {
@@ -570,6 +579,7 @@ export function TransferPlugins({
     update: "更新",
     skip: "跳过",
     conflict: "冲突",
+    needs_review_update: "待确认更新",
   } as const;
   return (
     <ExternalPane
@@ -667,6 +677,14 @@ export function TransferPlugins({
                   {row.details.length > 0 && (
                     <PortableChanges details={row.details} />
                   )}
+                  {row.kind === "needs_review_update" && (
+                    <div className="clew-plugin-actions flex flex-wrap gap-2">
+                      <Button disabled={pending} onClick={() => reviewUpdate?.(row)}>
+                        {st("检查并确认更新")}
+                      </Button>
+                      <span className="cba-settings-row-description">{st("不更新则保留现状")}</span>
+                    </div>
+                  )}
                   {!!row.prerequisites.length && (
                     <ul className="cba-settings-row-description">
                       {row.prerequisites.map((item) => (
@@ -678,7 +696,7 @@ export function TransferPlugins({
                 <Badge
                   text={st(copy[row.kind])}
                   positive={row.kind === "add"}
-                  warning={row.kind === "conflict"}
+                  warning={row.kind === "conflict" || row.kind === "needs_review_update"}
                 />
               </div>
             ))}

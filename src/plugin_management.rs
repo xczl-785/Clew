@@ -69,6 +69,28 @@ fn load(store: &ConfigStore, expected: Option<&str>) -> Result<ConfigSnapshot, &
     }
     Ok(snap)
 }
+// Long-running work owns only its plugin, not unrelated UI/model settings.
+fn plugin_state(doc: &ConfigFile, id: &str) -> Value {
+    let servers: std::collections::BTreeMap<_, _> = doc.mcp.servers.iter()
+        .filter(|(_, row)| matches!(&row.owner, McpOwner::Plugin(owner) | McpOwner::ExternalPlugin(owner) if owner == id))
+        .collect();
+    json!({"installed": doc.plugins.installed.get(id),
+        "external": doc.plugins.external.get(id), "cleanup": doc.plugins.cleanup.get(id),
+        "servers": servers})
+}
+
+fn load_plugin_current(
+    store: &ConfigStore,
+    before: &ConfigSnapshot,
+    id: &str,
+) -> Result<ConfigSnapshot, &'static str> {
+    let current = load(store, None)?;
+    if plugin_state(document(before)?, id) != plugin_state(document(&current)?, id) {
+        return Err("version_conflict");
+    }
+    Ok(current)
+}
+
 fn document(snap: &ConfigSnapshot) -> Result<&ConfigFile, &'static str> {
     snap.document.as_ref().map_err(|_| "invalid_configuration")
 }
@@ -127,6 +149,8 @@ fn server(plugin: &Builtin, wanted: &PluginInstall, transport: McpTransport) -> 
         _ => plugin.tools(&wanted.options),
     };
     McpServerConfig {
+        trust_read_only_hints: false,
+        invalid_config: None,
         owner: McpOwner::Plugin(plugin.id.into()),
         enabled: wanted.enabled
             && (plugin.auth != AuthKind::GoogleWorkspace || !enabled_tools.is_empty())
@@ -187,16 +211,21 @@ fn checked_projection(
         return None;
     }
     let expected = server(plugin, wanted, row.transport.clone());
-    if *row == expected {
-        return Some(expected);
-    }
-    // Older installs omitted get_me entirely or when Repositories was off.
-    if matches!(plugin.settings, SettingsKind::GitHub) {
-        let mut prior = expected.clone();
-        prior.enabled_tools.retain(|name| name != "get_me");
-        if *row == prior {
-            return Some(expected);
-        }
+    if row.enabled == expected.enabled
+        && row.url == expected.url
+        && row.transport == expected.transport
+        && row.plugin_headers == expected.plugin_headers
+        && row.denied_tools == expected.denied_tools
+        && !row.allow_resources
+        && row
+            .enabled_tools
+            .iter()
+            .all(|name| expected.enabled_tools.contains(name))
+    {
+        // Do not expand an older local tool grant just because the catalog gained a tool.
+        let mut compatible = expected;
+        compatible.enabled_tools = row.enabled_tools.clone();
+        return Some(compatible);
     }
     None
 }
@@ -421,7 +450,7 @@ fn view(
             AuthKind::OptionalKey | AuthKind::GoogleWorkspace=>false,
         };
         let skill_ready=installed.is_some() && plugin.skill_present(root);
-        let skill_disabled=doc.skills.disabled.contains(&plugin.skill_root(root).join("SKILL.md"));
+        let skill_disabled=doc.skills.disabled.iter().any(|p| plugins::same_skill_path(p, &plugin.skill_root(root).join("SKILL.md")));
         let skill_status=if installed.is_none() {"not_installed"} else if !enabled || skill_disabled {"disabled"} else if skill_ready {"mounted"} else {"error"};
         let (mcp_status,diagnostic)=if installed.is_none() {("unavailable",None)}
             else if !enabled {("disabled",None)}
@@ -478,7 +507,18 @@ fn view(
             "skill":{"name":plugin.skill,"description":plugin.skill_description}})
     }).collect();
     items.extend(external::items(base, root)?);
-    Ok(json!({"version":base.desktop_revision(),"items":items}))
+    let diagnostics: Vec<_> = doc
+        .plugins
+        .invalid
+        .keys()
+        .map(|entry| {
+            json!({
+                "entry": entry.chars().filter(|c| !c.is_control()).take(160).collect::<String>(),
+                "code": "invalid_plugin_configuration"
+            })
+        })
+        .collect();
+    Ok(json!({"version":base.desktop_revision(),"items":items,"diagnostics":diagnostics}))
 }
 pub(crate) fn list(store: &ConfigStore, root: &LocalDataRoot) -> Reply {
     view(
@@ -521,13 +561,31 @@ fn lifecycle_lock(root: &LocalDataRoot) -> Result<File, &'static str> {
 }
 // Only an already owned, broken snapshot may be replaced in place. New
 // versions have distinct directories and switch through the configuration.
+fn retry_filesystem<T>(mut operation: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let mut attempt = 0;
+    loop {
+        match operation() {
+            #[cfg(windows)]
+            Err(error) if matches!(error.raw_os_error(), Some(5 | 32 | 33)) && attempt < 5 => {
+                std::thread::sleep(Duration::from_millis(25 << attempt));
+                attempt += 1;
+            }
+            result => {
+                let _ = &mut attempt;
+                return result;
+            }
+        }
+    }
+}
+
 fn publish_package(
     stage: tempfile::TempDir,
     target: &Path,
     repair: bool,
 ) -> Result<(), &'static str> {
     if !repair || !target.try_exists().map_err(|_| "plugin_write_failed")? {
-        return fs::rename(stage.path(), target).map_err(|_| "plugin_write_failed");
+        return retry_filesystem(|| fs::rename(stage.path(), target))
+            .map_err(|_| "plugin_write_failed");
     }
     if !direct_dir(target) {
         return Err("protected_path");
@@ -537,9 +595,9 @@ fn publish_package(
         .tempdir_in(target.parent().ok_or("protected_path")?)
         .map_err(|_| "plugin_write_failed")?;
     let original = backup.path().join("previous");
-    fs::rename(target, &original).map_err(|_| "plugin_write_failed")?;
-    if fs::rename(stage.path(), target).is_err() {
-        if fs::rename(&original, target).is_err() {
+    retry_filesystem(|| fs::rename(target, &original)).map_err(|_| "plugin_write_failed")?;
+    if retry_filesystem(|| fs::rename(stage.path(), target)).is_err() {
+        if retry_filesystem(|| fs::rename(&original, target)).is_err() {
             let _ = backup.keep();
         }
         return Err("plugin_write_failed");
@@ -587,7 +645,7 @@ fn remove_package(plugin: &Builtin, root: &LocalDataRoot) -> Result<(), &'static
     match fs::symlink_metadata(&target) {
         Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
         Ok(_) if direct_dir(&target) => {
-            fs::remove_dir_all(target).map_err(|_| "plugin_cleanup_pending")
+            retry_filesystem(|| fs::remove_dir_all(&target)).map_err(|_| "plugin_cleanup_pending")
         }
         _ => Err("plugin_cleanup_pending"),
     }
@@ -787,7 +845,8 @@ pub(crate) async fn github_login(
         .filter(|p| p.server == server_id)
         .ok_or("invalid_plugin_edit")?;
     store.ensure_writable().map_err(|_| "protected_path")?;
-    verify_github_login(document(&load(store, Some(version))?)?, root, plugin)?;
+    let before = load(store, Some(version))?;
+    verify_github_login(document(&before)?, root, plugin)?;
     let client = github_device::client_id()
         .filter(|_| McpAuthVault::supported())
         .ok_or("github_device_unavailable")?;
@@ -803,11 +862,12 @@ pub(crate) async fn github_login(
     if cancellation.is_cancelled() {
         return Err("oauth_cancelled");
     }
-    // Recheck the revision and ownership under the lifecycle lock before replacing the saved credential.
+    let current = load_plugin_current(store, &before, plugin.id)?;
+    // edit_with rechecks the current revision and ownership under the lifecycle lock.
     edit_with(
         store,
         root,
-        version,
+        &current.desktop_revision(),
         plugin.id,
         Edit {
             action: Action::CredentialSave,
@@ -2351,7 +2411,7 @@ pub(crate) async fn google_login(
     _=cancel.cancelled()=>return Err("oauth_cancelled"),
     res=tokio::time::timeout(std::time::Duration::from_secs(600),google::authorize(client,want,prior,replace,open))=>res.map_err(|_|"google_expired")??};
     let _lock = lifecycle_lock(root)?;
-    let current = load(store, Some(version))?;
+    let current = load_plugin_current(store, &base, plugin.id)?;
     let mut next = document(&current)?.clone();
     if cancel.is_cancelled() {
         return Err("oauth_cancelled");
@@ -2360,7 +2420,12 @@ pub(crate) async fn google_login(
         &mut next,
         plugin,
         Some(McpTransport::GoogleWorkspace(
-            account.grant.as_ref().unwrap().binding.clone(),
+            account
+                .grant
+                .as_ref()
+                .ok_or("google_invalid_grant")?
+                .binding
+                .clone(),
         )),
     );
     vault.commit_google(Some(&account), || save(store, &current, &next))?;

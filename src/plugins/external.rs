@@ -12,7 +12,7 @@ use std::{
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ExternalOrigin {
     Github {
         repository: String,
@@ -99,7 +99,6 @@ impl ExternalOrigin {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct ExternalRecovery {
     pub origin: ExternalOrigin,
     pub digest: String,
@@ -125,7 +124,6 @@ impl ExternalRecovery {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct ExternalInstall {
     pub origin: ExternalOrigin,
     pub digest: String,
@@ -210,7 +208,7 @@ impl ExternalInstall {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ExternalCredential {
     Bearer {
         server_id: String,

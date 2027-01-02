@@ -11,7 +11,7 @@ const INDEX_ENTRIES: usize = 512;
 pub const CATALOG_LIMIT: usize = 16;
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Source {
     Github {
         repository: String,
@@ -54,7 +54,6 @@ impl std::fmt::Debug for Source {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Entry {
     pub id: String,
     pub name: String,
@@ -64,7 +63,6 @@ pub struct Entry {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Catalog {
     pub id: String,
     pub name: String,
@@ -241,28 +239,27 @@ fn parse(id: String, source: Source, data: &[u8]) -> Result<Catalog, IntakeError
         let mut entries = Vec::new();
         let mut ids = BTreeSet::new();
         for node in nodes {
-            let raw_source = node.get("source").ok_or(IntakeError::InvalidRegistry)?;
-            let Some(candidate) = entry_source(raw_source, &source)? else {
+            let Some(raw_source) = node.get("source") else {
                 continue;
             };
-            let name = node
-                .get("name")
-                .and_then(|v| v.as_str())
-                .ok_or(IntakeError::InvalidRegistry)?;
-            if !ascii_name(name, 96) || !ids.insert(name) {
-                return Err(IntakeError::InvalidRegistry);
+            let Ok(Some(candidate)) = entry_source(raw_source, &source) else {
+                continue;
+            };
+            let Some(name) = node.get("name").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            if !ascii_name(name, 96) || ids.contains(name) {
+                continue;
             }
-            let description = node
-                .get("description")
-                .map(|v| {
-                    v.as_str()
-                        .map(str::to_owned)
-                        .ok_or(IntakeError::InvalidRegistry)
-                })
-                .transpose()?;
+            let description = node.get("description").filter(|v| !v.is_null());
+            if description.is_some_and(|v| !v.is_string()) {
+                continue;
+            }
+            let description = description.and_then(|v| v.as_str()).map(str::to_owned);
             if !optional_text(&description, 512) {
-                return Err(IntakeError::InvalidRegistry);
+                continue;
             }
+            ids.insert(name);
             entries.push(Entry {
                 id: name.into(),
                 name: name.into(),

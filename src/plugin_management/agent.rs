@@ -103,7 +103,6 @@ async fn manage(
         return Err("cancelled");
     }
     // Never interpret repository-provided configuration as host authority.
-    store.ensure_writable().map_err(|_| "protected_path")?;
     if request.action == "list" {
         return describe(list(store, root)?, None);
     }
@@ -111,6 +110,7 @@ async fn manage(
     if request.action == "inspect" {
         return describe(list(store, root)?, Some(id));
     }
+    store.ensure_writable().map_err(|_| "protected_path")?;
     let revision = request.revision.as_deref().ok_or("version_conflict")?;
     let base = load(store, Some(revision))?;
     let doc = document(&base)?;

@@ -133,7 +133,7 @@ fn blocked(doc: &ConfigFile, incoming: &PortableFile) -> BTreeMap<String, &'stat
                         {
                             Some("plugin_id_conflict")
                         } else if current.is_some_and(|old| !compatible(old, source)) {
-                            Some("plugin_source_conflict")
+                            Some("needs_review_update")
                         } else if tools.iter().any(|t| {
                             let server = t.server_id.to_ascii_lowercase();
                             reserved.contains(&server)
@@ -419,9 +419,9 @@ fn preview_row(
             Field::Enabled,
             None,
             row.previous.as_ref().map(enabled),
-            Some(enabled(&row.desired)),
+            row.desired.as_ref().map(enabled),
         );
-        match &row.desired {
+        match row.desired.as_ref().expect("applicable row") {
             PortablePlugin::Builtin {
                 id,
                 enabled,
@@ -692,7 +692,7 @@ pub(crate) fn apply(
     let mut external_ids = Vec::new();
     let result = (|| {
         for row in p.rows.into_iter().filter(is_applicable) {
-            match row.desired {
+            match row.desired.expect("applicable row") {
                 PortablePlugin::Builtin {
                     id,
                     enabled,

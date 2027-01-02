@@ -85,6 +85,8 @@ impl Fixture {
         doc.mcp.servers.insert(
             id.into(),
             McpServerConfig {
+                trust_read_only_hints: false,
+                invalid_config: None,
                 denied_tools: None,
                 owner: McpOwner::Manual,
                 transport: McpTransport::StreamableHttp,

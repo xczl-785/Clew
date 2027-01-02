@@ -57,7 +57,7 @@ pub enum PackageOrigin {
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RegistryEntry {
     pub id: String,
     pub repository: String,
@@ -103,6 +103,17 @@ pub enum IntakeError {
     InvalidSource,
     InvalidRegistry,
     InvalidPackage,
+    InvalidDocument {
+        field: &'static str,
+        line: usize,
+        column: usize,
+    },
+    InvalidField {
+        field: &'static str,
+    },
+    HttpStatus {
+        status: u16,
+    },
     UnsafePath,
     PackageTooLarge,
     LimitExceeded {
@@ -124,7 +135,10 @@ impl IntakeError {
         match self {
             Self::InvalidSource => "invalid_plugin_source",
             Self::InvalidRegistry => "invalid_plugin_registry",
-            Self::InvalidPackage => "invalid_plugin_package",
+            Self::InvalidPackage | Self::InvalidDocument { .. } | Self::InvalidField { .. } => {
+                "invalid_plugin_package"
+            }
+            Self::HttpStatus { .. } => "plugin_fetch_failed",
             Self::UnsafePath => "unsafe_plugin_path",
             Self::PackageTooLarge | Self::LimitExceeded { .. } => "plugin_package_too_large",
             Self::NetworkDenied => "mcp_access_denied",
@@ -165,10 +179,13 @@ pub enum BlockedReason {
     LegacyTransport,
     InsecureEndpoint,
     CustomHeaders,
+    InvalidDeclaration,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeclaredServer {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
     #[serde(skip)]
     pub stdio: Option<crate::mcp::McpStdioConfig>,
     pub id: String,
@@ -331,7 +348,9 @@ fn accept_fetch_status(status: reqwest::StatusCode) -> Result<(), IntakeError> {
     if status.is_success() {
         Ok(())
     } else {
-        Err(IntakeError::FetchFailed)
+        Err(IntakeError::HttpStatus {
+            status: status.as_u16(),
+        })
     }
 }
 async fn fetch(
@@ -504,7 +523,7 @@ fn github_source(
     let [owner, name, tail @ ..] = parts.as_slice() else {
         return Err(IntakeError::InvalidSource);
     };
-    let repo = github_parts(owner, name)?;
+    let repo = github_parts(owner, name.strip_suffix(".git").unwrap_or(name))?;
     let reference = match (tail, explicit_ref) {
         ([], reference) => reference.unwrap_or("HEAD").to_owned(),
         (["tree", reference @ ..], None) if !reference.is_empty() => {
@@ -536,7 +555,7 @@ fn registry_url(raw: &str) -> Result<Url, IntakeError> {
         | (false, [owner, name, "blob", reference, path @ ..]) => (owner, name, reference, path),
         _ => return Err(IntakeError::InvalidSource),
     };
-    let repo = github_parts(owner, name)?;
+    let repo = github_parts(owner, name.strip_suffix(".git").unwrap_or(name))?;
     if !valid_reference(reference)
         || !path.last().is_some_and(|p| p.ends_with(".json"))
         || path.iter().any(|part| !portable_segment(part))
@@ -547,29 +566,35 @@ fn registry_url(raw: &str) -> Result<Url, IntakeError> {
 }
 fn parse_registry(data: &[u8]) -> Result<Vec<RegistryEntry>, IntakeError> {
     #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
     struct Registry {
         version: u32,
-        plugins: Vec<RegistryEntry>,
+        plugins: Vec<serde_json::Value>,
     }
     let mut registry: Registry = strict_json(data, IntakeError::InvalidRegistry)?;
     if registry.version != 1 || registry.plugins.len() > 64 {
         return Err(IntakeError::InvalidRegistry);
     }
     let mut ids = BTreeSet::new();
-    for entry in &mut registry.plugins {
-        if !valid_plugin_id(&entry.id)
-            || !ids.insert(entry.id.clone())
-            || !optional_text(&entry.description, 512)
-        {
-            return Err(IntakeError::InvalidRegistry);
+    let mut entries = Vec::new();
+    for node in registry.plugins.drain(..) {
+        let Ok(mut entry) = serde_json::from_value::<RegistryEntry>(node) else {
+            continue;
+        };
+        if !valid_plugin_id(&entry.id) || !optional_text(&entry.description, 512) {
+            continue;
         }
-        let (repo, reference) = github_source(&entry.repository, entry.reference.as_deref())
-            .map_err(|_| IntakeError::InvalidRegistry)?;
+        let Ok((repo, reference)) = github_source(&entry.repository, entry.reference.as_deref())
+        else {
+            continue;
+        };
+        if !ids.insert(entry.id.clone()) {
+            continue;
+        }
         entry.repository = repo.canonical();
         entry.reference = Some(reference);
+        entries.push(entry);
     }
-    Ok(registry.plugins)
+    Ok(entries)
 }
 #[derive(Deserialize)]
 struct GitCommit {
@@ -893,7 +918,12 @@ where
             .buffer_unordered(6)
             .try_collect()
             .await?;
-    let scope = script_scope(files.get("mcp.json").map(Vec::as_slice))?;
+    let scope = script_scope(
+        files
+            .get("mcp.json")
+            .or_else(|| files.get(".mcp.json"))
+            .map(Vec::as_slice),
+    )?;
     let selected = git_script_entries(&tree, &scope, &files)?;
     let scripts: BTreeMap<String, Vec<u8>> =
         futures::stream::iter(selected.into_iter().map(download))
@@ -1078,7 +1108,10 @@ fn is_link(meta: &Metadata) -> bool {
 }
 fn relevant(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
-    lower == "plugin.json"
+    lower == ".claude-plugin"
+        || lower == ".claude-plugin/plugin.json"
+        || lower == ".mcp.json"
+        || lower == "plugin.json"
         || lower == "mcp.json"
         || lower == "skills"
         || lower.starts_with("skills/")
@@ -1127,6 +1160,12 @@ pub fn valid_subdirectory(path: &str) -> bool {
     path.len() <= 512 && path.split('/').count() <= 10 && path.split('/').all(portable_segment)
 }
 fn validate_relative(path: &str) -> Result<(), IntakeError> {
+    if matches!(
+        path,
+        ".claude-plugin" | ".claude-plugin/plugin.json" | ".mcp.json"
+    ) {
+        return Ok(());
+    }
     let parts: Vec<_> = path.split('/').collect();
     if path.len() > 512
         || parts.len() > 10
@@ -1174,7 +1213,7 @@ fn check_entry_count(count: usize) -> Result<(), IntakeError> {
 }
 fn retain_file(path: &str) -> Result<bool, IntakeError> {
     match path {
-        "plugin.json" | "mcp.json" => Ok(true),
+        "plugin.json" | "mcp.json" | ".claude-plugin/plugin.json" | ".mcp.json" => Ok(true),
         "skills" => Err(IntakeError::InvalidPackage),
         _ if path.starts_with("skills/") => {
             let pieces: Vec<_> = path.split('/').collect();
@@ -1193,7 +1232,11 @@ fn retain_file(path: &str) -> Result<bool, IntakeError> {
     }
 }
 fn check_size(path: &str, size: usize, total: &mut usize) -> Result<(), IntakeError> {
-    let limit = if matches!(path, "plugin.json" | "mcp.json") || path.ends_with("/SKILL.md") {
+    let limit = if matches!(
+        path,
+        "plugin.json" | "mcp.json" | ".claude-plugin/plugin.json" | ".mcp.json"
+    ) || path.ends_with("/SKILL.md")
+    {
         FILE
     } else if !snapshot_metadata(path) {
         SCRIPT_RESOURCE
@@ -1262,7 +1305,10 @@ fn read_local_files_under(
                 return Err(IntakeError::UnsafePath);
             }
             if meta.is_dir() {
-                if matches!(relative.as_str(), "plugin.json" | "mcp.json") {
+                if matches!(
+                    relative.as_str(),
+                    "plugin.json" | "mcp.json" | ".claude-plugin/plugin.json" | ".mcp.json"
+                ) {
                     return Err(IntakeError::InvalidPackage);
                 }
                 folders.push(relative);
@@ -1299,7 +1345,12 @@ fn read_local_files_under(
             found.insert(relative, bytes);
         }
     }
-    let scope = script_scope(found.get("mcp.json").map(Vec::as_slice))?;
+    let scope = script_scope(
+        found
+            .get("mcp.json")
+            .or_else(|| found.get(".mcp.json"))
+            .map(Vec::as_slice),
+    )?;
     let mut dirs = if scope.roots.is_empty() {
         Vec::new()
     } else {
@@ -1493,13 +1544,12 @@ where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,
 {
-    T::deserialize(decoder).map(Some)
+    Option::<T>::deserialize(decoder)
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Manifest {
-    #[serde(rename = "$schema")]
-    schema: String,
+    #[serde(rename = "$schema", default)]
+    _schema: Option<String>,
     name: String,
     #[serde(default, deserialize_with = "present_value")]
     version: Option<String>,
@@ -1519,7 +1569,6 @@ struct Manifest {
     _extensions: Option<BTreeMap<String, serde_json::Map<String, serde_json::Value>>>,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Author {
     #[serde(rename = "name", default, deserialize_with = "present_value")]
     _name: Option<String>,
@@ -1529,35 +1578,68 @@ struct Author {
     _url: Option<String>,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Mcp {
-    #[serde(rename = "$schema")]
-    schema: String,
+    #[serde(rename = "$schema", default)]
+    _schema: Option<String>,
     #[serde(rename = "mcpServers")]
-    servers: BTreeMap<String, Server>,
+    #[serde(default, deserialize_with = "nullable_default")]
+    servers: BTreeMap<String, serde_json::Value>,
 }
 #[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
+#[serde(tag = "type", rename_all = "kebab-case")]
 enum Server {
     Stdio {
         command: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "nullable_default")]
         args: Vec<String>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "nullable_default")]
         env: BTreeMap<String, String>,
         #[serde(default, deserialize_with = "present_value")]
         cwd: Option<String>,
     },
+    #[serde(alias = "http")]
     StreamableHttp {
         url: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "nullable_default")]
         headers: BTreeMap<String, String>,
     },
     Sse {
         url: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "nullable_default")]
         headers: BTreeMap<String, String>,
     },
+}
+
+fn nullable_default<'de, D, T>(decoder: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(decoder)?.unwrap_or_default())
+}
+
+fn decode_server(id: String, mut value: serde_json::Value) -> Result<DeclaredServer, IntakeError> {
+    if value.get("type").is_none() && value.get("command").is_some() {
+        value["type"] = serde_json::json!("stdio");
+    }
+    if !valid_server_id(&id) {
+        return Err(IntakeError::InvalidPackage);
+    }
+    let parsed = serde_json::from_value::<Server>(value)
+        .map_err(|_| IntakeError::InvalidPackage)
+        .and_then(|server| declared_server(id.clone(), server));
+    if parsed == Err(IntakeError::UnsafePath) {
+        return Err(IntakeError::UnsafePath);
+    }
+    Ok(parsed.unwrap_or_else(|_| DeclaredServer {
+        id,
+        transport: DeclaredTransport::Stdio,
+        endpoint: None,
+        stdio: None,
+        headers: BTreeMap::new(),
+        auth: DeclaredAuth::NotApplicable,
+        blocked_reason: Some(BlockedReason::InvalidDeclaration),
+    }))
 }
 
 fn declared_server(id: String, server: Server) -> Result<DeclaredServer, IntakeError> {
@@ -1565,14 +1647,16 @@ fn declared_server(id: String, server: Server) -> Result<DeclaredServer, IntakeE
         return Err(IntakeError::InvalidPackage);
     }
     let mut stdio = None;
-    let (transport, endpoint, blocked_reason) = match server {
+    let (transport, endpoint, blocked_reason, headers) = match server {
         Server::Stdio {
             command,
             args,
             env,
             cwd,
         } => {
-            let diagnostic = if command == "clew-blocked-external-environment"
+            let diagnostic = if command == "clew-blocked-invalid-declaration" {
+                BlockedReason::InvalidDeclaration
+            } else if command == "clew-blocked-external-environment"
                 || !stdio_environment(&env).valid_environment(true)
             {
                 BlockedReason::Environment
@@ -1584,6 +1668,7 @@ fn declared_server(id: String, server: Server) -> Result<DeclaredServer, IntakeE
                 DeclaredTransport::Stdio,
                 None,
                 stdio.is_none().then_some(diagnostic),
+                BTreeMap::new(),
             )
         }
         Server::StreamableHttp { url, headers } => {
@@ -1592,6 +1677,7 @@ fn declared_server(id: String, server: Server) -> Result<DeclaredServer, IntakeE
         Server::Sse { url, headers } => declared_http(DeclaredTransport::Sse, url, headers)?,
     };
     Ok(DeclaredServer {
+        headers,
         id,
         transport,
         endpoint,
@@ -1628,6 +1714,12 @@ fn within(path: &str, root: &str) -> bool {
 }
 
 fn excluded_resource(path: &str) -> bool {
+    if matches!(
+        path,
+        ".claude-plugin" | ".claude-plugin/plugin.json" | ".mcp.json"
+    ) {
+        return false;
+    }
     // Preserve the fail-closed traversal diagnostic instead of treating dot
     // components as ordinary hidden assets to silently skip.
     if path.split('/').any(|part| matches!(part, "." | "..")) {
@@ -1737,7 +1829,7 @@ fn script_scope(mcp: Option<&[u8]>) -> Result<ScriptScope, IntakeError> {
     let servers = mcp
         .servers
         .into_iter()
-        .map(|(id, server)| declared_server(id, server))
+        .map(|(id, server)| decode_server(id, server))
         .collect::<Result<Vec<_>, _>>()?;
     stdio_scope(servers.iter().filter_map(|server| server.stdio.as_ref()))
 }
@@ -1798,11 +1890,42 @@ fn validate_stdio_path(relative: &str) -> Result<(), IntakeError> {
     }
     Ok(())
 }
+/// Credential/connection control headers cannot be supplied by package metadata.
+/// Pagination and idempotency headers are ordinary data, not credentials.
+pub fn is_auth_header(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "authorization"
+            | "proxy-authorization"
+            | "cookie"
+            | "set-cookie"
+            | "x-api-key"
+            | "api-key"
+            | "apikey"
+            | "x-auth-token"
+            | "x-access-token"
+            | "x-api-token"
+            | "x-auth-key"
+            | "host"
+            | "connection"
+            | "content-length"
+            | "transfer-encoding"
+    )
+}
+
 fn declared_http(
     transport: DeclaredTransport,
     raw: String,
     headers: BTreeMap<String, String>,
-) -> Result<(DeclaredTransport, Option<String>, Option<BlockedReason>), IntakeError> {
+) -> Result<
+    (
+        DeclaredTransport,
+        Option<String>,
+        Option<BlockedReason>,
+        BTreeMap<String, String>,
+    ),
+    IntakeError,
+> {
     if raw.len() > 2048
         || raw
             .bytes()
@@ -1830,17 +1953,6 @@ fn declared_http(
         if !names.insert(key_lower.clone())
             || http::HeaderName::from_bytes(key.as_bytes()).is_err()
             || http::HeaderValue::from_str(value).is_err()
-            || [
-                "authorization",
-                "cookie",
-                "token",
-                "secret",
-                "key",
-                "credential",
-                "password",
-            ]
-            .iter()
-            .any(|word| key_lower.contains(word))
         {
             return Err(IntakeError::InvalidPackage);
         }
@@ -1849,12 +1961,20 @@ fn declared_http(
         Some(BlockedReason::LegacyTransport)
     } else if scheme != "https" {
         Some(BlockedReason::InsecureEndpoint)
-    } else if !headers.is_empty() {
+    } else if headers
+        .keys()
+        .any(|name| is_auth_header(name) || name == "x-clew-unsupported-configuration")
+    {
         Some(BlockedReason::CustomHeaders)
     } else {
         None
     };
-    Ok((transport, Some(url.to_string()), blocked))
+    let headers = if blocked.is_some() {
+        BTreeMap::new()
+    } else {
+        headers
+    };
+    Ok((transport, Some(url.to_string()), blocked, headers))
 }
 
 fn parse_package(
@@ -1862,14 +1982,19 @@ fn parse_package(
     mut files: BTreeMap<String, Vec<u8>>,
     stored: bool,
 ) -> Result<Package, IntakeError> {
-    let manifest: Manifest = strict_json(
-        files
-            .get("plugin.json")
-            .ok_or(IntakeError::InvalidPackage)?,
-        IntakeError::InvalidPackage,
+    if let Some(bytes) = files.remove(".claude-plugin/plugin.json") {
+        files.entry("plugin.json".into()).or_insert(bytes);
+    }
+    if let Some(bytes) = files.remove(".mcp.json") {
+        files.entry("mcp.json".into()).or_insert(bytes);
+    }
+    let manifest: Manifest = strict_document(
+        files.get("plugin.json").ok_or(IntakeError::InvalidField {
+            field: "plugin.json",
+        })?,
+        "plugin.json",
     )?;
-    if manifest.schema != MANIFEST
-        || !valid_plugin_id(&manifest.name)
+    if !valid_plugin_id(&manifest.name)
         || !optional_text(&manifest.version, 128)
         || !optional_text(&manifest.description, 512)
     {
@@ -1877,10 +2002,7 @@ fn parse_package(
     }
     let mut servers = Vec::new();
     if let Some(raw) = files.get("mcp.json") {
-        let mcp: Mcp = strict_json(raw, IntakeError::InvalidPackage)?;
-        if mcp.schema != MCP {
-            return Err(IntakeError::InvalidPackage);
-        }
+        let mcp: Mcp = strict_document(raw, "mcp.json")?;
         if mcp
             .servers
             .keys()
@@ -1894,7 +2016,7 @@ fn parse_package(
         servers = mcp
             .servers
             .into_iter()
-            .map(|(name, server)| declared_server(name, server))
+            .map(|(name, server)| decode_server(name, server))
             .collect::<Result<_, _>>()?;
         let normalized = inert_mcp_file(&servers)?;
         if stored && *raw != normalized {
@@ -1982,13 +2104,18 @@ fn inert_mcp_file(servers: &[DeclaredServer]) -> Result<Vec<u8>, IntakeError> {
                         value
                     }
                     None => json!({
-                        "type": "stdio", "command": if server.blocked_reason == Some(BlockedReason::Environment) {
+                        "type": "stdio", "command": if server.blocked_reason == Some(BlockedReason::InvalidDeclaration) {
+                            "clew-blocked-invalid-declaration"
+                        } else if server.blocked_reason == Some(BlockedReason::Environment) {
                             "clew-blocked-external-environment"
                         } else { "clew-blocked-external-command" }
                     }),
                 },
                 transport => {
                     let mut value = json!({"type": transport, "url": server.endpoint});
+                    if !server.headers.is_empty() {
+                        value["headers"] = json!(server.headers);
+                    }
                     if server.blocked_reason == Some(BlockedReason::CustomHeaders) {
                         value["headers"] = json!({"x-clew-unsupported-configuration":"blocked"});
                     }
@@ -2041,9 +2168,29 @@ fn bundle_digest(files: &BTreeMap<String, Vec<u8>>) -> String {
     format_digest(context.finish().as_ref())
 }
 
+fn strict_document<T: DeserializeOwned>(
+    bytes: &[u8],
+    field: &'static str,
+) -> Result<T, IntakeError> {
+    strict_json(bytes, IntakeError::InvalidPackage).map_err(|_| {
+        let (line, column) = serde_json::from_slice::<T>(bytes)
+            .err()
+            .map(|e| (e.line(), e.column()))
+            .unwrap_or_default();
+        IntakeError::InvalidDocument {
+            field,
+            line,
+            column,
+        }
+    })
+}
+
 // Typed serde rejects duplicate fixed fields, but maps normally keep the last
 // entry. Validate raw nesting first so a reviewed endpoint can never be overwritten.
-fn strict_json<T: DeserializeOwned>(bytes: &[u8], error: IntakeError) -> Result<T, IntakeError> {
+pub fn strict_json<T: DeserializeOwned>(
+    bytes: &[u8],
+    error: IntakeError,
+) -> Result<T, IntakeError> {
     struct Unique;
     struct Check;
     impl<'de> serde::de::Visitor<'de> for Check {

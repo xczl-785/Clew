@@ -1322,6 +1322,7 @@ export function createExternalPluginHandlers(
                   "update",
                   "skip",
                   "conflict",
+                  "needs_review_update",
                 ]),
                 ...(row.reason ? { reason: text(row.reason, 128) } : {}),
                 ...(row.desired

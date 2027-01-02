@@ -227,7 +227,7 @@ pub fn by_server(id: &str) -> Option<&'static Builtin> {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Cleanup {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub remove_package: bool,
@@ -252,6 +252,8 @@ impl Cleanup {
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct PluginSettings {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub invalid: BTreeMap<String, serde_json::Value>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub catalogs: BTreeMap<String, crate::external_plugin_package::catalog::Catalog>,
     pub installed: BTreeMap<String, PluginInstall>,
@@ -263,13 +265,13 @@ pub struct PluginSettings {
 impl<'de> Deserialize<'de> for PluginSettings {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Default, Deserialize)]
-        #[serde(default, deny_unknown_fields)]
+        #[serde(default)]
         struct Stored {
-            catalogs: BTreeMap<String, crate::external_plugin_package::catalog::Catalog>,
-            installed: BTreeMap<String, PluginInstall>,
-            external: BTreeMap<String, ExternalInstall>,
-            cleanup: BTreeMap<String, Cleanup>,
-            // Read the shipped M1 single-plugin shape once; never write it again.
+            catalogs: BTreeMap<String, serde_json::Value>,
+            installed: BTreeMap<String, serde_json::Value>,
+            external: BTreeMap<String, serde_json::Value>,
+            cleanup: BTreeMap<String, serde_json::Value>,
+            invalid: BTreeMap<String, serde_json::Value>,
             retired_credentials: Vec<String>,
             cleanup_pending: bool,
         }
@@ -277,10 +279,56 @@ impl<'de> Deserialize<'de> for PluginSettings {
             catalogs,
             installed,
             external,
-            mut cleanup,
+            cleanup,
+            mut invalid,
             retired_credentials,
             cleanup_pending,
         } = Stored::deserialize(deserializer)?;
+        fn decode<T: serde::de::DeserializeOwned>(
+            values: BTreeMap<String, serde_json::Value>,
+            section: &str,
+            invalid: &mut BTreeMap<String, serde_json::Value>,
+            valid: impl Fn(&str, &T) -> bool,
+        ) -> BTreeMap<String, T> {
+            values
+                .into_iter()
+                .filter_map(
+                    |(id, value)| match serde_json::from_value::<T>(value.clone()) {
+                        Ok(item) if valid(&id, &item) => Some((id, item)),
+                        _ => {
+                            invalid.insert(format!("{section}:{id}"), value);
+                            None
+                        }
+                    },
+                )
+                .collect()
+        }
+        let catalogs = decode(
+            catalogs,
+            "catalogs",
+            &mut invalid,
+            |id, item: &crate::external_plugin_package::catalog::Catalog| {
+                crate::external_plugin_package::catalog::valid_saved(&BTreeMap::from([(
+                    id.to_owned(),
+                    item.clone(),
+                )]))
+            },
+        );
+        let installed = decode(
+            installed,
+            "installed",
+            &mut invalid,
+            |id, item: &PluginInstall| by_id(id).is_some_and(|p| p.options_valid(&item.options)),
+        );
+        let external = decode(
+            external,
+            "external",
+            &mut invalid,
+            |id, item: &ExternalInstall| {
+                by_id(id).is_none() && external::valid_id(id) && item.well_formed()
+            },
+        );
+        let mut cleanup = decode(cleanup, "cleanup", &mut invalid, |_, _: &Cleanup| true);
         if cleanup_pending || !retired_credentials.is_empty() {
             let old = cleanup.entry("context7".into()).or_default();
             old.remove_package |= cleanup_pending;
@@ -288,16 +336,8 @@ impl<'de> Deserialize<'de> for PluginSettings {
             old.retired_bearers.sort();
             old.retired_bearers.dedup();
         }
-        if external
-            .iter()
-            .any(|(id, item)| by_id(id).is_some() || !external::valid_id(id) || !item.well_formed())
-        {
-            return Err(serde::de::Error::custom("invalid external plugin state"));
-        }
-        if !crate::external_plugin_package::catalog::valid_saved(&catalogs) {
-            return Err(serde::de::Error::custom("invalid plugin catalog state"));
-        }
         Ok(Self {
+            invalid,
             catalogs,
             installed,
             external,
@@ -307,7 +347,8 @@ impl<'de> Deserialize<'de> for PluginSettings {
 }
 impl PluginSettings {
     pub fn is_empty(&self) -> bool {
-        self.catalogs.is_empty()
+        self.invalid.is_empty()
+            && self.catalogs.is_empty()
             && self.installed.is_empty()
             && self.external.is_empty()
             && self.cleanup.is_empty()
@@ -318,7 +359,7 @@ impl PluginSettings {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct PluginInstall {
     pub enabled: bool,
     #[serde(skip_serializing_if = "PluginOptions::is_empty")]
@@ -327,7 +368,7 @@ pub struct PluginInstall {
 
 // Closed vocabulary: no arbitrary header, free-text option or secret-bearing field.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct PluginOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub readonly: Option<bool>,
@@ -457,6 +498,7 @@ impl Builtin {
     }
     pub fn headers(&self, options: &PluginOptions) -> Option<McpPluginHeaders> {
         matches!(self.settings, SettingsKind::GitHub).then(|| McpPluginHeaders {
+            custom: BTreeMap::new(),
             readonly: options.readonly.unwrap_or(true),
             toolsets: self.toolsets(options),
         })
@@ -555,15 +597,62 @@ impl Builtin {
     }
 }
 pub fn is_direct(path: &Path) -> bool {
+    if !path.is_absolute() {
+        return false;
+    }
+    let mut anchor = path;
+    for ancestor in path.ancestors() {
+        if ancestor.file_name().is_some_and(|name| name == "plugins") {
+            anchor = ancestor;
+        }
+    }
+    // The OS-owned data-root ancestors can contain /var aliases or directory junctions.
+    // Package-owned descendants must still be ordinary nodes; never follow an embedded link.
+    let mut current = anchor.to_path_buf();
+    let ordinary = |p: &Path| {
+        fs::symlink_metadata(p).is_ok_and(|m| {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                !m.file_type().is_symlink() && m.file_attributes() & 0x400 == 0
+            }
+            #[cfg(not(windows))]
+            {
+                !m.file_type().is_symlink()
+            }
+        })
+    };
+    if !ordinary(&current) {
+        return false;
+    }
+    let Ok(tail) = path.strip_prefix(anchor) else {
+        return false;
+    };
+    for part in tail.components() {
+        if !matches!(part, std::path::Component::Normal(_)) {
+            return false;
+        }
+        current.push(part);
+        if !ordinary(&current) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn same_skill_path(a: &Path, b: &Path) -> bool {
     #[cfg(windows)]
     {
-        dunce::canonicalize(path).is_ok_and(|canonical| canonical == dunce::simplified(path))
+        dunce::simplified(a)
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&dunce::simplified(b).to_string_lossy())
     }
     #[cfg(not(windows))]
     {
-        fs::canonicalize(path).is_ok_and(|canonical| canonical == path)
+        a == b
     }
 }
+
 fn direct_file(path: &Path, max_bytes: u64) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() <= max_bytes) && is_direct(path)
 }

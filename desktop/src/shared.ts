@@ -747,7 +747,7 @@ export type PluginImportPreview = {
   ticket: string;
   changes: {
     id: string;
-    kind: "add" | "update" | "skip" | "conflict";
+    kind: "add" | "update" | "skip" | "conflict" | "needs_review_update";
     reason?: string;
     desired?: PluginPortableFacts;
     previous?: PluginPortableFacts;
@@ -762,6 +762,7 @@ export type ExternalProbe = {
 };
 export type PluginSettings = {
   version: string;
+  diagnostics?: { entry: string; code: string }[];
   items: {
     id: string;
     name: string;

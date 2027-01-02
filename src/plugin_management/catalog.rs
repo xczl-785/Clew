@@ -87,8 +87,16 @@ pub(crate) async fn add(
         return Err("plugin_catalog_limit");
     }
     let catalog = load_source(store, root, version, &source).await?;
-    entries.insert(id, catalog);
-    save_bounded(store, &snapshot, &config)
+    let current = load(store, None)?;
+    let mut config = document(&current)?.clone();
+    if config.plugins.catalogs.contains_key(&id) {
+        return Err("version_conflict");
+    }
+    if config.plugins.catalogs.len() >= catalog::CATALOG_LIMIT {
+        return Err("plugin_catalog_limit");
+    }
+    config.plugins.catalogs.insert(id, catalog);
+    save_bounded(store, &current, &config)
 }
 
 pub(crate) async fn refresh(
@@ -105,8 +113,16 @@ pub(crate) async fn refresh(
         .get_mut(id)
         .ok_or("plugin_catalog_missing")?;
     // Network or validation failure leaves the last browsable snapshot intact.
-    *saved = load_source(store, root, version, &saved.source).await?;
-    save_bounded(store, &snapshot, &config)
+    let replacement = load_source(store, root, version, &saved.source).await?;
+    let current = load(store, None)?;
+    let mut next = document(&current)?.clone();
+    if serde_json::to_value(next.plugins.catalogs.get(id)).ok()
+        != serde_json::to_value(config.plugins.catalogs.get(id)).ok()
+    {
+        return Err("version_conflict");
+    }
+    next.plugins.catalogs.insert(id.into(), replacement);
+    save_bounded(store, &current, &next)
 }
 
 pub(crate) fn remove(store: &ConfigStore, version: &str, id: &str) -> Reply {
@@ -121,7 +137,7 @@ pub(crate) fn remove(store: &ConfigStore, version: &str, id: &str) -> Reply {
 }
 
 pub(crate) fn select(store: &ConfigStore, version: &str, id: &str, entry_id: &str) -> Reply {
-    let snapshot = load(store, Some(version))?;
+    let snapshot = load(store, None)?;
     let entry = document(&snapshot)?
         .plugins
         .catalogs

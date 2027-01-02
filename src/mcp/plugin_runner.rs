@@ -466,11 +466,13 @@ fn resolve_with_path(
                 } else {
                     resolve_from_path("npx", path).ok_or(McpError::RunnerUnavailable)?
                 };
-                if !cli.is_file() || cli.file_name().and_then(|s| s.to_str()) != Some("npx-cli.js")
-                {
-                    return Err(McpError::RunnerUnavailable);
+                if cli.file_name().and_then(|s| s.to_str()) == Some("npx-cli.js") {
+                    (node.ok_or(McpError::RunnerUnavailable)?, Some(cli))
+                } else {
+                    // Nix/Volta/asdf/mise provide executable shims rather than npm's symlink.
+                    // Execute the reviewed runner as argv, never a shell command string.
+                    (cli, None)
                 }
-                (node.ok_or(McpError::RunnerUnavailable)?, Some(cli))
             };
             if let Some(cli) = cli {
                 actual.args.insert(

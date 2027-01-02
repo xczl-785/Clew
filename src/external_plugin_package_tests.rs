@@ -433,6 +433,8 @@ fn managed_stdio_round_trips_without_exposing_arguments_in_metadata() {
         servers: BTreeMap::from([(
             "local".into(),
             McpServerConfig {
+                trust_read_only_hints: false,
+                invalid_config: None,
                 denied_tools: None,
                 owner: McpOwner::ExternalPlugin(data.id),
                 enabled: true,

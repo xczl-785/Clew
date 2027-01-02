@@ -19,14 +19,15 @@ pub(crate) struct PortableFile {
     format: String,
     format_version: u32,
     plugins: Vec<PortablePlugin>,
+    #[serde(skip)]
+    rejected: Vec<(String, &'static str)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
+    rename_all_fields = "camelCase"
 )]
 pub(crate) enum PortablePlugin {
     Builtin {
@@ -47,8 +48,7 @@ pub(crate) enum PortablePlugin {
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
+    rename_all_fields = "camelCase"
 )]
 pub(crate) enum PortableSource {
     Github {
@@ -66,7 +66,7 @@ pub(crate) enum PortableSource {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct PortableToolSelection {
     pub server_id: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -82,6 +82,7 @@ pub(crate) enum ImportDisposition {
     Update,
     Skip,
     Conflict,
+    NeedsReviewUpdate,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -95,7 +96,8 @@ pub(crate) struct ImportPlan {
 pub(crate) struct ImportRow {
     pub id: String,
     pub disposition: ImportDisposition,
-    pub desired: PortablePlugin,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub desired: Option<PortablePlugin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous: Option<PortablePlugin>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -113,14 +115,36 @@ fn looks_like_credential(value: &str) -> bool {
         "ghs_",
         "ghr_",
         "github_pat_",
-        "sk-",
         "xoxb-",
         "xoxp-",
         "ya29.",
     ]
     .iter()
     .any(|prefix| lower.starts_with(prefix))
+        || lower.starts_with("sk-") && value.len() >= 24
         || value.starts_with("eyJ") && value.bytes().filter(|&b| b == b'.').count() == 2
+}
+
+fn contains_credentials(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::String(s) => looks_like_credential(s),
+        serde_json::Value::Array(values) => values.iter().any(contains_credentials),
+        serde_json::Value::Object(values) => values.iter().any(|(key, value)| {
+            matches!(
+                key.to_ascii_lowercase().as_str(),
+                "token"
+                    | "access_token"
+                    | "refresh_token"
+                    | "apikey"
+                    | "api_key"
+                    | "secret"
+                    | "password"
+                    | "authorization"
+                    | "credentials"
+            ) || contains_credentials(value)
+        }),
+        _ => false,
+    }
 }
 
 impl PortableSource {
@@ -241,6 +265,7 @@ impl PortableFile {
             format: FORMAT.into(),
             format_version: VERSION,
             plugins,
+            rejected: Vec::new(),
         }
         .validate_and_normalize()
     }
@@ -250,19 +275,60 @@ impl PortableFile {
             return Err("plugin_state_too_large");
         }
         #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        #[serde(rename_all = "camelCase")]
         struct Input {
             format: String,
             format_version: u32,
-            plugins: Vec<PortablePlugin>,
+            plugins: Vec<serde_json::Value>,
         }
-        let input: Input = serde_json::from_slice(bytes).map_err(|_| "invalid_plugin_state")?;
-        Self {
+        let input: Input = clew::external_plugin_package::strict_json(
+            bytes,
+            clew::external_plugin_package::IntakeError::InvalidPackage,
+        )
+        .map_err(|_| "invalid_plugin_state")?;
+        if input.format != FORMAT || input.format_version != VERSION {
+            return Err("unsupported_plugin_state_format");
+        }
+        let mut plugins = Vec::new();
+        let mut rejected = Vec::new();
+        let mut ids = BTreeSet::new();
+        for (index, node) in input.plugins.into_iter().enumerate() {
+            let id = node
+                .get("id")
+                .and_then(|v| v.as_str())
+                .filter(|id| valid_plugin_id(id) && !looks_like_credential(id))
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("invalid-entry-{}", index + 1));
+            if !ids.insert(id.clone()) {
+                rejected.push((
+                    format!("duplicate-entry-{}", index + 1),
+                    "duplicate_plugin_id",
+                ));
+                continue;
+            }
+            // Unknown future fields are ignored, but cannot carry credential-shaped data.
+            let result = if contains_credentials(&node) {
+                Err("plugin_state_contains_credentials")
+            } else {
+                serde_json::from_value::<PortablePlugin>(node)
+                    .map_err(|_| "invalid_plugin_entry")
+                    .and_then(|mut entry| {
+                        entry.validate_and_normalize()?;
+                        Ok(entry)
+                    })
+            };
+            match result {
+                Ok(entry) => plugins.push(entry),
+                Err(reason) => rejected.push((id, reason)),
+            }
+        }
+        plugins.sort_unstable_by(|a, b| a.id().cmp(b.id()));
+        Ok(Self {
             format: input.format,
             format_version: input.format_version,
-            plugins: input.plugins,
-        }
-        .validate_and_normalize()
+            plugins,
+            rejected,
+        })
     }
 
     fn validate_and_normalize(mut self) -> Result<Self, &'static str> {
@@ -307,12 +373,16 @@ impl PortableFile {
             .iter()
             .map(|entry| (entry.id(), entry))
             .collect();
-        let rows = self
+        let mut rows: Vec<_> = self
             .entries()
             .iter()
             .map(|entry| {
                 let previous = current.get(entry.id()).copied();
                 let (disposition, reason) = match (blocked.get(entry.id()), previous) {
+                    (Some(&"needs_review_update"), _) => (
+                        ImportDisposition::NeedsReviewUpdate,
+                        Some("needs_review_update"),
+                    ),
                     (Some(reason), _) => (ImportDisposition::Conflict, Some(*reason)),
                     (None, Some(old)) if old == entry => (ImportDisposition::Skip, None),
                     (None, Some(_)) => (ImportDisposition::Update, None),
@@ -321,12 +391,19 @@ impl PortableFile {
                 ImportRow {
                     id: entry.id().to_owned(),
                     disposition,
-                    desired: entry.clone(),
+                    desired: Some(entry.clone()),
                     previous: previous.cloned(),
                     reason,
                 }
             })
             .collect();
+        rows.extend(self.rejected.iter().map(|(id, reason)| ImportRow {
+            id: id.clone(),
+            disposition: ImportDisposition::Conflict,
+            desired: None,
+            previous: None,
+            reason: Some(reason),
+        }));
         ImportPlan { rows }
     }
 }
