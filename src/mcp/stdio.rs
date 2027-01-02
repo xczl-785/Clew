@@ -365,30 +365,24 @@ pub(super) fn prepare_start(
     {
         return Err(McpError::LaunchDenied);
     }
+    // node + npm entry needs a separate read-only script check; a directly
+    // executable npx/shim uses its own argv and has no inserted JS argument.
     if config.managed.as_ref().and_then(|managed| managed.runtime)
         == Some(super::PackageRuntime::Npm)
+        && super::plugin_runner::interpreter_name(&canonical) == Some("node")
     {
-        #[cfg(windows)]
-        let native_npx = canonical
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.eq_ignore_ascii_case("npx.exe"));
-        #[cfg(not(windows))]
-        let native_npx = false;
-        let npm = config
-            .args
+        let npm = launch_args
             .first()
             .map(Path::new)
             .ok_or(McpError::LaunchDenied)?;
-        if !native_npx
-            && (!crate::plugins::is_direct(npm)
-                || same_tree(npm, workspace)
-                || config
-                    .managed
-                    .as_ref()
-                    .is_some_and(|managed| same_tree(npm, &managed.root))
-                || !permissions.can_read(npm)
-                || permissions.can_write_declared(npm))
+        if !crate::plugins::is_direct(npm)
+            || same_tree(npm, workspace)
+            || config
+                .managed
+                .as_ref()
+                .is_some_and(|managed| same_tree(npm, &managed.root))
+            || !permissions.can_read(npm)
+            || permissions.can_write_declared(npm)
         {
             return Err(McpError::LaunchDenied);
         }
@@ -1281,4 +1275,42 @@ mod block4_tests {
             assert!(npm_shim_entry(&shim).is_none());
         }
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn block4_managed_direct_npx_prepare_start_preserves_package_argv() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let workspace = root.join("workspace");
+    let installed = root.join("installed");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(&installed).unwrap();
+    let shim = root.join("npx");
+    std::fs::write(
+        &shim,
+        "#!/bin/sh\n# synthetic manager shim; never executed\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let permissions = crate::permissions::PermissionSettings {
+        include_temp: false,
+        ..Default::default()
+    }
+    .resolve(&workspace, &[])
+    .unwrap();
+    let config = McpStdioConfig {
+        command: shim.to_str().unwrap().into(),
+        args: vec!["-y".into(), "fixture-package".into()],
+        cwd: None,
+        env_vars: vec![],
+        env_literals: Default::default(),
+        managed: Some(super::ManagedPluginLaunch {
+            root: installed,
+            runtime: Some(super::PackageRuntime::Npm),
+        }),
+    };
+    let request = prepare_start(&config, &permissions, NetworkMode::Allow, false).unwrap();
+    assert_eq!(&request.argv[1..], ["-y", "fixture-package"]);
 }

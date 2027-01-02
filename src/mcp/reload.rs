@@ -205,6 +205,17 @@ impl McpSession {
                     code: McpError::CleanupUnconfirmed.code(),
                 }
             }
+            Ok(ref config)
+                if state.live.endpoints.is_empty()
+                    && config
+                        .servers
+                        .iter()
+                        .any(|(id, row)| row.endpoint(id).is_err()) =>
+            {
+                McpRuntimeStatus::Failed {
+                    code: McpError::InvalidConfig.code(),
+                }
+            }
             Ok(ref config) if !config.has_enabled_servers() && state.live.endpoints.is_empty() => {
                 McpRuntimeStatus::Inactive
             }
@@ -225,8 +236,13 @@ impl McpSession {
                     .unwrap_or(McpError::Unavailable)
                     .code(),
             },
-            Ok(_) => {
-                let mut server_errors = BTreeMap::new();
+            Ok(ref config) => {
+                let mut server_errors: BTreeMap<_, _> = config
+                    .servers
+                    .iter()
+                    .filter(|(id, row)| row.endpoint(id).is_err())
+                    .map(|(id, _)| (id.clone(), McpError::InvalidConfig.code()))
+                    .collect();
                 for endpoint in &state.live.endpoints {
                     let id = &endpoint.id;
                     if let Some(error) = state.server_errors.get(id) {

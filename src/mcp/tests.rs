@@ -3513,6 +3513,10 @@ async fn block4_bad_reload_keeps_good_connection_and_explicit_removal_still_reti
         &connection,
         &session.bound_connection(&tool).unwrap()
     ));
+    assert!(matches!(
+        session.runtime_status(&source),
+        McpRuntimeStatus::Partial { .. }
+    ));
     *saved.lock().unwrap() = Ok(McpConfig::default());
     session.reload(&source, &broker, version, &cancel).await;
     assert!(session.bound_connection(&tool).is_none());
