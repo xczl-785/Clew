@@ -3427,55 +3427,79 @@ mod explicit_tool_target {
             assert!(serde_json::to_string(&incremental).unwrap().len() <= 7 * 1024);
             assert_eq!(incremental, expected[..incremental.len()]);
             let mut step = 1;
-            // Inspect is non-waiting. If capture is still progressing, repeat
-            // snapshots without consuming poll's cursor; no wall-clock race
-            // assumes that the first yield already observed process exit.
-            let mut terminal_seen = false;
-            for _ in 0..100 {
-                answer(
-                    write,
-                    step,
-                    Some(&(
-                        "read_command_output",
-                        json!({
-                            "process_id":id,"limit_bytes":2048
-                        }),
-                    )),
-                )
-                .await;
-                (request, write) = sample(&listener).await;
-                let tail = returned_tool(&request, step);
-                step += 1;
-                assert_eq!(tail["process_id"], id, "{tail}");
-                assert!(tail.get("error").is_none(), "{tail}");
-                let start = tail["start_offset"].as_u64().unwrap() as usize;
-                let end = tail["end_offset"].as_u64().unwrap() as usize;
-                assert!(end <= expected.len() && end - start <= 2048, "{tail}");
-                assert_eq!(tail["text"], expected[start..end]);
-                assert_eq!(tail["available_start_offset"], 0);
-                if step == 2 {
-                    assert_eq!(
-                        tail["state"], "running",
-                        "inspection must return without waiting for exit"
-                    );
-                    assert!(tail["exit_code"].is_null());
-                    fs::write(&release_command, b"test gate").unwrap();
-                }
-                if tail["state"] == "exited" {
-                    assert_eq!(end, expected.len(), "terminal capture must be complete");
-                    assert_eq!(start, expected.len() - 2048);
-                    assert_eq!(tail["available_end_offset"], expected.len());
-                    assert_eq!(tail["exit_code"], 0);
-                    assert_eq!(tail["resources_reclaimed"], true);
-                    terminal_seen = true;
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            assert!(
-                terminal_seen,
-                "native command never reported reclaimed exit"
-            );
+            // Inspect before releasing the child to prove it returns
+            // immediately and does not consume the incremental cursor.
+            answer(
+                write,
+                step,
+                Some(&(
+                    "read_command_output",
+                    json!({"process_id":id,"limit_bytes":2048}),
+                )),
+            )
+            .await;
+            (request, write) = sample(&listener).await;
+            let running_tail = returned_tool(&request, step);
+            step += 1;
+            assert_eq!(running_tail["process_id"], id);
+            assert!(running_tail.get("error").is_none(), "{running_tail}");
+            assert_eq!(running_tail["state"], "running");
+            assert!(running_tail["exit_code"].is_null());
+            let start = running_tail["start_offset"].as_u64().unwrap() as usize;
+            let end = running_tail["end_offset"].as_u64().unwrap() as usize;
+            assert!(end <= expected.len() && end - start <= 2048);
+            assert_eq!(running_tail["text"], expected[start..end]);
+            assert_eq!(running_tail["available_start_offset"], 0);
+            fs::write(&release_command, b"test gate").unwrap();
+
+            // Wait for actual terminal/reclaimed state instead of tight-loop
+            // repeating an identical read. Wait itself is a non-consuming tail
+            // observation, so the next incremental poll must still start at
+            // the exact byte delivered by run_command.
+            answer(
+                write,
+                step,
+                Some(&("wait_command", json!({"process_id":id,"timeout_ms":8000}))),
+            )
+            .await;
+            (request, write) = sample(&listener).await;
+            let waited = returned_tool(&request, step);
+            step += 1;
+            assert_eq!(waited["process_id"], id);
+            assert_eq!(waited["status"], "completed", "{waited}");
+            assert_eq!(waited["state"], "exited");
+            assert_eq!(waited["reason"], "completed");
+            assert_eq!(waited["exit_code"], 0);
+            assert_eq!(waited["resources_reclaimed"], true);
+            assert_eq!(waited["output_mode"], "retained_tail");
+            let wait_start = waited["stdout_chunk"]["start_offset"].as_u64().unwrap() as usize;
+            assert_eq!(waited["stdout_chunk"]["end_offset"], expected.len());
+            assert_eq!(waited["stdout"], expected[wait_start..]);
+            assert!(serde_json::to_string(&waited["stdout"]).unwrap().len() <= 7 * 1024);
+
+            // Explicit terminal tail remains exactly the requested byte range.
+            answer(
+                write,
+                step,
+                Some(&(
+                    "read_command_output",
+                    json!({"process_id":id,"limit_bytes":2048}),
+                )),
+            )
+            .await;
+            (request, write) = sample(&listener).await;
+            let tail = returned_tool(&request, step);
+            step += 1;
+            assert_eq!(tail["process_id"], id);
+            assert!(tail.get("error").is_none(), "{tail}");
+            assert_eq!(tail["state"], "exited");
+            assert_eq!(tail["start_offset"], expected.len() - 2048);
+            assert_eq!(tail["end_offset"], expected.len());
+            assert_eq!(tail["text"], expected[expected.len() - 2048..]);
+            assert_eq!(tail["available_start_offset"], 0);
+            assert_eq!(tail["available_end_offset"], expected.len());
+            assert_eq!(tail["exit_code"], 0);
+            assert_eq!(tail["resources_reclaimed"], true);
             answer(
                 write,
                 step,
@@ -3497,8 +3521,38 @@ mod explicit_tool_target {
             assert_eq!(beginning["state"], "exited");
             // Reading both ends did not consume anything: the first poll must
             // start exactly where run_command stopped, then cover every byte.
+            let mut consecutive_polls = 0;
             loop {
-                assert!(step < 130, "bounded fixture must drain its 33 KiB output");
+                assert!(step < 32, "bounded fixture must drain its 33 KiB output");
+                if consecutive_polls == 2 {
+                    // Test an absolute reread of the next unread span at a
+                    // nonzero cursor too, rather than asking the model to
+                    // repeat one identical poll indefinitely. The subsequent
+                    // poll must still start at this exact offset.
+                    let offset = incremental.len();
+                    answer(
+                        write,
+                        step,
+                        Some(&(
+                            "read_command_output",
+                            json!({
+                                "process_id":id,"start_offset":offset,"limit_bytes":2048
+                            }),
+                        )),
+                    )
+                    .await;
+                    (request, write) = sample(&listener).await;
+                    let reread = returned_tool(&request, step);
+                    step += 1;
+                    let end = (offset + 2048).min(expected.len());
+                    assert_eq!(reread["process_id"], id);
+                    assert_eq!(reread["state"], "exited");
+                    assert_eq!(reread["start_offset"], offset);
+                    assert_eq!(reread["end_offset"], end);
+                    assert_eq!(reread["text"], expected[offset..end]);
+                    assert_eq!(reread["available_end_offset"], expected.len());
+                    consecutive_polls = 0;
+                }
                 answer(
                     write,
                     step,
@@ -3522,7 +3576,12 @@ mod explicit_tool_target {
                 assert!(value["stdout_chunk"]["dropped"].is_null(), "{value}");
                 let text = value["stdout"].as_str().unwrap();
                 assert!(serde_json::to_string(text).unwrap().len() <= 7 * 1024);
+                assert!(
+                    !text.is_empty(),
+                    "terminal poll must advance while output remains"
+                );
                 incremental.push_str(text);
+                consecutive_polls += 1;
                 assert_eq!(value["stdout_chunk"]["end_offset"], incremental.len());
                 assert_eq!(value["state"], "exited");
                 assert_eq!(value["exit_code"], 0);
