@@ -687,6 +687,8 @@ fn valid_env_name(name: &str) -> bool {
                 | "BASH_ENV"
                 | "ZDOTDIR"
                 | "NODE_OPTIONS"
+                | "NPM_CONFIG_NODE_OPTIONS"
+                | "NPM_CONFIG_SCRIPT_SHELL"
                 | "PYTHONPATH"
                 | "PYTHONHOME"
                 | "RUBYOPT"
@@ -801,7 +803,7 @@ impl McpStdioConfig {
             || self.cwd.as_deref().is_some_and(|cwd| {
                 !literal_path(cwd, false) && !(external && literal_path(cwd, true))
             })
-            || super::plugin_runner::interpreter_name(Path::new(&self.command))
+            || stdio_interpreter_name(Path::new(&self.command))
                 .is_some_and(|name| !super::plugin_runner::valid_runner_args(name, &self.args))
             || !self.valid_environment(external)
         {
@@ -1114,4 +1116,17 @@ impl<'de> Deserialize<'de> for UniqueJson {
         }
         d.deserialize_any(Visitor)
     }
+}
+
+fn stdio_interpreter_name(path: &Path) -> Option<&str> {
+    let path = if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+    {
+        Path::new(path.file_stem()?.to_str()?)
+    } else {
+        path
+    };
+    super::plugin_runner::interpreter_name(path)
 }

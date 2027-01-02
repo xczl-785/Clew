@@ -3243,6 +3243,13 @@ fn block4_stdio_path_env_literals_and_launch_guards() {
         ("node", json!(["-e", "unsafe"]), json!({})),
         ("python3", json!(["-c", "unsafe"]), json!({})),
         ("cmd", json!(["/c", "unsafe"]), json!({})),
+        ("npx.cmd", json!(["-c", "unsafe"]), json!({})),
+        ("npx.bat", json!(["--call", "unsafe"]), json!({})),
+        (
+            "node",
+            json!(["server.js"]),
+            json!({"NPM_CONFIG_NODE_OPTIONS":"--eval=unsafe"}),
+        ),
         ("node", json!(["server.js"]), json!({"TOKEN":"secret"})),
         ("node", json!(["server.js"]), json!({"MY_KEY":"secret"})),
         (
