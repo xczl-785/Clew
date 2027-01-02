@@ -2207,6 +2207,7 @@ mod tests {
         f.finish_github(&f.version()).unwrap();
         let base = load(&f.store, None).unwrap();
         let report = McpProbeReport {
+            stderr_tail: None,
             status: McpProbeStatus::Available,
             resources: None,
             code: None,
@@ -2273,6 +2274,7 @@ mod tests {
         assert_eq!(item(&response, "notion")["authorization"], "expired");
         assert_eq!(item(&response, "notion")["skillStatus"], "mounted");
         let failed = clew::mcp::McpProbeReport {
+            stderr_tail: None,
             status: clew::mcp::McpProbeStatus::PolicyDenied,
             tools: vec![],
             resources: None,

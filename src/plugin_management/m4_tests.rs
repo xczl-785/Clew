@@ -412,6 +412,7 @@ async fn exact_tools_proof_publishes_only_selected_supported_names_and_is_revoca
     let preview = f.preview(&f.version()).await.unwrap();
     f.install(&preview).await.unwrap();
     let proof = McpProbeReport {
+        stderr_tail: None,
         status: McpProbeStatus::Available,
         resources: None,
         code: None,
@@ -681,6 +682,7 @@ async fn portable_preview_keeps_external_requested_tools_distinct_from_local_aut
     let staged = f.preview(&f.version()).await.unwrap();
     f.install(&staged).await.unwrap();
     let prove = McpProbeReport {
+        stderr_tail: None,
         status: McpProbeStatus::Available,
         resources: None,
         code: None,
@@ -764,6 +766,7 @@ async fn external_stdio_requires_project_and_exact_granted_launch() {
             .contains_key("m4_reader")
     );
     let proof = McpProbeReport {
+        stderr_tail: None,
         status: McpProbeStatus::Available,
         resources: None,
         code: None,
@@ -849,6 +852,7 @@ async fn denylist_can_exceed_32_and_portable_import_cannot_widen_runtime_authori
         Err("plugin_tools_unavailable"),
     );
     let proof = McpProbeReport {
+        stderr_tail: None,
         status: McpProbeStatus::Available,
         resources: None,
         code: None,
